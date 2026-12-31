@@ -5,7 +5,7 @@ final class DoneReviewUITests: XCTestCase {
 
     private func launch(ticket: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockDoneReview", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockDoneReview", "YES"]
         if let ticket { app.launchArguments += ["-openChat", "ws_pilatus001", "-openTicket", ticket] }
         app.launch()
         return app

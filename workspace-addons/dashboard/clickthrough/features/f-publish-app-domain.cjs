@@ -2,20 +2,23 @@
 // app's Settings show Addresses with the default link and Add your own domain; the person types a domain, sees the
 // DNS entries to add (with Copy) and the state "Waiting for your DNS entries", presses Check now and sees it
 // working, also after a reload; Remove (confirmed) takes it away and the default link stays.
+const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = {
   name: 'Publish: an app\'s own domain, added with the DNS guide, checked and removed in its settings',
   covers: ['app.domain.set', 'app.domain.check', 'app.domain.remove'],
-  async run({ page, open, reload, act, must, orch, standins, home, until, addonOff, shot }) {
+  async run({ page, open, reload, act, must, orch, standins, home, workspace, until, viewHas, addonOff, shot }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
     orch('publish', 'connect', p.url, '--workspace', p.workspace, '--token', p.token);
-    const folder = path.join(home, 'trip-plan');
+    // In the workspace: the test home is under ~/.orch-test, a hidden folder, and publish refuses those.
+    const folder = path.join(workspace, 'trip-plan');
     orch('publish', 'new', 'static', folder);
     orch('publish', 'app', folder);
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'publish'), 'Publish turned on and connected');
+    await viewHas('publish', 'trip-plan');  // not the view kept from the click-through before
     await open('#addon/publish');
     // Settings is in the row's "…" menu (ORCH-3484): open the menu, then its Settings
     const more = () => page.getByRole('button', { name: 'More for trip-plan', exact: true }).first();
@@ -68,6 +71,7 @@ module.exports = {
     await win.getByRole('button', { name: 'Cancel' }).click();
     await win.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
     orch('publish', 'delete', 'trip-plan');
+    fs.rmSync(folder, { recursive: true, force: true });   // the workspace as it was
     await addonOff('publish');   // off again, as the next click-through expects
   },
 };

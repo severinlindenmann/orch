@@ -183,3 +183,23 @@ test('a plain switch flips once per click; one the page flips itself is left as 
   own.click();
   assert.equal(own.getAttribute('aria-checked'), 'false');
 });
+
+test('the first press after a reload does not play again what is already on the page (the phone sheet would leave the finger)', () => {
+  const press = {}, root = {dataset: {}};
+  let asked = 0, ended = 0;
+  const once = {finish() { ended++; }}, spinner = {finish() { throw new Error('InvalidStateError: it never ends'); }};
+  const ctx = {
+    performance: {getEntriesByType: () => [{type: 'reload'}]}, matchMedia: () => ({matches: false}), setTimeout, clearTimeout, console,
+    document: {documentElement: root, addEventListener: (n, f) => { press[n] ||= f; }, querySelector: () => null, querySelectorAll: () => [],
+      getAnimations: () => { asked++; assert.equal(root.dataset.refresh, undefined, 'asked after the mark is gone: only then they exist'); return [spinner, once]; }},
+    window: {addEventListener() {}},
+  };
+  ctx.window.window = ctx.window;
+  vm.runInNewContext(readFileSync(new URL('../static/motion.js', import.meta.url), 'utf8'), ctx);
+  assert.equal(root.dataset.refresh, '');
+  press.pointerdown();
+  assert.equal(root.dataset.refresh, undefined);
+  assert.equal(ended, 1, 'the sheet is at its place at once, a spinner goes on');
+  press.keydown();
+  assert.equal(asked, 1, 'later moves are left alone');
+});

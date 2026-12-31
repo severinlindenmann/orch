@@ -416,6 +416,11 @@ def test_plan_skips_github_own_pages(prws):
                 {"url": "https://github.com/users/someone/projects/1"},
                 {"url": "https://github.com/marketplace/actions/checkout"},
                 {"url": "https://github.com/Settings/tokens"},
+                # ORCH-5527: pasted pictures, advisories and Copilot are GitHub's own pages too
+                {"url": "https://github.com/user-attachments/assets/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"},
+                {"url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"},
+                {"url": "https://github.com/copilot/c/123"},
+                {"url": "https://github.com/github-copilot/pro"},
                 {"url": "https://github.com/acme/app"},
             ],
         ),
@@ -435,3 +440,83 @@ def test_a_failed_ticket_refresh_is_not_repeated_every_pass(prws, monkeypatch):
     assert poll.apply(prws, ts, data) == [] and len(tried) == 1  # backed off
     poll._failed["t_aaaaa1"] -= poll.RETRY_SECS + 1
     assert poll.apply(prws, ts, data) == [] and len(tried) == 2  # tried again after the pause
+
+
+def _lists(root):
+    return [c["args"][2:] for c in calls(root) if c["args"][:2] == ["ticket", "list"]]
+
+
+def test_only_the_first_pass_reads_every_ticket(prws):
+    """ORCH-5741: the pass every minute read every ticket with its whole history, 105 MB at 10,000 tickets."""
+    for n in range(5):
+        add_ticket(prws, f"t_old00{n}", status="done")
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    fake = FakeGitHub({"acme/app": [gql_pr(1)]})
+    poll.once(prws, fetch=fake)
+    assert _lists(prws) == [["--all"]]
+    first = poll.load(prws)
+    (prws / "calls.jsonl").unlink()
+    poll.once(prws, fetch=fake)
+    assert _lists(prws) == [[], ["--all", "--ext", "pull-requests"]]
+    assert not [c for c in calls(prws) if c["args"][:2] == ["ticket", "show"]]
+    second = poll.load(prws)
+    assert (second["prs"], second["linked"], second["look"]) == (first["prs"], first["linked"], ["t_aaaaa1"])
+
+
+def test_a_ticket_finished_right_after_its_link_keeps_its_pull_request(prws):
+    """ORCH-5741: open and without a link in one pass, linked and done before the next one: no add-on data on it
+    and in no list of open tickets, yet its pull request is still open on the page, with its ticket."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa2")
+    fake = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2)]})
+    poll.once(prws, fetch=fake)
+    add_ticket(prws, "t_aaaaa2", [{"url": PR.format(2)}], status="done")
+    for _ in range(3):  # and it stays so on every later pass
+        poll.once(prws, fetch=fake)
+        assert poll.load(prws)["linked"][PR.format(2)]["id"] == "t_aaaaa2"
+        assert fake.calls[-1] == ("acme/app", [1, 2])
+    (prws / ".orch" / "tickets" / "t_aaaaa2.json").unlink()  # a ticket that is gone is forgotten
+    poll.once(prws, fetch=fake)
+    assert PR.format(2) not in poll.load(prws)["linked"] and poll.load(prws)["look"] == ["t_aaaaa1"]
+
+
+def test_a_ticket_that_cannot_be_read_now_skips_the_pass(prws):
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    fake = FakeGitHub({"acme/app": [gql_pr(1)]})
+    poll.once(prws, fetch=fake)
+    data = poll.load(prws)
+    data["look"].append("t_aaaaa7")
+    poll.save(prws, data)
+    (prws / ".orch" / "tickets" / "t_aaaaa7.json").mkdir()
+    assert poll.once(prws, fetch=fake)["skipped"]
+
+
+def test_a_pass_in_this_orch_reads_only_the_tickets_that_changed(prws, monkeypatch):
+    """ORCH-5790: every pass parsed each open ticket with its history, also when nothing had changed."""
+    from orch import tickets
+
+    a = add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa2")
+    old = add_ticket(prws, "t_aaaaa3", [{"url": PR.format(3)}], status="done")
+    fake = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2)]})
+    poll.once(prws, fetch=fake)
+    first = poll.load(prws)
+    poll.state_file(prws).unlink()
+    monkeypatch.setattr(poll, "_in_core", lambda root: True)
+    monkeypatch.setattr(poll, "_kept", {})
+    read, real = [], tickets.load
+    monkeypatch.setattr(tickets, "load", lambda root, tid: read.append(tid) or real(root, tid))
+    n = len(_lists(prws))
+    poll.once(prws, fetch=fake)  # the first pass: every ticket
+    assert sorted(set(read)) == [a["id"], "t_aaaaa2", old["id"]] and len(_lists(prws)) == n
+    second = poll.load(prws)
+    assert (second["prs"], second["linked"], second["look"]) == (first["prs"], first["linked"], first["look"])
+    read.clear()
+    poll.once(prws, fetch=fake)
+    assert read == []
+    add_ticket(
+        prws, "t_aaaaa2", [{"url": PR.format(2)}], status="done"
+    )  # linked and finished between two passes
+    poll.once(prws, fetch=fake)
+    assert set(read) == {"t_aaaaa2"}
+    assert poll.load(prws)["linked"][PR.format(2)]["id"] == "t_aaaaa2"

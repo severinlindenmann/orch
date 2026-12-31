@@ -63,6 +63,7 @@ final class LocalSnapshotTests: XCTestCase {
         let filled = await filledModel()
         StubProtocol.seen = []
         let cold = model(mock: false)   // real client against a stub that is never called
+        await cold.restored()
         XCTAssertEqual(cold.workspaces, filled.workspaces)
         XCTAssertEqual(cold.messages, filled.messages)
         XCTAssertFalse(cold.groups.groups.isEmpty && !filled.groups.groups.isEmpty)
@@ -76,6 +77,7 @@ final class LocalSnapshotTests: XCTestCase {
     func testFailingRefreshKeepsTheRows() async {
         let filled = await filledModel()
         let cold = model(mock: false)
+        await cold.restored()
         cold.retryDelay = .milliseconds(10)
         StubProtocol.failNext = 100
         await cold.refresh()
@@ -88,6 +90,7 @@ final class LocalSnapshotTests: XCTestCase {
     func testSuccessfulRefreshMergesMessagesAndKeepsOlderOnes() async {
         let filled = await filledModel()
         let cold = model(mock: false)
+        await cold.restored()
         StubProtocol.handler = { _ in (200, Data(#"{"items":[]}"#.utf8)) }
         let before = cold.messages.count
         XCTAssertGreaterThan(before, 0)
@@ -122,6 +125,7 @@ final class LocalSnapshotTests: XCTestCase {
         _ = await filledModel()
         Keychain.save(Credentials(relay: URL(string: "https://relay.test")!, phoneId: "ph_other00002", token: "orn_x", phoneName: "Other"))
         let m = model(mock: false)
+        await m.restored()
         XCTAssertTrue(m.workspaces.isEmpty)
         XCTAssertTrue(m.messages.isEmpty)
         XCTAssertFalse(m.restoredFromSnapshot)
@@ -129,10 +133,11 @@ final class LocalSnapshotTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
     }
 
-    func testCorruptFileIsIgnoredAndDeleted() throws {
+    func testCorruptFileIsIgnoredAndDeleted() async throws {
         try FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: snapshotURL)
         let m = model(mock: false)
+        await m.restored()
         XCTAssertTrue(m.workspaces.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
     }
@@ -144,6 +149,7 @@ final class LocalSnapshotTests: XCTestCase {
         LocalSnapshotStore.save(s, to: snapshotURL)
         LocalSnapshotStore.flush(at: snapshotURL)
         let cold = model(mock: false)
+        await cold.restored()
         XCTAssertEqual(cold.messagesNext, "cursor", "an uncut list keeps its cursor")
         XCTAssertLessThanOrEqual(m.messages.count, LocalSnapshot.messageLimit)
     }
@@ -173,6 +179,7 @@ final class LocalSnapshotTests: XCTestCase {
         StubProtocol.seen = []
         StubProtocol.handler = { _ in (200, Data(#"{"items":[]}"#.utf8)) }
         let cold = model(mock: false)
+        await cold.restored()
         XCTAssertEqual(cold.feedCursor, cursor)
         XCTAssertEqual(cold.v2, m.v2, "the cards are there before any network call")
         await cold.refresh()
@@ -192,6 +199,7 @@ final class LocalSnapshotTests: XCTestCase {
         XCTAssertEqual(s.feed?.cursor, "c9")
         XCTAssertNil(s.feed?.fold)
         let cold = model(mock: false)
+        await cold.restored()
         XCTAssertNil(cold.feedCursor, "a cursor without its fold is not used")
         XCTAssertFalse(cold.workspaces.isEmpty)
     }
@@ -206,5 +214,29 @@ final class LocalSnapshotTests: XCTestCase {
         XCTAssertNil(BlobDiskCache.file("", in: blobs))
         await m.signOut()
         XCTAssertFalse(FileManager.default.fileExists(atPath: blobs.path))
+    }
+
+    // MARK: ORCH-5789: the kept lists are read off the main thread
+
+    func testLeavingTheAppWhileTheKeptListsAreStillReadNeverWritesEmptyOnes() async throws {
+        let filled = await filledModel()
+        let cold = model(mock: false)
+        XCTAssertTrue(cold.workspaces.isEmpty, "the read is not on the main thread")
+        XCTAssertTrue(cold.showsLoadingPlaceholder)
+        cold.persistForBackground()
+        LocalSnapshotStore.flush(at: snapshotURL)
+        XCTAssertEqual(LocalSnapshotStore.load(from: snapshotURL, phoneId: phone)?.workspaces, filled.workspaces)
+        await cold.restored()
+        XCTAssertEqual(cold.workspaces, filled.workspaces)
+    }
+
+    func testSigningOutWhileTheKeptListsAreStillReadShowsNoneOfThem() async {
+        _ = await filledModel()
+        let cold = model()
+        await cold.signOut()
+        await cold.restored()
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(cold.workspaces.isEmpty); XCTAssertTrue(cold.messages.isEmpty)
+        XCTAssertFalse(cold.restoredFromSnapshot)
     }
 }

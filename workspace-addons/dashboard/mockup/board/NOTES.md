@@ -127,18 +127,23 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
   says so in a notice.
 - Owner 17 Nov (more compact, draft B picked): count and Start triage on one line, the lanes as tick boxes in two columns, one short line under (master `.menu-pop-wide`).
 - Owner 18 Nov (ORCH-1096): Start triage turns into the kit's busy button (spinner + "Starting…") and the menu stays open while orch opens the ticket (about a second); then the new Triage ticket opens at once and the helper starts there ("Getting started…"), as with New ticket. No more grey button and a 30-second wait.
+- Owner 22 Dec (ORCH-4963 option A, built in ORCH-4983): the menu shows what the fixed rules found before the click, one line per rule with what happens under it, and one button, Triage now (`orch triage`, no helper). Built and only the merge left: waits for its pull request; every step ticked and merged: Review; a day that has passed: To do. Waits for a Backlog ticket, closed parent, no change for 14 days and look-alike titles are one card on Review, each line with its own answers. "Undo the last triage" shows while something can go back. Nothing found: "Nothing to triage". An open card: "Answer the card on Review". Start triage with a helper is one fold below. The automation add-on runs the rules every night.
+- 22 Dec (ORCH-4959): the menu is a kit `menu-layer`, so on a phone it stays inside the screen.
+- `queue.html` (ORCH-4959): a ticket others wait for that is not in line shows by its title, once, with all that wait for it under it.
+- `queue.html` (ORCH-4982, owner picked A on ORCH-4962, 22 Dec): every open ticket has one place. The sentence counts them all; Built, waits for the merge is folded; Next in line shows 8 rows and At a set time 3, then Show N more; one Waiting card has a line and a number per reason, and a chain that cannot start stands open with its reason and Move to To do.
+- `list.html` (ORCH-4985, owner picked A on ORCH-4961, 22 Dec): what is built, not started and waiting. The view chips follow the work and carry the number of tickets a click shows; Built, waits for the merge is folded (its number is the Queue tab's); Pull request needs work stands apart; To do holds only what is not started; Waiting is one folded line per reason, and a wait that cannot end stands open and says so in the warning colour. This week and Blocked are no chips any more: Home's link to the blocked tickets still opens them.
 
 
 ## Manager view (ORCH-189, owner approved 17 Nov)
 
 - `list.html`: Due column (red when past, amber today) and Time · cost column (helper time and money at list price);
   quick views This week and Blocked; the Blocked pill also for an old question, no news for a day or past due.
-- `../insights/insights.html`: Helper time, Cost, Tickets finished, Blocked now and a By person table on top.
+- `../usage/usage.html#work`: Helper time, Cost, Tickets finished, Blocked now and a By person table on top.
 - `../ticket/ticket-change.html`, `ticket-question.html`: Time · cost in Properties (the helper's first-run estimate
   beside what it took so far).
 - ORCH-297: a ticket nobody started shows "Before Start: about 20-40 min · $2.00-$4.00" in the same Time · cost
   line (the middle half of this workspace's finished tickets; none until 3 are finished). Insights gets one bar,
-  "This week against the budget" (`insights.html`, `#week`), read from the weekly limit set in Usage; no bar when
+  "This week against the budget" (now a line on the subscription in `../usage/usage.html`), read from the weekly limit set in Usage; no bar when
   Usage has no weekly limit or reading.
 ## ORCH-240 (17 Nov, owner's words)
 
@@ -181,6 +186,15 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 - Save ticket is the filled button and the default for Enter with Cmd or Ctrl. With a helper: "Save ticket puts it in Tickets. Your helper may prepare it with a short plan; no work starts." (prepare on save off: "… as you wrote it. Nothing starts.") and "Start now has your helper begin the work at once. This uses its time and may cost money." Start now is outlined, never the default.
 - Preview pill "No helper" (`?helper=none`): no Start now, no Helper row, and "Save ticket puts it in Tickets. No helper is set up yet, so nothing is prepared or started now. Set up a helper".
 
+- `?helper=badsettings` (ORCH-5110): `.orch/config.toml` cannot be read. The line under Save names the file, the line and
+  the fix, and says a ticket cannot be saved until then.
+
+### new.html: one button (ORCH-6421, draft R of ORCH-6356, 27 Dec)
+- Replaces the two buttons below: one button **Create ticket** under the text, with "orch sets it up and starts it. You
+  can change, stop or delete it there." Split into parts, Start after a ticket, Space, Helper and the optional settings
+  are folded under **More**. The ticket then opens as `../ticket/ticket-setup.html`.
+- With parts or Start after a ticket, orch chooses nothing. No helper: the button is Save ticket and nothing starts.
+
 ### new.html: option A (ORCH-2162, owner 25 Nov)
 - Two columns from 1000 px: left the request, its files in a row (each chip with its kind), Add files and Split into
   parts, the parts as short "Part 1, Part 2" rows, then Save ticket and Start now side by side with one line each and
@@ -195,6 +209,7 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 
 - Each row has a checkbox in a first column; the box in the header picks every shown row (mixed when only some are).
 - While rows are picked, the bar from the master (`UI.bulkBar`) stays at the foot of the screen: "3 selected", Status, Priority, Epic (menus that open upwards), Clear. One click sets it for all of them; one notice with Undo.
+- By keyboard (ORCH-5117): the next Tab stop after a ticked box is "Change 2 tickets" (seen only while it has the focus); Enter goes to the bar. Escape unticks all and the focus is back on the row.
 - Status offers Backlog, To do, Working, Review, Done and Won't do. Waiting and Superseded ask something per ticket and stay on each ticket's Move to.
 - Wide screens only: the phone list has no checkboxes. Open `list.html?pick=2` to see two rows picked.
 
@@ -249,3 +264,16 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+
+## ORCH-4802
+- Triage menu: says a start uses paid helper time; with a signed-out helper it says why and Start triage is off (uxcore-17).
+- List: Due and Time · cost show only when some loaded ticket has one (`list.html?columns=plain`, uxcore-19).
+- Phone list: no second heading line, Triage beside the title, search plus one Filter menu (view, Person, Part of, Show), the view chips on one scrolling row (uxcore-10).
+- 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
+  `factWrap`) and is never cut.
+- 26 Dec 2026 (ORCH-6227, owner picked draft D4): the tab Pinned (`pinned.html`, `?state=empty`): every pinned ticket as one thin
+  line, Open and Closed; a click opens its story. New ticket has `Pin this ticket` (off) with `I review the result` under
+  it, indented while the pin is ticked; the pin never changes that choice.
+- 28 Dec 2026 (ORCH-6585): after a reload New ticket names the files that must be added again (`new.html`: "Your text is back.
+  Please add this file again: window.txt"); a name leaves the line once the file is added. In the list a filter (Waiting too)
+  opens every group, none is folded.

@@ -40,7 +40,7 @@ def test_ci_calls_the_clock_suites_again_and_the_final_check_waits_for_them():
     ci_jobs = jobs(CI)
     assert "uses: ./.github/workflows/clock.yml" in ci_jobs["clock"]
     assert "clock" in needs_of_last(CI) and "addons" in needs_of_last(CI)
-    assert "clock: ${{ steps.f.outputs.clock }}" in CI
+    assert "clock: ${{ !contains(steps.tested.outputs.tested, ',clock,') && steps.f.outputs.clock || '' }}" in CI
     cond = re.search(r"^    if: (.*)$", ci_jobs["clock"], re.MULTILINE).group(1)
     assert "outputs.queue == 'true'" in cond and "outputs.clock == 'true'" in cond and "outputs.light != 'true'" in cond
 
@@ -86,3 +86,51 @@ def test_the_docs_say_where_the_quarantined_checks_run():
     row = next(r for r in doc.splitlines() if r.startswith("| quarantined click-throughs "))
     cells = [c.strip() for c in row.strip("|").split("|")]
     assert cells[1] == "" and cells[2] == "", row  # no pull request, no queue group
+
+
+QUARANTINED_BLOCK = re.compile(r"^const QUARANTINED = \{\n(.*?)^\};", re.MULTILINE | re.DOTALL)
+ENTRY = re.compile(r"^\s*'([\w.-]+)\.cjs': '(ORCH-\d+)'", re.MULTILINE)
+SAYS_EMPTY = re.compile(r"QUARANTINED`? is empty|empty since|nothing is quarantined", re.IGNORECASE)
+ON_IT_NOW = "**On it now:** "
+
+
+def quarantined(runner: str) -> dict[str, str]:
+    """{click-through name without .cjs: its ticket} as QUARANTINED in the click-through runner holds it now."""
+    return dict(ENTRY.findall(QUARANTINED_BLOCK.search(runner).group(1)))
+
+
+def stale_quarantine_texts(runner: str, doc: str, workflow: str) -> list[str]:
+    """What the docs and the workflow comment say about the list that the list itself does not (ORCH-5618)."""
+    now = quarantined(runner)
+    line = next((x for x in doc.splitlines() if x.startswith(ON_IT_NOW)), None)
+    if line is None:
+        return [f"docs/ci-checks.md has no '{ON_IT_NOW.strip()}' line"]
+    wrong = []
+    named = dict(re.findall(r"`([\w.-]+)` \((ORCH-\d+)\)", line))
+    if named != now:
+        wrong.append(f"docs/ci-checks.md names {named or 'nothing'} as on it now, QUARANTINED holds {now or 'nothing'}")
+    if now:
+        for where, text in (("docs/ci-checks.md", doc), (".github/workflows/quarantine.yml", workflow)):
+            flat = " ".join(x.lstrip("# ") for x in text.splitlines())
+            wrong += [f"{where} says '{m.group(0)}' while QUARANTINED holds {sorted(now)}" for m in SAYS_EMPTY.finditer(flat)]
+    return wrong
+
+
+def test_the_docs_and_the_workflow_say_what_is_quarantined_now():
+    # ORCH-5618: both said "empty" for weeks while a-review-walk-28nov (ORCH-3194) was out of every queue group
+    doc = (ROOT / "docs" / "ci-checks.md").read_text()
+    assert stale_quarantine_texts(RUNNER, doc, QUARANTINE) == []
+
+
+def test_a_text_that_calls_a_filled_list_empty_is_caught():
+    runner = "const QUARANTINED = {\n  // why\n  'x-walk.cjs': 'ORCH-1',\n};\n"
+    empty = "const QUARANTINED = {\n};\n"
+    good = ON_IT_NOW + "`x-walk` (ORCH-1).\n"
+    assert quarantined(runner) == {"x-walk": "ORCH-1"} and quarantined(empty) == {}
+    assert stale_quarantine_texts(runner, good, "# see QUARANTINED\n") == []
+    assert stale_quarantine_texts(empty, ON_IT_NOW + "nothing.\n`QUARANTINED` is empty\n", "") == []
+    assert len(stale_quarantine_texts(runner, ON_IT_NOW + "nothing.\n", "")) == 1  # the entry is not named
+    assert len(stale_quarantine_texts(empty, good, "")) == 1  # names one that left
+    assert len(stale_quarantine_texts(runner, good + "| x (`QUARANTINED`, empty since ORCH-2) |\n", "")) == 1
+    assert len(stale_quarantine_texts(runner, good, "# all left: QUARANTINED is\n# empty and so on\n")) == 1
+    assert len(stale_quarantine_texts(runner, "", "")) == 1  # the line is gone

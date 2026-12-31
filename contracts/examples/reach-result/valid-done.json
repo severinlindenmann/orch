@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "id": "ra_01JFZ8Q2M4N6P8R0S2T4V6W8X0",
+  "from": "ph_n0te5x1b2c",
+  "to": "ws_7k3f9q2m4a",
+  "type": "reach_result",
+  "reply_to": "rq_01JFZ8Q2M4N6P8R0S2T4V6W8X0",
+  "status": "done",
+  "created_ms": 1798192860000,
+  "sealed": {
+    "inline": "T01TMQ"
+  }
+}

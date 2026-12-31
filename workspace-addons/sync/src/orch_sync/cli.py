@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 from datetime import UTC, datetime
@@ -14,8 +15,9 @@ from urllib.parse import urlsplit, urlunsplit
 from orch import statefile
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
+from orch.plainargs import PlainParser
 
-from . import problems, repo
+from . import problems, repo, said
 from .settings import DEFAULTS, minutes
 
 ACT_VERBS = (
@@ -27,6 +29,7 @@ ACT_VERBS = (
     "use-public",
     "keep-mine",
     "keep-theirs",
+    "include",
     "leave-out",
     "delete-them",
     "allow",
@@ -35,6 +38,13 @@ ACT_VERBS = (
     "restored",
     "undo-address",
     "keep-address",
+    # the encrypted copy's card (safecopy.py); copy-code only through the dashboard's own route
+    "copy-places",
+    "copy-on",
+    "copy-off",
+    "copy-now",
+    "copy-code",
+    "copy-written",
 )
 
 
@@ -74,9 +84,190 @@ def consent(settings):
     )
 
 
+def copy_line(c):
+    """The encrypted copy in one line."""
+    if not c["on"]:
+        return "Encrypted copy: off. Turn it on: orch sync copy on <folder>"
+    line = f"Encrypted copy: on, once a day, in {c['folder']}. Last copy: {local_when(c['last_ok']) if c['last_ok'] else 'none yet'}."
+    if c["last_ok"]:
+        line += f" {c['files']} files."
+    if c["left_out"]:
+        line += f" Left out: {c['left_out']} links or files named like a key{_first(c.get('left_out_names'), c['left_out'])}."
+    if c.get("held"):  # a copy state written by an older orch has no such key
+        it = "it" if c["held"] == 1 else "them"
+        line += (
+            f" Not copied this time: {c['held']} {'file' if c['held'] == 1 else 'files'} another program holds or orch may not read"
+            f"{_first(c.get('held_names'), c['held'])}. Close {it}; the next copy takes {it}."
+        )
+    if c["last_error"]:
+        line += f" Problem: {c['last_error']}"
+    if not c["code_seen"] and not c["no_key"] and not c.get("key_damaged"):
+        line += " Write down your recovery code, without it nobody can read the copy: orch sync copy code"
+    return line
+
+
+def _first(names, count):
+    """ ": a, b and 3 more" of the names of `count` files; "" for none."""
+    from .act import SAID, plain
+
+    if not names:
+        return ""  # a copy made before orch kept the names
+    named = names[:SAID]
+    return (
+        ": "
+        + ", ".join(map(plain, named))
+        + (f" and {count - len(named)} more" if count > len(named) else "")
+    )
+
+
+def copy_soon(root):
+    """The background loop looks now: True when it runs."""
+    from . import loop, service
+
+    service.set_idle(root, False)
+    if service.running_pid(root) is None:
+        return service.ensure_running(root) is not None
+    loop.wake_up(root)
+    return True
+
+
+def copy_on(root, folder):
+    """(status, does the background loop run and make the first copy?)"""
+    from . import safecopy
+
+    result = safecopy.turn_on(root, folder)
+    safecopy.ask_now(root)  # also when the same folder was chosen again: a fresh copy, at once
+    return result, copy_soon(root)
+
+
+def copy_off(root):
+    from . import loop, safecopy, service
+
+    result = safecopy.turn_off(root)
+    if (DEFAULTS | read(root, "settings"))["mode"] == "off":
+        service.set_idle(root, True)
+        if service.running_pid(root):
+            loop.wake_up(root)  # nothing left to do: it ends
+    return result
+
+
+def _copy(root, args):
+    """`orch sync copy ...`: (result for --json, the line a person reads)."""
+    import getpass
+
+    from . import safecopy
+    from .act import plain
+
+    if args.what == "on":
+        result, running = copy_on(root, args.folder)
+        first = (
+            "The first copy is made in the background."
+            if running
+            else "Nothing runs in the background here. Make the first copy: orch sync copy now"
+        )
+        return result, f"{first}\n{copy_line(result)}"
+    if args.what == "off":
+        return copy_off(root), "The encrypted copy is off. What was copied stays in its folder."
+    if args.what == "now":
+        result = safecopy.run(root)
+        return result, copy_line(result)
+    if args.what == "code":
+        from orch import tickets
+
+        if tickets.agent_tool():
+            raise repo.Refused(
+                "The recovery code is for the person only. Ask them to open Settings, Backup and press Show code."
+            )
+        if not sys.stdout.isatty():  # never into a log, a chat or a file
+            raise repo.Refused(
+                "The recovery code is only shown in a terminal. Run it there yourself: orch sync copy code"
+            )
+        code = safecopy.recovery_code(root)
+        text = f"{code}\nWrite it down or put it in your password manager, not on this computer only."
+        return {"code": code}, text
+    if args.what == "restore":
+        if sys.stdin.isatty():
+            code = getpass.getpass("Recovery code: ")
+        else:
+            code = sys.stdin.readline()
+        with _ends_cleanly():
+            r = safecopy.restore(root, args.folder, code, args.day)
+        text = f"Restored {_n(r['tickets'], 'ticket')}, {_n(r['files'], 'file')} in all, as of {local_when(r['made_at'])}."
+        if r["kept"]:
+            one = len(r["kept"]) == 1
+            text += f" {_n(len(r['kept']), 'file')} {'was' if one else 'were'} already here and {'stays as it is' if one else 'stay as they are'}."
+        if r["failed"]:
+            text += f" Damaged or not possible here{_first(r['failed'], len(r['failed']))}."
+        for old, new in r["renamed"]:
+            text += f" {plain(old)} is here as {plain(new)}: this computer reads its name as that of another file."
+        if r["starter_removed"]:
+            text += " The unused starter task made way for them."
+        if r["no_notes"]:
+            text += (
+                " This copy does not say which answers orch refused. Read the restored answers before you turn the "
+                "helper sandbox on: a helper may have written one."
+            )
+        return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
+    result = safecopy.status(root)
+    return result, copy_line(result)
+
+
+def _n(count, one):
+    return f"{count} {one}{'' if count == 1 else 's'}"
+
+
+@contextlib.contextmanager
+def _ends_cleanly():
+    """A terminal that is closed, or a polite end (kill), takes the restore's readable folder away as Ctrl+C does."""
+    import signal
+    import threading
+
+    def end(*_):
+        raise SystemExit(1)
+
+    names = ("SIGTERM", "SIGHUP") if threading.current_thread() is threading.main_thread() else ()
+    # one that is ignored (nohup) stays ignored
+    names = [
+        n for n in names if hasattr(signal, n) and signal.getsignal(getattr(signal, n)) != signal.SIG_IGN
+    ]
+    old = {n: signal.signal(getattr(signal, n), end) for n in names}
+    try:
+        yield
+    finally:
+        for n, was in old.items():
+            signal.signal(getattr(signal, n), was)
+
+
+def set_again(root, r):
+    """What a restore can't bring back, said after it (ORCH-5202)."""
+    from orch import config
+
+    lines = [
+        "Set again on this computer (the copy does not hold them):",
+        "- settings: your AI tool, the workspace name, the add-ons and their choices",
+    ]
+    if r["code"] and r["code"] != config.workspace_code(root):
+        lines.append(
+            f"- the ticket code, so new tickets go on as {r['code']}: orch config set workspace.code {r['code']}"
+        )
+    lines += [
+        "- logins and keys",
+        "- the encrypted copy: orch sync copy on <folder>. It gets a new recovery code, write that one down.",
+        "Your private notes are not in the copy either.",
+    ]
+    if r["synced"]:
+        lines.append(
+            'History: this workspace was synced before. Lines orch can\'t prove are your own stay "not verified here".'
+        )
+    return "\n".join(lines)
+
+
 def status_line(s):
+    """How Backup stands, in words, and the next step on a second line."""
+    step = said.after("", "orch sync needs" if s.get("paused") else "orch sync now")
+    copy = f" {copy_line(s['copy'])}" if (s.get("copy") or {}).get("on") else ""
     if s["mode"] == "off":
-        return "Sync is off."
+        return "Sync is off." + copy + step
     if not s["running"]:
         run = "not running (orch sync start)"
     elif s.get("next_run"):
@@ -86,13 +277,26 @@ def status_line(s):
     return (
         f"Sync: {s['mode']}, every {s['interval']} minutes, {run}. Last synced: {local_when(s['last_ok']) if s['last_ok'] else 'never'}. "
         f"Paused: {'yes' if s['paused'] else 'no'}."
-        + (f" Problem: {problems.status_line(s['last_error']) or s['last_error']}" if s["last_error"] else "")
+        + (
+            f" Problem: {problems.status_line(s['last_error']) or error_words(s['last_error']) or s['last_error']}"
+            if s["last_error"]
+            else ""
+        )
         + (
             f" {address_change_text(s['address_change'])} Undo: orch sync address undo. Keep: orch sync address keep."
             if s.get("address_change")
             else ""
         )
-    )
+        + (f" {s['not_synced']}" if s.get("not_synced") else "")
+        + copy
+    ) + step
+
+
+def needs_text(rows):
+    """What `orch sync needs` says to a person: one line per choice, with the command that answers it."""
+    if not rows:
+        return "Nothing waits for you in Backup."
+    return "\n".join(f"{r['title']}: {r['text']}\n  {r['cli']}" for r in rows)
 
 
 def save_settings(root, settings):
@@ -106,7 +310,9 @@ ADDRESS = "run/sync/address.json"  # the address the person chose (set / use-pub
 NOW_WAIT = 120.0
 NOW_POLL = 0.2
 ADDRESS_CHANGE = "run/sync/address-change.json"  # #941: a remote address change the person has not seen yet
-UNCONFIRMED = "Sync found an address you did not choose and did not use it. Choose where to sync in Settings."
+UNCONFIRMED = (
+    "Backup found an address you did not choose and did not use it. Choose where to back up in Settings."
+)
 
 
 class Unconfirmed(repo.RemoteRefused):
@@ -180,7 +386,7 @@ def address_change(root):
 
 def address_change_text(change):
     """The plain line for a change ({old, new} as safe addresses or full ones)."""
-    return f"Sync now sends to {safe_address(change['new'])} (was {safe_address(change['old'])})."
+    return f"Backup now sends to {safe_address(change['new'])} (was {safe_address(change['old'])})."
 
 
 def _drop_address_change(root):
@@ -250,7 +456,7 @@ class PublicAddress(repo.Refused):
     def __init__(self, address):
         super().__init__(
             "This sync address is public. Anyone can read your tickets. Choose it in the dashboard "
-            "(Settings, General, Sync), or add --public"
+            "(Settings, Add-ons, Backup), or add --public"
         )
         self.address = address
 
@@ -351,9 +557,9 @@ def apply_set(
         revoke_address(root)
     settings.update(mode=mode, kind=kind, interval=interval or settings["interval"])
     save_settings(root, settings)
-    from . import loop, service
+    from . import loop, safecopy, service
 
-    service.set_idle(root, mode == "off")
+    service.set_idle(root, mode == "off" and not safecopy.is_on(root))
     if service.running_pid(root):
         loop.wake_up(root)  # the loop reads the new settings now (and ends when set to off)
     elif mode != "off":
@@ -361,9 +567,46 @@ def apply_set(
     return settings, notice
 
 
+WHY_ERROR = {
+    "secret": "may contain a password or access key",
+    "path": "has a name or folder that is never synced",
+    "cannot-check": "could not be checked for passwords or keys",
+}
+
+
+def error_words(error):
+    """ "Not synced: <path>: <code>" (step.validate_tree) as a sentence that names the file; None for other
+    errors. The state keeps the path and code: the dashboard reads them."""
+    m = re.fullmatch(r"Not synced: (.+): (secret|path|cannot-check)", str(error))
+    return f"{Path(m[1]).name} {WHY_ERROR[m[2]]}." if m else None
+
+
+def now_text(root, settings, result):
+    """`orch sync now` for a person: one plain sentence for how the pass ended, then the next step."""
+    from .pause import verified_pause
+
+    error = result.get("last_error")
+    if result.get("woken"):
+        return "Sync runs now in the background.\nNext: orch sync status"
+    if words := error_words(error):
+        step_next = "orch needs" if verified_pause(root, result) else "orch sync status"
+        return f"Not synced: {words}\nNext: {step_next}"
+    if error:
+        said = (problems.status_line(error) or error).removeprefix("Not synced: ")
+        return f"Not synced: {said}\nNext: orch sync status"
+    if verified_pause(root, result):
+        return "Not synced: sync is paused and needs you.\nNext: orch needs"
+    if settings["mode"] == "off":
+        return "Sync is off here: nothing was synced.\nNext: orch sync set --mode local"
+    from .act import not_synced_text
+
+    kept = not_synced_text(root, result)
+    return "Synced." + (f" {kept}" if kept else "") + "\nNext: orch sync status"
+
+
 def status_result(root, settings):
     """`orch sync status --json`: the settings with the loop's and the last step's facts."""
-    from . import loop, service
+    from . import loop, safecopy, service
     from .pause import verified_pause
 
     state = read(root, "state")
@@ -374,12 +617,14 @@ def status_result(root, settings):
         **settings,
         "interval": loop.minutes(settings),
         "running": bool(pid),
+        "pid": pid,  # the verified loop: the update restarts a service only when its own status names it (ORCH-5340)
         "remote_allowed": remote_allowed(),
         **{k: state.get(k) for k in ("last_ok", "ahead", "behind")},
         "last_try": info.get("last_try"),
         "last_error": info.get("last_error") or state.get("last_error"),
         "paused": verified_pause(root, state) is not None,
         "next_run": info.get("next_run") if pid else None,
+        "copy": safecopy.status(root),
         "address_change": (
             {**change, "old": safe_address(change["old"]), "new": safe_address(change["new"])}
             if (change := address_change(root))
@@ -388,11 +633,42 @@ def status_result(root, settings):
     }
 
 
-def deleted(root, ticket, keep, args):
-    """A missing ticket notice: OK (keep it restored) or leave it deleted on every computer."""
-    from orch import syncgate
+CHANGED_SINCE = "This ticket was changed after the last backup, so it stays. Look at it, make a backup now, then choose again."
 
-    from .step import encoded, entries, step_lock, write
+
+def _take_away(root, ticket, rows):
+    """Leave deleted (ORCH-6751): the backup put the ticket back, so its file goes again here, with the files of it
+    that are as the last backup has them. A file only this computer has (new, or changed since) is never lost: it
+    stays, and step.stage leaves it out of the copy. The caller holds the ticket's lock."""
+    import hashlib
+
+    from . import step
+
+    folder, own = f"tickets/{ticket}/", f"tickets/{ticket}.json"
+    live = repo.safe(root, own)
+    if live.is_file() and (data := live.read_bytes()) != step.blob(root, rows[own]):
+        # words the backup only has as [hidden] (hiding.py): this computer's own copy is kept, as a choice keeps it
+        step.write(root, f"run/sync/mine/{own}-{hashlib.sha256(data).hexdigest()}", data)
+    live.unlink(missing_ok=True)
+    for path, entry in rows.items():
+        if path.startswith(folder):
+            try:
+                p = repo.safe(root, path)
+            except repo.Refused:  # a link by now: it stays, as links do
+                continue
+            if p.is_file() and not repo.is_link(p) and p.read_bytes() == step.blob(root, entry):
+                p.unlink()
+    for name in ("artifacts", ""):  # only empty folders
+        with contextlib.suppress(OSError):
+            repo.safe(root, folder + name).rmdir()
+
+
+def deleted(root, ticket, keep, args):
+    """A missing ticket notice: OK (keep it restored) or leave it deleted (another computer asks there first)."""
+    from orch import syncgate, tickets
+
+    from . import hiding
+    from .step import blob, encoded, entries, step_lock, write
 
     with step_lock(root), syncgate.hold(root):
         state = read(root, "state")
@@ -403,15 +679,22 @@ def deleted(root, ticket, keep, args):
         if not keep:
             from . import records
 
+            path = f"tickets/{ticket}.json"
             # bound to the synced copy the person leaves deleted: a changed ticket needs them again
-            old = entries(root, "HEAD").get(f"tickets/{ticket}.json")
+            rows = entries(root, "HEAD")
+            old = rows.get(path)
             if not old:
                 raise repo.Refused("This ticket has no synced copy to leave deleted")
-            allowed = read(root, "allow-delete")
-            allowed[ticket] = records.make(
-                root, "delete", f"{ticket}:{old[1]}", {"ticket": ticket, "blob": old[1]}
-            )
-            write(root, "run/sync/allow-delete.json", encoded(allowed))
+            with tickets.sync_apply(root, ticket):
+                live, copy = repo.safe(root, path), blob(root, old)
+                if live.is_file() and hiding.view(root, path, live.read_bytes(), copy) != copy:
+                    raise repo.Refused(CHANGED_SINCE)
+                allowed = read(root, "allow-delete")
+                allowed[ticket] = records.make(
+                    root, "delete", f"{ticket}:{old[1]}", {"ticket": ticket, "blob": old[1]}
+                )
+                write(root, "run/sync/allow-delete.json", encoded(allowed))
+                _take_away(root, ticket, rows)
         for t in group:
             state["deleted"].pop(t)
         from .pause import verified_pause
@@ -452,12 +735,20 @@ def _run_loop(root):
     return code
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="orch sync")
+    ap = PlainParser(prog="orch sync")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("set", "status", "now", "look-again", "start", "stop", "needs", "run", "view"):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, help=said.HELP[name], description=said.HELP[name])
         p.add_argument("--json", action="store_true")
         if name == "set":
             p.add_argument("--mode", choices=("off", "local", "remote"))
@@ -466,7 +757,7 @@ def main(argv=None):
             p.add_argument("--kind", choices=("private", "team"), default="private")
             p.add_argument("--public", action="store_true")
             p.add_argument("--by")
-    p = sub.add_parser("resolve")
+    p = sub.add_parser("resolve", help=said.HELP["resolve"], description=said.HELP["resolve"])
     p.add_argument("path")
     choice = p.add_mutually_exclusive_group(required=True)
     choice.add_argument("--keep", choices=("mine", "theirs"))
@@ -477,34 +768,58 @@ def main(argv=None):
     choice.add_argument("--rename-local", metavar="NEW_NAME")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("keep-key")
+    p = sub.add_parser("keep-key", help=said.HELP["keep-key"], description=said.HELP["keep-key"])
     p.add_argument("key")
     p.add_argument("ticket")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("take-remote")  # a history pause: the other computer's history becomes the base
+    p = sub.add_parser(
+        "take-remote", help=said.HELP["take-remote"], description=said.HELP["take-remote"]
+    )  # a history pause: the other computer's history becomes the base
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("send-mine")  # the other copy was emptied or made again: send this one
+    p = sub.add_parser(
+        "send-mine", help=said.HELP["send-mine"], description=said.HELP["send-mine"]
+    )  # the other copy was emptied or made again: send this one
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("approve")
+    p = sub.add_parser("approve", help=said.HELP["approve"], description=said.HELP["approve"])
     p.add_argument("ticket")
     p.add_argument("addon")
+    p.add_argument("--value", help="the code of the change, as orch sync needs shows it")
     p.add_argument("--ignore", action="store_true")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("address")  # the person's answer to a remote address change (#941)
+    p = sub.add_parser(
+        "address", help=said.HELP["address"], description=said.HELP["address"]
+    )  # the person's answer to a remote address change (#941)
     p.add_argument("answer", choices=("undo", "keep"))
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("deleted")
+    p = sub.add_parser("deleted", help=said.HELP["deleted"], description=said.HELP["deleted"])
     p.add_argument("ticket")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("copy", help="an encrypted copy once a day, in a folder you choose")
+    what = p.add_subparsers(dest="what", required=True)
+    for name, words in (
+        ("on", "keep an encrypted copy in this folder, once a day"),
+        ("off", "stop it; what was copied stays"),
+        ("now", "make a copy now"),
+        ("status", "where it is and when it last worked"),
+        ("code", "show your recovery code, to write down"),
+        ("restore", "bring a copy back into an empty workspace"),
+    ):
+        w = what.add_parser(name, help=words)
+        if name in ("on", "restore"):
+            w.add_argument("folder")
+        if name == "restore":
+            w.add_argument("--day", metavar="YYYY-MM-DD", help="the copy of this day, not the newest")
+        w.add_argument("--by")
+        w.add_argument("--json", action="store_true")
     # what the dashboard's Sync card and Needs rows do: `orch sync act <verb> [--value V] -- <target>` (act.py)
-    p = sub.add_parser("act")
+    p = sub.add_parser("act", help=said.HELP["act"], description=said.HELP["act"])
     p.add_argument("verb", choices=ACT_VERBS)
     p.add_argument("target")
     p.add_argument("--value")
@@ -525,6 +840,10 @@ def main(argv=None):
             result = act(root, settings, args)
             print(json.dumps(result) if args.json else result.get("text") or str(result))
             return 0
+        if args.cmd == "copy":
+            result, text = _copy(root, args)
+            print(json.dumps(result) if args.json else text)
+            return 2 if result.get("failed") else 0
         if args.cmd == "set":
             asked = args.mode
             settings, notice = apply_set(
@@ -550,7 +869,7 @@ def main(argv=None):
             import time
 
             from . import loop, service
-            from .step import run_once
+            from .step import BUSY, run_once
 
             if service.running_pid(root):
                 # #876: the running loop does the pass; wait for that pass to end, so what is printed (and
@@ -564,19 +883,21 @@ def main(argv=None):
                         result = read(root, "state")
                         if info.get("last_error"):  # the pass itself failed (the loop's own catch-all)
                             result["last_error"] = info["last_error"]
-                        print(json.dumps(result) if args.json else str(result))
+                        elif info.get("busy"):  # another pass was running: this one did nothing (ORCH-6542)
+                            result["last_error"] = BUSY
+                        print(json.dumps(result) if args.json else now_text(root, settings, result))
                         return 2 if result.get("last_error") else 0
                     time.sleep(NOW_POLL)
                 if service.running_pid(root):
                     result = {"woken": True}
-                    print(json.dumps(result) if args.json else "Sync runs now in the background.")
+                    print(json.dumps(result) if args.json else now_text(root, settings, result))
                     return 0
             loop.note(root, last_try=loop.iso(time.time()))
             result = run_once(root, "manual")
-            # status shows the loop's own error first: an old one must not outlive this pass (its error, if any,
-            # is in state.json now)
-            loop.note(root, last_error=None)
-            print(json.dumps(result) if args.json else str(result))
+            # status shows the loop's own error first: an old one must not outlive this pass. Its own error is in
+            # state.json now, or (a pass that could not save its state) noted here
+            loop.note(root, last_error=loop.unsaved_error(root, result))
+            print(json.dumps(result) if args.json else now_text(root, settings, result))
             return 2 if result.get("last_error") else 0
         elif args.cmd == "look-again":  # ORCH-3868: drop a pause (or a fixed storage problem) and check again
             from .act import look_again
@@ -592,7 +913,9 @@ def main(argv=None):
         elif args.cmd == "status":
             result = status_result(root, settings)
             if not args.json:
-                print(status_line(result))
+                from .act import not_synced_text
+
+                print(status_line({**result, "not_synced": not_synced_text(root, result["state"])}))
                 return 0
         elif args.cmd == "resolve":
             from .pause import resolve, resolve_case
@@ -620,23 +943,29 @@ def main(argv=None):
         elif args.cmd == "approve":
             from .approval import approve
 
-            result = approve(root, args.ticket, args.addon, args)
+            result = approve(root, args.ticket, args.addon, args, args.value)
         elif args.cmd == "needs":
             from .needs import rows
 
             result = rows(root)
+            if not args.json:
+                print(needs_text(result) if result else said.after(needs_text(result), "orch sync status"))
+                return 0
         elif args.cmd == "view":
             from .view import build
 
-            print(json.dumps(build(root, settings)))
+            if args.json:
+                print(json.dumps(build(root, settings)))
+            else:
+                print(status_line(status_result(root, settings)))
             return 0
         elif args.cmd == "deleted":
             result = deleted(root, args.ticket, args.keep, args)
         elif args.cmd == "start":
-            from . import orchcli, service
+            from . import orchcli, safecopy, service
 
-            if (
-                settings["mode"] == "off"
+            if settings["mode"] == "off" and not safecopy.is_on(
+                root
             ):  # a normal state (orch start starts every add-on): quiet, not an error
                 service.set_idle(root, True)
                 result = {"running": False, "off": True, "message": "Sync is off here: nothing to start."}
@@ -676,9 +1005,21 @@ def main(argv=None):
                     )
                 )
             )
-            print(message)
-        else:
-            print(json.dumps(result) if args.json else str(result))
+            print(
+                said.after(
+                    message, "orch sync status" if settings["mode"] != "off" else "orch sync set --mode local"
+                )
+            )
+        elif args.json:
+            print(json.dumps(result))
+        elif args.cmd in ("start", "stop"):
+            print(said.started(result) if args.cmd == "start" else said.stopped(result))
+        elif args.cmd == "approve":
+            print(said.approved(result))
+        elif args.cmd == "deleted":
+            print(said.deleted(args.keep))
+        elif args.cmd == "resolve" or args.cmd in ("keep-key", "take-remote", "send-mine"):
+            print("Your choice is saved. " + now_text(root, settings, result))
         return 0
     except Exception as e:  # noqa: BLE001 - Fable B14: fail closed on any error, including hostile data shapes
         message = (
@@ -686,8 +1027,12 @@ def main(argv=None):
             if isinstance(e, (ValueError, OSError, CoreRefused))
             else f"Sync stopped: {type(e).__name__}"
         )
+        if isinstance(e, (ValueError, CoreRefused)):  # a refusal, not a fault or a file trouble
+            _hand(e, ap, argv)
         print(
-            json.dumps({"error": message}) if args.json else f"Refused: {message}",
+            json.dumps({"error": message})
+            if args.json
+            else f"Refused: {message}{said.more(message, args.cmd)}",
             file=sys.stdout if args.json else sys.stderr,
         )
         return 2

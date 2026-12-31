@@ -4,13 +4,15 @@ only when nothing in it would be lost."""
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
-from orch import addons, config, runs, tickets, worktrees
+from orch import addons, config, publish, runs, sandbox_copies, spare_ticket, tickets, worktrees
+from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
 
@@ -418,6 +420,39 @@ def test_the_tool_may_write_the_copy_folder_without_asking(ws):
     assert runs.store_access(list(argv), "claude", ws, ws, other) == argv
 
 
+def test_a_live_start_trusts_the_ticket_copy_folder_it_hands_to_the_tool(ws, monkeypatch, tmp_path):
+    """Claude Code asks "Adding a new directory" about an --add-dir folder it does not trust (ORCH-5188)."""
+    from orch import adapters, runs_live
+
+    cfg = tmp_path / "claude-cfg"
+    cfg.mkdir()
+    (cfg / ".claude.json").write_text("{}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(
+        runs_live, "tmux", lambda root, *a, **k: subprocess.CompletedProcess(a, 0, stdout="4242\n", stderr="")
+    )
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a, **k: False)
+    t = ws.tids[0]
+    runs_live.start_live(ws, t, "human:t", "claude", fresh=False, take_over=False, busy_text="x")
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    trusted = json.loads((cfg / ".claude.json").read_text())["projects"]
+    assert trusted[str(group.resolve())]["hasTrustDialogAccepted"] is True
+    # only this ticket's own folder in this workspace's copies: never another folder that was named
+    other = group.parent / ws.tids[1]
+    other.mkdir()
+    assert adapters.trust_folder("claude", group.parent, copy_of=ws) == "skipped"
+    assert adapters.trust_folder("claude", cfg, copy_of=ws) == "skipped"
+    elsewhere = tmp_path / "elsewhere" / t
+    elsewhere.mkdir(parents=True)
+    assert adapters.trust_folder("claude", elsewhere, copy_of=ws) == "skipped"
+    other.rmdir()
+    # the entry goes with the folder
+    tickets.set_status(ws, t, "dropped", "human:test")
+    worktrees.sweep(ws)
+    assert not os.path.lexists(group)
+    assert str(group) not in json.loads((cfg / ".claude.json").read_text())["projects"]
+
+
 def test_the_start_text_names_the_projects_and_the_copy_command(ws):
     t = ws.tids[0]
     assert runs.copies_plan(ws, t) == []
@@ -442,12 +477,39 @@ def test_copy_make_makes_one_project_copy_on_its_own_branch(ws):
     assert _start(ws, t)[0] == ws  # the next start still works in the workspace
     with pytest.raises(worktrees.Refused, match="not one of"):
         worktrees.make_project_copy(ws, t, "notes")
-    with pytest.raises(worktrees.Refused, match="no copy folder yet"):
-        worktrees.make_project_copy(ws, ws.tids[1], "app")
     # closed with nothing to lose: the project copy and the copy folder go
     tickets.set_status(ws, t, "dropped", "human:test")
     worktrees.sweep(ws)
     assert not os.path.lexists(group)
+
+
+def test_copies_for_spare_computers_and_for_here_have_their_own_places(ws, new_ticket):
+    """ORCH-5363: a ticket goes to a spare computer just when every place and copy here is taken."""
+    one, two = ws.tids
+    config.set_copies_max(ws, "1")
+    worktrees.make_project_copy(ws, one, "app")
+    with pytest.raises(worktrees.Refused, match="1 separate copies exist"):
+        worktrees.make_project_copy(ws, two, "app")
+    folder = spare_ticket.own_copy(ws, two, "app")
+    assert folder == worktrees.path_for(addons.workspace_id(ws), two) / "app"
+    with pytest.raises(worktrees.Refused, match="1 separate copies exist"):  # they have a limit too
+        spare_ticket.own_copy(ws, new_ticket("Three"), "app")
+    assert worktrees.count(ws) == 2
+    tickets.set_status(ws, one, "dropped", "human:test")
+    worktrees.sweep(ws)
+    worktrees.make_project_copy(
+        ws, new_ticket("Four"), "app"
+    )  # what came back from there takes no place here
+
+
+def test_a_spare_computers_work_gets_a_copy_also_when_no_other_helper_works_here(ws):
+    config.set_copies_mode(ws, "together")
+    with pytest.raises(worktrees.Refused, match="No other helper"):
+        worktrees.make_project_copy(ws, ws.tids[0], "app")
+    assert spare_ticket.own_copy(ws, ws.tids[0], "app") != ws / "app"
+    config.set_copies_mode(ws, "off")  # the person's word
+    with pytest.raises(worktrees.Refused, match="turned off"):
+        spare_ticket.own_copy(ws, ws.tids[1], "app")
 
 
 def test_an_unused_copy_folder_goes_when_the_ticket_closes(ws):
@@ -471,7 +533,7 @@ def test_a_copy_folder_with_other_files_is_kept(ws):
     assert (group / "mine.txt").is_file() and any("other files" in n for n in notes)
 
 
-def test_copies_off_or_together_alone_make_nothing(ws):
+def test_copies_off_makes_nothing_and_together_alone_only_the_empty_folder(ws):
     t = ws.tids[0]
     config.set_copies_mode(ws, "off")
     assert _start(ws, t)[0] == ws and worktrees.group_for(ws, t) is None
@@ -479,7 +541,9 @@ def test_copies_off_or_together_alone_make_nothing(ws):
     with pytest.raises(worktrees.Refused, match="turned off"):
         worktrees.make_project_copy(ws, t, "app")
     config.set_copies_mode(ws, "together")
-    assert _start(ws, t)[0] == ws and worktrees.group_for(ws, t) is None
+    assert _start(ws, t)[0] == ws
+    group = worktrees.group_for(ws, t)
+    assert group is not None and list(group.iterdir()) == [] and worktrees.count(ws) == 0
 
 
 def test_a_linked_copy_folder_is_never_handed_to_the_tool(ws, tmp_path):
@@ -530,3 +594,209 @@ def test_copy_make_keeps_the_limit_finds_a_copy_with_copies_off_and_runs_the_set
     assert worktrees.make_project_copy(ws, a, "kit")[1]  # the same ticket's next project: same copy folder
     config.set_copies_mode(ws, "off")
     assert worktrees.make_project_copy(ws, a, "app") == (folder, False, [])  # its unfinished work is found
+
+
+def _used_and_closed(ws, t):
+    """A ticket whose helper made a copy of `app`, committed in it, and was then set to Done."""
+    config.set_copies_mode(ws, "always")
+    _start(ws, t)
+    folder, _, _ = worktrees.make_project_copy(ws, t, "app")
+    (folder / "new.txt").write_text("work\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "work")
+    tickets.set_status(ws, t, "done", "human:test")
+    worktrees.sweep(ws)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    assert not os.path.lexists(group) and worktrees.registry(ws).get(t) is None
+    tickets.set_status(ws, t, "active", "human:test")
+    config.set_copies_mode(ws, "together")
+    return group
+
+
+def test_a_reopened_ticket_gets_its_copy_folder_and_work_back_with_no_other_helper(ws):
+    """ORCH-5252: the start made no copy folder (no other helper), so orch copy make refused for good."""
+    t = ws.tids[0]
+    group = _used_and_closed(ws, t)
+    assert _start(ws, t)[0] == ws
+    assert worktrees.group_for(ws, t) == group
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == group / "app" and (folder / "new.txt").read_text() == "work\n"
+
+
+def test_copy_make_makes_the_folder_again_for_a_helper_that_kept_running(ws):
+    t = ws.tids[0]
+    group = _used_and_closed(ws, t)
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == group / "app" and (folder / "new.txt").read_text() == "work\n"
+
+
+def test_copy_make_alone_on_a_ticket_without_a_copy_says_where_to_work(ws):
+    """A new start would not make a folder either, so it must not be advised."""
+    config.set_copies_mode(ws, "together")
+    t = ws.tids[0]
+    _start(ws, t)
+    with pytest.raises(worktrees.Refused, match="in its own folder"):
+        worktrees.make_project_copy(ws, t, "app")
+
+
+def test_a_helper_that_started_alone_gets_a_copy_once_another_one_works_here(ws, monkeypatch):
+    """ORCH-6084: the start made no folder for a lone helper, so copy make said "start the helper again" for
+    good once a second helper had arrived."""
+    config.set_copies_mode(ws, "together")
+    t = ws.tids[0]
+    _start(ws, t)
+    monkeypatch.setattr(worktrees.sharedfolder, "alive_in", lambda *a, **k: [{"ticket": ws.tids[1]}])
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == worktrees.group_for(ws, t) / "app"
+
+
+def test_at_the_limit_copy_make_says_the_limit(ws, monkeypatch):
+    """ORCH-6084: with every copy taken the start made no folder, and the limit message was never reached."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    _start(ws, a)
+    worktrees.make_project_copy(ws, a, "app")
+    _start(ws, b)
+    assert worktrees.group_for(ws, b) is not None  # the tool may write it once a place is free
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, b, "app")
+
+
+def test_a_closed_tickets_kept_copy_takes_no_place(ws, monkeypatch):
+    """ORCH-6434: a Done ticket's copy with uncommitted changes stays, so closing a ticket freed no place."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    config.set_copies_mode(ws, "always")
+    _start(ws, a)
+    folder, _, _ = worktrees.make_project_copy(ws, a, "app")
+    (folder / "new.txt").write_text("not committed\n")
+    tickets.set_status(ws, a, "done", "human:test")
+    runs.release(ws, a)
+    worktrees.sweep(ws)
+    assert (folder / "new.txt").is_file() and worktrees.count(ws) == 1  # kept, and still shown
+    _start(ws, b)
+    assert worktrees.make_project_copy(ws, b, "app")[1]
+
+
+@pytest.mark.parametrize("status", ["waiting", "review"])
+def test_a_ticket_that_only_waits_takes_no_place_unless_the_person_set_the_number(ws, monkeypatch, status):
+    """ORCH-6786: waiting tickets held all 7 places, so free helpers were refused a copy."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    config.set_copies_mode(ws, "always")
+    _start(ws, a)
+    worktrees.make_project_copy(ws, a, "app")
+    runs.claim(ws, a, "agent:x", "claude", pid=os.getpid())
+    _start(ws, b)
+    tickets.set_status(ws, a, status, "human:test")
+    with pytest.raises(worktrees.Refused, match="the most at once"):  # its helper is still on it
+        worktrees.make_project_copy(ws, b, "app")
+    runs.release(ws, a)
+    assert worktrees.count(ws, places=True) == 0 and worktrees.count(ws) == 1  # the copy stays
+    monkeypatch.setattr(config, "copies_max_set", lambda root: True)  # the person's number is a hard cap
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, b, "app")
+    monkeypatch.setattr(config, "copies_max_set", lambda root: False)
+    assert worktrees.make_project_copy(ws, b, "app")[1]
+
+
+def test_copy_make_makes_a_missing_folder_for_a_helper_that_kept_running(ws):
+    t = ws.tids[0]
+    _start(ws, t)
+    worktrees.path_for(addons.workspace_id(ws), t).rmdir()
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == worktrees.group_for(ws, t) / "app"
+
+
+def test_a_page_in_a_projects_copy_can_be_shared(ws):
+    """ORCH-6426: the copies sit in a hidden folder beside the orch home; the page itself does not."""
+    folder, _ = _route(ws, ws.tids[0])
+    for rel in ("app/site", "app/.drafts"):
+        (folder / rel).mkdir()
+        (folder / rel / "index.html").write_text("<p>Hello</p>")
+    assert publish.check(ws, folder / "app" / "site")["files"] == ["index.html"]
+    assert publish.check(ws, folder / "app" / "site" / "index.html") == {"ok": True, "kind": "file"}
+    assert publish.check(ws, folder / "notes" / "n.txt") == {"ok": True, "kind": "file"}  # a link to its own
+    with pytest.raises(Refused, match="hidden folder .drafts"):
+        publish.check(ws, folder / "app" / ".drafts")
+    with pytest.raises(Refused, match="whole copy"):
+        publish.check(ws, folder)
+
+
+def test_a_spare_copy_of_a_project_starts_on_origin(ws, tmp_path):
+    from orch import spare_ticket
+
+    name = sorted(p.name for p in ws.iterdir() if (p / ".git").is_dir())[0]
+    project, t = ws / name, ws.tids[0]
+    origin = tmp_path.parent / f"{tmp_path.name}_origin.git"
+    git(ws, "init", "-q", "--bare", str(origin))
+    git(project, "remote", "add", "origin", str(origin))
+    git(project, "push", "-q", "origin", "HEAD:main")
+    git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+    pushed = git(project, "rev-parse", "HEAD")
+    (project / "mine.txt").write_text("not pushed\n")
+    git(project, "add", "mine.txt")
+    git(project, "commit", "-qm", "mine, never pushed")
+
+    folder = spare_ticket.own_copy(ws, t, name)
+
+    assert git(folder, "rev-parse", "HEAD") == pushed
+
+
+def _copy_then_remove(ws, t, how):
+    """A project copy of `t` with one commit, then taken away outside orch: its folder of copies stays."""
+    _start(ws, t)
+    folder, _, _ = worktrees.make_project_copy(ws, t, "app")
+    (folder / "new.txt").write_text("work\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "work")
+    if how == "git":
+        git(ws / "app", "worktree", "remove", str(folder))
+    else:
+        shutil.rmtree(folder)
+    assert folder.parent.is_dir() and not folder.exists()
+    return folder
+
+
+def test_an_empty_copy_folder_takes_no_place(ws, monkeypatch):
+    """ORCH-6825: the ticket's folder of copies stayed counted when no project copy was left in it."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    _copy_then_remove(ws, a, "git")
+    assert worktrees.count(ws, places=True) == 0
+    _start(ws, b)
+    assert worktrees.make_project_copy(ws, b, "app")[1]
+
+
+@pytest.mark.parametrize("how", ["git", "rm"])
+def test_a_removed_project_copy_is_made_again_with_its_commits(ws, how):
+    a = ws.tids[0]
+    folder = _copy_then_remove(ws, a, how)
+    again, made, _ = worktrees.make_project_copy(ws, a, "app")
+    assert made and again == folder and (folder / "new.txt").read_text() == "work\n"
+    assert git(folder, "branch", "--show-current") == f"orch/{a}"
+    assert [e["project"] for e in worktrees.registry(ws)[a]["paths"]] == ["app"]
+
+
+def test_making_a_removed_copy_again_needs_a_free_place(ws, monkeypatch):
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    _copy_then_remove(ws, a, "git")
+    _start(ws, b)
+    worktrees.make_project_copy(ws, b, "app")
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, a, "app")
+
+
+def test_a_copy_made_again_in_the_sandbox_records_its_new_git_name(ws):
+    """git's note names are shared by all tickets' copies of a project: a stale one on orch's list would let
+    sandbox_copies.mend_notes rewrite another ticket's note."""
+    a, b = ws.tids
+    folder = _copy_then_remove(ws, a, "git")
+    _start(ws, b)
+    worktrees.make_project_copy(ws, b, "app")  # takes the freed name
+    at = sandbox_copies.place_for_copy(ws, a, "app")
+    git(ws / "app", "worktree", "add", at["dest"], f"orch/{a}")
+    sandbox_copies.keep_copy(ws, a, "app")
+    notes = [worktrees.registry(ws)[t]["paths"][0]["note"] for t in (a, b)]
+    assert notes[0] != notes[1] and notes[0] == sandbox_copies._note_name(ws / "app", folder)

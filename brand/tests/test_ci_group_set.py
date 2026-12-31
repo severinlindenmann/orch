@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 ADDONS_YML = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
@@ -88,9 +91,22 @@ def test_the_base_is_quoted_for_the_shell():
 
 def test_brand_wording_and_contracts_run_what_ci_runs():
     steps = by_name(light.group_plan([], ADDONS, "b"))
-    assert steps["brand wording and tokens"]["cmd"].endswith("pytest -q -p no:cacheprovider brand/tests")
+    brand = steps["brand wording and tokens"]
+    assert brand["cmd"] == light.BRAND_CMD.replace("-n auto", "-n 4")  # what the light job runs, with few workers
+    assert brand["background"]  # next to the others: alone it was 2 to 3 minutes of every group (ORCH-1124)
     assert steps["contracts"]["cmd"].endswith("python contracts/validate.py")
     assert "--with jsonschema" in steps["contracts"]["cmd"]
+
+
+def test_the_workers_are_the_hosts_worker_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    slots = SimpleNamespace(folder=lambda: tmp_path, limits=lambda d: {"workers": 12}, acquire=lambda *a, **k: None)
+    monkeypatch.setitem(sys.modules, "orch", SimpleNamespace(hostslots=slots))
+    monkeypatch.delenv("RUNNER_ENVIRONMENT", raising=False)
+    monkeypatch.setattr(light, "WORKERS", 8)
+    light.host_slot()
+    assert light.WORKERS == 12
 
 
 def test_workspace_tests_are_the_not_slow_ones_on_at_most_8_workers():
@@ -220,14 +236,26 @@ def _ws(files):
     return [s for s in steps if s["name"].startswith("workspace:") and "ruff" not in s["name"]]
 
 
-def test_with_texts_the_full_suite_is_replaced_by_rule_tests_and_picked_files():
-    steps = _ws(["workspace/src/orch/worktrees.py"])
+def test_with_texts_the_full_suite_is_replaced_by_rule_tests_and_the_changed_test_files():
+    steps = _ws(["workspace/tests/test_worktrees.py"])
     assert [s["name"] for s in steps] == [
         "workspace: rule tests over the whole tree",
-        "workspace: 1 test file(s) that read the changed code",
+        "workspace: 1 test file(s) this group changed or that read a changed file",
     ]
     assert steps[1]["cmd"] == 'uv run pytest -q -n 8 -m "not slow" tests/test_worktrees.py'
     assert "workspace: tests (not slow)" not in names(light.group_plan(["workspace/x"], ADDONS, "b", texts=TEXTS))
+
+
+def test_a_change_outside_the_workspace_runs_the_tests_that_name_it():
+    texts = {
+        "test_addon_files.py": 'ROOT / "workspace-addons" / name',
+        "test_script.py": "import check_style",
+        "test_install.py": 'REPO / "install.sh"',
+        "test_far.py": "uninstall.sh and check_style_more",
+    }
+    assert light.naming(["workspace-addons/sync/x.py"], texts) == {"test_addon_files.py"}
+    assert light.naming(["scripts/check_style.py", "install.sh"], texts) == {"test_script.py", "test_install.py"}
+    assert light.naming(["workspace/src/orch/x.py", "contracts/x.json"], texts) == set()
 
 
 def test_the_rule_tests_always_run_and_name_the_core_text_rule_of_test_addons():
@@ -237,10 +265,20 @@ def test_the_rule_tests_always_run_and_name_the_core_text_rule_of_test_addons():
     assert "tests/test_addons.py::test_core_text_names_no_addon" in steps[0]["cmd"]
 
 
-def test_a_broad_change_or_a_contracts_change_runs_the_quarter_sample():
-    for f in ("workspace/tests/conftest.py", "contracts/x.json", "workspace/src/orch/nobody_imports.py"):
-        steps = _ws([f])
-        assert steps[-1]["cmd"] == 'uv run pytest -q -n 8 -m "not slow" --part 1/4', f
+def test_a_changed_test_file_runs_the_test_files_that_use_it_too():
+    texts = {
+        "test_base.py": "def test_a(): pass",
+        "test_user.py": "from test_base import thing",
+        "test_far.py": "def test_b():\n    import test_user",
+        "test_base_two.py": "from test_base_2 import x",
+    }
+    want = ["test_base.py", "test_far.py", "test_user.py"]
+    assert light.with_users(["workspace/tests/test_base.py"], texts) == want
+    assert light.with_users(["workspace/tests/test_base.py"], {k: texts[k] for k in texts if k != "test_base.py"}) == [
+        "test_far.py",
+        "test_user.py",
+    ]  # deleted: its users still run
+    assert light.with_users(["docs/test_base.py"], texts) == []
 
 
 def test_a_changed_rule_test_file_does_not_run_twice():
@@ -256,7 +294,7 @@ def test_every_rule_node_names_a_real_test():
 
 
 def test_all_tests_flag_keeps_the_full_not_slow_suite(capsys, monkeypatch):
-    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/worktrees.py"])
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/tests/test_worktrees.py"])
     assert light.main(["--group", "--plan", "--all-tests"]) == 0
     assert "workspace: tests (not slow)" in capsys.readouterr().out
     assert light.main(["--group", "--plan"]) == 0
@@ -284,15 +322,16 @@ def test_the_e2e_smoke_runs_next_to_the_others_when_ci_would_run_it():
     assert 'what == "smoke-offline"' in (ROOT / "e2e" / "parts.py").read_text(encoding="utf-8")
 
 
-def test_the_page_smoke_runs_only_when_the_group_touches_focus_or_insights():
+def test_the_page_smoke_runs_only_when_the_group_touches_focus_or_usage():
     name = light.PAGE_SMOKE_STEP["name"]
     for f in (
         "workspace-addons/focus/src/x.js",
-        "workspace-addons/insights/x.py",
+        "workspace-addons/usage/x.py",
         "e2e/focus_insights_shots.cjs",
         "e2e/focus_d/steps.cjs",  # group 2409 of 21 Nov: red on GitHub in the Focus click-through
         "e2e/dash_sync_card.cjs",
         "e2e/headless.cjs",
+        "docs/wording.md",  # ORCH-6151: its plain words are banned on every dashboard page
         # group 2718 of 23 Nov: the Chat contacts cache in the dashboard broke the Focus Chat step on GitHub
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "workspace-addons/dashboard/src/orch_dashboard/web/pages/liveterm.js",
@@ -341,15 +380,42 @@ def test_a_red_background_step_fails_the_check_by_its_name(tmp_path):
     assert "broke" in "\n".join(lines) and failed.read_text(encoding="utf-8") == "smoke\n"
 
 
-def _gone(pid: int) -> bool:
-    import os
+def test_a_red_background_step_is_told_while_an_earlier_one_still_runs(tmp_path):
+    lines: list[str] = []
+    failed = tmp_path / "failed.txt"
+    env = {"PATH": "/usr/bin:/bin", "ORCH_CHECK_FAILED": str(failed)}
+    t = __import__("time").monotonic()
+    steps = [_bg("slow smoke", "sleep 60"), _bg("brand", "sleep 1.5; exit 1"), *_steps(0)]
+    assert light.run_group(steps, env, out=lines.append) == 1
+    assert __import__("time").monotonic() - t < 40
+    assert failed.read_text(encoding="utf-8") == "brand\n"
 
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
+
+def test_the_step_times_come_before_the_last_line_longest_first():
+    lines: list[str] = []
+    slow = {"name": "slow", "cwd": ".", "cmd": "sleep 1.2"}
+    assert light.run_group([*_steps(0), _bg("smoke", "exit 0"), slow], {"PATH": "/usr/bin:/bin"}, out=lines.append) == 0
+    assert lines[-1].startswith("local check: PASS (3 steps,")
+    assert lines[-2].startswith("step times: slow 1 s, ")
+    assert "smoke " in lines[-2] and "s0 0 s" in lines[-2]
+    lines.clear()
+    assert light.run_group([slow, *_steps(3)], {"PATH": "/usr/bin:/bin"}, out=lines.append) == 1
+    assert lines[-2].startswith("step times: slow 1 s, s0 0 s") and "FAIL at s0" in lines[-1]
+
+
+def _gone(pid: int, secs: float = 5.0) -> bool:
+    import os
+    import time
+
+    end = time.monotonic() + secs  # a killed child is listed until init has collected it (seen on a spare Mac's Linux)
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
     return False
 
 
@@ -424,6 +490,7 @@ def test_a_group_that_changes_what_only_github_checks_is_sent_there(capsys, monk
         "e2e/scenarios_services.py",
         "workspace/src/orch_ui/static/tokens.css",
         "workspace/src/orch/templates/page.html",
+        "workspace-addons/dashboard/mockup/relay/portal-demo.js",  # relay.yml's admin page DOM checks run on it (ORCH-5337)
     ):
         assert light.github_only(["docs/x.md", f]) == [f], f
     for f in (
@@ -441,7 +508,9 @@ def test_a_group_that_changes_what_only_github_checks_is_sent_there(capsys, monk
     monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/store.py", "relay/src/main.rs"])
     monkeypatch.setattr(light, "run_group", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
     assert light.main(["--group"]) == 2  # the local check's code for broken: GitHub checks the group
-    assert capsys.readouterr().out.strip().endswith("local check: GitHub only: the group changes relay/src/main.rs")
+    assert capsys.readouterr().out.strip().endswith(
+        "local check: GitHub only: the group changes workspace/src/orch/store.py, relay/src/main.rs"
+    )
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
 
 
@@ -474,7 +543,7 @@ def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, mo
     monkeypatch.setattr(touches_os_code, "windows_known_red", lambda: True)
     assert light.windows_parts("b") == []  # known red: GitHub's group run has no Windows part either
 
-    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/runs.py"])
+    monkeypatch.setattr(light, "changed", lambda base: ["install.py"])
     monkeypatch.setattr(light, "run_group", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
     monkeypatch.setattr(light, "windows_parts", lambda base: ["workspace/src/orch/runs.py: x = os.replace(a, b)"])
     assert light.main(["--group"]) == 2
@@ -484,13 +553,76 @@ def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, mo
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
 
 
+def test_a_group_whose_broken_tests_cannot_be_picked_is_sent_to_github(tmp_path, capsys, monkeypatch):
+    """ORCH-6563, pull request 7139 of 28 Dec: tickets_files.py broke test_refusals.py, which drives the command line
+    and imports none of it; the group passed here on a quarter sample and turned develop red."""
+    import json
+
+    out = tmp_path / "told.json"
+    monkeypatch.setenv("ORCH_CHECK_GITHUB_ONLY", str(out))
+    monkeypatch.setattr(light, "run_group", lambda *a, **k: 0)
+    monkeypatch.setattr(light, "windows_parts", lambda base: [])
+    monkeypatch.setattr(light, "host_slot", lambda first=False: None)
+    broke = ["workspace/src/orch/tickets_files.py", "workspace/tests/test_artifacts_from_ticket_copy.py"]
+    for files in (
+        broke,
+        ["workspace/src/orch/cli.py"],
+        ["workspace/src/orch_ui/page.py"],
+        ["workspace/tests/conftest.py"],
+        ["workspace/tests/fakes/x.py"],
+        ["workspace/tests/sub/test_x.py"],
+        ["workspace/skills/orch/AGENTS-block.md"],
+        ["workspace/pyproject.toml"],
+        ["contracts/ticket.schema.json"],
+    ):
+        monkeypatch.setattr(light, "changed", lambda base, files=files: files)
+        assert light.main(["--group"]) == light.GITHUB_ONLY_EXIT, files
+        told = json.loads(out.read_text())
+        assert told["files"] == [files[0]], files
+        assert re.match(told["pattern"], files[0]), files  # the queue keeps such pull requests apart
+        assert f"local check: GitHub only: the group changes {files[0]}" in capsys.readouterr().out
+    for files in (
+        ["workspace/tests/test_refusals.py"],
+        ["workspace-addons/sync/x.py"],
+        ["docs/x.md", "e2e/run.sh", "scripts/x.py"],
+    ):
+        monkeypatch.setattr(light, "changed", lambda base, files=files: files)
+        assert light.main(["--group"]) == 0, files
+        assert not any(re.match(json.loads(out.read_text())["pattern"], f) for f in files), files
+    # by hand with every workspace test nothing is left unpicked; cli.py still needs the message flows (ORCH-6650)
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/tickets_files.py"])
+    assert light.main(["--group", "--all-tests"]) == 0
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/cli.py"])
+    assert light.main(["--group", "--all-tests"]) == light.GITHUB_ONLY_EXIT
+
+
+def test_the_queue_is_told_what_only_github_checks(tmp_path, monkeypatch):
+    """ORCH-1124: the merge queue keeps those pull requests in groups of their own."""
+    import json
+
+    out = tmp_path / "told.json"
+    monkeypatch.setenv("ORCH_CHECK_GITHUB_ONLY", str(out))
+    monkeypatch.setattr(light, "run_group", lambda *a, **k: 0)
+    monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md", "relay/src/main.rs"])
+    monkeypatch.setattr(light, "windows_parts", lambda base: [])
+    assert light.main(["--group"]) == 2
+    assert json.loads(out.read_text()) == {"pattern": light.handed_pattern(), "files": ["relay/src/main.rs"]}
+    monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md"])
+    assert light.main(["--group"]) == 0
+    assert json.loads(out.read_text())["files"] == []
+    why = ["workspace/src/orch/runs.py: x = {1: 2}", "workspace/src/orch/runs.py: y", "install.py changed"]
+    monkeypatch.setattr(light, "windows_parts", lambda base: why)
+    assert light.main(["--group"]) == 2
+    assert json.loads(out.read_text())["files"] == ["workspace/src/orch/runs.py", "install.py"]
+
+
 def test_the_short_add_on_suites_share_one_runner_and_light_still_finds_each():
     """ORCH-1118 (#2492): eight jobs of under a minute took eight runners and groups waited for free ones.
     Plain text over the block style of addons.yml (no yaml module in the brand tests)."""
     import re
 
     jobs = dict(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\n((?:(?!  \S).*\n|\n)*)", ADDONS_YML + "\n"))
-    small = ("automation", "focus", "insights", "lessons", "files", "pull-requests", "usage", "skills")
+    small = ("automation", "focus", "lessons", "files", "pull-requests", "usage", "skills")
     for name in (*small, "tool-name-scan"):
         assert name not in jobs, name
     body = jobs["small-addons"]
@@ -541,3 +673,11 @@ def test_every_contract_a_server_or_the_phone_app_reads_goes_to_github():
             if not light.github_only([rel]):
                 missed.append(f"{rel} (named as contracts/{m})")
     assert not missed, "add to SERVER_CONTRACTS in scripts/ci_light.py:\n" + "\n".join(missed)
+
+
+def test_a_group_only_github_can_check_does_not_wait_for_a_test_slot(monkeypatch):
+    """ORCH-6238: on 25-26 Dec such groups waited up to 6.7 minutes for a slot and then ran nothing."""
+    monkeypatch.delenv("ORCH_CHECK_GITHUB_ONLY", raising=False)
+    monkeypatch.setattr(light, "changed", lambda base: ["relay/src/main.rs"])
+    monkeypatch.setattr(light, "host_slot", lambda first=False: pytest.fail("waited for a test slot"))
+    assert light.main(["--group", "--base", "x"]) == light.GITHUB_ONLY_EXIT

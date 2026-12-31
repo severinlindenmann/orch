@@ -65,7 +65,7 @@ struct SortedUnder: View {
                 pick(SortedRules.name(o), sub: o.key, to: o.ticket ?? "", primary: i == 0 && card.note != "orch is not sure")
             }
             pick("New ticket", sub: nil, to: "new", primary: false)
-            pick("Keep in Chat", sub: nil, to: "chat", primary: false)
+            pick("Keep in General chat", sub: nil, to: "chat", primary: false)
         }
         .padding(12).frame(maxWidth: 320, alignment: .leading)
         .themeCard()
@@ -112,7 +112,7 @@ struct SortedUnder: View {
 }
 
 /// "Move to": orch's best tickets for the text first, then the workspace's other open topics (search narrows them),
-/// New ticket, and Keep in Chat when it is on a ticket now. The dashboard's picker, as a sheet from the bottom.
+/// New ticket, and Keep in General chat when it is on a ticket now. The dashboard's picker, as a sheet from the bottom.
 struct MoveSheet: View {
     let sorted: SortedLine
     let topics: [(ticket: String, key: String?, title: String)]
@@ -136,7 +136,7 @@ struct MoveSheet: View {
                 Section {
                     row("New ticket", sub: "Make a ticket from it", to: "new")
                     if sorted.where.isTicket {
-                        row("Keep in Chat", sub: "Take it off \(sorted.where.key ?? "the ticket")", to: "chat")
+                        row("Keep in General chat", sub: "Take it off \(sorted.where.key ?? "the ticket")", to: "chat")
                     }
                 }
             }

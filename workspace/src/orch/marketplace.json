@@ -7,10 +7,6 @@
   "tier": "orch",
   "why": "Downloads a browser program"
  },
- "context": {
-  "tier": "orch",
-  "why": "Preview: not finished yet"
- },
  "dashboard": {
   "tier": "built-in",
   "why": "Draws every page and every add-on view"
@@ -23,13 +19,13 @@
   "tier": "orch",
   "why": "Preview: not finished yet"
  },
+ "fleet": {
+  "tier": "orch",
+  "why": "Preview: sets up a Linux server and its workspaces from one file; not finished yet"
+ },
  "focus": {
   "tier": "built-in",
   "why": "Watching and answering helpers is the main loop of orch"
- },
- "insights": {
-  "tier": "orch",
-  "why": "Read-only counts; nice to have"
  },
  "lessons": {
   "tier": "built-in",
@@ -38,6 +34,10 @@
  "monitor": {
   "tier": "built-in",
   "why": "Keeps the computer safe; refuses helper starts when it is full"
+ },
+ "network-reach": {
+  "tier": "orch",
+  "why": "Only for work in a customer's network, with their written ok"
  },
  "personal": {
   "tier": "orch",

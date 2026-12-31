@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -196,6 +197,33 @@ def test_a_browser_that_quits_mid_picture_is_started_again_once(tmp_path, monkey
     monkeypatch.setattr(cli_shot, "_launch", launch)
     out = cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 1)
     assert out[0].read_bytes() == b"png" and len(pipes) == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the browser")
+def test_a_browser_that_closes_at_once_says_so_and_what_to_do(tmp_path, monkeypatch):
+    # Playwright's Chromium on Ubuntu ends at once: the refusal had an empty reason, "()"
+    dead = tmp_path / "dead browser"
+    dead.write_text("#!/bin/sh\nexit 1\n")
+    dead.chmod(0o755)
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: str(dead))
+    with pytest.raises(Refused) as e:
+        cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 1)
+    assert "()" not in str(e.value) and str(dead) in str(e.value) and "install Google Chrome" in str(e.value)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the browser")
+@pytest.mark.parametrize("link", [False, True])
+def test_a_blocked_sandbox_is_named_not_only_a_closed_browser(tmp_path, monkeypatch, link):
+    dead = tmp_path / "chrome"
+    dead.write_text("#!/bin/sh\necho 'FATAL: No usable sandbox! Ubuntu 23.10+' >&2\nexit 1\n")
+    dead.chmod(0o755)
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: str(dead))
+    url, pages = ("http://h/#launch=tok", [("home", "home")]) if link else ("http://h/", None)
+    with pytest.raises(Refused) as e:
+        cli_shot.shoot(url, [390], tmp_path, "n", None, 1, pages=pages)
+    said = str(e.value)
+    assert "sandbox" in said and "closed by itself" not in said and "Google Chrome" not in said
+    assert "tok" not in said
 
 
 def test_a_run_signed_in_by_a_link_tries_again_in_the_same_browser(tmp_path, monkeypatch):
@@ -547,3 +575,143 @@ def test_waits_for_a_busy_sandboxed_iframe(tmp_path, monkeypatch):
     # started again by orch shot itself, so this test needs no retry of its own.
     png = cli_shot.shoot(str(f), [390], tmp_path, "s", 200, 15)[0].read_bytes()
     assert _bar_width(png) == 100
+
+
+def test_pages_of_an_html_file_are_taken_one_by_one(tmp_path, monkeypatch):
+    # ORCH-6123: a mockup is one HTML file with its screens after #
+    page = tmp_path / "index.html"
+    page.write_text("<p>x</p>")
+    seen = []
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: "browser")
+    monkeypatch.setattr(cli_shot, "_launch", lambda cmd: (None, None))
+    monkeypatch.setattr(cli_shot, "capture", lambda pipe, url, *a: seen.append(url) or b"png")
+    cli_shot.shoot(str(page), [390], tmp_path, "m", None, 1, pages=[("home", "/"), ("needs", "/needs")])
+    assert seen == [page.as_uri() + "#/", page.as_uri() + "#/needs"]
+
+
+def test_scale_sets_the_picture_scale_and_not_the_layout_width(tmp_path, monkeypatch):
+    # ORCH-6402: print pages are laid out 552 wide and pictured 3.125 times as large
+    pipes = fake_browser(monkeypatch)
+    cli_shot.shoot("http://h/", [552], tmp_path, "n", None, 1, scale=3.125)
+    cli_shot.shoot("http://h/", [552], tmp_path, "m", None, 1)
+    metrics = [
+        next(p for m, p, _ in pipe.calls if m == "Emulation.setDeviceMetricsOverride") for _, pipe in pipes
+    ]
+    assert [(p["width"], p["deviceScaleFactor"]) for p in metrics] == [(552, 3.125), (552, 1)]
+
+
+def test_scale_is_between_1_and_4():
+    assert cli_shot.parse_scale("3.125") == 3.125
+    for bad in ("0.5", "5", "nan", "abc", ""):
+        with pytest.raises(Refused):
+            cli_shot.parse_scale(bad)
+
+
+@pytest.mark.skipif(not _has_browser(), reason="no Chrome or Chromium here")
+def test_a_scaled_picture_keeps_the_bottom_of_the_page(tmp_path, monkeypatch):
+    if os.name == "nt" and _REAL_USERPROFILE:
+        monkeypatch.setenv("USERPROFILE", _REAL_USERPROFILE)
+    # ORCH-6402: the whole asked height is pictured, down to the last row, at the asked scale
+    f = tmp_path / "p.html"
+    f.write_text(
+        "<!doctype html><body style='margin:0'>"
+        "<div style='position:absolute;left:0;top:312px;width:276px;height:8px;background:#000'></div>"
+    )
+    png = cli_shot.shoot(str(f), [552], tmp_path, "p", 320, 5, scale=3.125)[0].read_bytes()
+    assert struct.unpack(">II", png[16:24]) == (1725, 1000)
+    last = _rows(png)[-1]
+    assert sum(1 for p in last if max(p[:3]) < 30) in (862, 863)  # half the width
+
+
+def _rows(png: bytes) -> list[list[bytes]]:
+    """Every row of a PNG as pixels, its filters undone (no image library needed)."""
+    w, h = struct.unpack(">II", png[16:24])
+    bpp = 3 if png[25] == 2 else 4
+    data, i = b"", 8
+    while i < len(png):
+        n = struct.unpack(">I", png[i : i + 4])[0]
+        if png[i + 4 : i + 8] == b"IDAT":
+            data += png[i + 8 : i + 8 + n]
+        i += 12 + n
+    raw, stride = zlib.decompress(data), w * bpp
+    prev, rows = bytearray(stride), []
+    for y in range(h):
+        at = y * (stride + 1)
+        kind, row = raw[at], bytearray(raw[at + 1 : at + 1 + stride])
+        for x in range(stride):
+            a, b, c = row[x - bpp] if x >= bpp else 0, prev[x], prev[x - bpp] if x >= bpp else 0
+            p = a + b - c
+            paeth = min((a, b, c), key=lambda v: abs(p - v))
+            row[x] = (row[x] + (0, a, b, (a + b) // 2, paeth)[kind]) & 0xFF
+        rows.append([bytes(row[x : x + bpp]) for x in range(0, stride, bpp)])
+        prev = row
+    return rows
+
+
+class _UnansweredFrame:
+    """A page whose one frame process fails to say whether it loads `fails` times, then says `answer`."""
+
+    def __init__(self, fails, answer=False):
+        self.fails, self.answer, self.asked, self.shot_after = fails, answer, 0, None
+        self.children = {"page": ["frame"]}
+
+    def call(self, method, params=None, session=None, timeout=30):
+        if method == "Target.createTarget":
+            return {"targetId": "t"}
+        if method == "Target.attachToTarget":
+            return {"sessionId": "page"}
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": session}}}
+        if method == "Page.createIsolatedWorld":
+            return {"executionContextId": params["frameId"]}
+        if method == "Runtime.evaluate":
+            if params["contextId"] != "frame":
+                return {"result": {"value": False}}
+            self.asked += 1
+            if self.asked <= self.fails:
+                raise RuntimeError("Runtime.evaluate: Cannot find context with specified id")
+            answer, self.answer = self.answer, False
+            return {"result": {"value": answer}}
+        if method == "Page.captureScreenshot":
+            self.shot_after = self.asked
+            return {"data": base64.b64encode(b"png").decode()}
+        return {}
+
+    def wait_event(self, *a):
+        return True
+
+    def settle(self, *a):
+        time.sleep(0.01)
+
+
+def test_a_frame_that_could_not_be_asked_is_asked_again():
+    # ORCH-6475 (#6080): no answer from a frame counted as "not loading", so it was pictured half drawn
+    pipe = _UnansweredFrame(fails=1, answer=True)
+    assert cli_shot.capture(pipe, "http://h/", 390, 200, 5) == b"png"
+    assert pipe.shot_after == 3  # no answer, "still loading", "loaded"
+
+
+def test_a_frame_that_never_answers_still_gets_a_picture():
+    pipe = _UnansweredFrame(fails=10**9)
+    assert cli_shot.capture(pipe, "http://h/", 390, 200, 60) == b"png"
+    assert pipe.shot_after == cli_shot.UNANSWERED  # not the whole --wait
+
+
+def test_an_address_that_does_not_answer_is_no_picture(monkeypatch, tmp_path):
+    """ORCH-6531: the browser's own error page was saved and handed over as the picture."""
+
+    class NoAnswer(FakePipe):
+        error = "net::ERR_CONNECTION_REFUSED"
+
+        def call(self, method, params=None, session=None, timeout=30):
+            r = super().call(method, params, session, timeout)
+            return {"errorText": self.error} if method == "Page.navigate" else r
+
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: "/b")
+    monkeypatch.setattr(cli_shot, "_launch", lambda cmd: (None, NoAnswer()))
+    with pytest.raises(Refused) as e:
+        cli_shot.shoot("http://127.0.0.1:1/", [390], tmp_path, "shot", None, 1)
+    assert "the page did not open: ERR_CONNECTION_REFUSED" in str(e.value)
+    assert list(tmp_path.glob("*.png")) == []
+    monkeypatch.setattr(NoAnswer, "error", "net::ERR_ABORTED")  # a page that sends the browser on: no failure
+    assert cli_shot.shoot("http://127.0.0.1:1/", [390], tmp_path, "shot", None, 1)

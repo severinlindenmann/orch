@@ -26,7 +26,7 @@ def zone(root: Path) -> tzinfo | None:
     import zoneinfo
 
     try:
-        cfg = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8"))
+        cfg = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig"))
         name = (cfg.get("workspace") or {}).get("tz")
         return zoneinfo.ZoneInfo(name) if isinstance(name, str) and name else None
     except (OSError, ValueError, zoneinfo.ZoneInfoNotFoundError):  # no config, or a zone it does not know

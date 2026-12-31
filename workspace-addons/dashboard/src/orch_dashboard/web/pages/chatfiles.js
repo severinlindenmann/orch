@@ -11,7 +11,7 @@
 // The panel lies over the chat, beside it from 1600 px, a sheet from below on a phone; it and the terminal
 // of ORCH-4586 (pages/chatlive.js: its .chat-term-open and term-close button) take turns. Escape closes the top layer only and focus goes back to where it came from.
 // Where it comes from: the chat's messages (state.chat, helperchats.js) and the helper's own saved conversation
-// (GET /api/talk/<the chat's ticket>: each step's file, tool and page, secrets hidden by the server). A workspace
+// (GET /api/talk/<the chat's ticket>: each step's file, tool and page). A workspace
 // file and a change are read on the click (GET /api/chat-file/<ticket>, only what the session touched). Nothing is
 // stored. A step belongs to the chat of the newest message before it: the one chat helper answers one message at a
 // time, so the time order says which chat it worked for. Built on chat.js and helperchats.js through their hooks.
@@ -59,11 +59,13 @@ const chfMarks = messages => (Array.isArray(messages) ? messages : [])
   .filter(m => m && typeof m.chat === 'string' && Number.isFinite(chfMs(m.at)))
   .map(m => ({t:chfMs(m.at), chat:m.chat})).sort((a, b) => a.t - b.t);
 // Links written in an answer: [title](address) and bare addresses.
+// An address may hold one pair of brackets (…/Mercury_(planet)); Markdown stars around a bare one are not part of it.
+const CHF_MD_LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
 function chfTextLinks(text) {
   const out = [], s = String(text || '');
-  for (const m of s.matchAll(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g)) out.push({title:m[1], url:m[2]});
-  const bare = s.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g, ' ');
-  for (const m of bare.matchAll(/https?:\/\/[^\s<>"'`)\]}]+/g)) out.push({title:'', url:m[0].replace(/[.,:;!?]+$/, '')});
+  for (const m of s.matchAll(CHF_MD_LINK)) out.push({title:m[1], url:m[2]});
+  const bare = s.replace(CHF_MD_LINK, ' ');
+  for (const m of bare.matchAll(/https?:\/\/(?:[^\s<>"'`()\]}]|\([^\s<>"'`()]*\))+/g)) out.push({title:'', url:m[0].replace(/[.,:;!?*]+$/, '')});
   return out;
 }
 // Everything of one chat: {files, pages, links}. `messages`: every known helper-chat message ({id, chat, by, at,

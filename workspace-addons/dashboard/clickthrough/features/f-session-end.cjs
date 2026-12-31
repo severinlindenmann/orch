@@ -74,7 +74,7 @@ module.exports = {
     await pane.locator('[data-key="live-pane-more"]').waitFor({ timeout: 10000 });
     const stop1 = await more(pane, 'live-more-stop');
     await act('run.interrupt', () => stop1.click(), { refused: true });
-    await page.getByText(/no step to stop/).first().waitFor({ timeout: 5000 });
+    await page.getByText(/Nothing is running right now, so there is nothing to stop\.$/).first().waitFor({ timeout: 5000 });
     await (await more(pane, 'live-more-end')).click();
     await pane.locator('[data-key="live-end-ask"]').waitFor();
     must(await pane.getByText('End Manager?').count(), 'End does not ask once before it ends the Manager');
@@ -100,8 +100,29 @@ module.exports = {
     const stop2 = await more(ep, 'live-more-stop');
     must(!(await stop2.isDisabled()), 'Stop is greyed when nothing runs');
     await stop2.click();
-    await page.getByText(/Nothing is running right now, so there is nothing to stop/).first().waitFor({ timeout: 5000 });
+    await page.getByText(/there is nothing to stop\. Type a message below/).first().waitFor({ timeout: 5000 });
     await shot('pane-idle-note', ep);
+
+    // ORCH-6559: with the pane open at the right the pinned tiles are narrow: the buttons stay inside, the menu of ⋯ on screen
+    await open('#addon/focus');
+    const narrow = page.locator(`main [data-key="tile-end-${IDS.chat}"]`);
+    await narrow.waitFor({ timeout: 15000 });
+    must(await page.locator('#live-dock .live-pane').first().isVisible(), 'no pane is open beside the wall');
+    const out = await page.evaluate(() => [...document.querySelectorAll('main .wall-tile .wall-acts :is(a,button)')].filter(b => {
+      const a = b.getBoundingClientRect(), t = b.closest('.wall-tile').getBoundingClientRect();
+      return a.left < t.left || a.right > t.right || a.bottom > t.bottom;
+    }).map(b => b.title || b.textContent));
+    must(!out.length, `buttons lie outside their tile beside an open pane: ${out.join(', ')}`);
+    await narrow.click();
+    const nmenu = page.locator('main [data-key="live-end-menu"]');
+    await nmenu.waitFor();
+    await shot('wall-narrow-menu');
+    const cut = await nmenu.evaluate(m => [...m.querySelectorAll('button')].filter(b => {
+      const r = b.getBoundingClientRect();
+      return [r.left + 2, r.right - 2].some(x => !b.contains(document.elementFromPoint(x, r.top + r.height / 2)));
+    }).map(b => b.textContent));
+    must(!cut.length, `the tile's menu is cut off or covered: ${cut.join(', ')}`);
+    await narrow.click();
 
     // 3. The wall: the chat helper's tile More: Stop (not greyed, ORCH-1362: says nothing runs), End session asks, then ends.
     await ep.locator('[data-key="live-pane-more"]').click();  // More, Where Focus sits, Bar only: the wall in full view

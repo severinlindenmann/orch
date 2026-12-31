@@ -128,3 +128,86 @@ def test_delete_and_undo_are_person_ops_without_a_value():
     ]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("chat.key.show", {"id": CID}, None)  # never an op: its answer would be kept
+
+
+# ------------------------------------------------------------------ the recovery code (ORCH-5201)
+# POST /api/copy-code: the encrypted copy's code, by the same rules; a click's op (its answer is kept) never carries it.
+
+CODE = "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH"
+
+
+def code_post(base, body=b"{}", secret="secret", origin=True):
+    h = {"Content-Type": "application/json", "X-Orch-Page": secret, **({"Origin": base} if origin else {})}
+    req = urllib.request.Request(base + "/api/copy-code", data=body, headers=h, method="POST")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read().decode(), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(), dict(e.headers)
+
+
+@pytest.fixture
+def orch(monkeypatch):
+    """A stand-in for `orch sync act copy-code`: what it was called with, and its answer."""
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw))
+        return subprocess.CompletedProcess(cmd, run.code, run.out, run.err)
+
+    run.code, run.out, run.err = 0, json.dumps({"value": CODE}), ""
+    run.calls = calls
+    monkeypatch.setattr(actions, "_run", run)
+    monkeypatch.setattr(actions, "_addon_is_on", lambda *a: True)
+    monkeypatch.setattr(actions, "human_env", lambda *a: {"PERSON": "1"})
+    return run
+
+
+def test_the_owner_gets_the_code_and_nothing_caches_it(tmp_path, orch, monkeypatch):
+    srv, base = serve(tmp_path, Person(True))
+    ask = actions.copy_code
+    monkeypatch.setattr(
+        actions, "copy_code", lambda root, _bin, args, session: ask(root, "orch", args, session)
+    )
+    try:
+        code, body, headers = code_post(base)
+        assert code == 200 and json.loads(body) == {"value": CODE}
+        assert headers.get("Cache-Control") == "no-store"
+        assert code_post(base, secret="wrong")[0] == 403 and code_post(base, origin=False)[0] == 403
+        assert code_post(base, b'{"x": 1}')[0] == 400
+        assert len(orch.calls) == 1
+        cmd, kw = orch.calls[0]
+        assert cmd[-7:-4] == ["act", "copy-code", "--by"] and cmd[-4].startswith("human:")
+        assert kw["env"] == {"PERSON": "1"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_page_without_the_owners_session_gets_nothing(tmp_path, orch):
+    srv, base = serve(tmp_path, Person(False))
+    try:
+        assert code_post(base)[0] == 403 and not orch.calls
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    with pytest.raises(actions.NeedsPerson):
+        actions.copy_code(tmp_path, "orch", {}, session=False)
+
+
+def test_a_refusal_is_told_in_its_own_words(tmp_path, orch):
+    orch.code, orch.out, orch.err = 2, "", "Refused: There is no encrypted copy yet."
+    assert actions.copy_code(tmp_path, "orch", {}, session=True) == (
+        422,
+        "There is no encrypted copy yet.",
+        None,
+    )
+
+
+def test_a_click_never_carries_the_code_and_only_the_owner_changes_the_copy():
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("addon.act", {"addon": "sync", "verb": "copy-code", "target": "sync"}, None)
+    for verb in ("copy-on", "copy-off", "copy-now", "copy-written", "copy-places"):
+        args = {"addon": "sync", "verb": verb, "target": "/Volumes/My Disk"}
+        assert actions.build_argv("addon.act", args, None)[:3] == ["sync", "act", verb]
+        assert not actions.everyone_may("addon.act", args)

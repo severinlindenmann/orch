@@ -17,7 +17,7 @@ func macCardQuestion(_ a: MacAsk) -> String {
     case "mac.screenshot": return a.preview != nil ? "Send this picture?" : "Take a screenshot of \(a.what.isEmpty ? "the front window" : a.what)?"
     case "mac.whats_open": return "Tell which apps and windows are open?"
     case "mac.open_url": return "Open a link?"
-    case "mac.open_file": return "Open a file on this Mac?"
+    case "mac.open_file": return a.opens == "app" ? "Open an app on this Mac?" : a.opens == "reveal" ? "Show a file in Finder?" : "Open a file on this Mac?"
     case "mac.files_list": return "List the files in a folder?"
     case "mac.files_find": return "Find files on this Mac?"
     case "mac.files_read": return "Read a file on this Mac?"
@@ -39,7 +39,8 @@ func macCardRows(_ a: MacAsk) -> [(String, String)] {
     }
     if a.preview != nil { return rows }
     switch a.action {
-    case "mac.files_list", "mac.files_find", "mac.files_read", "mac.files_get":
+    case "mac.open_file" where a.opens != "reveal": rows.append((a.opens == "app" ? "App" : "File", a.what))
+    case "mac.files_list", "mac.files_find", "mac.files_read", "mac.files_get", "mac.open_file":
         let parts = a.what.components(separatedBy: " › ")
         rows.append(("Folder", parts.first ?? a.what))
         if parts.count > 1 { rows.append((a.action == "mac.files_find" ? "Words" : "File", parts.dropFirst().joined(separator: " › "))) }
@@ -202,8 +203,8 @@ final class MacCards: NSObject {
         gridBox.widthAnchor.constraint(equalToConstant: Self.width - 32).isActive = true
         parts.append(gridBox)
         if !a.text.isEmpty {
-            // the whole text, never only its first lines (challenge point 11); the engine refuses control and
-            // invisible characters and more than 1024 characters before a card is shown
+            // the whole text or link, never only its start (challenge point 11); the engine refuses control and
+            // invisible characters and more than 1024 characters of text (2048 of a link) before a card is shown
             let tv = NSTextView()
             tv.string = a.text
             tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)

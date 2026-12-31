@@ -37,8 +37,19 @@ const T = 30000;
     await p.goto(base + '/#addon/focus/t/' + tid);  // what `orch focus open <ticket>` prints
     await p.waitForSelector(pane, { timeout: T });
     out.steps.push('the session pane');
-    if (await p.isVisible(`${pane} [data-key="live-view-term"]`)) await p.click(`${pane} [data-key="live-view-term"]`);
-    else { await p.click(`${pane} [data-key="live-pane-more"]`); await p.click(`${pane} [data-key="live-more-view"]`); }
+    // Terminal in the pane's header, or More > Show terminal in a narrow pane. The page still settles right after it
+    // opened, and any step of the layer puts an open More away: look again which of the two is there and open More
+    // again, as a person would (ORCH-5302).
+    const press = sel => p.locator(`${pane} ${sel}`).click({ timeout: 2000 }).then(() => true, () => false);
+    const there = sel => p.isVisible(`${pane} ${sel}`);
+    const TERMINAL = '[data-key="live-view-term"]', MORE = '[data-key="live-pane-more"]', SHOW = '[data-key="live-more-view"][data-live-view="term"]';
+    for (const end = Date.now() + T; !(await p.isVisible(term));) {
+      if (Date.now() > end) throw new Error('the Terminal view could not be opened from the pane');
+      const go = (await there(TERMINAL)) ? TERMINAL : (await there(SHOW)) ? SHOW : '';
+      if (go) { if (await press(go)) await p.waitForSelector(term, { timeout: 3000 }).catch(() => {}); }
+      else if ((await p.getAttribute(`${pane} ${MORE}`, 'aria-expanded', { timeout: T })) !== 'true') await press(MORE);
+      await p.waitForTimeout(100);
+    }
     await p.waitForSelector(`${term}[data-state="live"] .xterm-screen`, { timeout: T });
     out.steps.push('the terminal shows the screen');
     // watching only: nobody clicked into the screen, and the page may not type

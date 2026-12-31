@@ -377,8 +377,10 @@ def test_soon_is_off_in_tests_and_never_raises(proj, monkeypatch):
 def test_a_failed_start_for_lack_of_a_login_checks_at_once(proj, monkeypatch):
     seen = []
     monkeypatch.setattr(health, "soon", lambda root, **kw: seen.append(kw))
-    (proj / "start.log").write_text("Error: not logged in\n", encoding="utf-8")
-    assert runs.start_failure_reason(proj, {"agent": "", "log": "start.log"}) == "no login"
+    log = proj / ".orch/run/logs/start.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("Error: not logged in\n", encoding="utf-8")
+    assert runs.start_failure_reason(proj, {"agent": "", "log": ".orch/run/logs/start.log"}) == "no login"
     assert seen == [{"force": True}]
 
 
@@ -840,3 +842,14 @@ def test_a_login_that_never_worked_is_told_apart_from_one_that_stopped(proj, too
 )
 def test_worked_once(prev, state, want):
     assert health.worked_once(prev, state) is want
+
+
+@pytest.mark.parametrize("state", ["works", "renew", "soon", "unchecked"])
+def test_a_label_that_ends_in_its_kind_is_not_said_twice(state):
+    """ORCH-6531: `orch logins` said "The Printer login login works."."""
+    from orch import cli_health
+
+    row = {"label": "Printer login", "kind": "login", "ends_at": None, "stops": [], "state": state,
+           "chosen": False, "name": "printer"}  # fmt: skip
+    assert "The Printer login " in cli_health.line(row) and "login login" not in cli_health.line(row)
+    assert "The GitHub login " in cli_health.line({**row, "label": "GitHub"})

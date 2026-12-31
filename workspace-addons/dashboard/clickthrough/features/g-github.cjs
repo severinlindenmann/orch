@@ -39,7 +39,7 @@ module.exports = {
     const refs = JSON.parse(orch('ticket', 'show', tid, '--json')).refs || [];
     must(refs.some(r => r.url === PULL && /merged/.test(JSON.stringify(r))), 'the ticket does not say its pull request is merged');
 
-    addonOn('pull-requests');
+    await addonOn('pull-requests');
     await until(s => (s.addons || []).some(a => a.name === 'pull-requests' && a.ticket_fields), 'the Pull requests add-on turned on');
     await open('#ticket/' + tid);
     // ORCH-581: an add-on the ticket has not used waits in + Add; picking it shows its group and opens the field

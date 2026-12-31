@@ -102,6 +102,16 @@ def test_the_spoken_summary_is_the_summary(proj, monkeypatch, helper):
     assert sent[-1]["speak"]["summary"] == "Two things need you."
 
 
+def test_the_lines_that_give_a_send_command_name_the_summary(proj, monkeypatch):
+    """ORCH-6243: the phone message line and the pass-a-message-on line, so a long text is not refused."""
+    monkeypatch.setattr(chat, "_contacts_list", lambda root: [{"can": {"chat": True}}])
+    phone = {"id": "m_abcdefghijklmnop", "from": "ph_abcdefghij", "type": "text", "body": {"text": "Hi"}}
+    inbox = cli_clients._inbox_line({"message": phone, "note": ""}, proj)
+    for line in (inbox, chat._pass_on_lines(proj)[0]):
+        assert "orch relay send" in line and msgsummary.reply_hint().strip() in line
+    assert "\n" not in inbox and inbox.endswith("[m_abcdefghijklmnop]")
+
+
 def _row(key, why, **kw):
     return {"ticket": "t_" + key, "key": key, "title": "T " + key, "why": why, "sent_back": False, **kw}
 
@@ -153,3 +163,28 @@ def test_the_morning_list_for_the_phone_is_the_digest(proj, run, new_ticket):
     assert data["sent"] is False and data.get("not_sent")  # a waiting question is worth a message (no relay)
     assert [r["ticket"] for r in data["waiting_questions"]] == [tid]
     assert "Order the second server?" in data["details"]
+
+
+def test_the_digest_counts_what_the_needs_you_number_counts_for_parked_tickets(proj, run, new_ticket):
+    """ORCH-5633: a ticket in Backlog and a ticket that waits on a time are parked (parked.py): their open
+    questions are in neither the Needs you number nor the digest, and come back with the ticket."""
+
+    def numbers():
+        code, out, _ = run("counts", "--json")
+        assert code == 0
+        return json.loads(out)["needs_you"]["count"], reviewer.waiting_questions(proj)
+
+    backlog, later = new_ticket("Some day"), new_ticket("Next year")
+    for tid in (backlog, later):
+        assert run("ask", tid, "Which one?", "--option", "A", "--option", "B", "--by", "agent:x")[0] == 0
+    assert run("ticket", "status", backlog, "open", "--by", "human:tester")[0] == 0  # back to Backlog
+    assert run("ticket", "wait", later, "--until", "2999-01-01T09:00", "--by", "human:tester")[0] == 0
+    count, waiting = numbers()
+    assert count == 0 and waiting == []
+    code, out, _ = run("review", "accepted", "--phone", "--json")
+    assert code == 0 and json.loads(out)["summary"] == "Nothing needs you today."
+    # back from Backlog and from the wait: both ask again, in the number and in the digest
+    assert run("ticket", "status", backlog, "ready", "--by", "human:tester")[0] == 0
+    assert run("ticket", "wait", later, "--clear", "--by", "human:tester")[0] == 0
+    count, waiting = numbers()
+    assert count == 2 and sorted(r["ticket"] for r in waiting) == sorted([backlog, later])

@@ -46,6 +46,7 @@ module.exports = {
     must(!(await row.count()), 'the deleted chat is still in the list');
     await act('chat.delete', () => page.getByRole('button', { name: 'Undo' }).click());
     await reload();
+    await row.waitFor({ timeout: 15000 }).catch(() => {});   // the first picture after a load can lack it
     must((await row.count()) === 1, 'Undo did not bring the chat back');
     must((await text()).includes('On Tuesday, 22 December.'), 'the answer is gone after Undo');
   },

@@ -1,4 +1,4 @@
-"""The twelve kinds of Review card in four families (owner's pick R3 B, 25 Nov 2026), and the order the Review
+"""The kinds of Review card in four families (owner's pick R3 B, 25 Nov 2026), and the order the Review
 list shows them in (R2 A: what holds up work first, then by what the person does).
 
 orch picks the kind from what a card carries; a helper never names it (R5 A). The names are plain words
@@ -7,7 +7,8 @@ that fit any work (taxes, a campaign, a trip, code): a person in marketing reads
 Families and kinds (`card_kind` on every `orch review list` item, additive):
 
 - answer (you decide): question, choice
-- look (you judge a result): before_after, pictures, document, changed_words, numbers, test_results
+- look (you judge a result): result (a finished ticket), ideas (ideas to sort), before_after, pictures,
+  document, changed_words, numbers, test_results
 - click (only you may press it): put_live, run_it
 - help (the work needs you in person): try_yourself, stuck
 
@@ -34,6 +35,8 @@ KINDS = {  # kind -> (family, the name on the card)
     "before_after": ("look", "Before and after"),
     "pictures": ("look", "Pictures"),
     "document": ("look", "Document"),
+    "result": ("look", "Result"),  # a finished ticket to check (owner, ORCH-4896)
+    "ideas": ("look", "Ideas"),  # an ideas question to sort (owner, ORCH-4896)
     "changed_words": ("look", "Changed words"),
     "numbers": ("look", "Numbers"),
     "test_results": ("look", "Test results"),
@@ -90,15 +93,18 @@ def _of_files(files) -> str | None:
     return "document" if kinds else None
 
 
-def kind_of(card, *, question_kind: str | None = None, merge: bool = False) -> str:
+def kind_of(card, *, question_kind: str | None = None, merge: bool = False, ideas: bool = False) -> str:
     """The card's kind (one of KINDS). card: the stored or shown card; question_kind: the question's own kind
-    (`orch ask --kind`); merge: the question carries a merge (a release only the person may make)."""
+    (`orch ask --kind`); merge: the question carries a merge (a release only the person may make); ideas: it
+    is a list of ideas to sort (`orch ask --idea`)."""
     card = card if isinstance(card, dict) else {}
     k = card.get("kind")
     if k == "stuck" or question_kind in _STUCK_QUESTION_KINDS:
         return "stuck"
     if k == "link" or merge:
         return "put_live"
+    if ideas:
+        return "ideas"
     if k == "run":
         run = card.get("run") if isinstance(card.get("run"), dict) else {}
         return "run_it" if run.get("class") == "orch" else "try_yourself"
@@ -110,19 +116,26 @@ def kind_of(card, *, question_kind: str | None = None, merge: bool = False) -> s
         )
     if k == "check":
         got = _of_files(card.get("files"))
-        if got:
-            return got
+        if got:  # a finished ticket with a file is a Result, never a Document (ORCH-4896)
+            return got if got == "pictures" else "result"
         pv = card.get("preview") if isinstance(card.get("preview"), dict) else {}
-        return "test_results" if pv.get("chips") or pv.get("status") else "document"
+        return "test_results" if pv.get("chips") or pv.get("status") else "result"
     got = _of_preview(card.get("preview")) or _of_files(card.get("files"))
     if got:
         return got
     return "question" if k == "draft" and not card.get("preview") else "document"
 
 
-def look(card, *, question_kind: str | None = None, merge: bool = False, proposed: bool = False) -> dict:
+def look(
+    card,
+    *,
+    question_kind: str | None = None,
+    merge: bool = False,
+    proposed: bool = False,
+    ideas: bool = False,
+) -> dict:
     """{family, kind, name, lane}: what every surface shows and groups by."""
-    kind = kind_of(card, question_kind=question_kind, merge=merge)
+    kind = kind_of(card, question_kind=question_kind, merge=merge, ideas=ideas)
     family, name = KINDS[kind]
     # one command only you may run sits with the other things you do yourself (r3-a: "steps to try, a sign-in,
     # one command"), so the "Put it live" group holds only releases
@@ -165,7 +178,11 @@ def refuse_bad_question(text: str, options: list[str], card: bool) -> None:
     if words > QUESTION_WORDS_MAX:
         raise Refused(
             f"A question is one short sentence (at most {QUESTION_WORDS_MAX} words; this one has {words}). "
-            "Put the steps or details in a step note or a file on a card, and ask in one sentence."
+            "Put the steps or details in a step note or a file on a card, and ask in one sentence.",
+            hint=""
+            if card
+            else 'orch ask <ticket> "<one short question>" --option "<answer>" --option "<other answer>" '
+            '--recommend "<answer>" --fact "<a detail that decides it>"',
         )
     if card:
         return
@@ -179,14 +196,14 @@ def refuse_bad_question(text: str, options: list[str], card: bool) -> None:
 # ORCH-2177 (AGENTS R2.4: every question carries options and a recommended answer): a helper's plain
 # question without answers to pick is refused, after every other check of the question (tickets.ask). The
 # person can still answer in their own words on the card. A person's own question without answers gets
-# the next step instead (ASK_HINT): the one caller in orch that cannot give options yet is an add-on's
+# a hint instead (ASK_HINT): the one caller in orch that cannot give options yet is an add-on's
 # question to another workspace, asked by a person's click and answered in free words.
 ASK_NEEDS_ANSWERS = (
     "A question needs answers to pick, so one tap answers it (the person can still write their own): "
     'orch ask <id> "<question>" --option "<answer>" --option "<other answer>" --recommend "<answer>".'
 )
 ASK_HINT = (
-    "Next: a question with 2 to 4 --option and a --recommend is answered in one tap"
+    "Hint: a question with 2 to 4 --option and a --recommend is answered in one tap"
     " on the dashboard and the phone."
 )
 

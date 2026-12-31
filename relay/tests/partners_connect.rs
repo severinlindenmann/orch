@@ -988,6 +988,110 @@ async fn pause_then_resume_in_the_same_millisecond_reaches_the_partner_in_order(
     );
 }
 
+/// #6101: the admin gives the relay a name; a new partner sees it at once, a connected one with its next daily look.
+#[tokio::test]
+async fn the_admins_name_for_the_relay_reaches_partners() {
+    let (a, b) = (relay().await, relay().await);
+    let host = a.base.trim_start_matches("http://").to_string();
+    connect(&a, &b).await;
+    assert_eq!(b.only().await["name"], host.as_str());
+    let day = partners::CARDS_EVERY;
+    partners::refresh_cards(&b.app, 1_000_000).await;
+
+    let (s, v) = a
+        .call("PUT", "/relay-card", Some(json!({"name": " Acme AG "})))
+        .await;
+    assert_eq!((s, v["name"].as_str()), (200, Some("Acme AG")), "{v}");
+    partners::refresh_cards(&b.app, 1_000_000 + day - 1).await;
+    assert_eq!(
+        b.only().await["name"],
+        host.as_str(),
+        "at most one look a day"
+    );
+    partners::refresh_cards(&b.app, 1_000_000 + day).await;
+    let p = b.only().await;
+    assert_eq!(
+        (p["name"].as_str(), p["shown"].as_str()),
+        (Some("Acme AG"), Some("connected"))
+    );
+
+    // a partner that connects later has the name from the start
+    let (c, d) = (relay().await, relay().await);
+    c.call("PUT", "/relay-card", Some(json!({"name": "Acme AG"})))
+        .await;
+    connect(&c, &d).await;
+    assert_eq!(d.only().await["name"], "Acme AG");
+
+    // names the card's readers would refuse are refused here, and nothing changes
+    for bad in [
+        json!(""),
+        json!("Acme\u{200b} AG"),
+        json!("x".repeat(81)),
+        json!(7),
+    ] {
+        let (s, v) = a
+            .call("PUT", "/relay-card", Some(json!({"name": bad})))
+            .await;
+        assert_eq!(s, 422, "{bad}: {v}");
+    }
+    let (_, v) = a.call("GET", "/relay-card", None).await;
+    assert_eq!(v["name"], "Acme AG");
+
+    // the command line uses the same route; clear: the address again
+    use orch_relay::cli::{parse, run_admin_at, Cmd};
+    for (args, shown) in [
+        (
+            vec!["admin", "name", "set", "Acme", "Holding"],
+            "Acme Holding",
+        ),
+        (vec!["admin", "name", "clear"], host.as_str()),
+    ] {
+        let args: Vec<String> = args.into_iter().map(String::from).collect();
+        let Cmd::Admin(adm) = parse(&args).unwrap() else {
+            panic!("not admin")
+        };
+        let out = run_admin_at(adm, &a.admin, ADMIN).await.unwrap();
+        assert!(out.contains(&format!("as: {shown}\n")), "{out}");
+    }
+    partners::refresh_cards(&b.app, 1_000_000 + 2 * day).await;
+    assert_eq!(b.only().await["name"], host.as_str());
+}
+
+/// #6101: a card at the partner's address with other keys, or an older one, never replaces the stored card.
+#[tokio::test]
+async fn a_daily_look_takes_only_a_newer_card_with_the_same_keys() {
+    let (a, b) = (relay().await, relay().await);
+    connect(&a, &b).await;
+    let old = a.app.relay_card.lock().unwrap().clone();
+    a.call("PUT", "/relay-card", Some(json!({"name": "Acme AG"})))
+        .await;
+    let day = partners::CARDS_EVERY;
+    partners::refresh_cards(&b.app, day).await;
+    assert_eq!(b.only().await["name"], "Acme AG");
+
+    *a.app.relay_card.lock().unwrap() = old;
+    partners::refresh_cards(&b.app, 3 * day).await;
+    assert_eq!(
+        b.only().await["name"],
+        "Acme AG",
+        "an older card changes nothing"
+    );
+
+    // a newer card, but signed by another key
+    a.call("PUT", "/relay-card", Some(json!({"name": "Acme Two"})))
+        .await;
+    let stranger = SigningKey::from_bytes(&[9u8; 32]);
+    let forged = forged_card(&a, &stranger, &a.relay_id(), &a.base);
+    *a.app.relay_card.lock().unwrap() = Some(forged.to_string());
+    let code = b.only().await["their_code"].clone();
+    partners::refresh_cards(&b.app, 5 * day).await;
+    let p = b.only().await;
+    assert_eq!(
+        (p["name"].as_str(), &p["their_code"]),
+        (Some("Acme AG"), &code)
+    );
+}
+
 /// ORCH-3728: a Remove whose note their relay missed (it was down) is sent again until it arrives, so their admin
 /// does not keep seeing a live partner.
 #[tokio::test]
@@ -1020,6 +1124,106 @@ async fn a_remove_their_relay_missed_is_sent_again_when_it_is_back() {
         )
         .unwrap();
     assert_eq!(due, 0);
+}
+
+/// Accepts and state notes this relay still has to send.
+fn due(r: &Relay) -> i64 {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(pending_note) + COUNT(accept_due_at) FROM partners",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap()
+}
+
+/// Every change of a partner row fails on this relay (it answers 5xx) until `works_again`.
+fn fails(r: &Relay) {
+    r.sql("CREATE TRIGGER broken BEFORE UPDATE ON partners BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+}
+
+fn works_again(r: &Relay) {
+    r.sql("DROP TRIGGER broken");
+}
+
+/// ORCH-5026: a pause or resume their relay failed on is sent again until it arrives; only the newest one counts.
+#[tokio::test]
+async fn a_pause_or_resume_their_relay_missed_is_sent_again() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    assert_eq!(due(&a) + due(&b), 0, "delivered accepts are not due");
+    for (action, shown) in [("pause", "paused_them"), ("resume", "connected")] {
+        let before = b.only().await["shown"].clone();
+        fails(&b);
+        assert_eq!(a.act(&ia, action).await["told"], false);
+        assert_eq!(due(&a), 1);
+        orch_relay::partners::retry_notes(&a.app).await;
+        assert_eq!(due(&a), 1, "still failing: it stays due");
+        works_again(&b);
+        assert_eq!(b.only().await["shown"], before);
+        orch_relay::partners::retry_notes(&a.app).await;
+        assert_eq!(b.only().await["shown"], shown);
+        assert_eq!(due(&a), 0);
+        assert!(a.only().await["last_fail"].is_null());
+    }
+    // paused and resumed while they are down: they get the resume, never the older pause
+    b.down().await;
+    a.act(&ia, "pause").await;
+    a.act(&ia, "resume").await;
+    b.up().await;
+    orch_relay::partners::retry_notes(&a.app).await;
+    assert_eq!(b.only().await["shown"], "connected");
+    assert_eq!(
+        (a.only().await["shown"].as_str(), due(&a)),
+        (Some("connected"), 0)
+    );
+    // past its time it is not sent any more
+    b.down().await;
+    a.act(&ia, "pause").await;
+    b.up().await;
+    a.sql("UPDATE partners SET note_due_at=note_due_at-8*86400");
+    orch_relay::partners::retry_notes(&a.app).await;
+    assert_eq!(b.only().await["shown"], "connected");
+}
+
+/// ORCH-5026: an accept their relay failed on is sent again, so it does not wait (and drop us after 24 h) while we
+/// are connected; a pause pressed in between arrives after it.
+#[tokio::test]
+async fn an_accept_their_relay_missed_is_sent_again_before_a_later_pause() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, ib) = invite_and_accept(&a, &b).await;
+    b.act(&ib, "confirm").await;
+    fails(&b);
+    let v = a.act(&ia, "confirm").await;
+    assert_eq!(
+        (v["state"].as_str(), v["told"].as_bool()),
+        (Some("active"), Some(false))
+    );
+    works_again(&b);
+    assert_eq!(b.only().await["state"], "waiting");
+    // they refuse the pause as long as they wait for our accept
+    assert_eq!(a.act(&ia, "pause").await["told"], false);
+    assert_eq!(due(&a), 2);
+    orch_relay::partners::retry_notes(&a.app).await;
+    let pb = b.only().await;
+    assert_eq!(
+        (pb["state"].as_str(), pb["shown"].as_str()),
+        (Some("active"), Some("paused_them"))
+    );
+    assert_eq!(due(&a), 0);
+}
+
+/// ORCH-5026: when they no longer hold us as a partner, that answer is final: nothing is sent again.
+#[tokio::test]
+async fn a_note_to_a_relay_that_dropped_us_is_not_sent_again() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    b.sql("UPDATE partners SET state='removed'");
+    a.act(&ia, "pause").await;
+    assert_eq!(due(&a), 0);
 }
 
 /// ORCH-3988: the Remove note is due from the moment of the Remove, so a restart during the send or our own keys

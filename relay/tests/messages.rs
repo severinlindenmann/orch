@@ -173,7 +173,130 @@ async fn messages_workspace_cannot_answer_a_question_to_phones() {
     let ans = json!({"schema": "orch.msg/1", "id": mid(), "from": b.id, "to": a.id, "type": "answer", "ticket": "t_aaaaaa",
         "reply_to": q["id"], "created_at": "2026-11-04T10:00:00Z",
         "body": {"question_id": "q1", "answer": "x", "answered_by": "agent:b"}});
-    assert_eq!(t.call(&b, "POST", "/v1/messages", Some(ans)).await.0, 403);
+    assert_eq!(t.call(&b, "POST", "/v1/messages", Some(ans)).await.0, 404);
+}
+
+fn v1(id: &str, from: &str, to: &str, typ: &str, body: serde_json::Value) -> serde_json::Value {
+    json!({"schema": "orch.msg/1", "id": id, "from": from, "to": to, "type": typ,
+        "created_at": "2026-11-04T10:00:00Z", "body": body})
+}
+
+/// ORCH-4843: a workspace that may not send to `to`, or that replies to a message it never had, gets the same
+/// answer whether the id exists or not.
+#[tokio::test]
+async fn messages_ids_cannot_be_probed() {
+    let t = start().await;
+    let (a, b, x) = (
+        t.add_ws("A").await,
+        t.add_ws("B").await,
+        t.add_ws("X").await,
+    );
+    t.rules(json!([
+        rule(&a, &b, [true, false, true, false]),
+        rule(&x, &a, [true, false, false, false])
+    ]))
+    .await;
+    let (real, free) = (mid(), mid());
+    let mut q = v1(
+        &real,
+        &a.id,
+        &b.id,
+        "question",
+        json!({"question_id": "q1", "text": "?", "options": ["x"], "recommended": null}),
+    );
+    q["ticket"] = json!("t_aaaaaa");
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(q)).await.0, 201);
+
+    // a send to a workspace X has no rule with, v1 and v2
+    let mut got = vec![];
+    for id in [&real, &free] {
+        let m = v1(id, &x.id, &b.id, "text", json!({"text": "x"}));
+        got.push(t.call(&x, "POST", "/v1/messages", Some(m)).await);
+        let m2 = json!({"schema": "orch.msg/2", "id": id, "from": x.id, "to": b.id, "kind": "message",
+            "subtype": "text", "created_at": "2026-11-04T10:00:00Z", "summary": "x", "body": "x"});
+        got.push(t.call(&x, "POST", "/v1/messages", Some(m2)).await);
+    }
+    assert_eq!(got[0], got[2]);
+    assert_eq!(got[0].0, 404, "{:?}", got[0]);
+    assert_eq!(got[1], got[3]);
+    assert_ne!(got[1].0, 409, "{:?}", got[1]);
+    // an answer and an allow that name it
+    for (typ, body) in [
+        (
+            "answer",
+            json!({"question_id": "q1", "answer": "x", "answered_by": "agent:x"}),
+        ),
+        (
+            "allow",
+            json!({"kind": "delegate", "mode": "once", "token": "ora_Ab3dE6gH9jK2mN5pQ8sT1v"}),
+        ),
+    ] {
+        let mut got = vec![];
+        for id in [&real, &free] {
+            let mut m = v1(&mid(), &x.id, &a.id, typ, body.clone());
+            m["reply_to"] = json!(id);
+            m["ticket"] = json!("t_aaaaaa");
+            got.push(t.call(&x, "POST", "/v1/messages", Some(m)).await);
+        }
+        assert_eq!(got[0], got[1], "{typ}");
+        assert_eq!(got[0].0, 404, "{typ}: {:?}", got[0]);
+    }
+    // a send that would go through still hears that the id is taken, and nothing is stored
+    let m = v1(&real, &x.id, &a.id, "text", json!({"text": "x"}));
+    let (s, v) = t.call(&x, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!((s, v["error"].as_str()), (409, Some("conflict")));
+    assert!(t.inbox(&a).await.is_empty());
+}
+
+/// ORCH-4843: an answer or an allow needs no rule of its own, but no longer goes out once the admin took the two
+/// workspaces apart or unlinked the asker.
+#[tokio::test]
+async fn messages_answer_needs_the_two_still_connected() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let pair = json!([rule(&a, &b, [true, false, false, false])]);
+    t.rules(pair.clone()).await;
+    let qid = mid();
+    let mut q = v1(
+        &qid,
+        &a.id,
+        &b.id,
+        "question",
+        json!({"question_id": "q1", "text": "?", "options": ["x"], "recommended": null}),
+    );
+    q["ticket"] = json!("t_aaaaaa");
+    assert_eq!(t.call(&a, "POST", "/v1/messages", Some(q)).await.0, 201);
+    let answer = || {
+        let mut m = v1(
+            &mid(),
+            &b.id,
+            &a.id,
+            "answer",
+            json!({"question_id": "q1", "answer": "x", "answered_by": "agent:b"}),
+        );
+        m["reply_to"] = json!(qid);
+        m["ticket"] = json!("t_aaaaaa");
+        m
+    };
+    t.rules(json!([])).await;
+    let (s, v) = t.call(&b, "POST", "/v1/messages", Some(answer())).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("not_allowed")), "{v}");
+    assert!(v["message"]
+        .as_str()
+        .unwrap()
+        .contains("no longer connected"));
+    t.rules(pair).await;
+    let unlink = |at: &str| {
+        let sql = format!("UPDATE workspaces SET unlinked_at={at} WHERE id=?1");
+        t.app.db.lock().unwrap().execute(&sql, [&a.id]).unwrap();
+    };
+    unlink("1");
+    let (s, v) = t.call(&b, "POST", "/v1/messages", Some(answer())).await;
+    assert_eq!(s, 403, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("was unlinked"));
+    unlink("NULL");
+    let (s, v) = t.call(&b, "POST", "/v1/messages", Some(answer())).await;
+    assert_eq!(s, 201, "{v}");
 }
 
 #[tokio::test]

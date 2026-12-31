@@ -74,13 +74,13 @@
     if (control) control.disabled = true;
     const r = await ask({type: 'orch.act', verb: a.verb, target: a.target}, 60000);
     busy = false;
-    if (r.ok) say((WHAT[a.verb] || 'Done') + '. Monitor writes it on the ticket.');
+    if (r.ok) say((WHAT[a.verb] || 'Done') + '.');
     else say(r.error || 'That did not work. Nothing was changed.', 'error');
     await load(true);
   }
   const button = (a, cls) => a.show
     ? h('button', {className: cls, type: 'button', text: a.label, onclick: () => showPart(a.show)})
-    : h('button', {className: cls, type: 'button', text: a.label, onclick: e => act(a, e.currentTarget)});
+    : h('button', {className: cls, type: 'button', 'data-owner-act': '', text: a.label, onclick: e => act(a, e.currentTarget)});
   function showPart(id) {
     const part = document.getElementById(id);
     if (!part) return;
@@ -116,9 +116,9 @@
   // The live card (ORCH-3681, owner 10 Dec: charts on the live numbers, challenged once): per number a big value, one
   // state word and an area chart on a fixed scale with the rule's limit dashed; Hour, Day or Month redraws the charts
   // (the big numbers stay "now"). Disk in the Hour view is a capacity bar: it hardly moves in an hour.
-  const hhmm = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-  const dayName = t => new Date(t * 1000).toLocaleDateString([], {day: 'numeric', month: 'short'});
-  const tfmt = t => (span === 'month' ? dayName(t) : span === 'day' ? dayName(t) + ' ' + hhmm(t) : hhmm(t));
+  // ORCH-4802: the kit's one date and time format (24 h), never the browser language's
+  const dayName = t => window.UI.stamp(new Date(t * 1000), {time: false});
+  const tfmt = t => (span === 'month' ? dayName(t) : span === 'day' ? window.UI.stamp(new Date(t * 1000)) : window.UI.clock(new Date(t * 1000)));
   function unitFmt(n) {
     if (n.chart.key === 'disk_free_gb') return v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' GB free';
     if (n.chart.key === 'helpers') return v => Math.round(v) + ' running';
@@ -151,7 +151,7 @@
     const startWord = span === 'hour' ? '60 min ago' : span === 'day' ? '24 hours ago' : '30 days ago';
     const late = r.first && r.first - r.start > (span === 'hour' ? 120 : span === 'day' ? 3600 : 86400);
     return h('div', {className: 'mon-axis'},
-      h('span', {text: late ? 'History starts ' + (span === 'month' ? dayName(r.first) : dayName(r.first) + ' ' + hhmm(r.first)) : startWord}),
+      h('span', {text: late ? 'History starts ' + (span === 'month' ? dayName(r.first) : window.UI.stamp(new Date(r.first * 1000))) : startWord}),
       h('span', {text: 'now'}));
   }
   function numbersCard(v) {
@@ -178,7 +178,7 @@
         h('p', {className: 'meta', text: r.programs + (r.left_over ? ' · left over, its run ended' : '')})),
       r.action ? button(r.action, 'btn outline sm') : h('span', {className: 'meta nowrap', text: r.since ? 'since ' + stamp(r.since) : ''}),
       h('div', {className: 'mon-bars'}, r.bars.map(meter))));
-    if (!rows.length) rows.push(h('div', {className: 'mon-ticket'}, h('p', {className: 'muted', text: 'No helper works on this computer now.'})));
+    if (!rows.length) rows.push(h('div', {className: 'mon-ticket'}, h('p', {className: 'muted', text: 'No helper works on ' + (name || 'this computer') + ' now.'})));
     if (hp.other) rows.push(h('div', {className: 'mon-ticket'},
       h('div', null, h('h3', {text: hp.other.title}), h('p', {className: 'meta', text: hp.other.text})),
       h('span', {className: 'meta nowrap', text: hp.other.tag})));
@@ -201,20 +201,21 @@
   }
   function rulesCard(r) {
     const rows = r.rows.map(x => h('div', {className: 'mon-rule'},
-      h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
-      h('div', null, h('p', {text: x.title}),
+      h('div', null, h('h3', {text: x.title}),
         x.then ? h('p', {className: 'mon-then', text: x.then}) : null,
         x.last ? h('p', {className: 'mon-then'}, 'Last: ' + stamp(x.last.at) + ', ', ...withKeys(x.last.text)) : null,
         x.who ? h('p', {className: 'mon-then'}, ...withKeys(x.who)) : null),
-      x.action ? button(x.action, 'btn ghost sm') : null));
+      h('div', {className: 'mon-rule-act'}, h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
+        x.action ? button(x.action, 'btn outline sm') : null)));
     if (!rows.length) rows.push(h('div', {className: 'mon-rule'}, h('p', {className: 'muted', text: 'No rules yet.'})));
     return h('section', {className: 'card', id: 'rules'},
-      h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows);
+      h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows,
+      r.more ? h('div', {className: 'mon-rule-more'}, h('p', {className: 'meta', text: r.more})) : null);
   }
   function overview(m) {
     const cards = m.overview.map(c => {
       const head = h('div', {className: 'mon-host-h'}, h('strong', {text: c.name}),
-        h('span', {className: 'pill ' + (!c.up ? '' : c.tone === 'calm' ? 'done' : 'needs'), text: c.pill}));
+        h('span', {className: 'pill ' + (!c.up ? '' : c.tone === 'calm' ? 'done' : c.tone === 'unknown' ? '' : 'needs'), text: c.pill}));
       const body = [head, h('p', {className: 'meta', text: c.line})];
       if (!c.up) body.push(h('p', {className: 'meta', text: c.note + (c.last_seen ? ' Last seen ' + stamp(c.last_seen) + '.' : '')}));
       else body.push(...c.bars.map(meter));
@@ -239,7 +240,8 @@
       parts.push(sentenceCard(v.sentence), numbersCard(v),
         h('div', {className: 'mon-grid'},
           h('div', {className: 'mon-col'}, helpersCard(v.helpers, sel === 'this' ? '' : m.computers.find(c => c.id === sel)?.name), canGoCard(v.can_go)),
-          h('div', {className: 'mon-col'}, feedCard(v.feed), rulesCard(m.rules))));
+          h('div', {className: 'mon-col'}, feedCard(v.feed))),
+        rulesCard(m.rules));
     }
     const keep = document.activeElement && root.contains(document.activeElement) ? document.activeElement.textContent : null;
     root.replaceChildren(...parts.filter(Boolean));
@@ -250,17 +252,22 @@
     for (const id of ['loading', 'error', 'loaded']) $(id).hidden = id !== which;
     $('view-region').setAttribute('aria-busy', String(which === 'loading'));
   }
+  // the sentence for a failed read, never the server's raw answer or the browser's own words (ORCH-4856)
+  const failText = (status, said, other) => window.UI?.failText ? window.UI.failText(status, said, other) : other || 'orch did not answer. Try again in a moment.';
   async function load(fresh) {
+    let status = 0, said = '';
     try {
       const r = await fetch(P + '/api/page' + (fresh ? '?fresh=1' : ''), {cache: 'no-store'});
-      if (!r.ok) throw new Error((await r.text()).slice(0, 300) || 'No answer.');
+      status = r.status;
+      if (!r.ok) { said = await r.text(); throw new Error('refused'); }
       model = await r.json();
       seenAt = Date.now();
       draw(model);
       show('loaded');
     } catch (e) {
       if (model) return;  // keep the last good page; the next look tries again
-      $('error-text').textContent = (e.message || 'No answer.') + ' Try again in a moment; Monitor keeps checking meanwhile.';
+      console.error(e);
+      $('error-text').textContent = failText(status, said) + ' Monitor keeps checking meanwhile.';
       show('error');
     }
   }

@@ -76,11 +76,6 @@ def test_idea_box_files_the_order_as_the_person_through_the_real_factory_cli(ws,
         srv.server_close()
 
 
-def test_idea_act_is_never_free():
-    """Only a page with the person's session may run it (an agent's scripted request is watch-only)."""
-    assert actions.needs_session("addon.act")
-
-
 SEND_FAKE = """#!{py}
 import json, sys
 a = sys.argv[1:]

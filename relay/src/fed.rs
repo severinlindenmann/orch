@@ -6,11 +6,13 @@
 //! duplicate check (`fed_seen`), so `accepted` means stored and the same id again is `duplicate`. Answers are
 //! signed and bound to the call, so a proxy that ends TLS can neither read nor fake them.
 //!
-//! Sending: `queue_text` seals a text to the partner's box key and keeps it in `fed_outbox`; the pusher sends it,
+//! Sending: `queue_in` seals a text to the partner's box key and keeps it in `fed_outbox`; the pusher sends it,
 //! and tries again after 1 min, 5 min, 30 min, 2 h, then every 6 h, and gives up after 6 days.
 //!
-//! Nothing here names a link or hands a text to a workspace: ORCH-3386 checks the link and the workspace signature
-//! and reads `fed_inbox`. The audit log (`fed_log`) gets one line per item on both sides, never its content.
+//! Which workspaces may talk is `fedlinks` (ORCH-3386): it checks the link and the workspace signature of every item
+//! taken here, which then becomes an ordinary message of our workspace in the same database step; `fed_inbox` keeps
+//! only its line for the limits, never a second copy of the text. A text that ends without being delivered is told to
+//! its sender (`tell_senders`). The audit log (`fed_log`) gets one line per item on both sides, never its content.
 use crate::crypto;
 use crate::error::*;
 use crate::fedwire as w;
@@ -102,7 +104,7 @@ pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<Result<_, _>>()?;
     for (id, partner, from, to, typ, size) in dropped {
-        c.execute("DELETE FROM fed_outbox WHERE id=?1", [&id])?;
+        end_item(c, &id, "partner_removed")?;
         log_item(
             c,
             &partner,
@@ -116,9 +118,61 @@ pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
         );
     }
     c.execute(
-        "DELETE FROM fed_outbox WHERE state='gave_up' AND created_at < ?1",
+        "DELETE FROM fed_outbox WHERE state='told' AND created_at < ?1",
         [t - GIVE_UP_S - 7 * 86400],
     )?;
+    Ok(())
+}
+
+/// A waiting text ends without being delivered (`why` = a short code). `tell_senders` tells its sender. One that ended
+/// while its call was under way (given up, partner removed) stays as it is, so its sender hears it once.
+fn end_item(c: &Connection, id: &str, why: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE fed_outbox SET state='ended', last_fail=?2 WHERE id=?1 AND state='waiting'",
+        params![id, why],
+    )?;
+    Ok(())
+}
+
+/// ORCH-3386: tell the sending workspace of every text that ended without being delivered (relay-made `control`
+/// message, kept until it reads it). The outbox row changes in the same step, so a restart neither loses nor doubles
+/// the notice. Given-up texts stay a few days for the partner's counts, the others leave the outbox.
+pub fn tell_senders(app: &AppState, c: &Connection) -> rusqlite::Result<()> {
+    type Ended = (String, Option<String>, String, String, String);
+    let rows: Vec<Ended> = c
+        .prepare(
+            "SELECT id, msg_id, from_addr, state, COALESCE(last_fail,'') FROM fed_outbox WHERE state IN ('ended','gave_up')",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (id, msg, from, state, why) in &rows {
+        let tx = c.unchecked_transaction()?;
+        let ws = from.split('@').next().unwrap_or("");
+        if let Some(mid) = msg.as_deref().filter(|_| crate::store::ws_exists(&tx, ws)) {
+            let why = if state == "gave_up" { "gave_up" } else { why };
+            crate::store::system_message(
+                &tx,
+                &app.key,
+                "admin",
+                ws,
+                "control",
+                None,
+                Some(mid),
+                json!({"control": "partner_failed", "why": why}),
+            )?;
+        }
+        if state == "gave_up" {
+            tx.execute("UPDATE fed_outbox SET state='told' WHERE id=?1", [id])?;
+        } else {
+            tx.execute("DELETE FROM fed_outbox WHERE id=?1", [id])?;
+        }
+        tx.commit()?;
+    }
+    if !rows.is_empty() {
+        app.notify.notify_waiters();
+    }
     Ok(())
 }
 
@@ -157,7 +211,7 @@ pub fn counts(c: &Connection, partner: &str) -> Value {
     let n = |q: &str| -> i64 { c.query_row(q, [partner], |r| r.get(0)).unwrap_or(0) };
     json!({
         "outbox_waiting": n("SELECT COUNT(*) FROM fed_outbox WHERE partner_id=?1 AND state='waiting'"),
-        "outbox_gave_up": n("SELECT COUNT(*) FROM fed_outbox WHERE partner_id=?1 AND state='gave_up'"),
+        "outbox_gave_up": n("SELECT COUNT(*) FROM fed_outbox WHERE partner_id=?1 AND state IN ('gave_up','told')"),
         "inbox_items": n("SELECT COUNT(*) FROM fed_inbox WHERE partner_id=?1"),
     })
 }
@@ -512,7 +566,10 @@ async fn deliver(State(app): State<AppState>, req: axum::extract::Request) -> Re
         take_items(&app, &c, &me, &row, &body)
     };
     match res {
-        Ok(results) => answer_ok(&me, &sh.sig_value, results),
+        Ok(results) => {
+            app.notify.notify_waiters(); // our workspaces have something to read
+            answer_ok(&me, &sh.sig_value, results)
+        }
         Err((status, code)) => {
             let c = app.db.lock().unwrap();
             partners::log(&c, Some(&row.id), "in", "deliver", "refused", code);
@@ -616,9 +673,9 @@ fn take_items(
     };
     let mut room = c
         .query_row(
-            "SELECT (SELECT COUNT(*) FROM fed_inbox WHERE partner_id=?1),
-                    (SELECT COALESCE(SUM(size),0) FROM fed_inbox WHERE partner_id=?1),
-                    (SELECT COALESCE(SUM(size),0) FROM fed_inbox)",
+            "SELECT COALESCE(SUM(f.partner_id=?1),0), COALESCE(SUM(CASE WHEN f.partner_id=?1 THEN f.size END),0),
+                    COALESCE(SUM(f.size),0)
+             FROM messages m JOIN fed_inbox f ON f.msg_id=m.id WHERE m.acked_at IS NULL",
             [&row.id],
             |r| {
                 Ok(Room {
@@ -772,6 +829,17 @@ fn take_one(
     {
         return Ok(Taken::Busy);
     }
+    // ORCH-3386: our own link, the workspace's signature, a plain text, the day's limits
+    let (msg, signed_digest, link) = match crate::fedlinks::receive(c, row, &item, now_ms)? {
+        crate::fedlinks::Got::Take {
+            msg,
+            signed_digest,
+            link,
+        } => (msg, signed_digest, link),
+        crate::fedlinks::Got::Duplicate => return Ok(Taken::Duplicate(false)),
+        crate::fedlinks::Got::Busy => return Ok(Taken::Busy),
+        crate::fedlinks::Got::Refused(code) => return Ok(Taken::Refused(code)),
+    };
     // the duplicate check and the store are one step: `accepted` means stored for good
     let n = c.execute(
         "INSERT INTO fed_seen(relay_id, item_id, ct_hash, at) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
@@ -780,14 +848,13 @@ fn take_one(
     if n == 0 {
         return Ok(Taken::Duplicate(false));
     }
-    let sealed = crypto::seal(
-        &app.key,
-        &format!("fed_inbox|{}|{id}", row.relay_id),
-        &plain,
-    );
+    let mid = msg["id"].as_str().unwrap_or("").to_string();
+    let digest = sha256_hex(msg.to_string().as_bytes());
+    crate::store::insert_message(c, &app.key, &msg, &digest)?;
+    crate::signgate::mark(c, &mid, &signed_digest)?;
     c.execute(
-        "INSERT INTO fed_inbox(id, partner_id, relay_id, from_addr, to_addr, type, created_ms, received_at, size, body)
-         VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,?9)",
+        "INSERT INTO fed_inbox(id, partner_id, relay_id, from_addr, to_addr, type, created_ms, received_at, size, body,
+            link, msg_id, digest) VALUES(?1,?2,?3,?4,?5,'text',?6,?7,?8,x'',?9,?10,?11)",
         params![
             id,
             row.id,
@@ -797,7 +864,9 @@ fn take_one(
             item["created_ms"].as_i64().unwrap_or(0),
             now(),
             size,
-            sealed
+            link,
+            mid,
+            signed_digest
         ],
     )?;
     room.items += 1;
@@ -806,115 +875,75 @@ fn take_one(
     Ok(Taken::Stored(s("from"), s("to"), size))
 }
 
-/// A received item, opened (for ORCH-3386 and the tests).
-pub fn inbox_item(
-    app: &AppState,
-    c: &Connection,
-    relay_id: &str,
-    id: &str,
-) -> rusqlite::Result<Option<Value>> {
-    let sealed: Option<Vec<u8>> = c
-        .query_row(
-            "SELECT body FROM fed_inbox WHERE relay_id=?1 AND id=?2",
-            params![relay_id, id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(sealed
-        .and_then(|b| crypto::open(&app.key, &format!("fed_inbox|{relay_id}|{id}"), &b))
-        .and_then(|p| serde_json::from_slice(&p).ok()))
-}
-
 // ------------------------------------------------------------------ sending
-
-fn new_item_id() -> String {
-    use rand::Rng;
-    const A: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut r = rand::thread_rng();
-    let s: String = (0..20)
-        .map(|_| A[r.gen_range(0..A.len())] as char)
-        .collect();
-    format!("fx_{s}")
-}
 
 fn outbox_aad(id: &str) -> String {
     format!("fed_outbox|{id}")
 }
 
-/// Queue a text for a partner (ORCH-3386 calls this from a workspace's send): `from_ws` is ours, `to_ws` theirs,
-/// `envelope` the workspace's msgsig v1 envelope. Seals it to the partner's box key, stores it, wakes the pusher.
-/// Returns the item id.
-pub fn queue_text(
+/// Queue a text for a partner's workspace inside the caller's transaction, with the message row it belongs to
+/// (`fedlinks::send` checked the link): seals it to the partner's box key and stores it. Returns the item id.
+pub fn queue_in(
     app: &AppState,
-    partner_id: &str,
-    from_ws: &str,
-    to_ws: &str,
-    envelope: Value,
-    reply_to: Option<&str>,
+    c: &Connection,
+    row: &Row,
+    link: &crate::fedlinks::Link,
+    msg_id: &str,
+    envelope: &Value,
 ) -> Res<String> {
-    let id = {
-        let c = app.db.lock().unwrap();
-        let me = partners::me(app, &c)?;
-        let row = partners::get_row(&c, &app.key, partner_id)?
-            .ok_or_else(|| not_found("No such partner."))?;
-        if row.state != "active" {
-            return Err(conflict("This partner is not connected."));
-        }
-        if row.paused_us || row.paused_them {
-            return Err(conflict("The partnership is paused."));
-        }
-        let card = row
-            .card
-            .as_ref()
-            .ok_or_else(|| conflict("Their stored card cannot be read."))?;
-        let from = format!("{from_ws}@{}", me.relay_id);
-        let to = format!("{to_ws}@{}", row.relay_id);
-        if !addr_ok(&from, &me.relay_id) || !addr_ok(&to, &row.relay_id) {
-            return Err(invalid("Not a workspace id."));
-        }
-        if !envelope.is_object() || reply_to.is_some_and(|r| !item_id_ok(r)) {
-            return Err(invalid("Not a text item."));
-        }
-        let id = new_item_id();
-        let item = json!({
-            "v": 1, "type": "text", "id": id, "from": from, "to": to, "created_ms": partners::now_ms(),
-            "reply_to": reply_to, "envelope": envelope,
-        });
-        let plain = partners::compact(&ITEM_FIELDS, &item);
-        if plain.len() > MAX_ITEM {
-            return Err(too_large("The text is too big for a partner (64 KB)."));
-        }
-        let info = w::item_info(
-            &me.relay_id,
-            &row.relay_id,
-            &crate::relaycard::box_key_id(&card.box_key),
-        );
-        let (enc, ct) = w::seal(
-            &card.box_key,
-            &info,
-            &w::item_aad(&me.relay_id, &row.relay_id, &id),
-            &plain,
-            None,
-        )
-        .ok_or_else(|| conflict("Their box key cannot be used."))?;
-        let wire = json!({"id": id, "enc": URL_SAFE_NO_PAD.encode(enc), "ct": URL_SAFE_NO_PAD.encode(&ct)});
-        let wire = wire.to_string();
-        c.execute(
-            "INSERT INTO fed_outbox(id, partner_id, from_addr, to_addr, type, item, size, next_at, created_at)
-             VALUES(?1,?2,?3,?4,'text',?5,?6,?7,?7)",
-            params![
-                id,
-                row.id,
-                from,
-                to,
-                crypto::seal(&app.key, &outbox_aad(&id), wire.as_bytes()),
-                wire.len() as i64,
-                now()
-            ],
-        )?;
-        id
-    };
-    wake(app, partner_id);
+    let me = partners::me(app, c)?;
+    let card = row
+        .card
+        .as_ref()
+        .ok_or_else(|| conflict("Their stored card cannot be read."))?;
+    let ws = |w: &Option<String>| w.clone().unwrap_or_default();
+    let from = format!("{}@{}", ws(&link.local_ws), me.relay_id);
+    let to = format!("{}@{}", ws(&link.remote_ws), row.relay_id);
+    if !addr_ok(&from, &me.relay_id) || !addr_ok(&to, &row.relay_id) {
+        return Err(invalid("Not a workspace id."));
+    }
+    let id = rand_id("fx_", 20);
+    let item = json!({
+        "v": 1, "type": "text", "id": id, "from": from, "to": to, "created_ms": partners::now_ms(),
+        "reply_to": null, "envelope": envelope,
+    });
+    let plain = partners::compact(&ITEM_FIELDS, &item);
+    if plain.len() > MAX_ITEM {
+        return Err(too_large(
+            "The text is too long for a partner's workspace (about 45 000 characters at most).",
+        ));
+    }
+    let info = w::item_info(
+        &me.relay_id,
+        &row.relay_id,
+        &crate::relaycard::box_key_id(&card.box_key),
+    );
+    let (enc, ct) = w::seal(
+        &card.box_key,
+        &info,
+        &w::item_aad(&me.relay_id, &row.relay_id, &id),
+        &plain,
+        None,
+    )
+    .ok_or_else(|| conflict("Their box key cannot be used."))?;
+    let wire =
+        json!({"id": id, "enc": URL_SAFE_NO_PAD.encode(enc), "ct": URL_SAFE_NO_PAD.encode(&ct)})
+            .to_string();
+    c.execute(
+        "INSERT INTO fed_outbox(id, partner_id, from_addr, to_addr, type, item, size, next_at, created_at, link, msg_id)
+         VALUES(?1,?2,?3,?4,'text',?5,?6,?7,?7,?8,?9)",
+        params![
+            id,
+            row.id,
+            from,
+            to,
+            crypto::seal(&app.key, &outbox_aad(&id), wire.as_bytes()),
+            wire.len() as i64,
+            now(),
+            link.id,
+            msg_id
+        ],
+    )?;
     Ok(id)
 }
 
@@ -924,12 +953,12 @@ pub fn wake(app: &AppState, partner_id: &str) {
     tokio::spawn(async move { push_partner(&app, &id).await });
 }
 
-/// Admin "Try again now": every waiting item of the partner is due now, given-up ones too while they are younger
-/// than 7 days (older ones the partner would refuse as too old).
+/// Admin "Try again now": every waiting item of the partner is due now. Given-up ones stay given up: their sender was
+/// told that they were not delivered (ORCH-3386).
 pub fn retry_now(c: &Connection, partner_id: &str) -> rusqlite::Result<usize> {
     let n = c.execute(
-        "UPDATE fed_outbox SET next_at=?2, state='waiting' WHERE partner_id=?1 AND created_at > ?3",
-        params![partner_id, now(), now() - ITEM_MAX_AGE_MS / 1000 + 600],
+        "UPDATE fed_outbox SET next_at=?2 WHERE partner_id=?1 AND state='waiting'",
+        params![partner_id, now()],
     )?;
     partners::log(
         c,
@@ -946,7 +975,7 @@ pub fn retry_now(c: &Connection, partner_id: &str) -> rusqlite::Result<usize> {
 pub async fn push_due(app: &AppState) {
     let ids: Vec<String> = {
         let c = app.db.lock().unwrap();
-        if let Err(e) = expire_outbox(&c) {
+        if let Err(e) = expire_outbox(&c).and_then(|_| tell_senders(app, &c)) {
             tracing::warn!("fed outbox: {e}");
         }
         c.prepare(
@@ -1075,8 +1104,8 @@ pub async fn push_partner(app: &AppState, partner_id: &str) {
                             log_item(&c, partner_id, "out", "text", from, to, *size, res, "");
                         }
                         "refused" => {
-                            let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [id]);
                             let code = partners::peer_code(r).to_string();
+                            let _ = end_item(&c, id, &code);
                             log_item(
                                 &c, partner_id, "out", "text", from, to, *size, "refused", &code,
                             );
@@ -1085,6 +1114,9 @@ pub async fn push_partner(app: &AppState, partner_id: &str) {
                             answered.remove(id);
                         }
                     }
+                }
+                if let Err(e) = tell_senders(app, &c) {
+                    tracing::warn!("fed outbox: {e}");
                 }
                 let left: Vec<&String> = batch
                     .ids
@@ -1129,6 +1161,49 @@ pub async fn push_partner(app: &AppState, partner_id: &str) {
     }
 }
 
+/// The links of a partner a text may go out on now, as a JSON list. Texts of a link that is off on our side, or gone,
+/// are taken out; texts of a link that waits (a pause, their side off) stay (ORCH-3386).
+fn live_links(app: &AppState, c: &Connection, row: &Row) -> rusqlite::Result<String> {
+    use crate::fedlinks::{of_partner, out_state, Out};
+    let mut live = vec![];
+    let mut keep = vec![];
+    for l in of_partner(c, &row.id)? {
+        match out_state(c, row, &l) {
+            Out::Live => live.push(l.id),
+            Out::Wait(_) => keep.push(l.id),
+            Out::Stop(_) => {}
+        }
+    }
+    keep.extend(live.iter().cloned());
+    let off: Vec<(String, String, String, i64)> = c
+        .prepare(
+            "SELECT id, from_addr, to_addr, size FROM fed_outbox WHERE partner_id=?1 AND state='waiting'
+             AND COALESCE(link,'') NOT IN (SELECT value FROM json_each(?2))",
+        )?
+        .query_map(params![row.id, json!(keep).to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (id, from, to, size) in &off {
+        end_item(c, id, "link_off")?;
+        log_item(
+            c,
+            &row.id,
+            "out",
+            "text",
+            from,
+            to,
+            *size,
+            "stopped",
+            "the link is off",
+        );
+    }
+    if !off.is_empty() {
+        tell_senders(app, c)?;
+    }
+    Ok(json!(live).to_string())
+}
+
 /// The next due items of a partner as one call body, with what the call needs.
 #[allow(clippy::type_complexity)]
 fn next_batch(
@@ -1144,18 +1219,25 @@ fn next_batch(
     let c = app.db.lock().unwrap();
     let me = partners::me(app, &c).ok()?;
     let row = partners::get_row(&c, &app.key, partner_id).ok()??;
-    if row.state != "active" || row.paused_us {
+    if row.state != "active" {
+        return None;
+    }
+    // also during a pause: a text whose link was switched off ends now, not when the pause does
+    let live = live_links(app, &c, &row)
+        .map_err(|e| tracing::warn!("fed links: {e}"))
+        .ok()?;
+    if row.paused_us {
         return None;
     }
     let origin = row.card.as_ref()?.origin.clone();
     let rows: Vec<(String, Vec<u8>, String, String, i64)> = c
         .prepare(
             "SELECT id, item, from_addr, to_addr, size FROM fed_outbox WHERE partner_id=?1 AND state='waiting'
-             AND next_at<=?2 ORDER BY created_at, id LIMIT ?3",
+             AND next_at<=?2 AND link IN (SELECT value FROM json_each(?4)) ORDER BY created_at, id LIMIT ?3",
         )
         .ok()?
         .query_map(
-            params![partner_id, now(), if one_by_one { 1 } else { MAX_ITEMS as i64 }],
+            params![partner_id, now(), if one_by_one { 1 } else { MAX_ITEMS as i64 }, live],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .ok()?
@@ -1169,7 +1251,7 @@ fn next_batch(
         let Some(wire) = crypto::open(&app.key, &outbox_aad(&id), &sealed)
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         else {
-            let _ = c.execute("DELETE FROM fed_outbox WHERE id=?1", [&id]);
+            let _ = end_item(&c, &id, "unreadable").and_then(|_| tell_senders(app, &c));
             log_item(
                 &c,
                 partner_id,

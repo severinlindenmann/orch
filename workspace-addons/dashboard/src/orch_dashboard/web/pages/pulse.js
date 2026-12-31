@@ -12,13 +12,11 @@ const PULSE_MIN = 60000;
 const PULSE_LAST = [[15, 'Last 15 min', '15 min'], [60, 'Last 60 min', '60 min'], [180, 'Last 3 h', '3 h']];
 const PULSE_FILTERS = [['all', 'All'], ['needs', 'Needs you'], ['files', 'Files'], ['questions', 'Questions'], ['prs', 'Pull requests']];
 const PULSE_ROWS = 8;           // tickets with steps or files drawn as traces; the rest say "N more"
-const PULSE_NEEDS = 2;          // Needs you rows before "Show N more"
 const PULSE_FOLD = 5 * PULSE_MIN;   // a helper's steps or files with less than this between them are one line
-const PULSE_WORKING = 4 * PULSE_MIN; // a helper line this young: the ticket is working
 const PULSE_KEEP = 3 * 60 * PULSE_MIN; // what the page holds (the widest time choice)
 const PULSE_SEEN = 'orch.pulse.seen';  // when the person last looked at the page (this browser)
 const pulseUi = {byId:new Map(), list:[], pending:[], paused:false, state:'idle', src:null, last:60, f:'all', open:null, sel:null,
-  fold:false, needsAll:false, seen:null, since:null, timer:null, fresh:new Set(), drawn:0, failed:false};
+  fold:false, seen:null, since:null, timer:null, fresh:new Set(), drawn:0, failed:false};
 
 // ---- the stream -----------------------------------------------------------------------------------------------
 const pulseAt = e => { const t = Date.parse(e?.at); return Number.isNaN(t) ? null : t; };
@@ -62,7 +60,8 @@ function pulseClose() {
   pulseUi.src?.close();
   pulseUi.src = null;
   clearInterval(pulseUi.timer); pulseUi.timer = null;
-  if (pulseUi.state !== 'idle') pulseLeave();
+  // the next visit counts from this leave: the time kept for this stay is read again from what pulseLeave stored
+  if (pulseUi.state !== 'idle') { pulseLeave(); pulseUi.seen = null; }
   pulseUi.state = 'idle';
 }
 let pulseDraw = 0;
@@ -75,7 +74,7 @@ function pulseSeen() {
   if (pulseUi.seen != null) return pulseUi.seen;
   let v = null;
   try { v = Number(localStorage.getItem(PULSE_SEEN + ':' + (state?.workspace || ''))) || null; } catch (_) { v = null; }
-  pulseUi.seen = v && v < Date.now() ? v : 0;
+  pulseUi.seen = v && v <= Date.now() ? v : 0;
   return pulseUi.seen;
 }
 function pulseLeave() {
@@ -182,23 +181,36 @@ function pulseStates(list) {
   for (const k of Object.values(by)) if (k.state === 'working' && now - k.work > PULSE_FOLD) set(k, k.work + PULSE_FOLD, 'quiet');
   return by;
 }
-// one entry per ticket with a line: its key, title, state now (needs / working / review / done / quiet)
-function pulseTickets(list, needsIds, now = Date.now()) {
+// The helper on a ticket now, as Live says it (ORCH-6585): both read the core's look at the helper, so Pulse never guesses
+// from the age of the last line. null = no helper; Blocked, Waiting and the like keep their word on an idle row.
+function pulseHelper(id, ticket) {
+  const s = window.DashHelpers.helperState(state?.runs?.[id], ticket);
+  return !s ? null : s.state === 'working' || s.state === 'starting' ? {state:'working', word:s.word} : s.state === 'you' ? {state:'needs'} : {state:'idle', word:s.word};
+}
+// The line of the All helpers row: Home's numbers, and who is idle.
+function pulseHelpersWord() {
+  const rows = window.DashHelpers.helperRows(tickets(), state?.runs), working = window.DashHelpers.helpersWorking(rows);
+  const idle = rows.filter(r => r.state === 'idle' && !r.finished).length;
+  return {working, text:working ? working + (working === 1 ? ' helper working' : ' helpers working') + (idle ? ', ' + idle + ' idle' : '')
+    : idle ? 'Nobody is working, ' + idle + (idle === 1 ? ' is idle' : ' are idle') : 'No helper is working'};
+}
+// one entry per ticket with a line: its key, title, state now (needs / working / review / done / idle / quiet)
+function pulseTickets(list, needsIds) {
   const by = {};
   for (const e of list) {
     const id = e.ticket?.id;
     if (!id) continue;
-    const t = by[id] || (by[id] = {id, key:e.ticket.key || '', title:e.ticket.title || '', status:e.ticket.state || '', last:0, lastReal:0, lastHelper:0});
+    const t = by[id] || (by[id] = {id, key:e.ticket.key || '', title:e.ticket.title || '', status:e.ticket.state || '', last:0, lastReal:0});
     t.last = e.t;
     if (pulseCls(e) !== 'upkeep') t.lastReal = e.t;
-    if (pulseWho(e) === 'helper') t.lastHelper = e.t;
     if (e.kind === 'state' && e.data?.to) t.status = e.data.to;
   }
   for (const t of Object.values(by)) {
     const known = typeof ticketOf === 'function' ? ticketOf(t.id) : null;
     if (known) { t.status = known.status || t.status; t.title = known.title || t.title; t.key = typeof known.key === 'string' ? known.key : t.key; }
-    t.state = needsIds.has(t.id) ? 'needs' : now - t.lastHelper < PULSE_WORKING && ['active', 'working', ''].includes(t.status || '') ? 'working'
-      : t.status === 'done' || t.status === 'wontdo' ? 'done' : t.status === 'review' ? 'review' : 'quiet';
+    const helper = pulseHelper(t.id, known || t), done = t.status === 'done' || t.status === 'wontdo';
+    t.state = needsIds.has(t.id) ? 'needs' : done ? 'done' : helper?.state === 'working' || helper?.state === 'needs' ? helper.state : t.status === 'review' ? 'review' : helper ? 'idle' : 'quiet';
+    if (t.state === helper?.state) t.word = helper.word;
   }
   return Object.values(by);
 }
@@ -228,25 +240,13 @@ function pulseSince(list, from, need, now = Date.now()) {
 }
 
 // ---- the page -------------------------------------------------------------------------------------------------
-function pulseNeedsItems() {
+// scope: '' = outside Spaces (the rows of the card), a space id = what waits in that Space's own Review (ORCH-4412)
+function pulseNeedsItems(scope = '') {
   if (typeof needsToday !== 'function') return [];
-  return array(needsToday().askedItems).filter(i => i.question || (!i.start && !i.stopped));
+  return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !window.DashHelpers.workStopped(i)));
 }
-function pulseNeedsCard(items) {
-  const rows = [];
-  for (const i of items) {
-    if (!pulseUi.needsAll && rows.length >= PULSE_NEEDS) break;
-    const fill = !rows.length;  // the page's one filled button: the first answer, as on Home
-    const row = i.question ? needQuestionRow(i, fill) : needResultRow(i, fill);
-    if (row) { row.id = 'pulse-need-' + (i.ticket || '') + '-' + (i.question || 'r'); rows.push(row); }
-  }
-  const rest = items.length - rows.length;
-  const more = rest > 0 ? h('div', {className:'card-row', 'data-key':'pulse-needs-more'}, h('button', {type:'button', className:'btn ghost sm', 'data-pulse':'needs-all'}, 'Show ' + rest + ' more'))
-    : pulseUi.needsAll && items.length > PULSE_NEEDS ? h('div', {className:'card-row', 'data-key':'pulse-needs-more'}, h('button', {type:'button', className:'btn ghost sm', 'data-pulse':'needs-few'}, 'Show fewer')) : null;
-  return h('section', {className:'card home-card', id:'pulse-needs', 'data-key':'pulse-needs', 'aria-label':'Needs you'},
-    h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'pulse-needs-n'}, String(items.length))),
-    rows.length ? [rows, more] : h('div', {className:'card-row muted', 'data-key':'pulse-needs-none'}, 'Nothing needs you now.'));
-}
+// ORCH-5456: the Spaces that wait ([{space, n}], pages/home.js): the since line counts what they ask too.
+function pulseSpaces() { return typeof spacesWaiting === 'function' ? array(spacesWaiting()) : []; }
 function pulseTools(counts) {
   const chips = h('div', {className:'chip-row', role:'group', 'aria-label':'Show', 'data-key':'pulse-chips'},
     PULSE_FILTERS.map(([id, word]) => h('button', {type:'button', className:'chip-btn' + (pulseUi.f === id ? ' sel' : ''), 'aria-pressed':String(pulseUi.f === id), 'data-pulse':'filter', 'data-f':id, 'data-key':'pulse-f-' + id},
@@ -259,9 +259,10 @@ function pulseTools(counts) {
     iconEl(pulseUi.paused ? 'play' : 'pause'), pulseUi.paused ? 'Go on' + (n ? ' · ' + n + ' new' : '') : 'Pause');
   return h('div', {className:'list-tools pulse-tools', 'data-key':'pulse-tools'}, chips, h('span', {className:'grow'}), seg, pause);
 }
-const pulsePill = s => {
+const pulsePill = (s, word) => {
+  if (s === 'idle') return h('span', {className:'pill'}, word || 'Idle');  // plain, as Live's own
   const w = {needs:['Needs you', 'needs', 'needs'], working:['Working', 'working', 'working'], review:['Review', 'check', ''], done:['Done', 'done', 'done'], quiet:['Quiet', 'todo', '']}[s] || ['Quiet', 'todo', ''];
-  return h('span', {className:'pill' + (w[2] ? ' ' + w[2] : '')}, window.UI?.statusIcon ? window.UI.statusIcon(w[1]) : null, w[0]);
+  return h('span', {className:'pill' + (w[2] ? ' ' + w[2] : '')}, window.UI?.statusIcon ? window.UI.statusIcon(w[1]) : null, word || w[0]);
 };
 const pulseNum = (n, one) => [h('b', {}, String(n)), ' ' + (n === 1 ? one : one + 's')];
 const pulseSet = (node, k, v) => { node.style.setProperty(k, v); return node; };
@@ -279,8 +280,8 @@ function pulseLine(x, o = {}) {
     tier:pulseTier(x), fold:!!x.fold && x.cls !== 'group', sel:pulseUi.sel === x.id, key:o.key ? x.ticket?.key : null, title:o.key ? x.ticket?.title : null, say:pulseSay(x),
     end:open ? [h('span', {className:'chip attn'}, 'Needs you')] : []});
 }
-// the traces' order: tickets with steps or files in the window first (one that only waits for an answer is in Needs
-// you above already, so many of them never push the work going on now out of the shown rows), then needs you,
+// the traces' order: tickets with steps or files in the window first (one that only waits for an answer is on
+// Home and Review, so many of them never push the work going on now out of the shown rows), then needs you,
 // working, the rest; the newest first
 function pulseOrder(tickets, win) {
   const moving = new Set(win.filter(e => e.ticket?.id && (pulseCls(e) === 'step' || pulseCls(e) === 'file')).map(e => e.ticket.id));
@@ -289,9 +290,9 @@ function pulseOrder(tickets, win) {
 }
 function pulseMonitor(win, from, now, needsIds) {
   const span = now - from, live = pulseUi.state === 'live' && !pulseUi.paused;
-  const all = pulseTickets(pulseUi.list, needsIds, now), states = pulseStates(pulseUi.list);
+  const all = pulseTickets(pulseUi.list, needsIds), states = pulseStates(pulseUi.list);
   const cnt = (id, c) => win.filter(e => e.ticket?.id === id && pulseCls(e) === c).length;
-  const busy = t => cnt(t.id, 'step') || cnt(t.id, 'file') || t.state === 'working' || t.state === 'needs';
+  const busy = t => cnt(t.id, 'step') || cnt(t.id, 'file') || ['working', 'needs', 'idle'].includes(t.state);
   const seen = all.filter(t => t.last >= from || t.state === 'working' || t.state === 'needs');
   const act = pulseOrder(seen.filter(busy), win);
   const shown = act.slice(0, PULSE_ROWS), quiet = seen.filter(t => !busy(t)).sort((a, b) => b.last - a.last);
@@ -304,9 +305,9 @@ function pulseMonitor(win, from, now, needsIds) {
   const lastWord = PULSE_LAST.find(l => l[0] === pulseUi.last)[1];
   const rows = [h('div', {className:'pulse-row is-head', 'data-key':'pulse-head'}, h('span', {className:'pulse-l meta'}, 'Ticket'), ax, h('span', {className:'pulse-r meta'}, lastWord))];
   const work = win.filter(e => pulseWho(e) === 'helper' && (pulseCls(e) === 'step' || pulseCls(e) === 'file'));
-  const working = all.filter(t => t.state === 'working').length, wsteps = work.filter(e => pulseCls(e) === 'step'), wfiles = work.filter(e => pulseCls(e) === 'file');
+  const {working, text:helpersWord} = pulseHelpersWord(), wsteps = work.filter(e => pulseCls(e) === 'step'), wfiles = work.filter(e => pulseCls(e) === 'file');
   rows.push(h('div', {className:'pulse-row is-all' + (working ? ' is-working' : ''), 'data-key':'pulse-all'},
-    h('div', {className:'pulse-l'}, h('span', {className:'pulse-k'}, h('b', {}, 'All helpers')), h('span', {className:'pulse-t'}, working ? working + (working === 1 ? ' helper working' : ' helpers working') : 'No helper is working')),
+    h('div', {className:'pulse-l'}, h('span', {className:'pulse-k'}, h('b', {}, 'All helpers')), h('span', {className:'pulse-t'}, helpersWord)),
     window.UI.pulseTrace({from, to:now, many:true, steps:wsteps.map(e => e.t), files:wfiles.map(e => ({t:e.t, label:pulseClock(e.t) + ' ' + pulsePlain(e)})), beat:working > 0 && live}),
     h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, pulseNum(wsteps.length, 'step'), ' · ', pulseNum(wfiles.length, 'file')),
       h('span', {className:'pulse-last'}, 'on ' + new Set(work.map(e => e.ticket?.id)).size + (new Set(work.map(e => e.ticket?.id)).size === 1 ? ' ticket' : ' tickets')))));
@@ -324,18 +325,17 @@ function pulseMonitor(win, from, now, needsIds) {
         label:pulseClock(it.t) + ' ' + pulsePlain(it)});
     }
     const steps = cnt(t.id, 'step'), files = cnt(t.id, 'file'), lastLine = ev.filter(e => pulseCls(e) !== 'upkeep').pop();
-    const need = t.state === 'needs';
-    const right = need ? h('span', {className:'pulse-r'}, h('button', {type:'button', className:'pulse-go', 'data-pulse':'goto-needs', 'data-key':'pulse-go-' + t.id}, 'Needs you, see above'),
-      lastLine ? h('span', {className:'pulse-last', title:pulsePlain(lastLine)}, pulsePlain(lastLine)) : null)
-      : h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, steps || files ? [pulseNum(steps, 'step'), ' · ', pulseNum(files, 'file')] : h('span', {className:'meta'}, 'No steps')),
+    const right = h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, steps || files ? [pulseNum(steps, 'step'), ' · ', pulseNum(files, 'file')] : h('span', {className:'meta'}, 'No steps')),
         lastLine ? h('span', {className:'pulse-last', title:pulseExact(lastLine.t) + ' · ' + pulsePlain(lastLine)}, pulseRel(lastLine.t) + ': ' + pulsePlain(lastLine)) : null);
+    const k = states[t.id], segs = [...(k?.segs || [])];
+    if (t.state !== 'working' && segs.at(-1)?.[1] === 'working') segs.push([Math.max(k.work, segs.at(-1)[0]), 'quiet']);  // it stopped: the line says so too
     const tr = window.UI.pulseTrace({from, to:now, steps:ev.filter(e => pulseCls(e) === 'step').map(e => e.t),
       files:ev.filter(e => pulseCls(e) === 'file').map(e => ({t:e.t, label:pulseClock(e.t) + ' file written: ' + (e.data?.name || pulsePlain(e))})),
-      states:[[from, 'quiet'], ...(states[t.id]?.segs || [])], marks, beat:t.state === 'working' && live});
+      states:[[from, 'quiet'], ...segs], marks, beat:t.state === 'working' && live});
     tr.dataset.pulse = 'open'; tr.dataset.tk = t.id;
     const out = [h('div', {className:'pulse-row is-' + t.state + (open ? ' is-open' : ''), 'data-key':'pulse-row-' + t.id},
       h('button', {type:'button', className:'pulse-l', 'data-pulse':'open', 'data-tk':t.id, 'aria-expanded':String(open), title:label},
-        h('span', {className:'pulse-k'}, h('span', {className:'key'}, t.key || 'Ticket'), pulsePill(t.state)), h('span', {className:'pulse-t'}, t.title)),
+        h('span', {className:'pulse-k'}, h('span', {className:'key'}, t.key || 'Ticket'), pulsePill(t.state, t.word)), h('span', {className:'pulse-t'}, t.title)),
       tr, right)];
     if (open) {
       const lines = pulseFold(ev.filter(e => pulseMatch(e, pulseUi.f))).slice(-30).reverse();
@@ -374,19 +374,31 @@ function pulsePage() {
   const now = Date.now(), from = now - pulseUi.last * PULSE_MIN;
   pulseTrim(now);
   const win = pulseUi.list.filter(e => e.t >= from && e.t <= now + 60000);
-  const needs = pulseNeedsItems(), needsIds = new Set(needs.map(i => i.ticket));
+  // a ticket that asks in a Space is "Needs you" in the traces too; its question waits in that Space's Review
+  const needs = pulseNeedsItems(), spaces = pulseSpaces(), asks = [...needs, ...spaces.flatMap(x => pulseNeedsItems(x.space.id))], needsIds = new Set(asks.map(i => i.ticket));
   const head = heading(PULSE_NAME, 'What happens in your workspace, live.', {});
-  if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard on the computer to see what happens live.'}));
+  if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard of this workspace to see what happens live.'}));
   const notice = pulseUi.state === 'offline' ? window.UI.pageNotice({what:'Not live.', still:'Trying again… Your tickets and helpers keep working.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));
-  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:needs.filter(i => i.question).length, results:needs.filter(i => !i.question).length}, now);
-  const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, since.text));
-  if (!pulseUi.list.length && !needs.length && pulseUi.state === 'live') {
+  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:asks.filter(i => i.question).length, results:asks.filter(i => !i.question).length}, now);
+  // the line leads to what waits: Review, the one Space that waits, or Home, which lists each Space (ORCH-4802)
+  const waits = needs.length ? '#review' : spaces.length === 1 ? '#space/' + spaces[0].space.id + '/review' : spaces.length ? '#home' : '';
+  const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, waits ? h('a', {href:waits, 'data-key':'pulse-since-review'}, since.text) : since.text));
+  if (!pulseUi.list.length && !asks.length && !spaces.length && pulseUi.state === 'live') {
     return fragment(head, sinceLine, window.UI.pageEmpty({title:'All quiet', text:'No helper worked in the last 3 hours and nothing waits for you. New lines show up here by themselves.', dataKey:'pulse-empty'}));
   }
   pulseUi.fresh.clear();
-  return fragment(head, notice, sinceLine, pulseNeedsCard(needs), pulseTools(pulseCounts(win, needs.length)), pulseMonitor(win, from, now, needsIds));
+  return fragment(head, notice, sinceLine, pulseTools(pulseCounts(win, asks.length)), pulseMonitor(win, from, now, needsIds));
+}
+// The mark a tap means: marks closer together than a finger is wide lie over each other, so the nearest one counts,
+// not the one drawn on top (ORCH-5731). A key press has no place: the mark that has the focus.
+function pulseMarkAt(ev) {
+  let best = ev.target.closest('.pulse-mark');
+  if (!best || !ev.detail) return best;
+  const off = m => { const r = m.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - ev.clientX); };
+  for (const m of best.parentElement.querySelectorAll('.pulse-mark')) if (off(m) < off(best)) best = m;
+  return best;
 }
 // one click handler for the page (the page is drawn again often; a node's own listener would be lost)
 globalThis.document?.addEventListener?.('click', ev => {
@@ -399,12 +411,9 @@ globalThis.document?.addEventListener?.('click', ev => {
     pulseUi.paused = !pulseUi.paused;
     if (!pulseUi.paused) { for (const e of pulseUi.pending) pulseTake(e); pulseUi.pending = []; }
   } else if (what === 'fold') pulseUi.fold = !pulseUi.fold;
-  else if (what === 'needs-all') pulseUi.needsAll = true;
-  else if (what === 'needs-few') pulseUi.needsAll = false;
-  else if (what === 'goto-needs') { pulseUi.needsAll = true; render(); document.getElementById('pulse-needs')?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); return; }
   else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseUi.failed = false; pulseConnect(); }
   else if (what === 'open') {
-    const mark = ev.target.closest('.pulse-mark');
+    const mark = pulseMarkAt(ev);
     if (mark) { pulseUi.open = b.dataset.tk; pulseUi.sel = mark.dataset.id; }
     else { pulseUi.open = pulseUi.open === b.dataset.tk ? null : b.dataset.tk; pulseUi.sel = null; }
   } else return;

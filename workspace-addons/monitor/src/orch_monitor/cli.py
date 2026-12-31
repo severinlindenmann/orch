@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, charts, remote, rules, store
+from . import act, api, catalogue, charts, remote, rules, store, words
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -96,7 +96,7 @@ def own_ticket() -> str | None:
 
 
 # The cleans a helper may run itself (by hand or through its own rule); every other entry is the person's.
-HELPER_CLEANS = ("test-homes", "pytest-temp", "vm-run-logs")
+HELPER_CLEANS = ("test-homes", "pytest-temp", "vm-run-logs", "orch-data")
 
 
 def helpers_own(r: dict) -> bool:
@@ -198,8 +198,10 @@ def computer_line(o: dict) -> str:
 
 
 def cmd_computers(args, root: Path) -> int:
-    doc = api.status(root)
-    others = doc["computers"][1:]
+    seen = {o["name"]: o for o in api.status(root)["computers"][1:]}  # as the loop saw them, at its last look
+    looks, now = remote.saved(root), time.time()
+    # one added since then has its first look saved by `computer add`; one removed since then is left out
+    others = [seen.get(c["name"]) or remote.doc_entry(c, looks.get(c["name"]), [], now) for c in remote.load(root)[0]]
     if not others:
         return emit(
             args,
@@ -272,8 +274,10 @@ def _look_words(look: dict) -> str:
         return f"It answers: processor {_n(s.cpu_pct, '%')}, memory {_n(s.memory_pct, '%')}, {disks}."
     if look.get("state") == "stopped":
         return f"{look.get('error')} Monitor reads it while it runs."
+    why = str(look.get("error") or "").strip()
+    why += "" if why.endswith((".", "!", "?")) else "."
     return (
-        f"It does not answer: {look.get('error')} Check that `ssh <host>` works without a password prompt "
+        f"It does not answer: {why} Check that `ssh <host>` works without a password prompt "
         "(key in your ssh-agent, host key known)."
     )
 
@@ -283,7 +287,7 @@ def _look_words(look: dict) -> str:
 
 def rule_line(r: dict) -> str:
     st = {"on": "on", "off": "off", "trying": "try run"}[r["state"]]
-    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {rules.describe(r)}"
+    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {words.rule_sentence(r) or rules.describe(r)}"
 
 
 def cmd_rules(args, root: Path) -> int:
@@ -323,6 +327,9 @@ def cmd_rule(args, root: Path) -> int:
                 f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
             )
         store.remove_rule(root, r["id"])
+        from . import trycard
+
+        trycard.withdraw(root, store.state(root)["rules"].get(r["id"]))
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r.get("title")})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
@@ -341,7 +348,9 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused(WHO_PERSON)
         if rules.kind_of(r["watch"]) != "programs" or r.get("builtin"):
             raise Refused("Only an added program rule can be allowed wider.")
-        nr = {**r, "wide": True, "watch": {**r["watch"], "started_by": "anyone"}, "state": "trying"}
+        # any program: also not only the one ticket's that a helper's stop rule watches by default
+        watch = {k: v for k, v in r["watch"].items() if k != "ticket"}
+        nr = {**r, "wide": True, "watch": {**watch, "started_by": "anyone"}, "state": "trying"}
         nr = rules.validate(nr)
         store.save_rule(root, nr)
         store.audit(root, {"rule": r["id"], "do": "wide", "by": who})
@@ -438,7 +447,7 @@ def rule_add(args, root: Path, who: str) -> int:
         raw["ticket"] = ticket
     if args.ends:
         raw["ends"] = args.ends
-    if args.per_hour:
+    if args.per_hour is not None:  # 0 is refused in plain words, not taken as "not given"
         raw["limits"] = {"per_hour": args.per_hour}
     try:
         r = rules.validate(raw)
@@ -473,13 +482,13 @@ def rule_add(args, root: Path, who: str) -> int:
         nxt = f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
     else:
         nxt = f"It is on. See it: orch monitor rule show {r['id']}"
-    return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
+    return emit(args, r, f"Added rule {r['id']}: {words.rule_sentence(r) or rules.describe(r)}\n{nxt}")
 
 
 def cmd_dry_run(args, root: Path) -> int:
     """What each rule would do now if its threshold counted at once ('for' ignored). Stops, cleans and tells
     nothing; for one named rule it notes the try run."""
-    from . import loop, owned, sample, targets
+    from . import config, loop, owned, sample, targets
 
     smp = sample.take()
     st = store.state(root)
@@ -487,6 +496,7 @@ def cmd_dry_run(args, root: Path) -> int:
     ow = owned.update(st["owned"], runs_now, smp.procs, smp.t)
     od = sample.orch_disk(root, smp.disks)
     folders = loop.measure_folders(root, loop.Memory(), smp.t, force=True)
+    cfg, _ = config.read(root)
     ctx = targets.Ctx(
         sample=smp,
         now=smp.t,
@@ -496,28 +506,35 @@ def cmd_dry_run(args, root: Path) -> int:
         folders=folders,
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
+        services=loop.services_now(cfg, smp),
+        computers=remote.load(root)[0],
+        looks=remote.recent(root, smp.t),  # the loop's last looks: a dry run never reaches out over the network
     )
-    from .judge import met, pick
+    from .judge import met_all, readings
 
     out = []
+    stops: dict[str, dict] = {}  # over all hit targets of the named rule: the programs it would stop
+    cleans: dict | None = None  # ... or the folders it would remove
     all_rules, _ = store.all_rules(root)
     for r in all_rules:
         if args.id and r["id"] != args.id:
             continue
         for tg in targets.build(r, ctx):
-            v = tg["values"].get(r["when"]["metric"])
-            hit = v is not None and met(r["when"], v)
+            v, second = readings(r["when"], tg["values"])
+            hit = met_all(r["when"], v, second)
             would = None
             if hit:
                 if r["then"]["do"] == "stop":
-                    vs = pick(tg.get("members") or [], r["then"].get("pick", "all"), r["then"].get("keep", 0))
+                    vs = act.would_stop(r, tg, st)  # the same programs as a go of the loop
                     would = {"stop": [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]}
+                    stops.update({f"{m['pid']}:{m.get('start')}": m for m in vs})
                 elif r["then"]["do"] == "clean":
                     cands = catalogue.find(r["then"]["entry"], root, now=smp.t, cwds=catalogue.process_dirs())
                     would = {
                         "clean": [c.path for c in cands][:50],
                         "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
                     }
+                    cleans = act._what_clean(r["then"]["entry"], cands)
                 else:
                     would = {r["then"]["do"]: True}
             out.append(
@@ -526,22 +543,35 @@ def cmd_dry_run(args, root: Path) -> int:
     if args.id and not any(r["id"] == args.id for r in all_rules):
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
     r_named = next((r for r in all_rules if r["id"] == args.id), None)
-    if args.id and r_named and any(x["hit"] for x in out):
+    # What the try-run card tells the person (trycard._would) comes from here: the same names, number and memory (or
+    # folders and size) as a try run of the loop, and no try run when nothing would be stopped or removed (ORCH-5537).
+    do = r_named["then"]["do"] if r_named else None
+    if do == "stop":
+        tried = act._what_stop(list(stops.values()))
+    elif do == "clean":
+        tried = cleans or {"count": 0}
+    else:
+        tried = {"count": sum(1 for x in out if x["hit"])}
+    if args.id and r_named and tried["count"]:
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
+        from . import trycard
+
         with _state_locked(root):
             st2 = store.state(root)
             rs = st2["rules"].setdefault(args.id, {})
-            from . import trycard
-
             trycard.count_try(rs, r_named, smp.t)
-            rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+            rs["last_try"] = {"at": smp.t, **tried, "dry_run": True}
             store.save_state(root, st2)
     lines = []
     for x in out:
         if x["hit"]:
             w = x["would"]
             what = (
-                f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                (
+                    f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                    if w["stop"]
+                    else "stop nothing"
+                )
                 if "stop" in w
                 else f"clean {len(w['clean'])} ({w['gb']} GB)"
                 if "clean" in w
@@ -631,6 +661,11 @@ def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
     from . import owned, sample
 
     smp = sample.take()
+    if verb == "stop" and not smp.procs_ok:  # unknown is not "they ended": the suggestion stays open
+        raise Refused(
+            "The list of running programs could not be read just now, so nothing was stopped. "
+            f"Try again in a moment: orch monitor stop {target}"
+        )
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]} | owned.ancestors(os.getpid(), smp.procs)
     try:
@@ -659,7 +694,9 @@ def _mb(n: int) -> str:
 
 def cmd_doctor(args, root: Path) -> int:
     """Why Monitor looks wrong: is the loop running, the last look that failed, and how big its files are."""
-    from . import runfiles, service
+    from orch import runfiles
+
+    from . import service
 
     st = store.state(root)
     err = st.get("last_error") if isinstance(st.get("last_error"), dict) else None
@@ -724,9 +761,71 @@ def _hash(s: str) -> str:
     return hashlib.sha1(s.encode()).hexdigest()[:12]
 
 
+def _is_down(alert: dict) -> bool:
+    """Is this alert about another computer that gives no answer? (one saved before ORCH-4922 names no metric)"""
+    if not str(alert.get("target", "")).startswith("computer:") or alert.get("target") == "computer:this":
+        return False
+    return alert.get("metric") == "down" or alert.get("rule") == "b-others-down"
+
+
+def _down_row(alert: dict, computers: dict) -> dict:
+    """The Home row of a computer that does not answer (ORCH-4922): its name and since when, a line of its own."""
+    name = alert["target"].partition(":")[2]
+    return {
+        "id": f"monitor:no-answer-{name}",
+        "source": "monitor",
+        "kind": "monitor:no-answer",
+        "ticket": None,
+        "title": f"{name} does not answer",
+        "text": f"{name} does not answer",
+        "tone": "warn",
+        "since": (computers.get(name) or {}).get("down_since") or alert.get("since") or api.iso(time.time()),
+        "own_line": True,
+        "cli": "orch monitor computers",
+    }
+
+
+HEALTH_AFTER_S = 180  # as the built-in rule "A computer does not answer": one missed look is no news
+
+
+def health_doc(root: Path, now: float | None = None) -> dict:
+    """Monitor's part of the Health card on Home (ORCH-4922): one chip for the other computers, nothing without any."""
+    from . import remote
+
+    now = time.time() if now is None else now
+    out = {"schema": "orch.addon-view/1", "generated_at": api.iso(now), "blocks": []}
+    if not remote.load(root)[0]:
+        return out
+    others = api.status(root)["computers"][1:]
+    off = sum(c.get("state") == "stopped" for c in others)
+    on = [c for c in others if c.get("state") != "stopped"]
+    late = api.iso(now - HEALTH_AFTER_S)
+    down = sum(c.get("state") == "down" and bool(c.get("down_since")) and c["down_since"] <= late for c in on)
+    if not on:
+        label, tone = "off", "neutral"
+    elif not down and any(c.get("state") == "unknown" for c in on):
+        label, tone = "not known", "neutral"
+    else:
+        up = sum(c.get("state") != "unknown" for c in on) - down
+        verb = "answers" if up == 1 else "answer"
+        label, tone = f"{up} of {len(on)} {verb}" + (f", {off} off" if off else ""), "warn" if down else "good"
+    out["blocks"] = [{"type": "chips", "items": [{"label": f"Computers: {label}", "tone": tone}]}]
+    return out
+
+
+def _hold_words(why: str) -> tuple[str, str]:
+    """A hold's row in plain words (Home and `orch needs`): no rule name and no measure name (ORCH-4802)."""
+    cause = words.hold_cause(why)
+    if cause == "disk":
+        return "the disk is nearly full", "They start by themselves once there is room again: free some space."
+    reason = "memory is nearly full" if cause == "memory" else "this computer is busy"
+    return reason, "They start by themselves when it calms down."
+
+
 def needs_rows(root: Path) -> list[dict]:
     doc = api.status(root)
-    rows = []
+    computers = {c.get("id"): c for c in doc.get("computers", [])[1:]}
+    rows, down = [], set()
     for h in doc.get("holding", []):
         rows.append(
             {
@@ -734,8 +833,8 @@ def needs_rows(root: Path) -> list[dict]:
                 "source": "monitor",
                 "kind": "monitor:hold",
                 "ticket": None,
-                "title": "New helpers wait",
-                "text": h["why"][:500],
+                "title": f"New helpers wait: {_hold_words(h['why'])[0]}",
+                "text": _hold_words(h["why"])[1],
                 "tone": "bad",
                 "since": h.get("since") or api.iso(time.time()),
                 "cli": "orch monitor",
@@ -744,6 +843,11 @@ def needs_rows(root: Path) -> list[dict]:
         )
     for a in doc.get("alerts", []):
         if a.get("do") == "hold_starts":
+            continue
+        if _is_down(a):
+            if a["target"] not in down:  # two rules on one computer say it once
+                rows.append(_down_row(a, computers))
+            down.add(a["target"])
             continue
         row = {
             "id": f"monitor:{_hash(a['id'])}",
@@ -856,17 +960,11 @@ def before_start(root: Path, now: float | None = None, load_now=None, restart=No
     - a hold the loop did not confirm in 3 rounds does not hold;
     - a load hold whose load is now under the rule's clear value does not hold (read here, now).
     """
-    from . import config
-
     now = time.time() if now is None else now
     st = store.state(root)
-    cfg, _ = config.read(root)
-    from .loop import HEARTBEAT_S
-
-    stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
+    stale = api.stale_after(root)
     busy = store.busy_at(root)  # a long clean keeps the holds on
-    checked = max(st.get("checked_at") or 0, busy)
-    if now - checked > stale:
+    if api.silent(root, st, now):
         (restart or _restart_loop)(root, now)
         return {"go": True}
     holds = [
@@ -900,15 +998,18 @@ def _load_cleared(root: Path, hold: dict, load_now=None) -> bool:
 def _restart_loop(root: Path, now: float) -> None:
     """Start a loop that died (once in RESTART_EVERY_S, a marker in Monitor's run folder); never fails the start."""
     with contextlib.suppress(Exception):  # the start goes on either way
-        from . import runfiles, service
+        from orch import runfiles
+
+        from . import service
 
         if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
             return
-        d = runfiles.run_dir(root, "monitor")
-        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
-            import fcntl
+        from orch.procs import file_lock  # the core's lock: Windows too (fcntl is POSIX only)
 
-            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+        d = runfiles.run_dir(root, "monitor")
+        with file_lock(d / "restart.lock", 0) as got:
+            if not got:  # two starts at once: only one tries
+                return
             mark = d / "restart-tried"
             with contextlib.suppress(OSError, ValueError):
                 if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:
@@ -964,11 +1065,14 @@ def cmd_loop(args, root: Path) -> int:
         finally:
             if srv:
                 srv.shutdown()
+                srv.server_close()
             if not updated:
                 service.forget(root, nonce)
         if updated:  # new code installed: the same process (pid, start time, record) runs it from the start
             print(f"orch monitor: new code installed, starting again {api.iso(time.time())}", flush=True)
             sys.stdout.flush()
+            if srv:  # on the same port: orch and the dashboard keep the page's address from the start (ORCH-6527)
+                os.environ["ORCH_PREFERRED_PORT"] = str(srv.server_address[1])
             try:
                 os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
             except OSError as e:
@@ -1020,7 +1124,9 @@ def cmd_loop(args, root: Path) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="orch monitor", description="This computer's numbers, rules and what they did.")
+    from orch.plainargs import PlainParser  # here: loop.code_imports imports this module in a bare Python
+
+    p = PlainParser(prog="orch monitor", description="This computer's numbers, rules and what they did.")
     p.add_argument("--dir", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd")
 
@@ -1086,11 +1192,20 @@ def parser() -> argparse.ArgumentParser:
     sp.add_argument("-n", type=int, default=10, help="how many (newest last)")
     s("view", "the dashboard tab (orch)")
     s("needs", "rows for orch needs (orch)")
+    s("health", "do the other computers answer: the Health card on Home (orch)")
     s("before-start", "may a new helper start now (orch)")
     a = s("act", "a click on the dashboard (orch)")
     a.add_argument("verb")
     a.add_argument("target", nargs="*")
     return p
+
+
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1101,7 +1216,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Refused: a target never starts with -.", file=sys.stderr)
             return 2
         argv = argv[:i] + argv[i + 1 :]
-    args = parser().parse_args(argv)
+    ap = parser()
+    args = ap.parse_args(argv)
     try:
         root = Path(args.dir) if args.dir else find_workspace(Path.cwd())
         if args.cmd in (None, "now"):
@@ -1160,6 +1276,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "view":
             print(json.dumps(view_doc(root), ensure_ascii=False))
             return 0
+        if args.cmd == "health":
+            print(json.dumps(health_doc(root), ensure_ascii=False))
+            return 0
         if args.cmd == "needs":
             print(json.dumps(needs_rows(root), ensure_ascii=False))
             return 0
@@ -1172,11 +1291,13 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_act(args, root)
         raise Refused("Unknown command. See: orch monitor --help")
     except Refused as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(e)}))
         print(f"Refused: {e}", file=sys.stderr)
         return 2
     except RuntimeError as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(e)}))
         print(f"Refused: {e}", file=sys.stderr)

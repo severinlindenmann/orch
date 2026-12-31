@@ -43,7 +43,9 @@ pub enum Scope<'a> {
     Orphans,
 }
 
-const GONE: &str = "LIKE 'ws\\_%' ESCAPE '\\' AND {c} NOT IN (SELECT id FROM workspaces)";
+/// A partner's linked workspace (ORCH-3386) is no workspace of this relay, but it is not gone: its texts stay.
+const GONE: &str = "LIKE 'ws\\_%' ESCAPE '\\' AND {c} NOT IN (SELECT id FROM workspaces)
+    AND {c} NOT IN (SELECT remote_ws FROM fed_links WHERE remote_ws IS NOT NULL AND local_ws IS NOT NULL)";
 
 fn gone(col: &str) -> String {
     format!("{col} {}", GONE.replace("{c}", col))

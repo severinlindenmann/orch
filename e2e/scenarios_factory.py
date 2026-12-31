@@ -247,7 +247,14 @@ def a18(e):
         f.human(order, s2["question"], "Ship it")
         nxt = f.f("next", order)
         check(nxt["step"] == "ship", f"next after Ship it: {nxt}")
+        # without a summary core keeps the ticket open: ship says so, and the same command finishes it (ORCH-5115)
+        f.refused("ship", order, why="summary")
+        check("finish" in f.f("next", order), "next does not say the shipped order's ticket is still open")
+        f.w.o("ticket", "summary", order, "The booking page is live.", by="agent:e2e")
+        f.w.o("ticket", "status", c1["ticket"], "done", by="human:test")  # an order waits for its open sub-tickets
         check(f.f("ship", order)["step"] == "done", "ship did not finish")
+        status = f.ticket(order)["status"]
+        check(status in ("done", "review"), f"a shipped order's ticket is still {status}")
         check(f.f("next", order)["step"] == "done", "next is not done after ship")
         check(f.ticket(order)["ext"]["factory"]["stage"] == "shipped", "stage is not shipped")
         rc, out = f.fac("view")
@@ -451,8 +458,12 @@ def _a22_body(e, H, M):
     host, member = H, M
     hroot = H.w.root
 
-    def fac(*args, data=None, ok=True):
-        rc, out, err = H.w.sh(["orch", "factory", *args, *(["--file", "-"] if data is not None else []), "--json"], input=data)
+    def fac(*args, data=None, ok=True, person=False):
+        cmd = ["orch", "factory", *args, *(["--file", "-"] if data is not None else []), "--json"]
+        if person:  # an ask adds the other workspace to a chat: a person at a terminal, a name in --by is no proof (ORCH-6481)
+            rc, out, err = e.at_terminal(cmd, cwd=H.w.root, env=H.w.env)
+        else:
+            rc, out, err = H.w.sh(cmd, input=data)
         if ok:
             check(rc == 0, f"orch factory {' '.join(map(str, args))[:70]} exit {rc}: {(err or out).strip()[-300:]}")
             return json.loads(out)
@@ -490,13 +501,17 @@ def _a22_body(e, H, M):
 
     before = len(inbox())
     # test 6: a password in a picture: the whole ask is refused and nothing leaves
-    text = fac("ask", order, "1", who, "--item", "2", "--by", "human:tester", ok=False)
+    text = fac("ask", order, "1", who, "--item", "2", "--by", "human:tester", ok=False, person=True)
     check("password" in text.lower() or "key" in text.lower(), f"the refusal does not say what was found: {text[:200]}")
     check(len(inbox()) == before, "something reached the other workspace although a picture held a secret")
     asks = [t for t in _json_of(H.o("ticket", "list", "--all", "--json", by=None)[1]) if (t.get("ext") or {}).get("factory", {}).get("role") == "ask"]
     check(not asks, "an ask ticket was made although nothing could be sent")
-    # test 1: ask with the first item only
-    res = fac("ask", order, "1", who, "--item", "0", "--by", "human:tester")
+    # a script that only writes a person's name is a helper's call: refused, and nothing leaves
+    text = fac("ask", order, "1", who, "--item", "0", "--by", "human:tester", ok=False)
+    check("A helper cannot add a workspace" in text, f"a script with a person's name was not refused as a helper: {text[:200]}")
+    check(len(inbox()) == before, "something reached the other workspace although no person asked")
+    # test 1: a person asks with the first item only
+    res = fac("ask", order, "1", who, "--item", "0", "--by", "human:tester", person=True)
     check(res["state"] in ("delivered", "queued") and res["items"] == 1 and res["pictures"] == 1, f"ask result: {res}")
     def _arrived():  # delivery takes longer on a loaded machine: wait for the card and the question, do not read once
         got = inbox()
@@ -516,7 +531,7 @@ def _a22_body(e, H, M):
     # the other side answers; the answer lands on the ask, never on the stop
     M.w.o("relay", "group", "answer", question["id"], "Keep the date visible", by=None)
     H.w.o("relay", "inbox", by=None)
-    sub = next(t for t in _json_of(H.o("ticket", "list", "--all", "--json", by=None)[1]) if (t.get("ext") or {}).get("factory", {}).get("role") == "ask")
+    sub = _json_of(H.o("ticket", "show", res["ticket"], "--json", by=None)[1])
     got = next(q for q in sub["questions"] if q.get("kind") is None)
     check(got.get("answer") == "Keep the date visible" and str(got.get("answered_by", "")).startswith("agent:"), f"answer on the ask: {got}")
     # a person decides: the ask is closed
@@ -531,7 +546,7 @@ def _a22_body(e, H, M):
     # answer a question sent there: refused outright (stronger than an ignored answer). An older path that still
     # takes the answer must have it ignored by the checks below.
     rc, out, err = H.o("answer", order, ship["question"], "Ship it", by="agent:Reports", ok=False)
-    check(rc == 0 or (rc == 2 and "Only a human answers it" in (err or out)),
+    check(rc == 0 or (rc == 2 and "Only a person answers it" in (err or out)),
           f"an agent's answer to the stop was neither taken nor refused as expected: exit {rc} {(err or out)[-200:]}")
     refused = fac("ship", order, ok=False)
     check("person" in refused.lower() or "ship it" in refused.lower(), f"ship was not refused for an agent's answer: {refused[:160]}")
@@ -672,7 +687,7 @@ def _a23_body(e):
     check(len(delegates) == 1, f"expected one delegate, got {[m['type'] for m in msgs]}")
     check(sum(1 for m in msgs if m["type"] == "file") == 1, f"not exactly one file arrived: {[m['type'] for m in msgs]}")
     # the other side allows it once and finishes; the result comes back
-    e.orch(member, "relay", "allow", delegates[0]["id"], "--once", by="human:tester")
+    e.person_at_terminal(member, "relay", "allow", delegates[0]["id"], "--once")  # only a person allows
     done = e.orchj(member, "relay", "done", delegates[0]["id"])
     tid = done.get("ticket") or done.get("id")
     check(tid, f"no ticket for the allowed task: {done}")

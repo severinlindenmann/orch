@@ -138,8 +138,14 @@ def factory_ext(ticket):
     return x if isinstance(x, dict) else {}
 
 
-def no_links(path):
-    for part in (path, *path.parents):
+def no_links(path, below=None):
+    """Refuse a link at `path` or in a folder above it. `below` (the workspace folder): only the parts under it are
+    checked; the folders above a workspace are the person's own (macOS: /tmp and /var are links themselves). A
+    path that is not under `below` is checked all the way up, as without it."""
+    parts = (path, *path.parents)
+    if below is not None and below in path.parents:
+        parts = parts[: parts.index(below)]
+    for part in parts:
         if part.is_symlink():
             raise Refused("Factory cannot use symbolic links.", "not_allowed")
 
@@ -152,7 +158,10 @@ OPENAT = hasattr(os, "O_DIRECTORY") and bool(NOFOLLOW) and os.open in os.support
 
 
 def read_bytes(path):
-    no_links(path)
+    """A file the caller names with --file: the file itself must not be a link; a linked folder above it is fine
+    (macOS: /tmp/draft.md lies under a link)."""
+    if path.is_symlink():
+        raise Refused("Factory cannot use symbolic links.", "not_allowed")
     fd = os.open(path, os.O_RDONLY | NOFOLLOW | BINARY)
     with os.fdopen(fd, "rb") as stream:
         return stream.read()
@@ -192,14 +201,15 @@ class Store:
     openat = OPENAT
 
     def __init__(self, root):
-        self.base = Path(root).absolute() / ".orch" / "addons" / "factory"
+        self.root = Path(root).absolute()
+        self.base = self.root / ".orch" / "addons" / "factory"
 
     def path(self, relative):
         p = Path(relative)
         if p.is_absolute() or ".." in p.parts or not p.parts:
             raise Refused("The Factory file path is not valid.", "invalid")
         result = self.base / p
-        no_links(result)
+        no_links(result, self.root)
         return result
 
     # Below the store folder every step is opened relative to the folder before it, without following links (openat):
@@ -207,7 +217,7 @@ class Store:
     def _dir_fd(self, parts, create=False):
         if create:
             self.base.mkdir(parents=True, exist_ok=True)
-        no_links(self.base)  # the workspace's own folders above the store: checked once
+        no_links(self.base, self.root)  # the workspace's own folders above the store: checked once
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         fd = os.open(self.base, flags)
         try:
@@ -294,7 +304,7 @@ class Store:
             except FileNotFoundError:
                 pass
         path.parent.mkdir(parents=True, exist_ok=True)
-        no_links(path)
+        no_links(path, self.root)
         tmp = path.with_name(".new-" + uuid4().hex)
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW | BINARY, 0o600)
@@ -313,7 +323,7 @@ class Store:
     def locked(self):
         lock = self.path(".lock")
         lock.parent.mkdir(parents=True, exist_ok=True)
-        no_links(lock)
+        no_links(lock, self.root)
         with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | NOFOLLOW | BINARY, 0o600), "r+b") as stream:
             _lock(stream)
             for folder in ("drafts", "proposals", "changes", "stops"):
@@ -327,7 +337,7 @@ class Store:
         versions = []
         if path.exists():
             for p in path.iterdir():
-                no_links(p)
+                no_links(p, self.root)
                 match = re.fullmatch(rf"{prefix}([1-9][0-9]*)\.{suffix}", p.name)
                 if match:
                     versions.append(int(match[1]))

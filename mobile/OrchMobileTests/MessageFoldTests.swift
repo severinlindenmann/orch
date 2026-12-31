@@ -149,6 +149,7 @@ final class MessageFoldTests: XCTestCase {
             "https://evil.example/?u=https%3A%2F%2Fpub.example%2Fa%2Fboard%2F%3Ftoken%3D\(token)",
             "https://pub.example/a/board/?u=https://evil.example/&token=\(token)",
             "https://pub.example/f/AbCdEf12?next=x#k=\(key)",
+            "https://evil.example/#https://pub.example/f/AbCdEf12#k=\(key)",
         ] {
             let url = URL(string: bad)!
             XCTAssertTrue(MarkdownBlocks.carriesKeyAstray(url), bad)
@@ -159,7 +160,8 @@ final class MessageFoldTests: XCTestCase {
 
     func testOwnLinksWithTheirTokenOrKeyStillOpen() {
         for good in ["https://pub.example/a/board/?token=\(token)", "https://pub.example/a/board/x.html?token=\(token)#top",
-                     "https://pub.example/f/AbCdEf12#k=\(key)", "https://example.com/a?b=c"] {
+                     "https://pub.example/f/AbCdEf12#k=\(key)", "https://example.com/a?b=c",
+                     "https://app.example.com/#/list?task=12", "https://cal.example.com/#week=3"] {
             XCTAssertFalse(MarkdownBlocks.carriesKeyAstray(URL(string: good)!), good)
             let s = MarkdownBlocks.inline("Open \(good) now")
             XCTAssertTrue(s.runs.contains { $0.link?.absoluteString == good }, good)

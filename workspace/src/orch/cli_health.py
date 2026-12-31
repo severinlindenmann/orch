@@ -29,17 +29,21 @@ def add_parsers(sub, common) -> None:
     # hidden from help until the owner has chosen the words (ORCH-43); the dashboard and phone use it
     p = sub.add_parser("logins", parents=[common], help=argparse.SUPPRESS)
     acts = p.add_subparsers(dest="logins_action")
-    r = acts.add_parser("renew", parents=[common], help=argparse.SUPPRESS)  # ORCH-46: the tool's own sign-in
+    r = acts.add_parser(
+        "renew", parents=[common], help="sign in again to one tool"
+    )  # ORCH-46: the tool's own sign-in
     r.add_argument("name")
     how = r.add_mutually_exclusive_group()
     how.add_argument("--code", metavar="-", help=argparse.SUPPRESS)  # '-' = the code on stdin (never argv)
     how.add_argument("--status", action="store_true", help=argparse.SUPPRESS)
     how.add_argument("--cancel", action="store_true", help=argparse.SUPPRESS)
     how.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # the background worker
-    k = acts.add_parser("replace", parents=[common], help=argparse.SUPPRESS)  # a key: new value on stdin
+    k = acts.add_parser(
+        "replace", parents=[common], help="give a key its new value (read from stdin)"
+    )  # a key: new value on stdin
     k.add_argument("name")
     # ORCH-48: a workspace's own check for any other tool, one entry (health.add_recipe)
-    a = acts.add_parser("add", parents=[common], help=argparse.SUPPRESS)
+    a = acts.add_parser("add", parents=[common], help="check the sign-in of one more tool")
     a.add_argument("name")
     a.add_argument("--command", required=True, dest="check_command", help=argparse.SUPPRESS)
     a.add_argument("--label", help=argparse.SUPPRESS)
@@ -49,7 +53,7 @@ def add_parsers(sub, common) -> None:
     a.add_argument("--key", help=argparse.SUPPRESS)
     a.add_argument("--how", help=argparse.SUPPRESS)
     a.add_argument("--sign-in", dest="sign_in", help=argparse.SUPPRESS)  # the terminal command (ORCH-218)
-    d = acts.add_parser("remove", parents=[common], help=argparse.SUPPRESS)
+    d = acts.add_parser("remove", parents=[common], help="stop checking a tool's sign-in")
     d.add_argument("name")
     # ORCH-529: the background run checks only what is due (each check keeps its own interval)
     p.add_argument("--due-only", action="store_true", dest="due_only", help=argparse.SUPPRESS)
@@ -59,6 +63,8 @@ def line(r: dict) -> str:
     """One plain sentence per row of health.overview."""
     label = r["label"]
     kind = r.get("kind") or "login"  # older saved results have no kind: they were all logins
+    # "Printer login" already says what it is: never "The Printer login login works." (ORCH-6531)
+    named = label if label.lower().endswith(" " + kind) else f"{label} {kind}"
     when = net.when(r["ends_at"]) if r["ends_at"] else ""
     n = len(r["stops"])
     on = "; ".join(f"{t['key']} {t['title']}".strip() for t in r["stops"])
@@ -70,17 +76,17 @@ def line(r: dict) -> str:
         text += " No new work starts until you sign in." if r["chosen"] else "" if how else " Sign in."
         return text + how
     if r["state"] == "renew":
-        text = f"The {label} {kind} ran out {when}." if when else f"The {label} {kind} no longer works."
+        text = f"The {named} ran out {when}." if when else f"The {named} no longer works."
         text += f" The helper cannot go on with {work}." if n else ""
         text += " No new work starts until it is renewed." if r["chosen"] else "" if how else " Renew it."
         return text + how
     if r["state"] == "soon":
-        text = f"The {label} {kind} runs out {when}." + (f" The helper then stops on {work}." if n else "")
+        text = f"The {named} runs out {when}." + (f" The helper then stops on {work}." if n else "")
         return text + how
     if r["state"] == "works":
-        return f"The {label} {kind} works until {when}." if when else f"The {label} {kind} works."
+        return f"The {named} works until {when}." if when else f"The {named} works."
     if r["state"] == "unchecked":  # ORCH-3154: nobody knows, so it is never "cannot be reached"
-        return f"The {label} {kind} was not checked. {r.get('how') or health.UNCHECKED_HOW}"
+        return f"The {named} was not checked. {r.get('how') or health.UNCHECKED_HOW}"
     if r.get("approve") == "broken":
         return f"{label}: {r.get('how') or 'the check file cannot be read.'}"
     if r.get("approve"):

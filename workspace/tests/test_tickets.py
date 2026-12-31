@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CONTRACTS
+from fakes import helper_on
 
 from orch import runs, runs_live, tickets
 from orch.errors import Refused
@@ -226,7 +227,7 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
         code, out, _ = run("wait", tid, "--until", "2030-11-20 08:00")
         assert code == 0
         assert read(proj, tid)["waiting_on"]["until"] == "2030-11-20T07:00:00Z"
-        assert "until Wed 20 Nov 08:00 (local time)" in out
+        assert "until Wed 20 Nov 2030 08:00 (local time)" in out
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -234,11 +235,11 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
 
 def test_wait_until_and_on(proj, run, new_ticket, validate):
     tid = new_ticket()
-    assert run("wait", tid, "--until", "2026-11-05T08:00:00+01:00")[0] == 0
+    assert run("wait", tid, "--until", "2030-11-05T08:00:00+01:00")[0] == 0
     t = read(proj, tid)
     validate(t)
     assert t["status"] == "waiting"
-    assert t["waiting_on"] == {"kind": "time", "until": "2026-11-05T07:00:00Z"}
+    assert t["waiting_on"] == {"kind": "time", "until": "2030-11-05T07:00:00Z"}
     assert "wake_at" not in t and "type" not in t
     for on, want in (
         ("ticket:t_other1", {"kind": "ticket", "ref": "t_other1"}),
@@ -264,14 +265,13 @@ def test_wait_until_and_on(proj, run, new_ticket, validate):
 def test_wait_clear_hands_back_to_dispatcher_unless_a_helper_runs(proj, run, new_ticket, monkeypatch):
     """ORCH-4047: after `orch wait --clear` a ticket with no run is To do (the dispatcher starts it), not
     Working with no helper; while a helper still runs on it, it stays Working."""
-    from orch import runs
 
     tid = new_ticket()
     assert run("wait", tid, "--on", "external:Monitor")[0] == 0
     assert run("wait", tid, "--clear")[0] == 0
     t = read(proj, tid)
     assert t["waiting_on"] is None and t["status"] == "ready"
-    monkeypatch.setattr(runs, "held", lambda root, key: True)
+    helper_on(monkeypatch, lambda root, key: True)
     assert run("wait", tid, "--on", "external:Monitor")[0] == 0
     assert run("wait", tid, "--clear")[0] == 0
     assert read(proj, tid)["status"] == "active"
@@ -490,7 +490,7 @@ def test_a_live_holders_lock_is_never_broken(proj, new_ticket):
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text(tickets.procs.own_token(), encoding="utf-8")  # this process: alive
     with pytest.raises(Refused, match="busy"):
-        with tickets._locked(proj, tid, wait=0.3):
+        with tickets.locked(proj, tid, wait=0.3):
             pass
     assert lock.read_text(encoding="utf-8") == tickets.procs.own_token()
 
@@ -501,7 +501,7 @@ def test_a_nameless_lock_frees_in_seconds_not_half_a_minute(proj, run, new_ticke
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text("", encoding="utf-8")
     with pytest.raises(Refused, match="busy"):  # just made: its writer is naming itself right now
-        with tickets._locked(proj, tid, wait=0.3):
+        with tickets.locked(proj, tid, wait=0.3):
             pass
     # the clock the lock code reads, not the kernel's file time (they differ at a fake clock)
     old = time.time() - 10
@@ -587,6 +587,10 @@ def test_new_with_bad_ext_makes_no_ticket(proj, run, bad):
         ("Asked q1 on c2, waiting", "Asked q1 on c2, waiting"),
         ("Answered q1: Yes please", "Answered a question: Yes please"),
         ("Edited due, owner", "Changed the due date and owner"),
+        (
+            "Patched status, superseded_by (status open -> dropped)",
+            "Changed the status and ticket that replaces it (now Won't do)",
+        ),
         ("Edited title", "Changed the title"),
         ("Edited note, summary, due", "Changed the note, summary and due date"),
         ("Patched owner, status (status open -> active)", "Changed the owner and status (now Working)"),
@@ -784,7 +788,7 @@ def test_closed_by_a_person_stops_the_live_run_and_refuses_agent_checks(
         lambda: tickets.check_start(proj, tid, "c1", "agent:claude"),
         lambda: tickets.check_remove(proj, tid, "c1", "agent:claude"),
     ):
-        with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+        with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
             write()
     assert tickets.load(proj, tid) == before
     item = tickets.check_add(proj, tid, "a person's note", "human:t")[1]  # a person still can
@@ -832,13 +836,13 @@ def test_an_agent_cannot_reopen_a_closed_ticket_a_person_can(proj, new_ticket, m
         lambda: tickets.set_status(proj, tid, "review", "agent:claude"),
         lambda: tickets.patch(proj, tid, before["revision"], '{"status": "active"}', "agent:claude"),
     ):
-        with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+        with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
             write()
     assert tickets.load(proj, tid) == before and _files(proj) == files
     monkeypatch.setenv("ORCH_AGENT", "claude")  # inside an agent run a person's name is not a person
-    with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+    with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
         tickets.set_status(proj, tid, "ready", "human:t")
-    with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+    with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
         tickets.log(proj, tid, "late line", "human:t")
     assert _files(proj) == files
     monkeypatch.delenv("ORCH_AGENT")
@@ -853,7 +857,7 @@ def test_an_active_addon_keeps_up_a_done_ticket_with_its_own_data(proj, new_tick
     from orch import addons
 
     monkeypatch.setattr(addons, "active", lambda root: {"rep": {}})
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     rep = new_ticket()
     tickets.ext_set(proj, rep, "rep", '{"every": "15 min"}', "human:t")
     tickets.set_status(proj, rep, "done", "human:t")
@@ -970,7 +974,7 @@ def test_closed_ticket_refuses_agent_ext_attach_and_attach_file_before_writing(p
     (proj / "proof.txt").write_text("proof\n")
     tickets.set_status(proj, tid, status, "human:t")
     before, files = tickets.load(proj, tid), _files(proj)
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     for write in (
         lambda: tickets.ext_set(proj, tid, "demo", '{"a": 9}', "agent:claude"),
         lambda: tickets.ext_unset(proj, tid, "demo.a", "agent:claude"),
@@ -1007,7 +1011,7 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     tickets.ext_set(proj, tid, "automation", json.dumps(rep), "human:t", schema=REPEAT_SCHEMA)
     tickets.ext_set(proj, tid, "demo", '{"a": 1}', "human:t")
     tickets.set_status(proj, tid, status, "human:t")
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     for write in (
         lambda: tickets.ext_set(
             proj, tid, "automation", '{"cron": "*/5 * * * *"}', "agent:claude", schema=REPEAT_SCHEMA
@@ -1039,6 +1043,29 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     tickets.ext_unset(proj, other, "automation", "agent:automation", schema=REPEAT_SCHEMA)
     t = tickets.load(proj, other)
     assert "automation" not in t.get("ext", {}) and t["status"] == status
+
+
+def test_a_runs_own_notes_make_no_history_line(proj, new_ticket):
+    """ORCH-5040: fields an add-on schema marks x-orch-bookkeeping make no history line; every other
+    change, the same write without that mark or by anyone else, still writes one."""
+    contract = CONTRACTS / "addons" / "automation" / "ext.schema.json"
+    schema = json.loads(contract.read_text(encoding="utf-8"))
+    tid = new_ticket()
+
+    def write(schema=schema, by="agent:automation", **data):
+        t = tickets.ext_set(proj, tid, "automation", json.dumps(data), by, schema=schema)
+        return len(t["history"]), t
+
+    first, _ = write(recurring=True, cron="*/5 * * * *", next_run="2026-11-20T00:00:00Z")
+    for n in range(50):
+        lines, t = write(last_run=f"2026-11-20T01:{n:02d}:00Z", next_run=f"2026-11-20T02:{n:02d}:00Z")
+    assert lines == first and t["ext"]["automation"]["last_run"] == "2026-11-20T01:49:00Z"
+    assert tickets.load(proj, tid)["revision"] == t["revision"] >= 51  # saved: a newer write is still noticed
+    assert write(cron="0 7 * * *", next_run="2026-11-21T07:00:00Z")[0] == first + 1
+    assert write(paused=True)[0] == first + 2
+    assert write(schema=None, last_run="2026-11-21T07:00:00Z")[0] == first + 3
+    assert write(by="human:t", last_run="2026-11-21T08:00:00Z")[0] == first + 4  # only the add-on's own notes
+    assert write(by="agent:claude", next_run="2026-11-22T07:00:00Z")[0] == first + 5
 
 
 def test_closed_ticket_keeps_a_paused_repeat_block_against_an_agent(proj, new_ticket):
@@ -1115,17 +1142,18 @@ def test_no_agent_callable_op_writes_as_system():
         "ask_for_changes",
         "set_prepare",  # where a prepare run stands: written by orch's run code only (ORCH-738), no CLI
     }
-    tree = ast.parse(Path(tickets.__file__).read_text(encoding="utf-8"))
+    here = Path(tickets.__file__)  # with the files its topics moved to (ORCH-4927)
+    trees = [ast.parse(p.read_text(encoding="utf-8")) for p in [here, *here.parent.glob("tickets_*.py")]]
     bad = []
-    for fn in ast.walk(tree):
+    for fn in (n for tree in trees for n in ast.walk(tree)):
         if not isinstance(fn, ast.FunctionDef) or fn.name in bookkeeping:
             continue
         if "by" not in {a.arg for a in fn.args.args + fn.args.kwonlyargs}:
             continue
         for n in ast.walk(fn):
-            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "apply_op":
+            if isinstance(n, ast.Call) and ast.unparse(n.func) in ("apply_op", "tickets.apply_op"):
                 for k in n.keywords:
-                    if k.arg == "by" and isinstance(k.value, ast.Name) and k.value.id == "SYSTEM":
+                    if k.arg == "by" and ast.unparse(k.value) in ("SYSTEM", "tickets.SYSTEM"):
                         bad.append(f"{fn.name}:{n.lineno}")
     assert not bad, f"ops with a `by` that write as SYSTEM: {bad}"
 
@@ -1276,3 +1304,68 @@ def test_proof_state_guard_part_needs_no_task():
         _t([c], done_when="The proxy name and the facts; nothing changed on the server.")
     )
     assert ps["uncovered"] == []
+
+
+def test_an_empty_summary_never_replaces_the_handover(proj, run, new_ticket):
+    tid = new_ticket()
+    assert run("ticket", "summary", tid, "Important handover")[0] == 0
+    for empty in ("", "  \n "):
+        code, _, err = run("ticket", "summary", tid, empty)
+        assert code == 2 and "stays" in err and "orch ticket summary" in err
+    assert read(proj, tid)["summary"] == "Important handover"
+
+
+@pytest.mark.parametrize("options", [("", " "), ("Yes", ""), ("Yes", "Yes"), ("Yes", " yes ")])
+def test_answer_buttons_are_never_blank_or_twins(proj, run, new_ticket, options):
+    tid = new_ticket()
+    code, _, err = run("ask", tid, "Pick", "--option", options[0], "--option", options[1])
+    assert code == 2 and "--option" in err
+    assert not json.loads(run("ticket", "show", tid, "--json")[1])["questions"]
+
+
+def test_a_wait_in_the_past_is_refused_and_another_year_is_named(proj, run, new_ticket):
+    tid = new_ticket()
+    code, _, err = run("wait", tid, "--until", "2020-01-01T09:00")
+    assert code == 2 and "in the past" in err and "2020" in err
+    assert not read(proj, tid).get("waiting_on")
+    code, out, _ = run("wait", tid, "--until", "2999-12-23T09:00")
+    assert code == 0 and "2999" in out
+
+
+def test_finishing_with_an_empty_summary_keeps_the_old_one(proj, run, new_ticket):
+    tid = new_ticket()
+    assert run("ticket", "summary", tid, "Where it stands")[0] == 0
+    code, _, err = run("ticket", "status", tid, "done", "--summary", "")
+    assert code == 0, err
+    assert read(proj, tid)["summary"] == "Where it stands"
+
+
+def test_done_when_is_not_split_at_an_abbreviation():
+    """ORCH-5160: 'no. 4711' became two parts and one of them showed as having no task."""
+    assert tickets.done_when_parts(
+        "Order no. 4711 is sent. The list, e.g. Inter, is short; Dr. Meier agrees"
+    ) == [
+        "Order no. 4711 is sent.",
+        "The list, e.g. Inter, is short",
+        "Dr. Meier agrees",
+    ]
+    assert tickets.done_when_parts("Say no. Then stop.") == ["Say no.", "Then stop."]  # a real sentence end
+    ps = tickets.proof_state(
+        _t([_c("c1", covers="Order no. 4711 is sent")], done_when="Order no. 4711 is sent")
+    )
+    assert ps["uncovered"] == []
+
+
+def test_done_when_list_numbers_are_no_parts():
+    """Issue 7402: "1." became a part of its own, which no task can cover, so Review was refused twice."""
+    dw = "1. A helper changes no other ticket. 2. The docs say so.\n3. A test is green; 4. No file is lost"
+    assert tickets.done_when_parts(dw) == [
+        "A helper changes no other ticket.",
+        "The docs say so.",
+        "A test is green",
+        "No file is lost",  # still first word "No": a guard, never asked for
+    ]
+    proven = ["A helper changes no other ticket", "The docs say so", "A test is green"]
+    ps = tickets.proof_state(_t([_c("c1", proves=proven)], done_when=dw))
+    assert ps["uncovered"] == []
+    assert tickets.done_when_parts("The port is 8780. Then stop.") == ["The port is 8780.", "Then stop."]

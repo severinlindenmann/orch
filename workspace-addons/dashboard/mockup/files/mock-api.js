@@ -1,6 +1,7 @@
 /* Files page mockup: answers the page's /api/* calls from data.js (window.FILES_DATA) in the browser, so the mockup
    runs the product's own files.js (workspace-addons/files/src/orch_files/web/files.js) and cannot drift from it.
-   ?state=loading shows the first reading (names ready, text follows), ?state=empty a workspace with no files. */
+   ?state=loading shows the first reading (names ready, text follows), ?state=empty a workspace with no files,
+   ?state=away a server that does not answer, ?state=gone files that were deleted since the list was read. */
 (() => {
   'use strict';
   const D = window.FILES_DATA, params = new URLSearchParams(location.search);
@@ -83,7 +84,7 @@
     if (path === '/api/recent') return {files: rows.slice().sort((a, b) => b.changed - a.changed).slice(0, 30)};
     if (path === '/api/new') return {files: rows.filter(r => r.changed > secs(D.lastLooked)).sort((a, b) => b.changed - a.changed)};
     if (path === '/api/starred') return {files: rows.filter(r => stars.has(r.path))};
-    if (path === '/api/preview') return preview(p.get('p'));
+    if (path === '/api/preview') return STATE === 'gone' ? {type: 'md', name: (byPath.get(p.get('p')) || {}).title, state: 'gone'} : preview(p.get('p'));
     if (path === '/api/act') { const a = JSON.parse(body || '{}'); a.op === 'star' ? stars.add(a.args.path) : stars.delete(a.args.path); return {result: {stars: stars.size}}; }
     return null;
   };
@@ -91,6 +92,7 @@
   window.fetch = async (input, opts) => {
     const u = new URL(String(input), location.href);
     if (!u.pathname.startsWith('/api/')) return real(input, opts);
+    if (STATE === 'away') return new Response('', {status: 503});
     const data = answer(u, opts && opts.body);
     await new Promise(r => setTimeout(r, 30));
     return data == null ? new Response('not found', {status: 404}) : new Response(JSON.stringify(data), {status: 200, headers: {'Content-Type': 'application/json'}});

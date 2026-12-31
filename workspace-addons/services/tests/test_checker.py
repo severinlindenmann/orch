@@ -49,6 +49,17 @@ def test_watch_runs_the_check_every_round_and_frees_its_lock(ws):
     assert service.running_pid(ws) is None
 
 
+def test_a_check_started_by_its_own_command_is_not_called_stopped(ws):
+    """`orch services start` is not in the core's list of what orch started: the loop says itself that it runs, or
+    Home and `orch status` say "not started yet" while it does its work."""
+    from orch import services as core
+
+    seen = []
+    service.watch(ws, lambda: seen.append(core._heartbeat(ws, "services")), sleep=_never_sleep, rounds=1)
+    assert seen == [True]
+    assert not core._heartbeat(ws, "services")  # ended: no longer said to run
+
+
 def test_watch_ends_when_services_is_turned_off(ws, monkeypatch):
     calls = []
     on = iter([True, False])
@@ -163,9 +174,14 @@ def test_the_checker_runs_and_stops_as_a_real_process(ws, tmp_path, monkeypatch)
     try:
         assert service.running_pid(ws) == pid
         assert service.start(ws) == pid  # a second start keeps the one that runs
+        end = time.monotonic() + 10
+        while not (ws / ".orch/run/services/alive").exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert (ws / ".orch/run/services/alive").exists()
     finally:
         assert service.stop(ws) is True
     assert [c.wait(timeout=10) for c in children]  # reap it (in real use the core's call has ended already)
+    assert not (ws / ".orch/run/services/alive").exists()  # a stopped check is not said to run
     assert service.stop(ws) is False
     assert service.running_pid(ws) is None
 

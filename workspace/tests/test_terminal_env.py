@@ -6,6 +6,7 @@ came first on PATH, so helper runs got cmux's hooks and tools, and quitting cmux
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, cli, detach, launchenv, runs, services
+from orch import adapters, addons, cli, detach, launchenv, procs, runs, services
 from orch.diag_checks import addon_terminal_env
 
 posix = pytest.mark.skipif(os.name == "nt", reason="Windows keeps the caller's environment")
@@ -103,6 +104,67 @@ def test_a_test_install_keeps_its_harness_but_never_the_terminal(terminal_path):
     assert out["PATH"].split(os.pathsep) == [terminal_path["own"], terminal_path["gone"]]
 
 
+HELPER = {
+    "ORCH_RUN": "r_1", "ORCH_TICKET": "t_1", "ORCH_AGENT": "claude", "ORCH_VIA": "cli", "CLAUDECODE": "1",
+    "ORCH_HANDED_ENV": "SOME_KEY", "SOME_KEY": "x",
+}  # fmt: skip
+
+
+def test_an_addon_orch_starts_never_carries_the_helper_that_ran_the_command(tmp_path, monkeypatch):
+    """ORCH-5363: an update a helper's ticket started left ORCH_TICKET in the automation's environment, so
+    orch took its own background program for a helper and refused every start on a stored key."""
+    seen = {}
+
+    def run(argv, **kw):
+        seen[argv[-2]] = kw["env"]
+        return subprocess.CompletedProcess(argv, 0, '{"running": true}', "")
+
+    monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
+    monkeypatch.setattr(services.detach, "run", lambda *a, **k: None)
+    for k, v in {**HELPER, "HTTPS_PROXY": "http://proxy:3128"}.items():
+        monkeypatch.setenv(k, v)
+    for sub in ("start", "stop"):
+        services._call(tmp_path, "automation", {"run": "x_addon"}, sub)
+    assert not set(HELPER) & set(seen["start"])
+    assert adapters.helper_mark(seen["start"]) is None
+    assert seen["start"]["HTTPS_PROXY"] == "http://proxy:3128" and seen["start"]["ORCH_ADDON"] == "automation"
+    assert seen["stop"]["ORCH_TICKET"] == "t_1"  # only the program that stays loses them
+
+
+def test_an_addons_own_command_still_sees_the_helper(tmp_path, monkeypatch):
+    """`orch services restart <id>` goes the same way as a start and refuses a helper by these names."""
+    seen = {}
+
+    def run(cmd, root, env, limit):
+        seen.update(env)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(detach, "run", run)
+    env = {"PATH": os.environ["PATH"], **HELPER}
+    assert addons._start_detached(tmp_path, "services", ["x"], env) == 0
+    assert {k for k in HELPER if k in seen} == set(HELPER) - {"SOME_KEY", "ORCH_HANDED_ENV"}  # no handed key
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_a_program_that_stays_carries_no_helper(tmp_path, monkeypatch, given):
+    """ORCH-6761: `orch <add-on> start` from a helper keeps the names for the add-on's own check; the program
+    it leaves running (procs.service_start, the one door) holds neither them nor the handed keys."""
+    handed = {**HELPER, "ORCH_MCP_KEY": "x", "ORCH_RUN_TOKEN_FILE": "/x/token"}
+    for k, v in {**handed, "HTTPS_PROXY": "http://proxy:3128"}.items():
+        monkeypatch.setenv(k, v)
+    env = {**os.environ, "ORCH_ROOT": str(tmp_path)} if given else None
+    out = tmp_path / "env.json"
+    code = "import json, os, sys; open(sys.argv[1], 'w').write(json.dumps(dict(os.environ)))"
+    kw = {"env": env} if given else {}
+    assert procs.service_start(tmp_path, [sys.executable, "-c", code, str(out)], **kw).wait(60) == 0
+    seen = json.loads(out.read_text(encoding="utf-8"))
+    assert not set(handed) & set(seen)
+    assert adapters.helper_mark(seen) is None
+    assert seen["HTTPS_PROXY"] == "http://proxy:3128"
+    assert os.environ["ORCH_TICKET"] == "t_1"  # this command keeps its own
+
+
 @posix
 def test_the_addon_start_gets_no_terminal_variable_or_folder(terminal_path, tmp_path, monkeypatch):
     seen = {}
@@ -112,6 +174,7 @@ def test_the_addon_start_gets_no_terminal_variable_or_folder(terminal_path, tmp_
         return subprocess.CompletedProcess(argv, 0, '{"running": true}', "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setenv("PATH", terminal_path["PATH"])
     monkeypatch.setenv("CMUX_SOCKET_PATH", "/tmp/cmux.sock")
     assert services._call(tmp_path, "automation", {"run": "x_addon"}, "start") == {"running": True}
@@ -133,7 +196,7 @@ def test_the_start_goes_through_the_service_manager_when_it_can(tmp_path, monkey
     monkeypatch.setattr(detach, "run", fake)
     monkeypatch.setattr(services.subprocess, "run", lambda *a, **k: pytest.fail("started directly"))
     assert services._call(tmp_path, "files", {"run": "x_addon"}, "start") == {"running": True, "pid": 5}
-    assert calls == [("start", tmp_path, 60)]
+    assert calls == [("start", tmp_path, services.START_LIMIT)]
 
     monkeypatch.setattr(detach, "run", lambda *a: detach.Done(1, "", "Refused: port in use\n"))
     assert services._call(tmp_path, "files", {"run": "x_addon"}, "start") == {"error": "port in use"}
@@ -143,7 +206,7 @@ def test_the_start_goes_through_the_service_manager_when_it_can(tmp_path, monkey
 
     monkeypatch.setattr(detach, "run", slow)
     assert (
-        "did not answer within 60 seconds"
+        f"did not answer within {services.START_LIMIT} seconds"
         in services._call(tmp_path, "files", {"run": "x"}, "start")["error"]
     )
 
@@ -290,6 +353,11 @@ def test_an_addon_command_honours_its_own_dir(tmp_path):
     assert cli._addon_dir_root(["status", "--", "--dir", str(ws)], here) == here  # after `--` it is a value
     assert cli._addon_dir_root(["--dir", str(tmp_path), "status"], here) == here  # not a workspace
     assert cli._addon_dir_root(["status"], here) == here
+    # ORCH-5414: the short forms the add-ons' parsers take, and a folder inside the workspace: the checks
+    # read the workspace the add-on will use
+    (ws / "sub").mkdir()
+    for front in (["--di", str(ws)], [f"--di={ws}"], ["--d", str(ws)], ["--dir", str(ws / "sub")]):
+        assert cli._addon_dir_root([*front, "stop"], here) == ws.resolve(), front
 
 
 @posix

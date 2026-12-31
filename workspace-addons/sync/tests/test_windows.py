@@ -2,7 +2,7 @@
 (addons.yml, sync-windows), where they meet what Linux never shows: the locale's cp1252 as the default text
 encoding, Git for Windows' system core.autocrlf=true and Windows paths.
 
-1. The Backup page builds from a real sync (view.build hides a failing status behind "Can't read sync status").
+1. The Backup page builds from a real sync (view.build hides a failing status behind "Can't read the backup status").
 2. A state file and a workspace folder with an accented letter ('Í') read back as written.
 3. With core.autocrlf=true, ticket files keep their exact bytes (CRLF too) and a second pass finds nothing new.
 """
@@ -43,7 +43,7 @@ def test_backup_page_builds_from_a_real_sync(root):
     assert "notice" not in built, built.get("notice")
     assert built["blocks"][0]["type"] == "settings"
     shown = rows(built)
-    assert shown["Last synced"] != "never"
+    assert shown["Last backup"] != "never"
     assert shown["What"].split()[:1] == ["1"], shown["What"]  # one ticket synced
     assert shown["Status"] == view.STATE["synced"][0]
     choice = next(b for b in built["blocks"] if b["type"] == "radio")
@@ -72,7 +72,7 @@ def test_accented_state_file_and_folder_read_back(tmp_path):
     ]
     built = page(root)
     assert f"the {ACCENT}dea B{ACCENT}ro folder" in rows(built)["Where"]
-    listed = next(b for b in built["blocks"] if b["title"] == "Last 5 syncs")
+    listed = next(b for b in built["blocks"] if b["title"] == "Last 5 backups")
     assert listed["items"][0]["title"].endswith(f"B{ACCENT}ro: 1 ticket")
     synced = repo.git(root, "cat-file", "blob", f"HEAD:{TICKET}").stdout
     assert json.loads(synced.decode("utf-8"))["title"] == f"{ACCENT}ndice de clientes"

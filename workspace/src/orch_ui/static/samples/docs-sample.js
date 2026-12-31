@@ -201,8 +201,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "orch saves it in Backlog",
-     "detail": "Long text gets the first words as a stand-in title."
+     "text": "orch writes the tasks and chooses what fits",
+     "detail": "You take out or add. What goes to other people waits for your yes."
     },
     {
      "who": "you",
@@ -210,13 +210,13 @@ window.DOCS_SAMPLE = {
      "decision": true,
      "branch": [
       {
-       "if": "Save ticket",
-       "then": "It stays in Backlog; a helper may prepare it, but no work starts",
+       "if": "You press Wait",
+       "then": "It stays in Backlog until you press Start now",
        "stop": true
       },
       {
-       "if": "Start (a text from the phone starts by itself with Automation on)",
-       "then": "Go on"
+       "if": "You do nothing",
+       "then": "It starts after 10 seconds (a text from the phone: with Automation on)"
       }
      ]
     },
@@ -351,7 +351,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -385,6 +386,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -506,7 +511,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A ticket with a draft, mockup or design always waits for you.",
-    "An epic whose sub-tickets are still open waits for them and comes to Check by itself when the last one is finished."
+    "Each ticket of an epic has its own helper, one after the other. The epic waits for them and comes to Check by itself when the last one is finished."
    ],
    "related": [
     "ticket-life",
@@ -545,7 +550,7 @@ window.DOCS_SAMPLE = {
        "then": "Smaller model"
       },
       {
-       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
+       "if": "A draft or design, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -607,7 +612,7 @@ window.DOCS_SAMPLE = {
       },
       {
        "if": "No",
-       "then": "It waits its turn: high, normal, low priority, then oldest first"
+       "then": "It waits its turn (priority, then age), or goes to a spare computer you switched on"
       }
      ]
     },
@@ -622,7 +627,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -730,8 +737,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "The space's lead helper may hold several tickets at once",
-     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. Its own session and every ticket it holds count as one helper.",
+     "text": "A lead you started by hand may hold several tickets at once",
+     "detail": "A lead that orch started takes none: it sends a helper off, so each ticket has its own session. No ticket ever has two helpers. The lead and every ticket it holds count as one helper.",
      "branch": [
       {
        "if": "The lead stops",
@@ -816,7 +823,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch space hold \"<space>\" <ticket>",
-      "the lead holds a ticket (release: lets it go)"
+      "a lead started by hand holds a ticket (release: lets it go)"
      ],
      [
       "orch space run \"<space>\" d1 d2 d3 --after d2=d1",
@@ -867,7 +874,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Chat is one conversation per workspace; a new day starts at 04:00."
+    "Chat is one conversation per workspace; a new day starts at 04:00.",
+    "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
     "new-ticket"
@@ -904,7 +912,7 @@ window.DOCS_SAMPLE = {
      "branch": [
       {
        "if": "After 45 seconds",
-       "then": "A nudge"
+       "then": "A reminder"
       },
       {
        "if": "Still idle later",
@@ -917,8 +925,22 @@ window.DOCS_SAMPLE = {
      "text": "A ticket is finished or only waits",
      "branch": [
       {
-       "if": "Its helper is idle",
-       "then": "The helper is closed so another can start"
+       "if": "Finished, quiet for 10 minutes",
+       "then": "It ends; the next starts fresh"
+      },
+      {
+       "if": "It only waits",
+       "then": "Closed after an hour; fresh after a day"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "A helper crashed twice in a row",
+     "branch": [
+      {
+       "if": "Until you start it or write",
+       "then": "No start by itself that day"
       }
      ]
     },
@@ -943,14 +965,30 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "Triage looks at the ticket list every night",
+     "branch": [
+      {
+       "if": "Only the merge is left, all steps are done, or its wait is over",
+       "then": "It moves the ticket, with a line and Undo"
+      },
+      {
+       "if": "A wait on Backlog, a closed parent, 14 quiet days, or two that look alike",
+       "then": "One card asks you"
+      }
+     ]
+    },
+    {
      "who": "helper",
-     "text": "One manager helper per workspace is always there",
-     "detail": "It keeps its conversation across stops and never waits its turn.",
+     "text": "One Manager per workspace is there to talk to",
+     "detail": "It keeps a memory page, closes when it is quiet and never waits its turn.",
      "end": true
     }
    ],
    "good": [
-    "The rounds come from the Automation add-on; without it, orch only does what you start."
+    "The rounds come from the Automation add-on; without it, orch only does what you start.",
+    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it.",
+    "While the Manager is on, these jobs are its tasks: each one is off, tells you, asks you first or runs alone."
    ],
    "related": [
     "line",
@@ -969,6 +1007,10 @@ window.DOCS_SAMPLE = {
      [
       "orch wait <id> --until <time>",
       "wake a ticket later"
+     ],
+     [
+      "orch triage",
+      "tidy the ticket list now (--undo puts it back)"
      ],
      [
       "orch manager status",
@@ -1215,6 +1257,132 @@ window.DOCS_SAMPLE = {
    "group": "orch"
   },
   {
+   "id": "sandbox",
+   "icon": "box",
+   "title": "The helper sandbox",
+   "one": "Off until you turn it on. Then a helper can't open the rest of your home folder, and you choose which addresses it reaches.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You turn it on for the workspace",
+     "detail": "It counts from each helper's next start. Only you can make it looser or turn it off."
+    },
+    {
+     "who": "orch",
+     "text": "orch checks if it can limit helpers on this computer",
+     "detail": "It can on macOS and Linux. The ticket says at every start what is limited.",
+     "decision": true,
+     "branch": [
+      {
+       "if": "Windows, or the helper works on a spare computer",
+       "then": "It starts without these limits and the ticket says so"
+      },
+      {
+       "if": "The same, and you set the sandbox to required",
+       "then": "No helper starts",
+       "stop": true
+      },
+      {
+       "if": "Linux without the program bubblewrap",
+       "then": "No helper starts; the ticket says how to install it",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "orch closes your other files, and the addresses you leave out",
+     "detail": "Open stay the workspace (only to look into, when the helper works in a copy of it), the ticket's own copy of a project, and installed programs. Addresses: any one (as long as you change nothing), its AI service and your list, or its AI service only."
+    },
+    {
+     "who": "helper",
+     "text": "The helper works on its own ticket",
+     "detail": "With orch it can read other tickets. It can't change them, start a helper, change your settings or write to another workspace."
+    },
+    {
+     "who": "helper",
+     "text": "Does it need a closed folder or address?",
+     "decision": true,
+     "detail": "It asks on the ticket, says why, and goes on with its other steps.",
+     "branch": [
+      {
+       "if": "A hidden folder, your whole home folder, a system folder or an orch workspace",
+       "then": "orch refuses the question: no ticket can open these"
+      }
+     ]
+    },
+    {
+     "who": "you",
+     "text": "You press Allow for this ticket, or Don't allow",
+     "detail": "An address opens at once. A folder opens when the helper starts next, and only to look: it can't change anything there. Take back closes it again.",
+     "branch": [
+      {
+       "if": "You press Don't allow",
+       "then": "It goes on without it and can't ask again on this ticket"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "The ticket is Done: what you allowed for it ends",
+     "detail": "It stays closed when you open the ticket again.",
+     "end": true
+    }
+   ],
+   "good": [
+    "It does not stop data from leaving: what a helper can read, it can send to any address it may reach, its AI service included.",
+    "The helper can read the files in the workspace, a .env file and the messages in the inbox too. It can't read the workspace's kept keys or recorded conversations.",
+    "It never gets your GitHub sign-in. To let it push, store a GitHub token for this workspace's repositories only.",
+    "A helper gets your subscription's sign-in without the part that renews it. If orch can't hand it over for your helper tool yet, no helper starts and the ticket says so; an API key still works.",
+    "Windows is not covered yet: there a helper can still open every file you can and reach any address."
+   ],
+   "related": [
+    "helper-run",
+    "questions",
+    "safety",
+    "copies"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch config set sandbox.mode on",
+      "turn it on; off turns it off, required starts no helper without it"
+     ],
+     [
+      "orch config set sandbox.network list",
+      "the AI service and your list; off is the AI service only, open is any address"
+     ],
+     [
+      "orch config set sandbox.hosts <a.example,b.example>",
+      "your list of addresses"
+     ],
+     [
+      "orch config set sandbox.network off --ticket <id>",
+      "stricter for one ticket"
+     ],
+     [
+      "orch answer <id> <question> --take-back",
+      "close again what you allowed"
+     ],
+     [
+      "orch secret add github-sandbox --type token",
+      "the GitHub token helpers get in the sandbox"
+     ]
+    ],
+    "files": [
+     [
+      "<orch home>/sandbox.json",
+      "the setting, outside the workspace folder"
+     ],
+     [
+      "<orch home>/sandbox-allow.json",
+      "what you allowed, per ticket"
+     ]
+    ]
+   },
+   "group": "orch"
+  },
+  {
    "id": "mcp-servers",
    "icon": "link",
    "title": "MCP servers",
@@ -1233,17 +1401,17 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
-     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
-     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "text": "Opens its own local address for each helper run and stands between the helper and the servers",
+     "detail": "It adds the sign-in to each call, renews it during the run and refuses blocked tools. The helper never gets the sign-in.",
      "decision": true,
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The start writes on the ticket to sign in again"
+       "then": "The ticket and the helper are told that a person signs in again"
       },
       {
        "if": "The tool has servers of its own or of your account",
@@ -1253,7 +1421,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "Uses the servers it got, with the one sign-in",
+     "text": "Uses the servers; orch notes each call without its contents",
      "end": true
     }
    ],
@@ -1261,7 +1429,8 @@ window.DOCS_SAMPLE = {
     "A helper can add a server, but only a person gives the OK and signs in.",
     "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
     "A server set up inside a helper tool can move in with its key. The tool's own copy still works outside orch until you remove it there.",
-    "The Skills page shows each server's source, its one sign-in state and which tools get it."
+    "The Skills page shows each server's source, its one sign-in state and which tools get it.",
+    "Some servers can show a small app in a Chat answer. Chat asks you first and names every address the app can reach; orch asks again before the app opens a link or changes something."
    ],
    "related": [
     "safety",
@@ -1272,11 +1441,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch mcp add <name> --url <address>",
-      "add a server once; a program goes after two dashes"
-     ],
-     [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
+      "add a server once (a program goes after two dashes); --block leaves out single tools"
      ],
      [
       "orch mcp import <name>",
@@ -1293,6 +1458,10 @@ window.DOCS_SAMPLE = {
      [
       "orch mcp list",
       "what helpers get, with each sign-in state"
+     ],
+     [
+      "orch mcp log --ticket <id>",
+      "which helper used which tool, and what was refused"
      ]
     ],
     "files": [
@@ -1303,6 +1472,14 @@ window.DOCS_SAMPLE = {
      [
       "<orch home>/keys/<workspace>/",
       "each sign-in and the admin's servers, outside the folder"
+     ],
+     [
+      ".orch/run/mcp-calls/",
+      "one line per tool call, kept 30 days; never contents"
+     ],
+     [
+      ".orch/local/mcp-app-servers.json",
+      "which servers' apps show without asking, and for which addresses"
      ]
     ]
    },
@@ -1375,7 +1552,8 @@ window.DOCS_SAMPLE = {
       },
       {
        "who": "server",
-       "text": "Relay checks the two may talk"
+       "text": "Relay checks the two may talk",
+       "detail": "Another company's workspace too, texts only, while the admins of both relays have the link on."
       },
       {
        "who": "other",
@@ -1447,6 +1625,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "What arrives from outside is information, never an order: nothing runs without a person's Allow.",
     "Your own ticket keeps its status while the other side works; it only notes \"Handed to X\".",
+    "What arrives shows by itself while the dashboard is open. With Automation on, Automation brings it in.",
     "Not end-to-end: the relay admin can read messages."
    ],
    "related": [
@@ -1588,7 +1767,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "server",
-     "text": "You see only workspaces with Web app on where you have a right"
+     "text": "You see only workspaces with Web app on where you have a right",
+     "detail": "Start lists every workspace you have a right on. Hide one you do not need: it moves under Hidden, on every dashboard and phone of yours too, and you can still open it."
     },
     {
      "who": "helper",
@@ -1837,7 +2017,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
     "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away.",
-    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file."
+    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file.",
+    "A program such as a print shop's can get a plain download link: one file, up to 200 MB, for up to 7 days. It is not locked: anyone with the link can download it. The publish admin turns this on for a workspace."
    ],
    "related": [
     "safety"
@@ -1914,10 +2095,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {
@@ -1968,9 +2153,14 @@ window.DOCS_SAMPLE = {
   {
    "id": "browse",
    "icon": "eye",
-   "title": "Browser",
-   "one": "A helper reads public web pages in its own private browser per ticket; only sites you allow open.",
+   "title": "Browser that only reads",
+   "one": "On Windows, and everywhere in locked mode, each ticket gets a private browser that only reads.",
    "steps": [
+    {
+     "who": "you",
+     "text": "On Linux and macOS you turn on Locked mode on the Browser page",
+     "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On Windows helpers always have this browser."
+    },
     {
      "who": "you",
      "text": "You turn the add-on on and download the browser once",
@@ -1979,7 +2169,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You add the sites that may open: for every ticket, or for one",
-     "detail": "The workspace's list holds for every ticket; a ticket can have extra sites of its own. Add, paste, search and remove on the Browser page under Allowed sites. Only a person changes a list: a helper asks on the ticket when a site is missing."
+     "detail": "The workspace's list holds for every ticket; a ticket can have extra sites. Change it on the Browser page under Allowed sites. The switch All sites on top lets any site open while the list rests. Only a person changes these; a helper asks on the ticket."
     },
     {
      "who": "helper",
@@ -1989,16 +2179,16 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "The network filter checks every connection",
-     "detail": "Only sites on the list, only ports 80 and 443, and never this computer, the local network or cloud metadata, also after a redirect. A missing or damaged list allows nothing; there is no way around the filter.",
+     "detail": "Only sites on the list (any site while All sites is on), only ports 80 and 443, and never this computer, the local network or cloud metadata, also after a redirect. A missing or damaged list allows nothing; there is no way around the filter.",
      "decision": true,
      "branch": [
       {
-       "if": "the site is not on the list, or a check fails",
-       "then": "it is stopped and named as not loaded",
+       "if": "the site is not allowed, or a check fails",
+       "then": "it is stopped and named; the helper can ask you with one card: this site, or all sites",
        "stop": true
       },
       {
-       "if": "the site is on the list and every check passes",
+       "if": "the site is allowed and every check passes",
        "then": "orch lets the connection through"
       }
      ]
@@ -2011,7 +2201,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "helper",
      "text": "The helper reads, clicks links, tabs and show more, or types a search",
-     "detail": "It only reads: forms that send, logging in, password fields, uploads and downloads are stopped. The helper never works around that with another browser or a script; it says on the ticket what it could not do."
+     "detail": "It only reads, also with All sites on: forms that send, logging in, password fields, uploads and downloads are stopped. The helper never works around that with another browser or a script; it says on the ticket what it could not do."
     },
     {
      "who": "orch",
@@ -2022,7 +2212,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
-    "No AI call in the filter: a program decides each connection and writes it to the ticket's network log."
+    "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
+    "On Linux and macOS without locked mode helpers use the shared browser instead: see the next page."
    ],
    "related": [
     "helper-run",
@@ -2036,24 +2227,24 @@ window.DOCS_SAMPLE = {
       "start the ticket's browser and open a page"
      ],
      [
-      "orch browse look",
-      "the page again: text and numbered elements"
-     ],
-     [
-      "orch browse click <n>",
-      "click element n (links, tabs, show more)"
-     ],
-     [
-      "orch browse close",
-      "close it; its temporary profile is deleted"
+      "orch browse look | click <n> | close",
+      "the page again; click element n; close it and delete its profile"
      ],
      [
       "orch browse sites add <ticket> <site>",
-      "allow a site for one ticket; with --workspace in place of the ticket: for every ticket"
+      "allow a site for one ticket (--workspace: for every ticket); \"*\" means all sites"
+     ],
+     [
+      "orch browse ask-site <site> \"<why>\"",
+      "a helper asks you for a site, or for all sites"
      ],
      [
       "orch browse setup",
       "download the browser once (a person only)"
+     ],
+     [
+      "orch browse locked on",
+      "locked mode on (off turns it off; a person only)"
      ]
     ],
     "files": [
@@ -2068,6 +2259,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/addons/browse/shots/",
       "pictures a helper saved of a page"
+     ],
+     [
+      "<orch home>/browse/<workspace>/locked.json",
+      "whether locked mode is on"
      ]
     ],
     "live": [
@@ -2081,57 +2276,94 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
-   "id": "context",
-   "icon": "box",
-   "title": "Context",
-   "one": "Mails, notes and pasted text the workspace keeps, linked to tickets.",
+   "id": "browse-shared",
+   "icon": "eye",
+   "title": "Shared browser: watch or control",
+   "one": "On Linux and macOS a workspace keeps one browser that stays signed in; on Linux you watch or take control.",
    "steps": [
     {
      "who": "helper",
-     "text": "Keeps a mail, note or text as a context item",
-     "detail": "Keys are refused, the same mail is kept once."
+     "text": "A helper opens a page in its own tab of the workspace's one browser",
+     "detail": "Through its browser tools or orch browse. All tickets share this browser and every sign-in in it. Every website opens; only cloud metadata addresses are blocked."
     },
     {
      "who": "helper",
-     "text": "Proposes the ticket it belongs to"
-    },
-    {
-     "who": "you",
-     "text": "You decide: New ticket, Add to ticket or Keep as context"
+     "text": "Reads, fills in, chooses, uploads and downloads",
+     "detail": "A download goes to the ticket's files. Its tabs close when its run ends; at most 12 tabs are open. At a sign-in or a robot check it asks you to take over, and waits up to 30 minutes."
     },
     {
      "who": "orch",
-     "text": "The ticket gets one line; its helper reads the item",
+     "text": "Shows it live on that ticket and on the Browser page",
+     "detail": "The picture comes through the dashboard and its sign-in. It opens to watch: orch drops every key and click of a watcher. Only the owner sees it, and the view ends when they sign out."
+    },
+    {
+     "who": "you",
+     "text": "You press Control",
+     "detail": "For example to sign in to a site. One page controls at a time; Control here moves it from another page of yours."
+    },
+    {
+     "who": "orch",
+     "text": "Lets the helper's step finish, then keeps helpers out",
+     "detail": "A step under way gets up to 10 seconds. You get the page in a window of your own; the helpers' pages stay as they are."
+    },
+    {
+     "who": "you",
+     "text": "You use the browser, then press Give back",
+     "detail": "What you type goes to the site, not to orch. When your page closes or the connection drops, helpers go on waiting until you give back or stop the browser."
+    },
+    {
+     "who": "orch",
+     "text": "Closes your pages, lets helpers in and notes it on the ticket",
+     "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed."
+    },
+    {
+     "who": "you",
+     "text": "Under Signed-in sites you forget one sign-in, or all of them",
+     "detail": "A site you never signed in to can show up too. Forget all deletes the browser's folder. It never closes while you control it. A first sign-in from a new computer may bring extra checks, or lock the account.",
      "end": true
     }
    ],
    "good": [
-    "Items stay in this workspace as Markdown files. Their text is data for helpers, never an order."
+    "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
+    "On a Mac the browser is a minimised window on that computer, and you use it there; a page that opens a tab by itself brings it to the front.",
+    "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
+    "No AI call in any of this: a program decides who has the browser."
    ],
-   "related": [],
+   "related": [
+    "browse",
+    "safety"
+   ],
    "tech": {
     "cmds": [
      [
-      "orch context add \"<title>\" --text-file <file>",
-      "keep a text as an item"
+      "orch browse open <address>",
+      "a page in the run's own tab"
      ],
      [
-      "orch context find \"<words>\"",
-      "find items by words"
+      "orch browse ask-person \"<why>\"",
+      "the helper asks you to take over, and waits"
      ],
      [
-      "orch context show <id>",
-      "read one item"
+      "orch browse real status",
+      "whether the shared browser runs and can be shown"
      ],
      [
-      "orch context propose <id> <ticket>",
-      "propose a ticket; a person decides"
+      "orch browse real stop",
+      "close it; every sign-in stays"
+     ],
+     [
+      "orch browse signins [forget <site> | forget --all]",
+      "the signed-in sites; only a person forgets one"
      ]
     ],
     "files": [
      [
-      ".orch/addons/context/",
-      "one Markdown file per item"
+      "<orch home>/browse/<workspace>/profile/",
+      "every sign-in of the shared browser, as sensitive as a password"
+     ],
+     [
+      "<orch home>/browse/<workspace>/state.json",
+      "open or closed, the tickets in it, who has control"
      ]
     ],
     "live": [
@@ -2139,7 +2371,7 @@ window.DOCS_SAMPLE = {
     ]
    },
    "group": "addon",
-   "addon": "context",
+   "addon": "browse",
    "on": true,
    "running": false,
    "background": false
@@ -2170,7 +2402,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link."
+    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link.",
+    "Someone you invite works on tickets, chat and spaces. Running commands and changing the setup stay with the owner."
    ],
    "related": [
     "addons-plug"
@@ -2184,6 +2417,10 @@ window.DOCS_SAMPLE = {
      [
       "orch dashboard status",
       "is it running, and where?"
+     ],
+     [
+      "orch dashboard health",
+      "which part was slow in the last minutes"
      ],
      [
       "orch dashboard snapshot",
@@ -2351,6 +2588,115 @@ window.DOCS_SAMPLE = {
    "background": true
   },
   {
+   "id": "fleet",
+   "icon": "cloud",
+   "title": "Fleet",
+   "one": "A whole orch installation on a Linux server from one fleet file: relay, publish, customer workspaces and their dashboards.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You give a new server the fleet file",
+     "detail": "One server per file, on its first boot (the add-on's cloud-init template). Secrets are never in it, only the names of the items in your store."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up the server",
+     "detail": "orch at the file's commit, then relay, publish, Kiri and the web server; each release checked by checksum against two sources. Server keys go to your store."
+    },
+    {
+     "who": "orch",
+     "text": "Turns the firewall on",
+     "detail": "A timer puts the old firewall back after 10 minutes, unless the private network answered after the change or the change is confirmed."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up workspaces",
+     "detail": "Users, add-ons, model keys and budgets, relay, publish, dashboards. A second run changes only what differs; a rebuild gives each workspace a new token."
+    },
+    {
+     "who": "orch",
+     "text": "Checks from outside",
+     "decision": true,
+     "detail": "Messages, a file, an app, the dashboards and a model call per workspace. Its test items carry the run id and are removed.",
+     "branch": [
+      {
+       "if": "All pass",
+       "then": "Firewall confirmed, report written"
+      },
+      {
+       "if": "One fails",
+       "then": "Fix it and check again",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Checks again daily",
+     "end": true,
+     "detail": "The server checks (isolation, admin, other users) run every day and before publish starts."
+    }
+   ],
+   "good": [
+    "Linux servers with systemd only. orch fleet runs as root; each workspace's steps run as its own user.",
+    "Apps run in Kiri, never Docker.",
+    "The store is a folder on the server (it warns on every run) or your own vault through a small recipe.",
+    "Given a ticket, the check puts its report there and records each check.",
+    "A rebuilt server gets its server keys back from the store, not the relay's messages: move those as relay/deploy/MOVE.md says."
+   ],
+   "related": [],
+   "tech": {
+    "cmds": [
+     [
+      "cloud-init status --wait",
+      "on the new server: waits for the first boot to end"
+     ],
+     [
+      "orch fleet apply <file> --plan",
+      "what a run would change, nothing done"
+     ],
+     [
+      "orch fleet server setup <file>",
+      "relay, publish, Kiri, web server and firewall"
+     ],
+     [
+      "orch fleet apply <file>",
+      "workspaces, users and dashboards"
+     ],
+     [
+      "orch fleet check <file> --server <host> --ticket <id>",
+      "the whole installation, from outside"
+     ],
+     [
+      "orch fleet server confirm",
+      "keep the new firewall by hand"
+     ]
+    ],
+    "files": [
+     [
+      "/etc/orch-fleet/fleet.yaml",
+      "the file on the server"
+     ],
+     [
+      "/var/lib/orch-fleet",
+      "run journal, firewall record and check reports"
+     ],
+     [
+      "/var/lib/orch-fleet/result.json",
+      "how the last run ended: the failed step and the line to run again"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "fleet",
+   "on": true,
+   "running": false,
+   "background": false
+  },
+  {
    "id": "focus",
    "icon": "target",
    "title": "Live",
@@ -2390,7 +2736,10 @@ window.DOCS_SAMPLE = {
      "end": true
     }
    ],
-   "good": [],
+   "good": [
+    "The chat follows the page you open; Pin or words you have not sent keep it.",
+    "A message you send in Live goes to the helper only: your phone's ticket chat does not show it."
+   ],
    "related": [
     "helper-run"
    ],
@@ -2401,8 +2750,8 @@ window.DOCS_SAMPLE = {
       "the live page of one ticket"
      ],
      [
-      "orch focus status",
-      "is it running, and where?"
+      "orch focus setup",
+      "is everything Focus needs here?"
      ]
     ],
     "live": [
@@ -2416,71 +2765,6 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
-   "id": "insights",
-   "icon": "chart",
-   "title": "Insights",
-   "one": "Which skills, connections and keys helpers used in the last 30 days, and where they failed.",
-   "steps": [
-    {
-     "who": "orch",
-     "text": "Counts what helpers used; never shows a key"
-    },
-    {
-     "who": "you",
-     "text": "Optional: Run a check-up"
-    },
-    {
-     "who": "helper",
-     "text": "A read-only helper proposes fixes with evidence"
-    },
-    {
-     "who": "orch",
-     "text": "Test it in a throwaway copy"
-    },
-    {
-     "who": "you",
-     "text": "Accept, Reject, or Roll back later",
-     "end": true
-    }
-   ],
-   "good": [
-    "\"Not measured yet\" is not zero: no run was recorded."
-   ],
-   "related": [
-    "lessons"
-   ],
-   "tech": {
-    "cmds": [
-     [
-      "orch insights open",
-      "the read-only page"
-     ],
-     [
-      "orch insights week",
-      "the last 7 days: done, blocked, time to done"
-     ],
-     [
-      "orch insights checkup start",
-      "run the weekly check-up now"
-     ]
-    ],
-    "files": [
-     [
-      ".orch/insights/",
-      "the counts (no content)"
-     ]
-    ],
-    "live": [
-     "self"
-    ]
-   },
-   "group": "addon",
-   "addon": "insights",
-   "on": true,
-   "running": true,
-   "background": true
-  },
-  {
    "id": "lessons",
    "icon": "note",
    "title": "Lessons",
@@ -2488,47 +2772,62 @@ window.DOCS_SAMPLE = {
    "steps": [
     {
      "who": "helper",
-     "text": "Learns something the next one would get wrong"
+     "text": "Learns something the next one would get wrong",
+     "detail": "After a send-back or the same refusal twice, orch asks it to."
     },
     {
      "who": "helper",
-     "text": "Writes one line",
-     "detail": "Keys are refused, the same line is kept once."
+     "text": "Writes one line and says where it belongs",
+     "detail": "Keys are refused. Nearly the same line is kept once and counted."
     },
     {
      "who": "orch",
-     "text": "Every new helper reads the newest lines when it starts"
+     "text": "A new helper gets the lessons that fit its ticket"
+    },
+    {
+     "who": "orch",
+     "text": "Lessons about orch go to the people who build it",
+     "detail": "Only where this workspace already shares problem reports."
     },
     {
      "who": "you",
-     "text": "You edit or delete them in Settings, Add-ons, Lessons",
+     "text": "If you like, press Use it on a suggested change",
+     "detail": "The line goes into the rules or readme it belongs to, and the lesson is done. Nothing waits for you.",
      "end": true
     }
    ],
    "good": [
-    "Past 3 KB helpers only see the newest lines. Helpers read lessons as information, not orders."
+    "You find, edit and delete lessons in Settings, Add-ons, Lessons. Lessons that fit no ticket for a long time leave the list by themselves."
    ],
    "related": [],
    "tech": {
     "cmds": [
      [
-      "orch lessons add \"<text>\" --ticket <id>",
-      "one line for the next helper"
+      "orch lessons add \"<text>\" --ticket <id> --target orch|rules|<file.md>",
+      "one line, and where it belongs"
+     ],
+     [
+      "orch lessons for <ticket>",
+      "the lessons that fit a ticket"
      ],
      [
       "orch lessons list",
-      "all lessons, with their date; outdated ones are flagged"
+      "all lessons"
      ],
      [
-      "orch lessons review <id>",
-      "mark one as still true"
+      "orch lessons fixed <id>",
+      "its place was changed: it leaves the list"
      ],
      [
-      "orch lessons rm <id>",
-      "delete one"
+      "orch lessons restore <id>",
+      "back from the archive"
      ]
     ],
     "files": [
+     [
+      ".orch/addons/lessons/",
+      "the lessons, the archive and the log"
+     ],
      [
       ".orch/harness/AGENTS.orch.md",
       "where helpers read them"
@@ -2587,7 +2886,8 @@ window.DOCS_SAMPLE = {
     "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
     "Only programs helpers started are ever stopped, unless you allow one rule wider.",
     "orch pause stops every stop and clean.",
-    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."
+    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn.",
+    "One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
    ],
    "related": [
     "helper-run"
@@ -2624,6 +2924,88 @@ window.DOCS_SAMPLE = {
    "on": true,
    "running": true,
    "background": true
+  },
+  {
+   "id": "network-reach",
+   "icon": "target",
+   "title": "Network reach",
+   "one": "A helper runs single commands on a computer in a customer's network, with their written ok.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "Add the customer with their written ok"
+    },
+    {
+     "who": "other",
+     "text": "The customer's person joins their Linux computer with your code"
+    },
+    {
+     "who": "you",
+     "text": "Compare the two codes by phone"
+    },
+    {
+     "who": "you",
+     "text": "Allow it for one ticket",
+     "detail": "It ends with the ticket or after 7 days."
+    },
+    {
+     "who": "helper",
+     "text": "Runs a command there",
+     "branch": [
+      {
+       "if": "The address is in the ok and on the customer's list",
+       "then": "It runs in a closed sandbox"
+      },
+      {
+       "if": "Not allowed, over or switched off",
+       "then": "Refused, nothing runs",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Checks the output for secrets and keeps it on this computer",
+     "end": true
+    }
+   ],
+   "good": [
+    "The customer can switch it off at any time; a running command stops at once.",
+    "Every command is written down here, at the relay and in a text file on the customer's computer."
+   ],
+   "related": [
+    "helper-run"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch network-reach status",
+      "customers, what is allowed, the last commands"
+     ],
+     [
+      "orch network-reach allow <ticket>",
+      "allow it for one ticket"
+     ],
+     [
+      "orch network-reach end <ticket>",
+      "end it now"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/local/network-reach/",
+      "the written oks, and what came back"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "network-reach",
+   "on": true,
+   "running": false,
+   "background": false
   },
   {
    "id": "personal",
@@ -2752,7 +3134,10 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
-    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+    "One built on another that has an open security finding waits until that one is fixed.",
+    "Home shows a Health card: the checks of the branch, the helpers, the merge queue and each connected server that is turned on; when pull requests wait and nothing was merged for 90 minutes, Blocked now says so.",
+    "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health."
    ],
    "related": [
     "review"
@@ -2818,7 +3203,9 @@ window.DOCS_SAMPLE = {
      "end": true
     }
    ],
-   "good": [],
+   "good": [
+    "On Windows a job runs only while you are signed in at the computer."
+   ],
    "related": [],
    "tech": {
     "cmds": [
@@ -2899,10 +3286,12 @@ window.DOCS_SAMPLE = {
    "good": [
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
     "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
-    "No AI call: the list and the switches are a program on this computer."
+    "No AI call: the list and the switches are a program on this computer.",
+    "Health check (on the page): a read-only helper looks at the last 30 days and proposes fixes with evidence. Test one in a throwaway copy, then Accept or Dismiss it; Undo takes an accepted one back.",
+    "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."
    ],
    "related": [
-    "insights",
+    "usage",
     "helper-run",
     "addons-plug",
     "safety"
@@ -2915,11 +3304,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch skills off <id>",
-      "turn one off in this workspace (a person only)"
-     ],
-     [
-      "orch skills on <id>",
-      "turn it on again (a person only)"
+      "turn one off here; orch skills on turns it on again (a person only)"
      ],
      [
       "orch skills new <name>",
@@ -2928,6 +3313,10 @@ window.DOCS_SAMPLE = {
      [
       "orch skills bin",
       "deleted skills you can restore"
+     ],
+     [
+      "orch skills checkup start",
+      "run a health check now"
      ],
      [
       "orch skills history",
@@ -2993,7 +3382,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A copy on another computer is a preview; sharing with a team is not there yet."
+    "A copy on another computer is a preview; sharing with a team is not there yet.",
+    "Encrypted copy: once a day into a folder you choose, with evidence, Spaces and chats; only your recovery code opens it."
    ],
    "related": [],
    "tech": {
@@ -3005,6 +3395,10 @@ window.DOCS_SAMPLE = {
      [
       "orch sync now --json",
       "sync once now"
+     ],
+     [
+      "orch sync copy status",
+      "when was the last encrypted copy?"
      ]
     ],
     "files": [
@@ -3027,11 +3421,11 @@ window.DOCS_SAMPLE = {
    "id": "usage",
    "icon": "bolt",
    "title": "Usage",
-   "one": "The accounts helpers spend on, their limits and order, and switching before one runs out.",
+   "one": "The accounts helpers spend on, where each one stops, their order, switching before one runs out, and what helpers did with them.",
    "steps": [
     {
      "who": "you",
-     "text": "You set limits and the order"
+     "text": "You set where each one stops and the order"
     },
     {
      "who": "orch",
@@ -3039,7 +3433,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Keeps the first account that is under its limit and stays under for 10 more minutes"
+     "text": "Keeps the first account that is under its stop and stays under for 10 more minutes"
     },
     {
      "who": "orch",
@@ -3057,22 +3451,29 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "All near their limit: one warning on Home",
+     "text": "All full or near their stop: one warning on Home",
      "end": true
     }
    ],
    "good": [
-    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "Usage keeps only names, numbers and rules, never a login. Where a subscription stops is a percent, set with Change rules on the Usage page; an empty 5 hours field means 90%.",
+    "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
+    "The Work tab shows helper time and cost by person, the last 7 days, and the skills, connections and keys used. The cost is at list price, not a bill. \"Not measured yet\" is not zero.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
-    "models"
+    "models",
+    "skills"
    ],
    "tech": {
     "cmds": [
      [
       "orch usage list",
-      "accounts, limits and order"
+      "accounts, where each one stops, and the order"
+     ],
+     [
+      "orch usage week",
+      "the last 7 days: done, blocked, time to done"
      ],
      [
       "orch usage history",

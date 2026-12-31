@@ -10,7 +10,7 @@ import sys
 import pytest
 from test_addons import install, make_addon, uv_calls  # noqa: F401  (fixture)
 
-from orch import addons, services, skills
+from orch import addons, cli_status, diag, hider, services, skills
 
 NO_WIN_LINKS = pytest.mark.skipif(os.name == "nt", reason="file symlinks need admin rights on Windows")
 
@@ -21,7 +21,8 @@ f = Path(os.environ["ORCH_ROOT"], "svc.txt")
 cmd = sys.argv[1]
 if cmd == "start":
     if Path(os.environ["ORCH_ROOT"], "fail.txt").exists():
-        print("Refused: port is busy\x1b]0;evil\x07", file=sys.stderr)
+        said = Path(os.environ["ORCH_ROOT"], "fail.txt").read_text(encoding="utf-8")
+        print("Refused: " + (said if len(said) > 1 else "port is busy\x1b]0;evil\x07"), file=sys.stderr)
         sys.exit(2)
     f.write_text("on", encoding="utf-8")
     pref = os.environ.get("ORCH_PREFERRED_PORT", "-")
@@ -38,7 +39,9 @@ elif cmd == "stop":
     f.unlink(missing_ok=True)
     print(json.dumps({"stopped": was}))
 elif cmd == "status":
-    print(json.dumps({"running": f.exists()}))
+    on = {"pid": int(os.environ["TEST_ALIVE_PID"]), "url": "http://127.0.0.1:18420"} if f.exists() else {}
+    print(json.dumps({"running": f.exists(), **on}))
+    sys.exit(0 if on else 1)
 """
 
 
@@ -111,15 +114,153 @@ def test_start_starts_only_background_addons_and_records_them(svc, proj, run):
     assert len(again) == 1 and again[0]["install"] == services.install_id()
 
 
+def test_start_with_a_name_starts_that_addon_only(svc, proj, run, monkeypatch):
+    """ORCH-5049: Start on one add-on must not bring back another one that was stopped on purpose."""
+    calls = []
+    real = services._services
+    monkeypatch.setattr(services, "_services", lambda root: {**real(root), "zother": {"background": True}})
+    call = services._call
+
+    def fake(root, name, m, sub, *a, **k):
+        calls.append((name, sub))
+        return call(root, name, m, sub, *a, **k) if name == "hello" else {"running": False}
+
+    monkeypatch.setattr(services, "_call", fake)
+    code, out, err = run("start", "hello", "--no-open")
+    assert code == 0, err
+    assert calls == [("hello", "start")] and "zother" not in out
+    calls.clear()
+    code, _, err = run("start", "quiet")  # on here, but nothing of it runs in the background
+    assert code == 2 and "orch status" in err and calls == []
+    # the Linux service starts every add-on, so it never goes with a name
+    code, _, err = run("start", "hello", "--install-service", "--no-open")
+    assert code == 2 and "without a name" in err and calls == []
+
+
 def test_start_json_and_failure(svc, proj, run):
     (proj / "fail.txt").write_text("x", encoding="utf-8")
     code, out, err = run("start", "--json")
     assert code == 2 and "hello did not start" in err
-    rows = json.loads(out.split('\n{"error"')[0])["addons"]
-    assert rows == [
+    data = json.loads(out)  # one document (ORCH-5109)
+    assert "hello did not start" in data["error"]
+    assert data["addons"] == [
         {"addon": "hello", "running": False, "error": "port is busy]0;evil"}
     ]  # control chars gone
     assert services.status() == []
+
+
+def test_a_failed_start_names_a_next_step_other_than_start(svc, proj, run):
+    """ORCH-5109: `orch start` failed with "(see above)" and doctor said "Run: orch start": a circle."""
+    (proj / "fail.txt").write_text("x", encoding="utf-8")
+    code, out, err = run("start")
+    assert code == 2 and "did not start: port is busy" in out
+    assert "see above" not in err
+    # ORCH-6486: the reason is in the refusal too: an update's log keeps only that line
+    assert "hello did not start: port is busy" in err
+    assert "orch report problem" in err and "orch addon remove hello" in err
+
+
+def test_a_crashed_service_with_a_fresh_heartbeat_is_not_running(svc, proj, run):
+    """ORCH-5109: after a kill -9 `orch status` said "running (pid None)" for two minutes."""
+    assert run("start")[0] == 0
+    entries = json.loads(services.running_path().read_text(encoding="utf-8"))
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    entries[0]["pid"] = gone.pid
+    services.running_path().write_text(json.dumps(entries), encoding="utf-8")
+    beat = proj / ".orch" / "run" / "hello" / "alive"
+    beat.parent.mkdir(parents=True, exist_ok=True)
+    beat.touch()
+    for _ in range(2):  # also once the dead entry is out of the list
+        out = run("status")[1]
+        assert "not running" in out and "pid None" not in out, out
+        assert "background of hello" in run("doctor", "--json")[1]
+    beat.touch()  # a loop started by hand: running, with no pid to name
+    out = run("status")[1]
+    assert "not running" not in out and "running" in out and "pid" not in out, out
+
+
+def test_a_service_started_by_its_own_command_counts_as_running(svc, proj, run):
+    """#6761: `orch hello start` (and `restart`) wrote nothing into the list of running services, so status,
+    the health check and Home said "not running" while it ran, and an update never restarted it."""
+    from orch import needs
+
+    assert run("hello", "start")[0] == 0
+    row = services.workspace_rows(proj)[0]
+    assert row["running"] is True and row["pid"] == os.getpid(), row
+    assert row["since"] and row["url"] == "http://127.0.0.1:18420"
+    assert "not running" not in run("status")[1]
+    assert not any(r["id"] == "core:down:hello" for r in needs.core_rows(proj))
+    entry = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert run("start")[0] == 0  # the same record as `orch start` writes, and still one
+    again = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert [set(e) for e in entry] == [set(e) for e in again] and len(again) == 1
+
+
+def test_a_restart_by_its_own_command_takes_the_new_process_into_the_list(svc, proj, run):
+    """#6761: `orch dashboard restart` ended the listed process, and the new one was in no list."""
+    assert run("start")[0] == 0
+    entries = json.loads(services.running_path().read_text(encoding="utf-8"))
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    entries[0]["pid"] = gone.pid  # the process the restart ended
+    services.running_path().write_text(json.dumps(entries), encoding="utf-8")
+    services.note_started(proj, "hello")
+    rows = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert [e["pid"] for e in rows] == [os.getpid()]
+
+
+def test_its_own_start_never_lists_what_does_not_run_or_waits_for_another_start(svc, proj, run, monkeypatch):
+    services.note_started(proj, "hello")  # never started: its status says so
+    assert services.running() == []
+    (proj / "fail.txt").touch()
+    assert run("hello", "start")[0] == 2 and services.running() == []
+    (proj / "fail.txt").unlink()
+
+    @contextlib.contextmanager
+    def busy(timeout=180.0):
+        assert timeout <= 10
+        raise addons.Refused("Another orch start or stop is still running.")
+        yield
+
+    monkeypatch.setattr(services, "locked", busy)
+    assert run("hello", "start")[0] == 0  # it runs: a busy list never turns the start into a failure
+
+
+def test_a_failed_start_keeps_the_record_of_a_program_that_still_runs(svc, proj, run):
+    """ORCH-6837: a start call that fails must not drop a live program from the list, else status and the
+    health checks call it not running."""
+    run("start")
+    before = json.loads(services.running_path().read_text(encoding="utf-8"))
+    (proj / "fail.txt").write_text("x", encoding="utf-8")
+    code, _, err = run("start")
+    assert code == 2 and "hello did not start" in err
+    assert json.loads(services.running_path().read_text(encoding="utf-8")) == before
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    logged = [e for e in diag.read_events(proj) if e["ev"] == "services.start_failed"]
+    assert [e["kv"] for e in logged] == [{"addon": "hello", "kept": True, "why": "port is busy]0;evil"}]
+
+
+def test_a_failed_start_drops_the_record_of_a_program_that_is_gone(svc, proj, run):
+    run("start")
+    entries = json.loads(services.running_path().read_text(encoding="utf-8"))
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    entries[0]["pid"] = gone.pid
+    services.running_path().write_text(json.dumps(entries), encoding="utf-8")
+    (proj / "fail.txt").write_text("x", encoding="utf-8")
+    assert run("start")[0] == 2
+    assert services.status() == []
+
+
+def test_a_failed_start_hides_a_key_before_the_error_is_cut(svc, proj, run):
+    """ORCH-6837: cut first, a key across the terminal's 200-character cut would be logged in part."""
+    key = "k-" + "9f3a7c1e" * 5
+    (proj / "fail.txt").write_text("x" * 180 + key, encoding="utf-8")
+    with hider.use_hider(hider.Hider({"api": key})):
+        run("start")
+    (logged,) = [e for e in diag.read_events(proj) if e["ev"] == "services.start_failed"]
+    assert key[:12] not in logged["kv"]["why"] and "[hidden: api]" in logged["kv"]["why"]
 
 
 def test_start_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
@@ -269,6 +410,21 @@ def test_restart_stops_then_starts_this_workspace_only(svc, proj, run, tmp_path,
     assert code == 0 and json.loads(out)["addons"][0]["addon"] == "hello"
 
 
+def test_restart_with_a_settings_file_that_cannot_be_read_stops_nothing(svc, proj, run):
+    """ORCH-5110: it stopped everything, then the start refused, so nothing ran any more."""
+    run("start")
+    cfg = proj / ".orch" / "config.toml"
+    good = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    cfg.write_text("[workspace\n" + good, encoding="utf-8")
+    code, out, err = run("restart")
+    assert code == 2 and "Stopped" not in out
+    assert "line 1 is not valid. Nothing was stopped. Correct line 1" in err
+    assert (proj / "svc.txt").exists()
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    cfg.write_text(good, encoding="utf-8")
+    assert run("restart")[0] == 0
+
+
 def test_restart_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
     out = tmp_path.parent / f"{tmp_path.name}-plain2"
     out.mkdir()
@@ -289,6 +445,8 @@ def test_restart_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch
 )
 def test_only_local_urls_are_printed_or_opened(svc, proj, run, monkeypatch, url):
     (proj / "bad.json").write_text(json.dumps({"url": url}), encoding="utf-8")
+    # on a Linux server start also names the page about staying on after a restart (ORCH-4979)
+    monkeypatch.setattr(cli_status, "restart_hint", lambda **_: None)
     opened = []
     monkeypatch.setattr("webbrowser.open", lambda u: opened.append(u))
     code, out, _ = run("start")
@@ -429,6 +587,8 @@ def test_adding_two_addons_leaves_no_older_files_warning(svc, proj, run, tmp_pat
             f.write_bytes(f.read_bytes())
 
     monkeypatch.setattr(addons, "run_uv", reinstall)
+    # the detached restart helper waits for this process to end, so it would outlive the test
+    monkeypatch.setattr(addons, "_restart_later", lambda *a, **k: None)
     names = {"hello": "orch_hello", "quiet": "orch_quiet"}
     for name in ("alpha", "beta"):
         folder = make_addon(tmp_path / name, name=name)
@@ -457,6 +617,20 @@ def test_start_never_calls_a_stopped_addon_running():
     long_bad = cli_status._service_line({"addon": "dashboard-tester", "error": "x"})
     assert "dashboard-tester  did not start" in long_bad
     assert cli_status._service_line({"addon": "sync", "pid": 5}, 15) == "  sync           running (pid 5)"
+
+
+def test_status_line_says_running_and_how_to_open():
+    """ORCH-4900: no address (it only leads to the sign-in page) and no process number."""
+    from orch import cli_status
+
+    page = {"addon": "dashboard", "running": True, "pid": 5, "url": "http://127.0.0.1:28849"}
+    assert cli_status._status_line(page, 12, True) == "  dashboard   running   open it: orch login"
+    assert cli_status._status_line(page, 12) == "  dashboard   running"  # another workspace's page
+    assert (
+        cli_status._status_line({"addon": "monitor", "url": page["url"]}, 12, True) == "  monitor     running"
+    )
+    assert "not running" in cli_status._status_line({"addon": "sync", "running": False}, 12, True)
+    assert "did not start: x" in cli_status._status_line({"addon": "sync", "error": "x"}, 12, True)
 
 
 def test_ago_words():
@@ -607,6 +781,7 @@ def test_only_the_stop_of_a_restart_tells_the_addon_it_comes_back(tmp_path, monk
         return subprocess.CompletedProcess(argv, 0, '{"stopped": true}', "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake above stands in for the call
     monkeypatch.setenv(services.RESTART_ENV, "1")  # never inherited from the caller
     m = {"run": "x_addon"}
     services._call(tmp_path, "focus", m, "stop")
@@ -659,6 +834,7 @@ def test_a_service_started_with_a_short_path_still_finds_an_installed_tmux(tmp_p
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setattr(launchenv, "TMUX_DIRS", (brew,))
     monkeypatch.setenv("PATH", short)
     services._call(tmp_path, "dashboard", {"run": "x_addon"}, "start")
@@ -681,7 +857,7 @@ def test_restart_hint_only_on_a_linux_server():
 def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     from orch import cli_status
 
-    monkeypatch.setattr(cli_status, "restart_hint", lambda: "After a restart of this server ...")
+    monkeypatch.setattr(cli_status, "restart_hint", lambda root=None: "After a restart of this server ...")
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
@@ -736,6 +912,33 @@ def test_a_stop_while_the_running_list_is_unreadable_stops_and_never_saves_over(
     assert not (proj / "svc.txt").exists() and p.read_bytes() == before
 
 
+def test_status_and_stop_work_on_a_full_disk(svc, proj, run, monkeypatch):
+    """A full disk refused `orch stop` (and status, once a listed process had ended): the list of running
+    services could not be tidied. The stop is done, and the dead entries drop on a later look."""
+    import errno
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    dead = {"workspace": str(proj), "addon": "gone", "pid": 2**22 + 1}
+    p.write_text(json.dumps([*json.loads(p.read_text()), dead]))
+    before = p.read_bytes()
+    real = services.procs.write_text_atomic
+
+    def full(path, *a, **kw):
+        if path == p:
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(services.procs, "write_text_atomic", full)
+    assert "gone" not in {e["addon"] for e in services.running()}
+    code, _, err = run("stop")
+    assert code == 0, err
+    assert not (proj / "svc.txt").exists() and p.read_bytes() == before
+    monkeypatch.setattr(services.procs, "write_text_atomic", real)
+    services.running()  # the next look tidies the list
+    assert "gone" not in {e["addon"] for e in json.loads(p.read_text())}
+
+
 def test_answer_reads_an_answer_over_several_lines():
     """ORCH-4099: an add-on that prints its JSON indented is still read (only its last line was: '}')."""
     out = json.dumps({"running": True, "pid": 7, "url": "http://127.0.0.1:8441"}, indent=1) + "\n"
@@ -747,3 +950,190 @@ def test_answer_reads_an_answer_over_several_lines():
     two = 'starting\n{"running": true, "pid": 7}\n'
     assert services._answer(0, two, "", "start") == {"running": True, "pid": 7}
     assert services._answer(1, "not json\n", "Refused: no", "start") == {"error": "no"}
+
+
+def _cut_the_list(proj) -> bytes:
+    """.orch/addons.json cut in half, as a half synced file or a git conflict leaves it."""
+    p = proj / ".orch" / "addons.json"
+    whole = p.read_bytes()
+    p.write_bytes(whole[: len(whole) // 2])
+    return whole
+
+
+LIST_BAD = "The add-on list .orch/addons.json cannot be read: it is cut off or not complete."
+LIST_FIX = "Bring back a good copy of it (from git or a backup), or delete it and turn your add-ons on again"
+
+
+def test_a_damaged_add_on_list_is_named_and_never_saved_over(svc, proj, run):
+    """ORCH-5552: every add-on read as off without a word, and `orch addon add` saved the list with only
+    the one add-on, so the others were gone."""
+    p = proj / ".orch" / "addons.json"
+    whole = _cut_the_list(proj)
+    cut = p.read_bytes()
+    code, out, err = run("addon", "list")
+    assert code == 0 and LIST_BAD in err and "every add-on shows as off" in err and LIST_FIX in err
+    for cmd in (("addon", "add", "quiet", "--yes"), ("addon", "add", str(svc), "--yes")):
+        code, out, err = run(*cmd)
+        assert code == 2 and f"{LIST_BAD} Nothing was changed. {LIST_FIX}" in err, (cmd, err)
+    code, out, err = run("addon", "remove", "hello")  # "not listed" must not uninstall it either
+    assert code == 2 and LIST_BAD in err and "uninstalled" not in out
+    with pytest.raises(addons.Refused, match="cannot be read"):
+        addons._save_active(proj, {})
+    assert p.read_bytes() == cut  # nothing wrote over it
+    assert any(e["name"] == "hello" for e in addons.registry())
+    code, out, _ = run("doctor", "--json")
+    bad = [r for r in json.loads(out)["checks"] if not r["ok"] and r["name"] == "add-on list"]
+    assert code == 0 and bad and bad[0]["fact"] == LIST_BAD and bad[0]["next"].startswith(LIST_FIX)
+    p.write_bytes(whole)  # the way back the message names
+    assert sorted(addons.active(proj)) == ["hello", "quiet"]
+    assert addons.list_problem(proj) is None and "cannot be read" not in run("addon", "list")[2]
+    assert not [r for r in json.loads(run("doctor", "--json")[1])["checks"] if r["name"] == "add-on list"]
+
+
+def test_a_damaged_add_on_list_stops_no_running_process(svc, proj, run, monkeypatch):
+    """ORCH-5552: `orch start` said 'Nothing to start', took every running process for one of an add-on that
+    is off and stopped it, and the add-ons' own loops ended because they read 'turned off'."""
+    assert run("start")[0] == 0
+    whole = _cut_the_list(proj)
+    for cmd, word in (("start", "Nothing was started."), ("restart", "Nothing was stopped.")):
+        code, out, err = run(cmd)
+        assert code == 2 and f"{LIST_BAD} {word} {LIST_FIX}" in err, (cmd, out, err)
+        assert "Nothing to start" not in out and "Stopped" not in out
+    code, out, _ = run("stop")  # it stopped none, said "nothing was running" and forgot all of them
+    assert code == 1 and f"Could not stop hello in {proj.name}: {LIST_BAD} {LIST_FIX}" in out
+    with pytest.raises(addons.Refused, match="Nothing was stopped"):
+        services.stop(proj)
+    assert (proj / "svc.txt").exists()
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    with monkeypatch.context() as m:  # a process whose command line says it is this add-on's: still not ended
+
+        def no_kill(*a, **k):
+            raise AssertionError("a running process was stopped")
+
+        m.setattr(services, "_command_line", lambda pid: f"python -m orch_hello --dir {proj.resolve()} serve")
+        m.setattr(services.os, "kill", no_kill)
+        m.setattr(services.subprocess, "run", no_kill)
+        assert services._retire(proj) == []
+    assert addons.still_on(proj, "hello")  # what an add-on's own loop asks: not known is not "off"
+    (proj / ".orch" / "addons.json").write_bytes(whole)
+    assert addons.still_on(proj, "hello") and not addons.still_on(proj, "nope")
+    assert run("restart")[0] == 0 and (proj / "svc.txt").exists()
+    assert run("addon", "remove", "hello")[0] == 0
+    assert not addons.still_on(proj, "hello")
+
+
+def _damage_consents(how: str = "half") -> tuple[bytes, bytes]:
+    """The record of the add-ons turned on on this computer, damaged: cut in its last entry, or empty."""
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    p.write_bytes(whole[: whole.rindex(b'"name"')] if how == "half" else b"")
+    return whole, p.read_bytes()
+
+
+def test_a_damaged_consent_file_keeps_what_can_still_be_read(svc, proj, run, tmp_path, monkeypatch):
+    """ORCH-5696: one half written file turned every add-on off in every workspace, without a word."""
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    assert run("addon", "list")[2] == ""
+    _damage_consents()  # the cut entry is the second workspace's hello
+    assert sorted(addons.active(proj)) == ["hello", "quiet"]  # whole entries still count
+    assert addons.active(ws2) == {}
+    for cmd in (("addon", "list"), ("status",)):
+        code, out, err = run(*cmd)
+        said = out + err
+        assert code == 0 and "consent.json" in said and "damaged" in said, (cmd, said)
+        assert "Off here because of it: hello." in said and "orch addon add hello" in said, (cmd, said)
+    bad = [r for r in json.loads(run("doctor", "--json")[1])["checks"] if r["name"] == "add-on record"]
+    assert bad and not bad[0]["ok"] and "consent.json" in bad[0]["fact"]
+    assert "orch addon add hello" in bad[0]["next"]
+    assert "consent.json" in addons.not_on_message(ws2, "hello")
+    assert isinstance(json.loads(run("status", "--json")[1]), list)
+
+
+def test_turning_an_add_on_on_never_loses_the_other_answers(svc, proj, run, tmp_path, monkeypatch):
+    """ORCH-5696: `orch addon add` saved one entry over the damaged file; all the others were gone."""
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    _, cut = _damage_consents()
+    addons.record_consent(ws2, "hello")
+    assert sorted(addons.active(proj)) == ["hello", "quiet"] and sorted(addons.active(ws2)) == ["hello"]
+    kept = addons.consent_path().with_name("consent.json.damaged")
+    assert kept.read_bytes() == cut
+    assert addons.consent_problem(ws2) is None and addons.consent_problem(proj) is None  # all is on again
+    addons.consent_path().write_bytes(b"[")  # damaged a second time: the first copy stays as it is
+    addons.record_consent(ws2, "hello")
+    assert kept.read_bytes() == cut
+    assert kept.with_name("consent.json.damaged-2").read_bytes() == b"["
+
+
+def test_after_the_repair_a_workspace_still_says_what_went_off(svc, proj, run, tmp_path, monkeypatch):
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    _damage_consents("empty")
+    addons.record_consent(ws2, "hello")
+    bad = addons.consent_problem(proj)
+    assert bad["off"] == ["hello", "quiet"] and "consent.json.damaged" in bad["text"]
+    assert "orch addon add hello quiet" in bad["fix"]
+    monkeypatch.chdir(proj)
+    assert run("addon", "remove", "quiet")[0] == 0  # not needed any more: no longer named
+    assert addons.consent_problem(proj)["off"] == ["hello"]
+    addons.record_consent(proj, "hello")
+    assert addons.consent_problem(proj) is None
+
+
+def test_a_consent_file_that_cannot_be_opened_is_not_written_over(svc, proj, monkeypatch):
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    real = type(p).read_bytes
+
+    def held(self):
+        if self == p:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(p), "read_bytes", held)
+        assert "Permission denied" in addons.consent_problem(proj)["text"]
+        for change in (addons.record_consent, addons.drop_consent, addons.remove):
+            with pytest.raises(addons.Refused, match="Nothing was changed"):
+                change(proj, "hello")
+    assert p.read_bytes() == whole and sorted(addons.active(proj)) == ["hello", "quiet"]
+
+
+def test_a_damaged_consent_file_stops_no_running_process(svc, proj, run, monkeypatch):
+    assert run("start")[0] == 0
+    _damage_consents("empty")
+
+    def no_kill(pid, sig=None, *a, **k):
+        assert sig == 0, "a running process was stopped"  # 0 only looks whether it runs
+
+    monkeypatch.setattr(
+        services, "_command_line", lambda pid: f"python -m orch_hello --dir {proj.resolve()} serve"
+    )
+    monkeypatch.setattr(services.os, "kill", no_kill)
+    monkeypatch.setattr(services.subprocess, "run", no_kill)
+    assert services._retire(proj) == []
+
+
+def test_no_consent_file_is_no_problem(svc, proj):
+    addons.consent_path().unlink()
+    assert addons.consent_problem(proj) is None
+
+
+def test_a_consent_file_held_for_a_moment_costs_no_answer(svc, proj, monkeypatch):
+    """Another program holds the file only for the first read: that read must not count as "no entries"."""
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    real, reads = type(p).read_bytes, []
+
+    def held_once(self):
+        if self == p:
+            reads.append(1)
+            if len(reads) == 1:
+                raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    for change in (addons.record_consent, addons.drop_consent):
+        reads.clear()
+        with monkeypatch.context() as m:
+            m.setattr(type(p), "read_bytes", held_once)
+            with pytest.raises(addons.Refused, match="Nothing was changed"):
+                change(proj, "hello")
+        assert p.read_bytes() == whole

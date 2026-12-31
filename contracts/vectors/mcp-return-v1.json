@@ -1,5 +1,5 @@
 {
-  "about": "contracts/mcp-return.md: ids of sign-in servers, client descriptions, paths that are 404",
+  "about": "contracts/mcp-return.md: ids of sign-in servers, client descriptions, paths that are 404; answers at the return address and whether they are taken",
   "servers": [
     {
       "issuer": "https://accounts.google.com",
@@ -92,5 +92,25 @@
     "/mcp/client/ws_abc1234567/89a8000a68d759c68bfaeab5056d6734",
     "/mcp/client/89a8000a68d759c68bfaeab5056d6734/",
     "/mcp/client/"
-  ]
+  ],
+  "answers": {
+    "server": "89a8000a68d759c68bfaeab5056d6734",
+    "state": "Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi",
+    "state_hash": "6c1379cf8e8e037d8c40bd784cfa3c83fee7fb401dffb7589e295d43e738c821",
+    "taken": [
+      "code=c-1&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi&iss=https%3A%2F%2Faccounts.google.com",
+      "error=access_denied&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi",
+      "code=c%2B1&scope=a+b&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi"
+    ],
+    "refused": [
+      "",
+      "state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi",
+      "code=&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi",
+      "code=c-1",
+      "code=c-1&state=other",
+      "code=c-1&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi&state=other",
+      "code=c-1&code=c-2&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi",
+      "code=c-1&state=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFi&iss=https%3A%2F%2Fa.example&iss=https%3A%2F%2Fb.example"
+    ]
+  }
 }

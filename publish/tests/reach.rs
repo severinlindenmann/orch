@@ -528,20 +528,31 @@ async fn redeploy_never_serves_old_process_under_new_access() {
     let r = put_py(&t, &ws, "rr", "reach = \"private\"\nauth = false", "old").await;
     assert_eq!(r.status, 200, "{}", r.text());
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (pub_r, flag) = (t.public.clone(), done.clone());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (pub_r, flag, count) = (t.public.clone(), done.clone(), asked.clone());
     let poller = tokio::spawn(async move {
         let mut seen = vec![];
         while !flag.load(std::sync::atomic::Ordering::SeqCst) {
             let g = call(&pub_r, "GET", "/a/rr/", &[], vec![]).await;
             seen.push((g.status.as_u16(), g.text()));
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             tokio::task::yield_now().await;
         }
         seen
     });
+    // the first answer comes before the redeploy starts, so the requests below cover the whole swap
+    while asked.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let before = asked.load(std::sync::atomic::Ordering::SeqCst);
     let r = put_py(&t, &ws, "rr", "reach = \"public\"\nauth = false", "new").await;
+    let during = asked.load(std::sync::atomic::Ordering::SeqCst) - before;
     assert_eq!(r.status, 200, "{}", r.text());
+    assert!(during >= 10, "only {during} requests during the redeploy");
     done.store(true, std::sync::atomic::Ordering::SeqCst);
-    for (status, body) in poller.await.unwrap() {
+    let seen = poller.await.unwrap();
+    assert_eq!(seen[0].0, 404, "private before the redeploy");
+    for (status, body) in seen {
         assert!(
             !(status == 200 && body == "old"),
             "old process served under the new access"

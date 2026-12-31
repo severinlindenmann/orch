@@ -43,6 +43,56 @@ def test_gone_copy_names_only_a_deleted_folder_under_a_copy_root(tmp_path):
     assert owned.gone_copy("python /usr/lib/x.py relative/orch-wt/a", roots) is None
 
 
+def test_a_program_in_an_existing_folder_with_a_space_is_never_a_leftover(tmp_path):
+    """ORCH-5480: the command line was cut at spaces, so "<root>/my home/bin/srv" read as the deleted "<root>/my"."""
+    base = tmp_path / "orch-wt"
+    (base / "my home").mkdir(parents=True)
+    (base / "Büro Müller").mkdir()
+    roots = [base]
+    assert owned.gone_copy(f"{base}/my home/bin/srv --port 1", roots) is None
+    assert owned.gone_copy(f"/usr/bin/python3 -u {base}/my home/s.py", roots) is None
+    assert owned.gone_copy(f"uv run -q --project {base}/my home python x", roots) is None
+    assert owned.gone_copy(f"uv run --project={base}/Büro Müller/workspace python x", roots) is None
+    assert owned.gone_copy(f"{base}/MY HOME/bin/srv", roots) is None  # a disk that ignores case: unsure, so not deleted
+    table = [proc(40, 1, "srv", f"{base}/my home/bin/srv --port 1")]
+    assert owned.deleted_copy_programs(table, set(), roots, T0) == []
+    assert owned.gone_copy(f"{base}/my gone/bin/srv --port 1", roots)  # no folder there fits: deleted
+    assert owned.gone_copy(f"{base}/my", roots) == f"{base}/my"
+
+
+def test_a_deleted_copy_under_a_root_with_a_space_is_found(tmp_path):
+    """ORCH-5480: a copy root like "My Work/.orch-test" never matched a cut word, so its leftovers stayed."""
+    base = tmp_path / "My Work" / ".orch-test"
+    (base / "here").mkdir(parents=True)
+    roots = [base]
+    assert owned.gone_copy(f"{base}/gone/bin/srv --port 1", roots) == f"{base}/gone"
+    assert owned.gone_copy(f"/usr/bin/python3 -u {base}/gone/s.py", roots) == f"{base}/gone"
+    assert owned.gone_copy(f"uv run -q --project {base}/gone/workspace python x", roots) == f"{base}/gone"
+    assert owned.gone_copy(f"{base}/here/bin/srv --port 1", roots) is None
+    assert owned.gone_copy(f"/Applications/Editor --open {base}/gone/notes.md", roots) is None  # data, not code
+    assert owned.gone_copy(f"/backup{base}/gone/bin/srv", roots) is None  # the root only as the end of another path
+    table = [proc(40, 1, "srv", f"{base}/gone/bin/srv --port 1")]
+    assert owned.deleted_copy_programs(table, set(), roots, T0) == [(table[0], f"{base}/gone")]
+
+
+def test_a_rule_for_one_ticket_takes_no_program_of_another_deleted_copy(tmp_path):
+    """ORCH-5480: a helper's rule that watches its own ticket also got the programs of every deleted copy."""
+    base = tmp_path / "orch-wt"
+    (base / "here").mkdir(parents=True)
+    procs = [proc(40, 1, "srv", f"{base}/other-ticket-copy/bin/srv --port 1")]
+    ctx = targets.Ctx(sample=smp(T0, procs=procs), now=T0, copy_roots=[base])
+    rule = {
+        "id": "r1",
+        "watch": {"programs": ".", "started_by": "orch"},
+        "when": {"metric": "leftover", "over": 0, "for": "10m"},
+        "then": {"do": "stop", "pick": "all", "keep": 0},
+    }
+    found = [m["pid"] for t in targets.build(rule, ctx) for m in t["members"]]
+    assert found == [40]  # the rule for every ticket (the built-in one) still finds it
+    rule["watch"]["ticket"] = "t_mine01"
+    assert [m for t in targets.build(rule, ctx) for m in t["members"]] == []
+
+
 def test_programs_of_a_deleted_copy_are_stopped_with_their_children(env, monkeypatch, tmp_path):
     base, gone = _copies(env, monkeypatch, tmp_path)
     env["runs"][:] = []
@@ -123,7 +173,7 @@ def test_the_load_hold_clears_at_normal_work_and_does_not_flap(env):
     ep, events = None, []
     loads = [1.4] * 11 + [0.6] + [1.1] * 5 + [0.6] * 5  # one look every 30 seconds
     for i, load in enumerate(loads):
-        ev, ep = judge.step(rule, load, ep, T0 + 30 * i)
+        ev, ep = judge.step(rule, load, ep, T0 + 30 * i, 95.0)  # the processor stays busy (ORCH-4861)
         if ev in ("fire", "clear"):
             events.append((ev, i))
     assert events == [("fire", 10), ("clear", 11)]  # it ends with the first calm look; 2 busy minutes hold nothing
@@ -170,4 +220,24 @@ def test_a_loop_stopped_on_purpose_is_never_started_by_before_start(env, monkeyp
     started = []
     monkeypatch.setattr(service, "start", lambda r: started.append(r) or 1)
     service.mark_stopped(root)
+    assert cli.before_start(root, now=T0 + 9999) == {"go": True} and started == []
+
+
+def test_stop_of_a_loop_that_already_died_keeps_it_stopped(env, monkeypatch):
+    """ORCH-5043: stop said 'not verified' for a record of a dead process and left no stopped mark, so the next
+    helper start brought the loop back although the person had stopped it."""
+    import subprocess
+    import sys
+
+    from orch_monitor import service
+
+    root = env["root"]
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "nonce": "a" * 32, "started": "gone", "port": None}
+    service.runfiles.write_json(service._dir(root) / "monitor.json", rec)
+    assert service.stop(root) == "not running"
+    assert not (service._dir(root) / "monitor.json").exists()
+    started = []
+    monkeypatch.setattr(service, "start", lambda r: started.append(r) or 1)
     assert cli.before_start(root, now=T0 + 9999) == {"go": True} and started == []

@@ -8,7 +8,7 @@ import json
 import zipfile
 
 import pytest
-from conftest import as_helper, jrun
+from conftest import as_helper, jrun, marked
 
 LRM = chr(0x200E)  # the invisible mark WhatsApp puts before system and attachment lines
 NNBSP = chr(0x202F)  # the narrow space WhatsApp writes before AM/PM
@@ -40,6 +40,15 @@ def wa():
 
 def kinds(chat):
     return [(m["kind"], m["who"], m["text"]) for m in chat["messages"]]
+
+
+def test_a_name_that_starts_like_with_or_mit_is_kept_whole(wa):
+    """ORCH third round: "WhatsApp Chat - Mitra Kaya.zip" was kept as the chat "ra Kaya"."""
+    assert wa._name_from_file("WhatsApp Chat - Mitra Kaya.zip") == "Mitra Kaya"
+    assert wa._name_from_file("WhatsApp Chat - Withers Family.txt") == "Withers Family"
+    assert wa._name_from_file("WhatsApp Chat with Lea Brunner.txt") == "Lea Brunner"
+    assert wa._name_from_file("WhatsApp-Chat mit Mitja.txt") == "Mitja"
+    assert wa.parse(ANDROID_EN_US, "WhatsApp Chat - Mitra Kaya.zip")["name"] == "Mitra Kaya"
 
 
 # --- c3: reading an export -----------------------------------------------------------------------------------
@@ -524,6 +533,12 @@ def test_a_name_with_a_closed_quote_still_speaks(wa):
 # --- c6: use in a ticket: a chat, or the days of it picked, goes to a ticket as one file ---------------------
 def _sent(fake_orch):
     return json.loads(fake_orch.read_text(encoding="utf-8"))
+
+
+def test_a_whatsapp_chat_put_on_a_ticket_marks_it_as_from_outside(chat, cli, ws, fake_orch, wa):
+    assert jrun(cli, "use", "DM1-12", "messages", chat["id"], "--preview")[0] == 0
+    assert not marked(ws, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "messages", chat["id"])[0] == 0 and marked(ws, "t_abc123")
 
 
 def test_the_person_hands_a_whole_chat_to_a_ticket(chat, cli, ws, fake_orch, wa):

@@ -98,6 +98,7 @@ _ORCH_NAMES = {
     "relay": "Relay",
     "doctor": "orch",
     "manager": "The manager",
+    "orch-manager": "The Manager",
     "dev-expert": "Development expert",
 }
 _ID_LIKE = re.compile(r"\b(?:t|ws|m|h|r|q|p|pr|ph|rp)_[A-Za-z0-9]{4,}\b|\bc\d{1,4}\b")
@@ -305,6 +306,8 @@ _SAFE_CARD_KINDS = frozenset(
         "before_after",
         "pictures",
         "document",
+        "result",
+        "ideas",
         "changed_words",
         "numbers",
         "test_results",
@@ -473,7 +476,7 @@ def _pr_words(text: str, say: str) -> tuple[str, dict] | None:
             else "A pull request left the merge queue",
             {"queue": "left", "number": int(n.group(1)) if n else None},
         )
-    if m := re.fullmatch(r"Added reference (\S+)", text):
+    if m := re.fullmatch(r"Added (?:link|reference) (\S+)", text):
         n = _PR_URL.fullmatch(m.group(1))
         return (
             (f"{say} linked pull request #{n.group(1)}", {"linked": True, "number": int(n.group(1))})
@@ -481,6 +484,27 @@ def _pr_words(text: str, say: str) -> tuple[str, dict] | None:
             else None
         )
     return None
+
+
+# what a helper's Done writes when it goes to Review (tickets_status.py); a draft's reason may follow
+_SENT_TO_REVIEW = re.compile(r"agent:.+? finished the work and sent it to Review(?:: .+)?")
+_PATCHED_TO_REVIEW = re.compile(r"Patched [a-z_, ]+? \(status \w+ -> review\)")
+
+
+def _told_by_patch(lines: list, n: int) -> bool:
+    """Line n says a helper sent its ticket to Review, and the same write (a patch of the status) also wrote
+    "Patched ... (status a -> review)": that line is the event, so the move shows once."""
+    line = lines[n]
+    at = _when(line.get("at"))
+    if at is None or not _SENT_TO_REVIEW.fullmatch(str(line.get("text") or "").strip()):
+        return False
+    for x in lines[n + 1 :]:
+        then = _when(x.get("at")) if isinstance(x, dict) else None
+        if then is None or abs(then - at) > timedelta(seconds=2):
+            return False
+        if x.get("by") == line.get("by") and _PATCHED_TO_REVIEW.fullmatch(str(x.get("text") or "")):
+            return True
+    return False
 
 
 def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
@@ -507,7 +531,15 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
         a, b = status.group(1), status.group(2)
         word = _STATE_WORDS.get(b, b)
         return _event(eid, at, ref, who, "state", f"{say} moved it to {word}", {"from": a, "to": b})
-    if m := re.fullmatch(r"Asked (q\d+), waiting", text):
+    if _SENT_TO_REVIEW.fullmatch(text):
+        moved = line.get("moved") if isinstance(line.get("moved"), dict) else {}
+        # None: a line from before ORCH-5448, or no state this reader knows
+        a = next((x for x in _STATE_WORDS if x == moved.get("from")), None)
+        if a == "review":  # Done said again on a ticket already in Review: nothing moved
+            return None
+        words = f"{say} moved it to {_STATE_WORDS['review']}"
+        return _event(eid, at, ref, who, "state", words, {"from": a, "to": "review"})
+    if m := re.fullmatch(r"Asked (q\d+)(?:, waiting)?", text):  # without: asked in Prepare, still in Backlog
         q = _question(t, m.group(1)) or {}
         open_now = q.get("answer") is None and bool(q)
         words = _clean(q.get("text"), 110) if q.get("text") else ""
@@ -561,8 +593,9 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
         return _event(
             eid, at, ref, who, "task", f"{say} added a task: {_task_name(t, m.group(1))}", {"how": "added"}
         )
-    if text.startswith("Added file "):
-        name = _base(text[len("Added file ") :].strip())
+    # "Attached ..." is also how people log by hand: only a file name with its type counts
+    if text.startswith("Added file ") or re.fullmatch(r"Attached [^/\\\n]+\.[A-Za-z0-9_-]{1,16}", text):
+        name = _base(text.removeprefix("Added file ").removeprefix("Attached ").strip())
         if name and not _ID_LIKE.fullmatch(name):
             return _event(
                 eid,
@@ -590,16 +623,21 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
     return None
 
 
-def _history_events(root: Path, since: datetime, loaded: dict[str, dict], names: _Names) -> list[dict]:
+def _history_events(
+    root: Path, since: datetime, loaded: dict[str, dict], names: _Names, skip_by: str | None = None
+) -> list[dict]:
     from orch import history
 
     out = []
     for t in loaded.values():
-        for n, line in enumerate(history.lines(root, t)):
+        lines = history.lines(root, t)
+        for n, line in enumerate(lines):
             if not isinstance(line, dict):
                 continue
             at = _when(line.get("at"))
-            if at is None or at < since:
+            if at is None or at < since or _told_by_patch(lines, n):
+                continue
+            if skip_by is not None and line.get("by") == skip_by:
                 continue
             ev = _history_event(t, line, n, names)
             if ev is not None:
@@ -695,6 +733,12 @@ def _changed_tickets(root: Path, since: datetime) -> dict[str, dict]:
         if last is not None and last >= since:
             ids.append(r["id"])
     return ticketindex.load(root, ids)
+
+
+def changes(root: Path, since: datetime, *, skip_by: str) -> list[dict]:
+    """The events from the tickets' history alone since `since`, without the lines `skip_by` wrote (the
+    Manager never wakes itself, ORCH-4694)."""
+    return _history_events(root, since, _changed_tickets(root, since), _Names(root), skip_by)
 
 
 def read(

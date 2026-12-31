@@ -13,8 +13,10 @@ Two parts, both only while the setting is on:
     such as -version or -list), `simctl boot|bootstatus|create|clone|install|launch` and opening the
     Simulator app. The refusal names the workflow in .github/workflows that runs xcodebuild.
 
-Light, like the protected machines: a guard against a helper's mistake. The command is read as text; a
-script or a make target that runs xcodebuild is not seen.
+Light, like the protected machines: a guard against a helper's mistake. The command is read as text, the
+way a shell reads it: words inside quotes (a search pattern, a commit message, the text of a pull request)
+and the lines of a here-document are not commands (ORCH-5615). A script or a make target that runs
+xcodebuild is not seen.
 """
 
 from __future__ import annotations
@@ -23,14 +25,13 @@ import os
 import re
 from pathlib import Path
 
-_SEGMENT = re.compile(r"[;|&\n]+")
-_WORD = re.compile(r"[^\s'\"`()<>{}]+")
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # words in front of the real command: a wrapper, a shell that runs the text, a shell keyword
 _BEFORE = frozenset(
-    "env sudo time nice caffeinate arch exec command nohup timeout gtimeout stdbuf bash sh zsh "
-    "if then else elif do while until !".split()
+    "env sudo time nice caffeinate arch exec command nohup timeout gtimeout stdbuf xargs bash sh zsh "
+    "if then else elif do while until ! {".split()
 )
+_SHELLS = frozenset({"bash", "sh", "zsh"})
 # xcodebuild only answers a question: nothing is built
 _ASKS = frozenset(
     "-version -showsdks -list -showbuildsettings -showdestinations -showtestplans -help -usage "
@@ -41,27 +42,167 @@ SIMULATOR = "an iOS Simulator"
 BUILD = "an Xcode build"
 MAX_WORKFLOWS = 60
 MAX_BYTES = 300_000
+MAX_DEPTH = 6  # a command text inside a command text (bash -c "...", $(...)): how deep it is read
 
 
-def _command(words: list[str]) -> tuple[str, list[str]]:
-    """(the program this piece of a command line runs, its arguments): leading VAR=value words, wrappers
-    (env, time, sudo, bash -c ...) and their flags are skipped."""
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;|&()<>`\"']+))")
+
+
+def _scan(text: str, i: int, cmds: list[list[str]], inner: list[str], closer: str = "") -> int:
+    """Read a shell text from place i the way a shell reads it (ORCH-5615) and add each command, as its
+    words, to cmds: ; | & ( ) and a new line end a command only outside quotes, a quoted text is one word,
+    a comment and the lines of a here-document are no command. $(...) and `...` are read as commands too,
+    also inside double quotes. A here-document handed to a shell is a command text of its own: it goes to
+    inner. Stops after the `closer` that ends a $(...) or `...`; gives the place it stopped at."""
+    n = len(text)
+    words: list[str] = []
+    cur: list[str] | None = None
+    docs: list[tuple[str, bool, list[str]]] = []  # here-documents that start after this line
+    depth = 0
+
+    def put(s: str) -> None:
+        nonlocal cur
+        if cur is None:
+            cur = []
+        cur.append(s)
+
+    def end_word() -> None:
+        nonlocal cur
+        if cur is not None:
+            words.append("".join(cur))
+            cur = None
+
+    def end_command() -> None:
+        nonlocal words
+        end_word()
+        if words:
+            cmds.append(words)
+        words = []
+
+    def substitution(at: int) -> int:  # text[at] is '`' or the '$' of '$(': the place after its end
+        put("$()")
+        if text[at] == "`":
+            return _scan(text, at + 1, cmds, inner, "`")
+        return _scan(text, at + 2, cmds, inner, ")")
+
+    def starts_substitution(at: int) -> bool:
+        return (text[at] == "`" and closer != "`") or text.startswith("$(", at)
+
+    while i < n:
+        c = text[i]
+        if c == closer and depth == 0:
+            i += 1
+            break
+        if c == "\\":
+            if text[i + 1 : i + 2] != "\n":  # a line that goes on: nothing
+                put(text[i + 1 : i + 2])
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            j = n if j < 0 else j
+            put(text[i + 1 : j])
+            i = j + 1
+        elif c == '"':
+            put("")
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\":
+                    put(text[i + 1 : i + 2])
+                    i += 2
+                elif starts_substitution(i):
+                    i = substitution(i)
+                else:
+                    put(text[i])
+                    i += 1
+            i += 1
+        elif starts_substitution(i):
+            i = substitution(i)
+        elif c == "#" and cur is None:
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("<<", i) and not text.startswith("<<<", i):
+            end_word()
+            m = _HEREDOC.match(text, i)
+            if m is None:
+                i += 2
+                continue
+            docs.append((next(g for g in m.groups()[1:] if g is not None), bool(m.group(1)), words))
+            i = m.end()
+        elif c == "\n":
+            end_command()
+            i += 1
+            for mark, tabs, owner in docs:
+                body: list[str] = []
+                while i < n:
+                    j = text.find("\n", i)
+                    j = n if j < 0 else j
+                    line = text[i:j].rstrip("\r")
+                    i = min(j + 1, n)
+                    if (line.lstrip("\t") if tabs else line) == mark:
+                        break
+                    body.append(line)
+                if _command(owner)[2]:
+                    inner.append("\n".join(body))
+            docs = []
+        elif c in ";|&()":
+            depth += (c == "(") - (c == ")" and depth > 0)
+            end_command()
+            i += 1
+        elif c in " \t\r<>":
+            end_word()
+            i += 1
+        else:
+            put(c)
+            i += 1
+    end_command()
+    return i
+
+
+def _command(words: list[str]) -> tuple[str, list[str], bool]:
+    """(the program this piece of a command line runs, its arguments, a shell stands in front of it):
+    leading VAR=value words, wrappers (env, time, sudo, bash ...) and their flags are skipped."""
     i = 0
+    shell = False
     while i < len(words):
         w = words[i]
-        if _ASSIGN.match(w) or w.startswith("-") or w.isdigit() or os.path.basename(w) in _BEFORE:
+        base = os.path.basename(w)
+        if _ASSIGN.match(w) or w.startswith("-") or w.isdigit() or base in _BEFORE:
+            shell = shell or base in _SHELLS
             i += 1
             continue
         break
     if i >= len(words):
-        return "", []
-    return os.path.basename(words[i]).lower(), words[i + 1 :]
+        return "", [], shell
+    return os.path.basename(words[i]).lower(), words[i + 1 :], shell
 
 
-def find_start(command: str) -> str | None:
+def _run_text(words: list[str]) -> str | None:
+    """The command text these words hand to a shell: bash -c "<text>" (also -lc) or eval <text>."""
+    for i, w in enumerate(words):
+        base = os.path.basename(w)
+        if base == "eval":
+            return " ".join(words[i + 1 :])
+        if base in _SHELLS:
+            for j in range(i + 1, len(words) - 1):
+                if re.fullmatch(r"-[A-Za-z]*c", words[j]):
+                    return words[j + 1]
+            return None
+        if not (_ASSIGN.match(w) or w.startswith("-") or w.isdigit() or base in _BEFORE):
+            return None
+    return None
+
+
+def find_start(command: str, _depth: int = 0) -> str | None:
     """What this command line would start on this computer: SIMULATOR, BUILD, or None."""
-    for seg in _SEGMENT.split(command or ""):
-        name, args = _command(_WORD.findall(seg))
+    cmds: list[list[str]] = []
+    inner: list[str] = []
+    _scan(command or "", 0, cmds, inner)
+    for words in cmds:
+        text = _run_text(words)
+        if text is not None:
+            inner.append(text)
+            continue
+        name, args, _ = _command(words)
         if name == "xcrun":  # xcrun [--sdk x] simctl ... / xcrun xcodebuild ...
             at = next(
                 (i for i, a in enumerate(args) if os.path.basename(a).lower() in ("simctl", "xcodebuild")),
@@ -82,6 +223,11 @@ def find_start(command: str) -> str | None:
                 return SIMULATOR
         elif name == "simulator":  # .../Simulator.app/Contents/MacOS/Simulator
             return SIMULATOR
+    if _depth < MAX_DEPTH:
+        for text in inner:
+            what = find_start(text, _depth + 1)
+            if what is not None:
+                return what
     return None
 
 

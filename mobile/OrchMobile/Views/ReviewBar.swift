@@ -1,10 +1,24 @@
 import SwiftUI
 
+/// What the chat keeps of an Accept (ORCH-6358): "You accepted this · 09:35", quiet, in the middle like a day line.
+struct AcceptedLine: View {
+    let item: ConvItem
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark").accessibilityHidden(true)
+            Text([item.text, ShellTime.date(item.at).map(ShellTime.clock) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                .multilineTextAlignment(.center)
+        }.themeFont(13).foregroundStyle(Theme.muted).padding(.vertical, 4).frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("accepted-line")
+    }
+}
+
 struct ReviewBar: View {
     let question: Question
     let onAskChanges: () -> Void
     @Environment(AppModel.self) private var model
     @State private var accepting = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pending: String? { model.pendingAnswers[question.id] ?? model.queuedAnswers[question.id] }
     private var busy: Bool { accepting || pending != nil }
@@ -22,10 +36,13 @@ struct ReviewBar: View {
                 }.foregroundStyle(Theme.brand).frame(maxWidth: .infinity, minHeight: 48)
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("review-accepted")
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
             } else {
-                buttons
+                // They go at once: fading, "Ask for changes" stood behind the word "Accepted".
+                buttons.transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
-        }.background(Theme.bg)
+        }.animation(Motion.smooth(reduceMotion), value: accepting || pending == "accept")
+            .background(Theme.bg)
             .accessibilityElement(children: .contain).accessibilityIdentifier("review-bar")
     }
 

@@ -53,17 +53,18 @@ pub const STEP_UP_SECS: i64 = 600;
 pub const OLD_LINK_GRACE: i64 = 7 * 86400;
 /// A write's proof may be this old (or this far ahead).
 pub const PROOF_SKEW: i64 = 300;
+/// How long a used proof is remembered: longer than any such proof is taken (`PROOF_SKEW` on both sides).
+const SIG_KEEP: i64 = 2 * PROOF_SKEW + 60;
 /// A text written offline waits in the browser's outbox with its proof made when it was written (ORCH-4142): the
 /// relay takes it up to this long after (once: the relay dedupes on its `client_id`), never older.
 pub const QUEUED_MAX: i64 = 24 * 3600;
 /// The one write that may wait in the outbox.
 pub const QUEUED_PATH: &str = "/v1/phone/send";
-/// Sign-in starts per client address in `START_WINDOW` (ORCH-3867 F2), and open app flows in all.
+/// Sign-in starts per client address in `START_WINDOW` (ORCH-3867 F2), and open app flows in all
+/// (a full list drops one, `signin::make_room`).
 pub const STARTS_PER_ADDR: i64 = 20;
 pub const START_WINDOW: i64 = 600;
 pub const APP_FLOWS_OPEN: i64 = 500;
-/// Largest body a web device may write (a file upload), checked before the proof is made.
-pub const MAX_WRITE: usize = 30 * 1024 * 1024;
 /// The internal header `session_layer` sets for a signed-in browser; any copy a client sends is dropped first.
 pub const DEVICE_HEADER: &str = "x-orch-web-device";
 
@@ -79,22 +80,32 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "web_app_veto INTEGER NOT NULL DEFAULT 0",
         "web_app_veto_at INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN grant_ws TEXT", []);
+    crate::store::add_column(c, "phones", "grant_ws TEXT")?;
     // ORCH-4142: the browser's notification address (Web Push), sealed with the master key
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN web_push TEXT", []);
-    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN app_bind TEXT", []);
+    crate::store::add_column(c, "phones", "web_push TEXT")?;
+    crate::store::add_column(c, "signin_flows", "app_bind TEXT")?;
     c.execute_batch(
-        "CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL,
+        "CREATE TABLE IF NOT EXISTS web_sigs(hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL,
             gen INTEGER NOT NULL, shared INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
             last_used INTEGER NOT NULL, stepup_at INTEGER);
         CREATE INDEX IF NOT EXISTS web_sessions_dev ON web_sessions(device);
         CREATE TABLE IF NOT EXISTS relay_history(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             kind TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL);",
     )?;
+    // ORCH-4940: every phone and web app browser a person had, also after it ended: what a new browser of theirs reads.
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS person_devices(device TEXT PRIMARY KEY, person TEXT NOT NULL,
+            since INTEGER NOT NULL, ended_at INTEGER);
+        CREATE INDEX IF NOT EXISTS person_devices_person ON person_devices(person);
+        INSERT OR IGNORE INTO person_devices(device,person,since)
+            SELECT id, person_id, COALESCE(paired_at, created_at) FROM phones
+            WHERE kind IN ('web','phone') AND person_id IS NOT NULL AND token_hash IS NOT NULL;",
+    )?;
     // ORCH-4249: the continue cookie's hash (only on a session that is not on a shared computer)
-    let _ = c.execute("ALTER TABLE web_sessions ADD COLUMN cont_hash TEXT", []);
+    crate::store::add_column(c, "web_sessions", "cont_hash TEXT")?;
     c.execute(
         "CREATE INDEX IF NOT EXISTS web_sessions_cont ON web_sessions(cont_hash)",
         [],
@@ -140,6 +151,62 @@ pub fn history_json(c: &Connection, limit: i64) -> rusqlite::Result<Value> {
         })?
         .collect::<Result<_, _>>()?;
     Ok(json!({ "items": items }))
+}
+
+// ---------- what a device reads ----------
+
+/// Which stored messages a device reads, next to its workspace list: broadcasts stored since `since`, and what was sent
+/// to or by one of `ids`.
+pub struct Reads {
+    pub since: i64,
+    pub ids: Vec<String>,
+}
+
+impl Reads {
+    pub fn ids_json(&self) -> String {
+        serde_json::to_string(&self.ids).unwrap_or("[]".into())
+    }
+}
+
+/// A phone reads what came after it paired, and its own texts. A web app browser reads what any phone or browser of the
+/// same person could read (ORCH-4940, owner 22 Dec): signing in again does not empty the chats. The workspace list
+/// (`reach_of`) is not touched by this: it is the person's rights as they are now.
+pub fn reads(c: &Connection, pid: &str) -> rusqlite::Result<Reads> {
+    let (kind, person, since): (String, Option<String>, i64) = c.query_row(
+        "SELECT kind, person_id, COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
+        [pid],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let mut out = Reads {
+        since,
+        ids: vec![pid.to_string()],
+    };
+    if let (true, Some(person)) = (kind == "web", person) {
+        let mut st =
+            c.prepare_cached("SELECT device, since FROM person_devices WHERE person=?1")?;
+        for row in st.query_map([person], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })? {
+            let (dev, since) = row?;
+            out.since = out.since.min(since);
+            if dev != pid {
+                out.ids.push(dev);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Call when a phone is paired or a browser signed in. Paired again, the first time stays. A device never changes its
+/// person (ORCH-4504).
+pub fn remember_device(c: &Connection, pid: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO person_devices(device,person,since)
+         SELECT id, person_id, COALESCE(paired_at, created_at) FROM phones
+         WHERE id=?1 AND kind IN ('web','phone') AND person_id IS NOT NULL",
+        [pid],
+    )?;
+    Ok(())
 }
 
 // ---------- reach ----------
@@ -353,6 +420,8 @@ pub fn sync(c: &Connection, key: &crate::crypto::Key) -> rusqlite::Result<()> {
 
 // ---------- the switch and the veto ----------
 
+/// `on` is the admin's switch; the workspace's own off is `off_here` (relay-api.md). `workspace_off` is its older
+/// name, which the admin page reads. The routes add the `url` (`admin::web_app_url`).
 pub fn switch_json(c: &Connection, ws: &str) -> Value {
     c.query_row(
         "SELECT web_app, web_app_by, web_app_at, web_app_veto, web_app_veto_at FROM workspaces WHERE id=?1",
@@ -363,10 +432,10 @@ pub fn switch_json(c: &Connection, ws: &str) -> Value {
             let veto: bool = r.get::<_, i64>(3)? == 1;
             let vat: Option<i64> = r.get(4)?;
             Ok(json!({"on": on, "by": r.get::<_, Option<String>>(1)?, "at": at.map(fmt_time),
-                "workspace_off": veto, "workspace_off_at": vat.map(fmt_time)}))
+                "off_here": veto, "workspace_off": veto, "workspace_off_at": vat.map(fmt_time)}))
         },
     )
-    .unwrap_or(json!({"on": false, "workspace_off": false}))
+    .unwrap_or(json!({"on": false, "off_here": false, "workspace_off": false}))
 }
 
 /// The admin turns the Web app on or off for a workspace.
@@ -469,7 +538,11 @@ pub fn cut_old_links(c: &Connection, key: &crate::crypto::Key, by: &str) -> rusq
             c,
             "old_links",
             by,
-            &format!("{} old browser links stopped", ids.len()),
+            &format!(
+                "{} old browser link{} stopped",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            ),
         );
     }
     Ok(ids.len() as i64)
@@ -736,14 +809,18 @@ pub fn proof_text(method: &str, path_q: &str, body: &[u8], t: i64) -> String {
     )
 }
 
-/// A text from the outbox: marked `X-Orch-Queued: 1`, a POST to `QUEUED_PATH` (no query), with a `client_id`.
-fn queued_text(h: &HeaderMap, method: &str, path_q: &str, body: &[u8]) -> bool {
-    hv(h, "x-orch-queued") == Some("1")
-        && method == "POST"
+/// A text with a `client_id` to `QUEUED_PATH` (no query): the relay stores it once, however often it comes.
+fn sent_once_anyway(method: &str, path_q: &str, body: &[u8]) -> bool {
+    method == "POST"
         && path_q == QUEUED_PATH
         && serde_json::from_slice::<Value>(body)
             .ok()
             .is_some_and(|v| v["client_id"].as_str().is_some_and(|c| !c.is_empty()))
+}
+
+/// A text from the outbox: such a text, marked `X-Orch-Queued: 1`.
+fn queued_text(h: &HeaderMap, method: &str, path_q: &str, body: &[u8]) -> bool {
+    hv(h, "x-orch-queued") == Some("1") && sent_once_anyway(method, path_q, body)
 }
 
 fn check_proof(
@@ -773,17 +850,24 @@ fn check_proof(
         message: "This browser could not prove it is the one that signed in. Reload the page."
             .into(),
     };
-    let (t, sig) = hv(h, "x-orch-proof")
+    // `t.signature`, or `t.nonce.signature`: the nonce keeps two equal writes of one second apart
+    let (t, rest) = hv(h, "x-orch-proof")
         .and_then(|p| p.split_once('.'))
         .ok_or_else(bad)?;
+    let (nonce, sig) = match rest.split_once('.') {
+        Some((n, s)) => (Some(n), s),
+        None => (None, rest),
+    };
     let t: i64 = t.parse().map_err(|_| bad())?;
     let oldest = if queued_text(h, method, path_q, body) {
         QUEUED_MAX
     } else {
         PROOF_SKEW
     };
-    if t > now() + PROOF_SKEW || now() - t > oldest {
-        return Err(if now() - t > oldest && oldest == QUEUED_MAX {
+    // the time is the client's number: any i64, so the age is counted without overflow (a far-off time is too old)
+    let age = now().saturating_sub(t);
+    if age < -PROOF_SKEW || age > oldest {
+        return Err(if age > oldest && oldest == QUEUED_MAX {
             ApiError {
                 status: StatusCode::FORBIDDEN,
                 code: "queued_too_old",
@@ -798,8 +882,29 @@ fn check_proof(
     let vk = ed25519_dalek::VerifyingKey::from_bytes(&raw).map_err(|_| bad())?;
     let sig = B64URL.decode(sig).map_err(|_| bad())?;
     let sig = ed25519_dalek::Signature::from_slice(&sig).map_err(|_| bad())?;
-    vk.verify_strict(proof_text(method, path_q, body, t).as_bytes(), &sig)
-        .map_err(|_| bad())
+    let mut text = proof_text(method, path_q, body, t);
+    if let Some(n) = nonce {
+        text = format!("{text}\n{n}");
+    }
+    vk.verify_strict(text.as_bytes(), &sig).map_err(|_| bad())?;
+    // ORCH-4843: one proof, one write. Not for a text with its client id: the relay keeps one of those anyway, and
+    // a queued one is sent again with the same proof after a lost answer.
+    if sent_once_anyway(method, path_q, body) {
+        return Ok(());
+    }
+    c.execute("DELETE FROM web_sigs WHERE at<?1", [now() - SIG_KEEP])?;
+    let fresh = c.execute(
+        "INSERT OR IGNORE INTO web_sigs(hash, at) VALUES(?1, ?2)",
+        params![sha256_hex(&sig.to_bytes()), now()],
+    )?;
+    if fresh != 1 {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            code: "replayed",
+            message: "This was already sent once.".into(),
+        });
+    }
+    Ok(())
 }
 
 /// On the device and app routes of the public listener: drop any client copy of the internal header; for a call
@@ -835,6 +940,12 @@ pub async fn session_layer(
             Err(e) => return e.into_response(),
         }
     };
+    let upload = parts.method == Method::POST && path == "/v1/phone/blobs";
+    let max = match path.as_str() {
+        _ if upload => crate::phone::MAX_PHONE_BLOB,
+        "/v1/phone/transcribe" => crate::transcribe::MAX_AUDIO + 1024,
+        _ => crate::api::MAX_JSON,
+    };
     let too_large = || {
         ApiError {
             status: StatusCode::PAYLOAD_TOO_LARGE,
@@ -844,18 +955,32 @@ pub async fn session_layer(
         .into_response()
     };
     let write = !matches!(parts.method, Method::GET | Method::HEAD);
+    // ORCH-4843: an upload takes its slot and day budget before its body is read; held until the answer
+    let mut _hold = None;
     let (bytes, body) = if write && path.starts_with("/v1/") {
         let said = parts
             .headers
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<usize>().ok());
-        if said.is_some_and(|n| n > MAX_WRITE) {
+        if said.is_some_and(|n| n > max) {
             return too_large();
         }
-        match axum::body::to_bytes(body, MAX_WRITE).await {
-            Ok(b) => (Some(b), None),
-            Err(_) => return too_large(),
+        if upload {
+            match crate::phone::reserve_upload(&app, &dev, &parts.headers).await {
+                Ok(h) => _hold = Some(h),
+                Err(e) => return e.into_response(),
+            }
+            parts.extensions.insert(crate::phone::UploadReserved);
+            match crate::phone::read_upload(&app, body).await {
+                Ok(b) => (Some(Bytes::from(b)), None),
+                Err(e) => return e.into_response(),
+            }
+        } else {
+            match axum::body::to_bytes(body, max).await {
+                Ok(b) => (Some(b), None),
+                Err(_) => return too_large(),
+            }
         }
     } else {
         (None, Some(body))
@@ -974,9 +1099,10 @@ pub fn answer_needs_step_up(item: &Value, msg: &Value) -> bool {
 /// "Chrome on Windows" from the browser's User-Agent (only a label for the person and the admin).
 pub fn device_name(h: &HeaderMap) -> String {
     let ua = hv(h, "user-agent").unwrap_or("");
-    let browser = if ua.contains("Edg/") {
+    // Edge and Firefox name themselves differently on a phone (EdgiOS, EdgA, FxiOS) and carry Safari or Chrome too
+    let browser = if ["Edg/", "EdgiOS/", "EdgA/"].iter().any(|k| ua.contains(*k)) {
         "Edge"
-    } else if ua.contains("Firefox/") {
+    } else if ua.contains("Firefox/") || ua.contains("FxiOS/") {
         "Firefox"
     } else if ua.contains("Chrome/") || ua.contains("CriOS/") {
         "Chrome"
@@ -1064,17 +1190,13 @@ async fn start(
     let t = now();
     si::purge(&c, t);
     let k = format!("appstart:{}", si::addr_key(&addr));
-    let open: i64 = c.query_row(
-        "SELECT COUNT(*) FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2",
-        params![APP_FLOW, t],
-        |r| r.get(0),
-    )?;
-    if si::failures(&c, &k, START_WINDOW) >= STARTS_PER_ADDR || open >= APP_FLOWS_OPEN {
+    if si::failures(&c, &k, START_WINDOW) >= STARTS_PER_ADDR {
         return Err(limited(
             "Too many sign-ins started from this network. Wait a few minutes, then try again.",
         ));
     }
     si::fail(&c, &k);
+    si::make_room(&c, APP_FLOW, APP_FLOWS_OPEN, t)?;
     let id = rand_id("sf_", 24);
     let bind = rand_token("", 32);
     let return_to = format!(
@@ -1082,10 +1204,10 @@ async fn start(
         app.cfg.public_url.trim_end_matches('/')
     );
     c.execute(
-        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,app_bind)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,app_bind,site)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![id, APP_FLOW, state, rand_token("", 24), challenge, return_to, t, t + si::FLOW_SECS,
-            token_hash(&bind)],
+            token_hash(&bind), addr_site(&addr)],
     )?;
     let set = format!(
         "{FLOW_COOKIE}={bind}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
@@ -1188,6 +1310,7 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
          VALUES(?1,?2,?3,?4,?5,?5,?5,'web',?6)",
         params![pid, name, serde_json::to_string(&reach).unwrap(), token_hash(&rand_token("web_", 32)), t, person],
     )?;
+        remember_device(&c, &pid)?;
         let sv = rand_token("", 32);
         // ORCH-4249: one-click continue only after a typed code, never on a shared computer
         let cont = (typed_code && !shared).then(|| rand_token("", 32));
@@ -1207,7 +1330,10 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
         tx.commit()?;
         (person, pid, name, pname, sv, cont)
     };
-    new_browser_note(&app, &person, &pid, &name).await;
+    // ORCH-5033: on its own task; the code is used up, so a slow Apple must not hold the answer back
+    let (a, device) = (app.clone(), name.clone());
+    let new_dev = pid.clone();
+    tokio::spawn(async move { new_browser_note(&a, &person, &new_dev, &device).await });
     let mut cookies = vec![session_cookie(&sv, shared), clear_cookie(FLOW_COOKIE)];
     cookies.push(cont.as_deref().map_or_else(clear_continue, continue_cookie));
     Ok(json_with_cookies(
@@ -1228,13 +1354,14 @@ async fn new_browser_note(app: &AppState, person: &str, new_dev: &str, name: &st
             st.query_map(params![person, new_dev], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<Vec<_>, _>>()
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|e| {
+            tracing::warn!("new browser note: cannot read the phones of {person}: {e}");
+            vec![]
+        })
     };
     let payload = json!({"aps": {"alert": {"title": "orch", "body": format!("A new browser signed in: {name}")},
         "sound": "default"}});
-    for (sandbox, tok) in targets {
-        let _ = app.pusher.send(sandbox, &tok, &payload).await;
-    }
+    crate::phone::send_pushes(app, targets, &payload).await;
 }
 
 fn device_of(c: &Connection, h: &HeaderMap) -> Res<(String, String)> {
@@ -1274,8 +1401,10 @@ async fn me(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
         .collect();
+    // the person's own devices, this one included, so the page tells their lines from another person's (ORCH-5459)
+    let own = reads(&c, &dev)?.ids;
     Ok(Json(
-        json!({"kind": "web", "device": dev, "name": dname, "person": pname, "shared": shared,
+        json!({"kind": "web", "device": dev, "devices": own, "name": dname, "person": pname, "shared": shared,
         "has_key": key.is_some(), "stepped_up": stepped_up(&c, &dev), "workspaces": ws,
         "push_key": crate::webpush::vapid_public(&app.key), "push_on": push_on_for(&c, &dev)}),
     ))
@@ -1291,7 +1420,7 @@ async fn register_key(State(app): State<AppState>, h: HeaderMap, body: Bytes) ->
     let pk = v["public_key"].as_str().unwrap_or("");
     let raw = crate::signkeys::parse_public(pk).map_err(invalid)?;
     let t = v["t"].as_i64().unwrap_or(0);
-    if (now() - t).abs() > PROOF_SKEW {
+    if now().saturating_sub(t).saturating_abs() > PROOF_SKEW {
         return Err(invalid("The key's proof is too old. Reload the page."));
     }
     let sig = v["proof"]
@@ -1359,6 +1488,8 @@ async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<
             message: "That code is not right. Use the newest code in your app, or one of your recovery codes.".into(),
         });
     }
+    // a right code starts the count of wrong ones again, as at the sign-in (signin_pages::code_step)
+    si::clear_failures(&c, &k);
     c.execute(
         "UPDATE web_sessions SET stepup_at=?2 WHERE device=?1",
         params![dev, now()],
@@ -1528,6 +1659,8 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
             &pname,
             &format!("{pname} signed out: {dname}"),
         );
+        // a waiting inbox hears of it at once
+        app.notify.notify_waiters();
     }
     Ok(json_with_cookies(
         StatusCode::OK,
@@ -1560,6 +1693,7 @@ async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response>
         [&person],
     )?;
     tx.commit()?;
+    app.notify.notify_waiters();
     let pname: String = c
         .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
             r.get(0)
@@ -1751,5 +1885,52 @@ mod tests {
             "Chrome on Android"
         );
         assert_eq!(h(""), "A browser");
+    }
+
+    // Found by reading: on a phone Firefox and Edge were named Safari or Chrome, in the list of browsers and in
+    // the "A new browser signed in" notice.
+    #[test]
+    fn device_names_of_firefox_and_edge_on_a_phone() {
+        let h = |ua: &str| {
+            let mut m = HeaderMap::new();
+            m.insert("user-agent", HeaderValue::from_str(ua).unwrap());
+            device_name(&m)
+        };
+        assert_eq!(h("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"), "Firefox on iPhone");
+        assert_eq!(h("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.0.2903.68 Mobile/15E148 Safari/605.1.15"), "Edge on iPhone");
+        assert_eq!(h("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.0.0"), "Edge on Android");
+        assert_eq!(h("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"), "Chrome on iPhone");
+    }
+
+    // Found by reading: the proof's time is any number the client writes. The age was counted with a plain minus:
+    // a far-off negative time overflowed (a crash with the database held in a checked build; in the shipped build
+    // the age wrapped to "not old", so such a proof never ran out).
+    #[test]
+    fn a_proof_with_a_far_off_time_is_refused_not_a_crash() {
+        use ed25519_dalek::Signer;
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE phones(id TEXT PRIMARY KEY, sign_key TEXT);
+             CREATE TABLE web_sigs(hash TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+        )
+        .unwrap();
+        let sk = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let pk = B64URL.encode(sk.verifying_key().to_bytes());
+        c.execute("INSERT INTO phones(id,sign_key) VALUES('ph_a',?1)", [&pk])
+            .unwrap();
+        let (method, path, body) = ("PATCH", "/v1/phone/settings", b"{}".as_slice());
+        let call = |t: i64| {
+            let sig = sk.sign(proof_text(method, path, body, t).as_bytes());
+            let mut h = HeaderMap::new();
+            let v = format!("{t}.{}", B64URL.encode(sig.to_bytes()));
+            h.insert("x-orch-proof", HeaderValue::from_str(&v).unwrap());
+            check_proof(&c, "ph_a", &h, method, path, body).map_err(|e| e.code)
+        };
+        assert_eq!(call(now()), Ok(()), "a proof made now is taken");
+        assert_eq!(call(now() - PROOF_SKEW - 5), Err("proof_needed"));
+        assert_eq!(call(now() + PROOF_SKEW + 5), Err("proof_needed"));
+        for t in [i64::MIN, i64::MIN + now(), i64::MAX] {
+            assert_eq!(call(t), Err("proof_needed"), "time {t}");
+        }
     }
 }

@@ -7,7 +7,7 @@ const path = require('node:path');
 
 module.exports = {
   name: 'Webhooks: one list, a drawer with Show more, Turn off asks first, Going out filter, search',
-  covers: ['page:webhooks', 'webhook.off'],
+  covers: ['page:webhooks', 'webhook.off', 'answer'],
   async run({ page, open, reload, act, must, text, orch, orchAsPerson, python, workspace, standins, until, shot }) {
     const r = standins.relay;
     orchAsPerson('addon', 'add', 'relay', '--yes');
@@ -92,6 +92,13 @@ module.exports = {
     must(await page.locator('.wh-item').count() === 1 && /Answer contact requests/.test(await page.locator('.wh-item').innerText()), 'the search does not narrow the list');
     await page.getByRole('searchbox', { name: 'Search webhooks' }).fill('');
     await shot('webhooks-filtered');
+
+    // Drop: the held card goes at once and stays gone after a reload, also before the next look at the relay (ORCH-6731)
+    await act('answer', () => page.locator('.wh-held').getByRole('button', { name: 'Drop' }).click());
+    await page.locator('.wh-held').waitFor({ state: 'detached', timeout: 3000 });
+    await reload();
+    await page.locator('.wh-item').first().waitFor();
+    must(await page.locator('.wh-held').count() === 0, 'the dropped call waits again after a reload');
 
     // Turn off for real: the address is deleted at once and the row says Turned off, also after a reload
     const mine = () => page.locator('.wh-item', { hasText: 'Answer contact requests' });

@@ -185,7 +185,7 @@ def test_page_clicks_of_another_shape_are_refused(ws, target):
         acts.argv_for(ws, "share", target, None)
 
 
-def test_page_click_refusal_and_page_model(cli, no_switcher, ws):
+def test_page_click_refusal_and_page_model(cli, no_switcher, ws, monkeypatch):
     code, d = jrun(cli, "act", "share", "preset:even", "--by", "human:Some Person")
     assert code == 0 and d["preset"] == "even"
     code, d = jrun(cli, "act", "share", "ahead:api:0", "--by", "human:Some Person")
@@ -193,6 +193,11 @@ def test_page_click_refusal_and_page_model(cli, no_switcher, ws):
     from orch_usage import cli as cli_mod
     from orch_usage import page
 
+    m = page.build(cli_mod.gather(ws), ws)
+    assert (
+        m["share"] is None
+    )  # ORCH-4914: not on the page until a helper start uses it; the choice stays saved
+    monkeypatch.setattr(share, "APPLIED", True)
     m = page.build(cli_mod.gather(ws), ws)
     assert m["share"]["preset"] == "even" and m["share"]["sentence"].startswith("Use the subscriptions first")
     assert any(

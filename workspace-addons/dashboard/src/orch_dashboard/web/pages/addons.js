@@ -5,7 +5,7 @@
 //                  own view gives, "Stopped" when its service is not running, else what it does) and "· in menu" when
 //                  the person keeps it in the menu
 //   More to turn on  the installed ones that are off (Turn on = the Settings switch, data-action settings-addon) and the
-//                  shipped ones not added yet (Turn on = the Add add-ons window with that one ticked)
+//                  shipped ones not added yet (Turn on = the Add add-ons window, asking about that one)
 // A find box above filters both lists as you type. addonsList is pure (tests/all_addons.test.js); the rest draws it
 // from the state the page already has (no read of its own).
 
@@ -60,6 +60,8 @@ if (typeof module === 'object' && module.exports) {
   // One live line for an add-on that is on, from what the page already knows.
   function addonsLine(a) {
     if (a.page?.live_session === true) return addonsLiveLine(window.DashSearch?.working?.() || 0);
+    // ORCH-6583: Backup without a copy says so here too (settings.js; the status is read once this page is open)
+    if (typeof backupNoneLine === 'function' && backupNoneLine({name:a.name, active:true})) return 'Added, no backup yet';
     const status = typeof addonViews === 'object' ? addonViews[a.name]?.view?.header?.status?.label : null;
     if (typeof status === 'string' && status.trim()) return clean(status);
     const svc = array(state?.services).find(x => x && x.addon === a.name);
@@ -111,6 +113,7 @@ if (typeof module === 'object' && module.exports) {
       : h('p', {className:'meta'}, 'No add-ons installed yet.'));
     return fragment(h('div', {className:'stack', 'data-key':'addons-page'},
       heading('Add-ons', addonsSentence(n), {settings:snapshot || !state?.settings ? null : '#settings/addons'}),
+      typeof ownerAddonsNote === 'function' ? ownerAddonsNote() : null,
       typeof addonJobBanner === 'function' ? addonJobBanner() : null,
       n.total ? find : null,
       n.total ? h('p', {className:'meta', role:'status', 'data-key':'addons-none', hidden:anyShown || !addonsFind.trim()}, 'No add-on matches “' + addonsFind.trim() + '”.') : null,

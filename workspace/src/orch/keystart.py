@@ -45,7 +45,7 @@ import re
 import time
 from pathlib import Path
 
-from orch import adapters, keystore
+from orch import adapters, keystore, launchenv
 from orch.errors import Refused
 
 SPEND_LOG = "helper-spend.jsonl"
@@ -274,6 +274,7 @@ def handoff(root: Path, run: str, tid: str, name: str, credit: dict, env: dict, 
         raise Refused(f"The key {credit['key']} is not one short line, so it is not an API key.")
     out = {k: v for k, v in env.items() if k not in s["drop"] and k not in (s["fd_env"], s["env"])}
     out.update(s["set"])
+    out = launchenv.mark_handed(out, [s["env"] or s["fd_env"], *s["set"]])  # not for a helper it starts
     if s["env"]:
         out[s["env"]] = value
         h = Handoff(out)

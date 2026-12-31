@@ -5,7 +5,9 @@ the queue; `why` says why). Every change reads, changes and writes the file unde
 runner and a helper adding a pull request never lose each other's change.
 
 `groups.json` (same lock) lists every group branch from just before its push until its pull request is closed
-and its branch deleted, so an error, a crash or a full write limit never leaves one behind for good.
+and its branch deleted, so an error, a crash or a full write limit never leaves one behind for good. It also keeps
+what the runner knows about red groups (ORCH-4929), so a fresh runner goes on where the last one stopped: `red`,
+the last red group per repository and base branch, and `split`, the parts of a red group still to check.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -102,6 +103,8 @@ def read(root: Path, strict: bool = False, *, require_file: bool = False) -> lis
             ) from None
         return []
     rows = data.get("entries") if isinstance(data, dict) else None
+    if not require_file and not isinstance(rows, list):
+        rows = None  # a number or true where the list belongs: another shape, read as empty like the others
     if require_file and (
         not isinstance(rows, list)
         or not all(isinstance(r, dict) and isinstance(r.get("url"), str) for r in rows)
@@ -119,14 +122,61 @@ def _write(root: Path, rows: list[dict]) -> None:
     done = [r for r in rows if r.get("state") in FINISHED]
     drop = {id(r) for r in done[:-KEEP_FINISHED]} if len(done) > KEEP_FINISHED else set()
     rows = [r for r in rows if id(r) not in drop]
-    d = folder(root)
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".queue-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"entries": rows}, f, indent=1)
+    for r in rows:  # a hold ends with its round, and its end is fixed when it starts
+        if r.get("state") != RUNNING or not r.get("held"):
+            r.pop("held", None)
+            r.pop("held_until", None)
+        else:
+            r.setdefault("held_until", time.time() + HELD_SECS)
+    _write_file(_file(root), {"entries": rows}, ".queue-")
+    _write_held(root, rows)
+
+
+# The branches a helper's push is refused for while their group is checked. The core's before-tool guard reads
+# this file (orch.pushhold) and says `why`; it knows nothing of the queue.
+HELD_SECS = 6 * 3600  # a runner that died holds nothing for longer
+
+
+def _held_file(root: Path) -> Path:
+    return Path(root) / ".orch" / "run" / "held-branches.json"
+
+
+def _write_held(root: Path, rows: list[dict]) -> None:
+    held = [
+        {
+            "repo": r.get("repo"),
+            "branch": r["held"],
+            "until": r["held_until"],
+            "why": (
+                f"The merge queue is checking this branch right now ({r.get('url')}), so it takes no push. Wait "
+                "for the verdict on your ticket; more work after a merge goes in a new pull request. Do not take "
+                "it out to add work: in a running group that cancels the whole group, and every other member is "
+                "checked again. Only if it must not merge as it is: orch pull-requests queue remove {r.get('url')}"
+            ),
+        }
+        for r in rows
+        if r.get("state") == RUNNING and r.get("held") and not r.get("leave")
+    ]
+    if held:
+        _held_file(root).parent.mkdir(parents=True, exist_ok=True)
+        _write_file(_held_file(root), {"held": held}, ".held-")
+    else:
+        _held_file(root).unlink(missing_ok=True)
+
+
+def held_branches(root: Path) -> list[dict]:
+    try:
+        return json.loads(_held_file(root).read_text(encoding="utf-8"))["held"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def _write_file(path: Path, data: dict, prefix: str) -> None:
+    """A whole file or none, through the core's one writer: a replace that fails (Windows: another program
+    holds the file) leaves no temp file in the folder (ORCH-5596)."""
     from orch import procs
 
-    procs.replace(tmp, _file(root))
+    procs.write_text_atomic(path, json.dumps(data, indent=1), prefix=prefix)
 
 
 STALE_SECS = 30.0  # the queue lock is held for milliseconds: one this old without a living owner is stale
@@ -218,15 +268,63 @@ def find(rows: list[dict], url: str) -> dict | None:
     return next((r for r in mine if r.get("state") not in FINISHED), mine[-1] if mine else None)
 
 
+def red_for(rows: list[dict], url: str, sha: str) -> dict | None:
+    """The newest entry of this pull request when the queue sent it back as red on the commit `sha`: it stays
+    failed until a new commit or a new add, however green its own checks are (ORCH-910)."""
+    mine = find(rows, canonical(url))
+    return mine if mine and sha and mine.get("state") == OUT and mine.get("red_head") == sha else None
+
+
+def back_for(rows: list[dict], url: str, sha: str) -> dict | None:
+    """The newest entry of this pull request when the queue sent it back on the commit `sha`, for red checks or for
+    another reason somebody must repair: until a new commit or a new add (ORCH-6599)."""
+    mine = find(rows, canonical(url))
+    if not mine or not sha or mine.get("state") != OUT:
+        return None
+    return mine if sha in (mine.get("back_head"), mine.get("red_head")) else None
+
+
 def _to_front(rows: list[dict], row: dict) -> None:
     """Insert row before every waiting entry not marked first (running entries keep their place)."""
     at = next((i for i, r in enumerate(rows) if r.get("state") == WAITING and not r.get("first")), len(rows))
     rows.insert(at, row)
 
 
-def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, **extra) -> tuple[dict, bool]:
+def clicked(root: Path, url: str, seen: str | None, head: str | None) -> tuple[dict, int] | None:
+    """ORCH-6107: a person said Merge on the card of a waiting entry at commit seen; head: that commit while it is
+    still the pull request's newest one, else None (no turn at the front). It goes behind the fixes (first) and
+    the ones clicked before it, ahead of every other waiting entry. (the entry, how many wait ahead of it), or None
+    when it does not wait."""
+
+    def go(rows):
+        row = find(rows, url)
+        if row is None or row.get("state") != WAITING:
+            return None
+        row.pop("waited_turn", None)
+        row.update(click_seen=seen, clicked=head)
+        if head and not row.get("first"):
+            rows.remove(row)
+            at = next(
+                (
+                    i
+                    for i, r in enumerate(rows)
+                    if r.get("state") == WAITING and not r.get("first") and not r.get("clicked")
+                ),
+                len(rows),
+            )
+            rows.insert(at, row)
+        line = [r for r in rows if r.get("state") == WAITING]
+        return dict(row), next(i for i, r in enumerate(line) if r is row)
+
+    return change(root, go)
+
+
+def add(
+    root: Path, url: str, ticket: str | None, by: str, first: bool = False, move: bool = False, **extra
+) -> tuple[dict, bool]:
     """Put a pull request at the end of the line. Already waiting or running: that entry, not a second one.
     first: it fixes the red base branch; it goes ahead of every waiting entry not marked first.
+    move: somebody named the ticket, so an entry already in line goes to it and keeps its place (#5784).
     extra: what was seen at add time (base, login)."""
     repo, number = parse_url(url)
     url = f"https://github.com/{repo}/pull/{number}"
@@ -234,8 +332,11 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
     def go(rows):
         old = find(rows, url)
         if old and old.get("state") not in FINISHED:
-            if ticket and not old.get("ticket"):
+            old.pop("leave", None)  # asked out while its group ran, then wanted again: it stays
+            if ticket and (move or not old.get("ticket")):
                 old["ticket"] = ticket
+            if extra.get("check_only"):
+                old["check_only"] = True
             if first and not old.get("first"):
                 old["first"] = True
                 if old.get("state") == WAITING:
@@ -252,6 +353,10 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
             "added": now(),
         }
         row.update(extra, state=WAITING, why="waiting in line")
+        if old and old.get("proved"):  # the commit its own queue group was green on (ORCH-6107)
+            row["proved"] = old["proved"]
+        if old and old.get("check_only"):  # a person merges it: the queue only ever checks it (ORCH-6658)
+            row["check_only"] = True
         if first:
             row["first"] = True
             _to_front(rows, row)
@@ -262,7 +367,29 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
     return change(root, go)
 
 
+def only_check(root: Path, urls: set[str]) -> None:
+    """From now on the queue only checks these and a person merges them (ORCH-6686). Nothing else about them
+    changes: one asked out while its group runs still leaves."""
+
+    def go(rows):
+        for r in rows:
+            if r.get("url") in urls and r.get("state") not in FINISHED:
+                r["check_only"] = True
+
+    change(root, go)
+
+
+def _left(row: dict) -> bool:
+    """An entry asked out while its group was checked (remove) leaves now, as if it had been waiting."""
+    if not row.get("leave"):
+        return False
+    row.update(state=OUT, why=f"taken out by {row.pop('leave')}", ended=now())
+    return True
+
+
 def remove(root: Path, url: str, by: str) -> bool:
+    """Take an entry out. One in the group being checked now is noted (`leave`, still running): the runner ends
+    that group and the entry leaves with it (Runner.stop_for, _left). False: it is not in the queue."""
     url = canonical(url)
 
     def go(rows):
@@ -271,22 +398,22 @@ def remove(root: Path, url: str, by: str) -> bool:
             return False
         if old.get("state") == RUNNING and not old.get(
             "split"
-        ):  # a red group's member waiting for its part may go
-            raise Refused(
-                f"{url} is in the group being checked now; it cannot leave the queue until that ends."
-            )
+        ):  # split: it waits for its part, so it goes now
+            old["leave"] = by
+            return True
         old.update(state=OUT, why=f"taken out by {by}", ended=now())
         return True
 
     return change(root, go)
 
 
-def set_state(root: Path, url: str, state: str, why: str, **extra) -> dict | None:
-    """Change the newest entry of url that is not finished. Returns a copy of it, or None."""
+def set_state(root: Path, url: str, state: str, why: str, entry: str | None = None, **extra) -> dict | None:
+    """Change the newest entry of url that is not finished. Returns a copy of it, or None. entry: only the entry
+    with this id; one taken out and added again meanwhile is another one (#6339)."""
 
     def go(rows):
         row = find(rows, url)
-        if row is None or row.get("state") in FINISHED:
+        if row is None or row.get("state") in FINISHED or (entry and row.get("id") != entry):
             return None
         row.update(state=state, why=why, **extra)
         if state in FINISHED:
@@ -303,6 +430,8 @@ def back_to_front(root: Path, urls: list[str], why: str, not_before: float | Non
     def go(rows):
         moved = [r for r in rows if r.get("url") in urls and r.get("state") == RUNNING]
         for r in moved:
+            if _left(r):
+                continue
             rows.remove(r)
             r.update(state=WAITING, why=why)
             r.pop("group", None)
@@ -313,7 +442,7 @@ def back_to_front(root: Path, urls: list[str], why: str, not_before: float | Non
             else:
                 r.pop("not_before", None)
         first = next((i for i, r in enumerate(rows) if r.get("state") not in FINISHED), len(rows))
-        rows[first:first] = moved
+        rows[first:first] = [r for r in moved if r.get("state") == WAITING]
 
     change(root, go)
 
@@ -341,14 +470,14 @@ def claim(root: Path, batch: list[dict]) -> list[dict]:
 
 def start_part(root: Path, urls: list[str]) -> list[str]:
     """The part of a split red group that is checked now (ORCH-1377): those of urls still running (not taken
-    out meanwhile) lose their split mark in one step, so `queue remove` refuses them from here on."""
+    out meanwhile) lose their split mark in one step: from here on `queue remove` ends their group."""
 
     def go(rows):
         got = []
         started = now()  # the clock of the smaller group restarts (ORCH-914)
         for u in urls:
             row = find(rows, u)
-            if row is not None and row.get("state") == RUNNING:
+            if row is not None and row.get("state") == RUNNING and not _left(row):
                 row.pop("split", None)
                 row["taken"] = started
                 got.append(u)
@@ -361,27 +490,81 @@ def waiting(root: Path) -> list[dict]:
     return [r for r in read(root) if r.get("state") == WAITING]
 
 
+def _gave_up_file(root: Path) -> Path:
+    return folder(root) / "runner.gave-up"
+
+
+def set_gave_up(root: Path, on: bool) -> None:
+    """Remember that the last runner stopped on a fault that stays (ORCH-2372); a runner that starts forgets it."""
+    with contextlib.suppress(OSError):
+        if on:
+            _gave_up_file(root).touch()
+        else:
+            _gave_up_file(root).unlink(missing_ok=True)
+
+
+def needs_runner(root: Path) -> bool:
+    """Entries are in line (one left `running` by a dead runner too) and the last runner did not give up."""
+    return not _gave_up_file(root).exists() and any(r.get("state") not in FINISHED for r in read(root))
+
+
 # -- group branches that may still exist on GitHub ---------------------------------------------------------
 def _groups_file(root: Path) -> Path:
     return folder(root) / "groups.json"
 
 
-def groups(root: Path) -> list[dict]:
-    """[{repo, branch, url, closed}]: group branches not cleaned up yet (url None: no pull request seen)."""
+def _groups_doc(root: Path) -> dict:
     try:
         data = json.loads(_groups_file(root).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return {}
     except (OSError, ValueError):
         raise Refused(f"The merge queue's group list is damaged: {_groups_file(root)}.") from None
-    rows = data.get("groups") if isinstance(data, dict) else None
-    return [g for g in rows or [] if isinstance(g, dict) and g.get("repo") and g.get("branch")]
+    return data if isinstance(data, dict) else {}
+
+
+def _write_groups(root: Path, doc: dict) -> None:
+    _write_file(_groups_file(root), doc, ".groups-")
+
+
+def _doc_rows(doc: dict, what: str) -> list[dict]:
+    rows = doc.get(what)
+    return [g for g in rows if isinstance(g, dict) and g.get("repo")] if isinstance(rows, list) else []
+
+
+def _per_base(doc: dict, what: str) -> list[dict]:
+    return [g for g in _doc_rows(doc, what) if "base" in g]
+
+
+def groups(root: Path) -> list[dict]:
+    """[{repo, branch, url, closed}]: group branches not cleaned up yet (url None: no pull request seen)."""
+    return [g for g in _doc_rows(_groups_doc(root), "groups") if g.get("branch")]
+
+
+def red_memory(root: Path, what: str) -> list[dict]:
+    """what = "red": [{repo, base, url, members, checks, tests}], the last red group of each base branch.
+    what = "split": [{repo, base, parts}], the parts (lists of entries) of a red group still to check, the one
+    being checked first."""
+    return _per_base(_groups_doc(root), what)
+
+
+def set_red_memory(root: Path, what: str, repo: str, base: str, fields: dict | None) -> None:
+    """Replace (fields) or forget (None) what is remembered for one repository and base branch."""
+    with locked(root):
+        doc = _groups_doc(root)
+        old = _per_base(doc, what)
+        rows = [g for g in old if (g["repo"], g["base"]) != (repo, base)]
+        if fields is not None:
+            rows.append({"repo": repo, "base": base, **fields})
+        elif len(rows) == len(old):
+            return
+        _write_groups(root, {**doc, what: rows})
 
 
 def change_group(root: Path, repo: str, branch: str, **fields) -> None:
     """Add or update the record of one group branch; drop=True removes it."""
     with locked(root):
-        rows = groups(root)
+        doc, rows = _groups_doc(root), groups(root)
         row = next((g for g in rows if g["repo"] == repo and g["branch"] == branch), None)
         if fields.pop("drop", False):
             rows = [g for g in rows if g is not row]
@@ -389,14 +572,7 @@ def change_group(root: Path, repo: str, branch: str, **fields) -> None:
             rows.append({"repo": repo, "branch": branch, "url": None, "closed": False, **fields})
         else:
             row.update(fields)
-        d = folder(root)
-        d.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".groups-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"groups": rows}, f, indent=1)
-        from orch import procs
-
-        procs.replace(tmp, _groups_file(root))
+        _write_groups(root, {**doc, "groups": rows})
 
 
 # -- a check that blocks the queue (ORCH-3947) ---------------------------------------------------------------
@@ -412,9 +588,8 @@ def blocks(root: Path) -> list[dict]:
     except (OSError, ValueError):
         return []
     rows = data.get("blocks") if isinstance(data, dict) else None
-    return [
-        b for b in rows or [] if isinstance(b, dict) and b.get("repo") and b.get("base") and b.get("checks")
-    ]
+    rows = rows if isinstance(rows, list) else []
+    return [b for b in rows if isinstance(b, dict) and b.get("repo") and b.get("base") and b.get("checks")]
 
 
 def set_block(root: Path, repo: str, base: str, block: dict | None) -> None:
@@ -425,11 +600,4 @@ def set_block(root: Path, repo: str, base: str, block: dict | None) -> None:
             rows.append({**block, "repo": repo, "base": base})
         elif not _blocks_file(root).exists():
             return
-        d = folder(root)
-        d.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".blocked-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"blocks": rows}, f, indent=1)
-        from orch import procs
-
-        procs.replace(tmp, _blocks_file(root))
+        _write_file(_blocks_file(root), {"blocks": rows}, ".blocked-")

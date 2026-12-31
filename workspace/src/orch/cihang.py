@@ -168,6 +168,12 @@ def holds(st: dict, run_id) -> bool:
     return rec.get("phase") == "rerun" and at is not None and (_now() - at).total_seconds() < HOLD_MIN * 60
 
 
+def gave_up(st: dict, run_id) -> bool:
+    """The run hung again after its one more try, or GitHub refused that try: its cancel is a real red."""
+    rec = (st.get("hung") or {}).get(str(run_id)) or {}
+    return bool(rec.get("last")) or rec.get("phase") in ("stopped", "gave-up")
+
+
 def _now() -> datetime:
     from orch.releasekeeper import now
 

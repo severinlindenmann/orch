@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 from fakes import WS
+from test_relay_client import PEER
 
-from orch import secretscan, signkey
+from orch import relay, secretscan, signkey
 
 VECTORS = json.loads(
     (Path(__file__).resolve().parents[2] / "contracts" / "vectors" / "signing-key-v1.json").read_text(
@@ -217,3 +218,115 @@ def test_guard_failure_is_not_read_as_no_key(proj, run, rel, signkey_home, monke
 
 def test_no_key_folder_yet_means_no_key(proj, signkey_home):
     assert signkey.public_key(proj) is None and signkey.needles(proj) == {}
+
+
+# ---------------------------------------- the own public part and the secret scan (ORCH-6316)
+
+
+SEED = 155  # its public part holds "-pk-" and enough characters after it: the scan reads it as an API key
+
+
+@pytest.fixture
+def odd_key(proj, signkey_home):
+    """This workspace's pair, whose public part looks like an API key (about 1 in 36,000 workspaces)."""
+    from orch import home as orch_home
+
+    signkey.ensure(proj)
+    stored = signkey.PREFIX + signkey.b64url(SEED.to_bytes(32, "big")) + "\n"
+    orch_home._write_private(_key_file(signkey_home), stored)
+    public = signkey.b64url(signkey.public_key(proj))
+    assert secretscan.find(public, None)
+    return public
+
+
+@pytest.fixture
+def key_needed(rel):
+    """The relay takes no message of a workspace whose signing key it does not have (signgate.rs)."""
+    at, (_, _, post) = next((n, r) for n, r in enumerate(rel.routes) if r[:2] == ("POST", "/v1/messages"))
+
+    def checked(m, q, body):
+        if rel.sign_key is None:
+            words = "This workspace has no signing key at the relay yet."
+            return 422, {"error": "unknown_key", "message": words}
+        return post(m, q, body)
+
+    rel.routes[at] = ("POST", "/v1/messages", checked)
+    return rel
+
+
+def _calls(rel, method, path):
+    return [c for c in rel.calls if c[0] == method and c[1].split("?")[0] == path]
+
+
+def test_an_own_public_part_that_looks_like_an_api_key_is_registered(proj, run, rel, odd_key):
+    code, out, err = _connect(run, rel)
+    assert code == 0, err
+    assert rel.sign_key == odd_key and "Fingerprint: " in out
+
+
+def test_only_the_own_public_part_passes_the_scan(proj, run, rel, odd_key, monkeypatch):
+    _connect(run, rel)
+    n = len(rel.calls)
+    with pytest.raises(signkey.Refused):  # the same text anywhere else is still an API key
+        relay._api(proj, "PUT", "/v1/me/web-app", {"off": odd_key})
+    seed = SEED.to_bytes(32, "big")
+    other = signkey.parse_public(VECTORS["good"][0]["public_key"])
+    for raw in (seed, other):  # the private part, another workspace's public part
+        monkeypatch.setattr(signkey, "ensure", lambda root, raw=raw: (raw, False))
+        with pytest.raises(signkey.Refused, match="not this workspace's own public key"):
+            signkey.register(proj)
+    assert len(rel.calls) == n, "nothing left"
+
+
+def test_a_send_registers_a_missing_key_and_goes_out(proj, run, rel, signkey_home, key_needed):
+    _connect(run, rel)
+    rel.sign_key = None  # the relay lost it, or it was never registered
+    m = relay.send_text(proj, PEER, "Which plant?", None)
+    assert m["sent"] is True and rel.sign_key == signkey.b64url(signkey.public_key(proj))
+    assert [x["id"] for x in rel.sent] == [m["id"]], "once"
+
+
+def test_a_send_says_why_the_key_is_not_registered_and_what_to_do(proj, run, rel, signkey_home, key_needed):
+    _connect(run, rel)
+    rel.sign_key = None
+    at = next(n for n, r in enumerate(rel.routes) if r[1] == "/v1/me/signing-key")
+    answers = [
+        ((422, {"error": "invalid", "message": "Bad signing key."}), "Bad signing key.", "orch relay key"),
+        ((409, {"error": "key_exists", "message": "x"}), "holds a different one", "Ask the relay admin"),
+    ]
+    for answer, why, step in answers:
+        rel.routes[at] = ("PUT", "/v1/me/signing-key", lambda m, q, b, answer=answer: answer)
+        n = len(_calls(rel, "POST", "/v1/messages"))
+        with pytest.raises(signkey.Refused) as e:
+            relay.send_text(proj, PEER, "Which plant?", None)
+        assert why in str(e.value) and step in str(e.value)
+        assert len(_calls(rel, "POST", "/v1/messages")) == n + 1, "no second try without a key"
+    assert not relay.outbox_list(proj)
+
+
+def test_a_send_waits_when_the_relay_goes_away_while_registering(proj, run, rel, signkey_home, key_needed):
+    _connect(run, rel)
+    rel.sign_key = None
+    at = next(n for n, r in enumerate(rel.routes) if r[1] == "/v1/me/signing-key")
+    put = rel.routes[at]
+    rel.routes[at] = ("PUT", "/v1/me/signing-key", lambda m, q, b: (503, {"error": "busy", "message": "x"}))
+    m = relay.send_text(proj, PEER, "Which plant?", None)
+    assert m["sent"] is False and len(relay.outbox_list(proj)) == 1
+    rel.routes[at] = put
+    assert relay.resend_outbox(proj)["sent"] == [m["id"]]
+
+
+def test_a_send_waits_and_says_so_when_the_key_store_is_busy(
+    proj, run, rel, signkey_home, key_needed, monkeypatch
+):
+    _connect(run, rel)
+    rel.sign_key = None
+
+    def busy(root):
+        raise signkey.Refused("The key store is busy. Try again.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(signkey, "ensure", busy)
+        m = relay.send_text(proj, PEER, "Which plant?", None)
+    assert m["sent"] is False and "The key store is busy" in m["problem"] and "orch relay key" in m["problem"]
+    assert relay.resend_outbox(proj)["sent"] == [m["id"]]

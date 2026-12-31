@@ -81,3 +81,12 @@ test('the phone shows one ask, "and N more" opens the rest', () => {
   const items = [1, 2, 3].map(n => ({id: 'q' + n}));
   assert.deepEqual(P.livePinShown(items, false, 1), {shown: [{id: 'q1'}], more: 2});
 });
+
+test('a merge card gets no text field: only its Merge click answers it (ORCH-5315)', () => {
+  const url = 'https://github.com/o/r/pull/1';
+  const merge = q('q1', '2026-12-23T09:00:00Z', {options: [], card: {kind: 'link', open: url, ok_label: 'Merge'}, action: {merge: url}});
+  const item = P.livePinItems({questions: [merge]})[0];
+  assert.equal(item.merge, true);
+  assert.equal(item.plain, false);
+  assert.equal(P.mergeAsk(q('q2', '2026-12-23T09:00:00Z', {card: {kind: 'link', open: url}})), false, 'a plain link card keeps its field');
+});

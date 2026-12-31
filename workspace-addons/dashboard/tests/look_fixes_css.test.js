@@ -88,3 +88,59 @@ test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), a
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(sideScroll\)/);
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(null, \{page: true/);
 });
+
+// ORCH-4802: a squeezed settings pick (quiet hours at phone width) keeps room for its chosen value.
+test('a settings pick is wide enough to show its value', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /\.settings \.ui-select:has\(>\.copies-max\) \.ui-select-trigger\{[^}]*min-width:88px/);
+  assert.ok(widgets.includes('.settings .card-row:has(>.row>.ui-select){flex-wrap:wrap}'), 'the pick drops under its words instead of past the card');
+});
+
+// ORCH-4802: the page top's Settings button takes no row of its own at phone width.
+test('at phone width Settings is a 44px gear on the title line', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /@media\(max-width:599px\)\{:is\(\.page-heading,\.page-header\):has\(\.settings-btn\)\{position:relative\}/);
+  assert.match(widgets, /\.settings-btn\{position:absolute;top:-6px;right:0;width:44px;height:44px/);
+});
+
+// ORCH-4886: "why:" is Usage's short label; its colon must never end the sentence under a greyed Start button.
+test('ORCH-4886: only the Usage row adds a colon after .start-why', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const after = (widgets + kit + style).match(/[^\n{}]*\.start-why::?after\{[^}]*\}/g);
+  assert.deepEqual(after, ['.start-row .start-why::after{content:":"}']);
+  const usage = fs.readFileSync(path.join(__dirname, '../../usage/src/orch_usage/web/usage.js'), 'utf8');
+  assert.match(usage, /className: 'list-row start-row'/);
+  assert.match(usage, /className: 'start-why', text: 'why'/);
+});
+
+// ORCH-4755: on a phone these three were 24, 26 and 32 px high. The browser measures them in l-phone-fit and g-pulse.
+test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 44 px to tap on a phone', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const phone = widgets.split('@media(max-width:720px){').slice(1);
+  const has = re => phone.some(block => re.test(block));
+  assert.ok(has(/^[^@]*button\.pulse-l\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;width:var\(--touch\);height:100%/), 'Pulse');
+  assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
+  assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
+});
+
+test('full test, small shifts: the dot of a compact row on the phone never starts a line; quiet buttons of a question stay left', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /\{content:"\\00b7"!important;position:absolute;left:-20px;width:20px;/);
+  assert.match(widgets, /\.blk-table\.data-table\.compact tr\{clip-path:polygon\(12px 0,/);
+  assert.match(kit, /\.qcard\[data-phase=pending\] \.qcontrols \.btn\{width:100%\}\n\s*\.qcard\[data-phase=pending\] \.qcontrols \.btn\.quiet\{justify-content:flex-start\}/);
+});
+test('full test, small shifts: Edit title is the small pencil next to a title with a link', () => {
+  const ticket = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
+  assert.match(ticket, /node\.className = 'btn ghost icon xs';[^\n]*\n\s*node\.replaceChildren\(iconEl\('pencil'\)\);\n\s*node\.setAttribute\('aria-label', 'Edit ' \+ FIELD_LABEL\[field\]\)/);
+});
+test('full test, small shifts: on the phone the Pauses button stands under its words, the Needs you button of the relay page too', () => {
+  const factory = fs.readFileSync(path.join(__dirname, '../../factory/src/orch_factory/web/factory.css'), 'utf8');
+  const relay = fs.readFileSync(path.join(__dirname, '../../../relay/web/style.css'), 'utf8');
+  assert.match(factory, /@media\(max-width:600px\)\{\.setting-row\.f-pauses\{grid-template-columns:minmax\(0,1fr\)\}\}/);
+  assert.match(relay, /@media\(max-width:720px\)\{\.card-row\.needs-row>\.btn\{margin-left:0\}\}/);
+});
+
+test('ORCH-6729: a link of its own in a table (#9) is a 24 px tap target at phone width', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /@media\(max-width:720px\)\{\.blk-table \.cell-link,\.blk-table \.cell-ref,\.short-fact \.cell-ref\{[^}]*min-width:var\(--s5\);min-height:var\(--s5\)\}/);
+});

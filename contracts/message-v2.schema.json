@@ -254,8 +254,60 @@
             "enum": [
               "open_chat",
               "make_ticket",
-              "start_ticket"
+              "start_ticket",
+              "stop_ticket"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "kind",
+          "subtype"
+        ],
+        "properties": {
+          "kind": {
+            "const": "command"
+          },
+          "subtype": {
+            "const": "stop_ticket"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "command": {
+            "required": [
+              "ticket",
+              "run"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "members"
+                  ]
+                },
+                {
+                  "required": [
+                    "limits"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "command": {
+            "not": {
+              "required": [
+                "run"
+              ]
+            }
           }
         }
       }
@@ -275,7 +327,8 @@
               "item",
               "read",
               "ticket",
-              "grant"
+              "grant",
+              "found"
             ]
           }
         }
@@ -619,6 +672,35 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "state"
+          },
+          "subtype": {
+            "const": "found"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "ticket"
+          ]
+        },
+        "properties": {
+          "to": {
+            "const": "person"
+          },
+          "state": {
+            "required": [
+              "found"
+            ]
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -888,7 +970,12 @@
         },
         "ticket": {
           "$ref": "#/$defs/ticket_ref",
-          "description": "start_ticket on an existing ticket."
+          "description": "start_ticket on an existing ticket; stop_ticket: the ticket whose helper stops."
+        },
+        "run": {
+          "type": "string",
+          "pattern": "^r_[a-z0-9]{6,16}$",
+          "description": "Only stop_ticket (ORCH-5928, section 5.7): the run to stop, as `ticket_view.run.id` showed it. Another run on that ticket is never stopped by it."
         },
         "members": {
           "type": "array",
@@ -915,7 +1002,7 @@
         "params_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "SHA-256 of the canonical JSON of {subtype, target, chat, title, task, ticket, members, limits}; an Allow is bound to it (§5.3)."
+          "description": "SHA-256 of the canonical JSON of {subtype, target, chat, title, task, ticket, members, limits, run}; an Allow is bound to it (§5.3)."
         },
         "expires_at": {
           "type": "string",
@@ -1183,10 +1270,76 @@
           "$ref": "#/$defs/grant",
           "description": "subtype grant: a new or taken-back Always."
         },
+        "found": {
+          "$ref": "#/$defs/found",
+          "description": "subtype found: the answer to a phone's search (ORCH-5923)."
+        },
         "at": {
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        }
+      }
+    },
+    "found": {
+      "type": "object",
+      "description": "The tickets a workspace found for one phone search (relay-api.md Find a ticket). Titles pass the same hiding as every snapshot; hidden tickets (Chat, Manager, sessions) are never in it.",
+      "required": [
+        "find",
+        "hits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "find": {
+          "$ref": "message.schema.json#/$defs/client_id",
+          "description": "The client_id of the search this answers. A device takes only the answer to its own search."
+        },
+        "hits": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Best first: the exact key, then words in the title, then words in the note; newest first within each.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "status",
+              "at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^t_[a-z0-9]{6,16}$"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}$"
+              },
+              "title": {
+                "allOf": [
+                  {
+                    "$ref": "message.schema.json#/$defs/inbox_line"
+                  }
+                ],
+                "maxLength": 200
+              },
+              "status": {
+                "enum": ["open", "active", "waiting", "ready", "review", "done", "dropped"]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$",
+                "description": "When it was finished, else when it last changed."
+              }
+            }
+          }
+        },
+        "more": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many more tickets match than are listed, counted up to 180 (180 = that many or more)."
         }
       }
     }

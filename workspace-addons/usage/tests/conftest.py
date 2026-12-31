@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 HERE = Path(__file__).parent
-sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+CORE_SRC = str(HERE.parents[2] / "workspace" / "src")
+sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_usage` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
 # imported now, so isolated_orch_home fakes its real home: Usage keeps its files in the test's tool home (ORCH-943)
 import orch.addons  # noqa: F401
 
@@ -21,8 +24,9 @@ def pytest_sessionfinish(session, exitstatus):
     check_real_home(session)
 
 
-def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0, 44.0)):
-    """What `cswap list --json` answers, with made-up addresses (never real ones)."""
+def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0, 44.0), back=None):
+    """What `cswap list --json` answers, with made-up addresses (never real ones). back: when every window starts
+    again; without it fixed times that are over by now."""
 
     def acct(n, addr, org, is_org, h, w):
         return {
@@ -34,8 +38,12 @@ def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0,
             "active": n == active,
             "usageStatus": "ok",
             "usage": {
-                "fiveHour": {"pct": h, "resetsAt": "2026-11-16T19:29:59.99+00:00"},
-                "sevenDay": {"pct": w, "resetsAt": "2026-11-18T19:59:59.99+00:00", "willLastToReset": False},
+                "fiveHour": {"pct": h, "resetsAt": back or "2026-11-16T19:29:59.99+00:00"},
+                "sevenDay": {
+                    "pct": w,
+                    "resetsAt": back or "2026-11-18T19:59:59.99+00:00",
+                    "willLastToReset": False,
+                },
             },
             "threshold": 99.9,
             "loginExpiresAt": "2026-11-17T21:03:10Z",
@@ -104,7 +112,8 @@ def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
     (root / ".orch" / "tickets").mkdir(parents=True)
     monkeypatch.setenv("ORCH_ROOT", str(root))
-    for k in ("ORCH_RUN", "ORCH_AGENT"):
+    # a helper's own session (CLAUDECODE ...) must not make the test's person an agent (ORCH-5038)
+    for k in ("ORCH_RUN", "ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(k, raising=False)
     return root
 
@@ -172,6 +181,11 @@ def switcher(tmp_path, monkeypatch):
             answer.write_text(json.dumps(data), encoding="utf-8")
 
         @staticmethod
+        def no_accounts():
+            data = {"schemaVersion": 1, "activeAccountNumber": None, "accounts": []}
+            answer.write_text(json.dumps(data), encoding="utf-8")
+
+        @staticmethod
         def reset_5h(n, at="2026-11-16T23:00:00+00:00"):
             cur = json.loads(answer.read_text())
             for x in cur["accounts"]:
@@ -188,8 +202,8 @@ def switcher(tmp_path, monkeypatch):
             return calls.read_text().splitlines() if calls.exists() else []
 
         @staticmethod
-        def changes():
-            return [c for c in Fake.calls() if not c.startswith("list")]
+        def changes():  # a read and the question what `run` can do (route.probe) change nothing
+            return [c for c in Fake.calls() if not c.startswith("list") and c != "run --help"]
 
         @staticmethod
         def failing(on=True):

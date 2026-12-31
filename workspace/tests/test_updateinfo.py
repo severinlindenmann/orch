@@ -213,3 +213,36 @@ def test_install_that_could_not_record_its_commit_looks_it_up_later(proj, monkey
     addons.update(proj, after_install=True)
     rec = json.loads((addons.home() / "installed.json").read_text())
     assert rec["sha"] is None and rec["pending"]["ref"] == addons.ref()
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '"x"', "{"])
+def test_installed_since_reads_a_broken_record_as_no_install(tmp_path, monkeypatch, text):
+    """ORCH-5068: an installed.json that is not an object raised here, in the automatic update's look after
+    its update: that look then failed every minute and the update was never settled."""
+    monkeypatch.setattr(addons, "home", lambda: tmp_path)
+    (tmp_path / "installed.json").write_text(text)
+    assert updateinfo.installed_since(0) is False
+    assert updateinfo.installed() == {"sha": None, "release": None}
+
+
+# -- the merge queue's commits (ORCH-6674): an update said only "-> main"
+QUEUE = [
+    "Merge pull request #7267 from u/release/part111-1229\n\nRelease 111: develop 0123d34a -> main",
+    "Release 111: merge main (ours) - tree equals develop",
+    "Merge pull request #7254 from u/orch-queue/develop-17985-505a95\n\nMerge queue: #7250, #7251",
+    "Merge queue: take in #7251\n\nfix(services): Windows says a service waits for the sign-in (ORCH-6669)",
+    "Merge queue: take in #7250",
+    "a commit of a pull request\n\nMerge queue: take in #1",
+]
+
+
+def test_an_update_names_the_changes_the_merge_queue_took_in():
+    assert updateinfo.changes_from(QUEUE) == ["Windows says a service waits for the sign-in"]
+
+
+def test_a_release_title_that_only_names_a_commit_is_no_change():
+    assert updateinfo.changes_from(QUEUE[:3]) == []
+
+
+def test_changes_of_the_queue_without_a_title_still_count():
+    assert updateinfo._waiting(QUEUE) == 2

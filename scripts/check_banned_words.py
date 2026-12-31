@@ -21,7 +21,7 @@ BANNED = re.compile(r"(?<![A-Za-z])(signing|signature|signatures|signed|signs|si
 LABEL = "owner-approved"
 ALLOWLIST = Path(__file__).with_name("banned_words_allowlist.txt")
 # "sign in / sign-in / sign out / sign up" is the normal page login (allowed by R4.1), not signing
-LOGIN = re.compile(r"(?<![A-Za-z])sign(?:ed|s)?[ _-]?(?:in|out|up|on)(?![A-Za-z])", re.I)
+LOGIN = re.compile(r"(?<![A-Za-z])sign(?:ed|s)?[ _-]?(?:in|out|up|on)s?(?![A-Za-z])", re.I)
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 
 
@@ -30,6 +30,17 @@ def allow_patterns(path: Path = ALLOWLIST) -> list[str]:
         return []
     lines = (ln.split("#", 1)[0].strip() for ln in path.read_text().splitlines())
     return [ln for ln in lines if ln]
+
+
+def unquoted(path: str) -> str:
+    """A path as git prints it in a diff header: one with an umlaut or a quote mark comes in double quotes with
+    its bytes as octal numbers ("b/\\303\\274ber.md"). Such a file was skipped whole before (ORCH-5140)."""
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    try:
+        return path[1:-1].encode("ascii").decode("unicode_escape").encode("latin-1").decode("utf-8")
+    except (UnicodeError, ValueError):
+        return path[1:-1]
 
 
 def changed_lines(diff: str):
@@ -43,7 +54,8 @@ def changed_lines(diff: str):
         if raw.startswith("diff "):
             name, in_header = None, True
         elif in_header and raw.startswith("+++ "):
-            name = raw[6:] if raw.startswith("+++ b/") else None
+            new = unquoted(raw[4:].rstrip("\t"))  # git adds a tab after a path with a space
+            name = new[2:] if new.startswith("b/") else None
         elif raw.startswith("@@"):
             in_header = False
             m = HUNK.match(raw)

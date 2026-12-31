@@ -15,9 +15,10 @@ lock; the status hook runs after the ticket lock is released and never takes a s
 from __future__ import annotations
 
 import contextlib
+import re
 from pathlib import Path
 
-from orch import config, runs, spaces, statefile, tickets
+from orch import config, runs, spaces, startrule, statefile, tickets
 from orch.errors import LockBusy, Refused
 
 _BUSY = "Another helper of this space is being started. Try again in a moment."
@@ -45,7 +46,9 @@ def held_by_lead(root: Path, sid: str) -> list[str]:
     from orch import runs_live
 
     return [
-        r["ticket"] for r in runs_live.records(root) if runs.lead_of(r) == sid and runs.state(r) != "dead"
+        r["ticket"]
+        for r in runs_live.records(root)
+        if runs.lead_of(r) == sid and runs.snapshot(root, rec=r).held
     ]
 
 
@@ -58,7 +61,7 @@ def helpers(root: Path, sid: str) -> dict:
     mine = {t["id"] for t in spaces.tickets_of(root, sid)}
     lead, sent, session = [], [], False
     for r in runs_live.records(root):
-        if runs.state(r) == "dead":
+        if not runs.snapshot(root, rec=r).held:
             continue
         if runs.lead_of(r) == sid:
             lead.append(r["ticket"])
@@ -105,14 +108,14 @@ def _member(root: Path, sp: dict, ref: str) -> dict:
 
 def _not_taken(root: Path, sp: dict, t: dict) -> None:
     rec = runs.read(root, t["id"])
-    if not rec or runs.state(rec) == "dead":
+    if not runs.snapshot(root, rec=rec).held:
         return
     k = spaces._key(t)
     if runs.lead_of(rec):
         raise Refused(
             f"The lead helper of {sp['name']} holds {k}. Let it go first: orch space release {sp['id']} {k}"
         )
-    if runs.state(rec) == "maybe-stale":
+    if runs.snapshot(root, rec=rec).state == "maybe-stale":
         raise Refused(
             f"{k} still has a helper's claim that has been quiet for a while. "
             f"Look at it with: orch run status {k}"
@@ -120,32 +123,64 @@ def _not_taken(root: Path, sp: dict, t: dict) -> None:
     raise Refused(f'A helper already works on {k}. Give it more work with: orch run send {k} "<text>"')
 
 
-def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
-    """A to-do becomes a ticket of the space in its place (same stage and spot, its files attached); the
-    to-do goes. Returns the ticket id."""
+_LEFT_OVER = re.compile(r"^Files left over from [^:]+: ")
+
+
+def _left_over(d: dict, key: str, kept: list[tuple[str, str]]) -> None:
+    """The to-do whose files could not all go on its ticket: it stays, with exactly those files, and says so
+    in its text and note."""
+    d["files"] = [n for n, _ in kept]
+    text = f"Files left over from {key}: {_LEFT_OVER.sub('', d['text'])}"  # sent again: one prefix only
+    if len(text) <= spaces.MAX_TODO:  # never cut the person's own words to fit ours
+        d["text"] = text
+    why = "; ".join(f"{n} ({w})" for n, w in kept)
+    say = f"The work is on ticket {key}. Not on the ticket, kept here: {why}"
+    note = f"{say}\n\n{d.get('note') or ''}".strip()
+    if len(note) <= spaces.MAX_TODO_NOTE:
+        d["note"] = note
+
+
+def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> tuple[str, list[str]]:
+    """A to-do becomes a ticket of the space in its place (same stage and spot, its files attached, its note
+    as the ticket's note); the to-do goes. A text longer than a title goes whole into the note, before the
+    to-do's own. Returns the ticket id and the names of the files that could not go on it."""
     d = spaces._todo(sp, item)
     if d["done"]:
         raise Refused(
             f"The to-do {item} is ticked off. Open it again first: orch space done {sp['id']} {item} --undo"
         )
-    t = tickets.create(root, d["text"][:200], by, space=sp["id"])
+    note = str(d.get("note") or "")
+    if len(d["text"]) > 200:
+        note = f"{d['text']}\n\n{note}" if note else d["text"]
+    fields = {"note": note[:2000]} if note.strip() else None  # a ticket's note holds 2000 characters
+    t = tickets.create(root, d["text"][:200], by, fields=fields, space=sp["id"])
     tid = t["id"]
+    kept: list[tuple[str, str]] = []  # (name, why): not on the ticket, so never deleted from the space
     for name in d.get("files") or []:
         f = spaces._file(root, sp["id"], name)
         if f is None or not f.is_file():
+            kept.append((name, "It is not there."))
             continue
-        with contextlib.suppress(Refused, OSError):
+        try:
             tickets.attach(root, tid, name, f.read_bytes(), by, originals=True)
+        except (Refused, OSError) as e:
+            kept.append((name, str(e) if isinstance(e, Refused) else "It could not be read."))
+    key = _key(root, tid)
     gone: dict = {}
 
     def fn(s):
         cur = spaces._todo(s, item)
-        gone.update(cur)
-        s["todos"].remove(cur)
+        gone["files"] = [n for n in cur.get("files") or [] if n not in {k for k, _ in kept}]
         s["stage"][tid] = cur["stage"]
         s["order"] = [tid if x == item else x for x in s["order"]]
         if tid not in s["order"]:
             s["order"].append(tid)
+        if kept:  # right after its ticket
+            _left_over(cur, key, kept)
+            s["order"] = [x for x in s["order"] if x != item]
+            s["order"].insert(s["order"].index(tid) + 1, item)
+        else:
+            s["todos"].remove(cur)
 
     try:
         spaces.update(root, sp["id"], fn, by, f"Made the to-do {item} into the ticket {t.get('key') or tid}")
@@ -153,13 +188,25 @@ def _todo_to_ticket(root: Path, sp: dict, item: str, by: str) -> str:
         raise Refused(f"{e} The ticket {t.get('key') or tid} was made; the to-do {item} stays.") from None
     for name in gone.get("files") or []:
         spaces._drop_file(root, sp["id"], name)
-    return tid
+    if kept:
+        with contextlib.suppress(Exception):  # the helper reads it on its ticket
+            why = "; ".join(f"{n} ({w})" for n, w in kept)
+            tickets.log(root, tid, f"Not on this ticket, still on the space's to-do {item}: {why}"[:900], by)
+    return tid, [n for n, _ in kept]
+
+
+def kept_words(item: str, kept: list[str]) -> str:
+    """ "" or what the person is told about files that stayed on the to-do."""
+    if not kept:
+        return ""
+    return f" Not on the ticket, still on the to-do {item}: {', '.join(kept)}."
 
 
 def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent: str | None = None) -> dict:
     """Send a helper off on a ticket or a to-do (d1, ...) of the space: a normal ticket run, so its steps,
     questions and evidence stay on its own ticket. A to-do becomes a ticket first. Returns
-    {"ticket", "key", "made": bool, "start": runs.start's result}."""
+    {"ticket", "key", "made": bool, "kept": files that could not go on a made ticket, "start": runs.start's
+    result}."""
     from orch import modelpick
 
     if model is not None and model not in modelpick.MODELS:
@@ -176,9 +223,9 @@ def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent
         else:
             _not_taken(root, sp, _member(root, sp, item))
         _room(root, sp)
-        made = False
+        made, kept = False, []
         if is_todo:
-            tid, made = _todo_to_ticket(root, sp, item, by), True
+            (tid, kept), made = _todo_to_ticket(root, sp, item, by), True
         else:
             tid = _member(root, sp, item)["id"]
         key = _key(root, tid)
@@ -186,14 +233,18 @@ def send(root: Path, ref, item: str, by: str, *, model: str | None = None, agent
             r = runs.start(root, tid, by, model=model, agent=agent, addons_win=True)
         except runs.Busy as e:
             # it waits in line (a start at the workspace's limit, a start no person made): said as it is
-            raise Refused(str(e) + (f" The to-do is now the ticket {key}." if made else "")) from None
+            raise Refused(
+                str(e) + (f" The to-do is now the ticket {key}.{kept_words(item, kept)}" if made else "")
+            ) from None
         except Refused as e:
             if made:
-                raise Refused(f"{e} The to-do is now the ticket {key}; send it again later.") from None
+                raise Refused(
+                    f"{e} The to-do is now the ticket {key}; send it again later.{kept_words(item, kept)}"
+                ) from None
             raise
     with contextlib.suppress(Exception):
         spaces.update(root, sp["id"], lambda s: None, by, f"Sent a helper off on {key}")
-    return {"ticket": tid, "key": key, "made": made, "start": r}
+    return {"ticket": tid, "key": key, "made": made, "kept": kept, "start": r}
 
 
 def hold(root: Path, ref, items: list[str], by: str, agent: str, *, claimant=None) -> dict:
@@ -273,8 +324,29 @@ def _line(sp: dict) -> list[dict]:
     return [x for x in sp.get("line") or [] if isinstance(x, dict)]
 
 
-def _put_in_line(root: Path, sid: str, entries: list[dict], by: str) -> None:
-    """Add tickets to the space's line (after the ones there; one already in it keeps its place)."""
+def _picked(agent: str | None) -> dict:
+    """The tool a person picked, for runs.start and a line entry; nothing when none was."""
+    return {"agent": agent} if agent else {}
+
+
+def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
+    """One place in the line. `agent` only when the person picked a tool: an older orch does not know it.
+    The background pass starts it later with no helper tool around it, so who asked is settled here: asked for
+    from inside a helper it is the helper's, whatever name came with it, and counts toward the daily limit."""
+    if by.startswith("human:") and (tool := tickets.agent_tool()):
+        by = f"agent:{tool}"  # as runs._pending_add_locked does for the workspace's own line
+    return {
+        "ticket": tid,
+        "by": by,
+        "model": model,
+        **_picked(agent),
+        "at": tickets.now(),
+    }
+
+
+def _put_in_line(root: Path, sid: str, entries: list[dict], by: str, *, say: bool = True) -> None:
+    """Add tickets to the space's line (after the ones there; one already in it keeps its place).
+    say=False: no line in the space's history (run_now says at its end which ones wait)."""
     if not entries:
         return
 
@@ -288,7 +360,7 @@ def _put_in_line(root: Path, sid: str, entries: list[dict], by: str) -> None:
         s["line"] = _line(s) + new
 
     keys = ", ".join(_key(root, e["ticket"]) for e in entries)
-    spaces.update(root, sid, fn, by, f"{keys} {FREE_WORDS}")
+    spaces.update(root, sid, fn, by, f"{keys} {FREE_WORDS}" if say else None)
 
 
 def _drop_from_line(root: Path, sid: str, ids: set[str], by: str, text: str | None) -> list[str]:
@@ -368,7 +440,9 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
     checked first: one that cannot run refuses the whole call and nothing changes. Then each to-do becomes a
     ticket; one with an "after" waits until that one is finished (Review or Done: the start-when wait, woken
     by the background pass); the others start while the space has room and the rest wait for a free helper
-    (the space's line, started by start_line). A start that fails on the way puts that one in the line too.
+    (the space's line, started by start_line). A start that fails on the way leaves that one in the line too.
+    Every one that does not wait for another is on the line before the first start and leaves it after its
+    own: a call stopped on the way (the dashboard's time limit) leaves no ticket behind that nothing starts.
     Returns {"items": [{"item", "ticket", "key", "made", "state": started|line|after, "after"?, "why"?}]}."""
     from orch import modelpick, startwhen
 
@@ -377,7 +451,6 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
     sp = spaces.resolve(root, ref)
     spaces._open(sp)
     want = _parse_items(sp, items)
-    out: list[dict] = []
     with send_lock(root, sp["id"]):
         sp = spaces.load(root, sp["id"])  # again under the lock
         spaces._open(sp)
@@ -392,52 +465,64 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 f"Nothing started: at most {spaces.MAX_LINE} tickets can wait for a free helper in one space."
             )
         tids: dict[str, str] = {}
+        left: dict[str, list[str]] = {}
         for x in want:
             f = found[x["item"]]
             if "todo" in f:
-                tids[x["item"].casefold()] = _todo_to_ticket(root, sp, f["todo"], by)
+                tid, left[x["item"].casefold()] = _todo_to_ticket(root, sp, f["todo"], by)
+                tids[x["item"].casefold()] = tid
             else:
                 tids[x["item"].casefold()] = f["ticket"]["id"]
+            if x["after"] is None:
+                entry = _entry(tids[x["item"].casefold()], by, model, agent)
+                _put_in_line(root, sp["id"], [entry], by, say=False)
         sp = spaces.load(root, sp["id"])
-        line: list[dict] = []
-        for x in want:
+        waits: list[str] = []  # the keys that stay on the line, for the history
+
+        rows: dict[str, dict] = {}
+        # the waits first: they take no time, a start does
+        for x in sorted(want, key=lambda x: x["after"] is None):
             tid = tids[x["item"].casefold()]
-            row = {
+            row = rows[x["item"]] = {
                 "item": x["item"],
                 "ticket": tid,
                 "key": _key(root, tid),
                 "made": "todo" in found[x["item"]],
             }
+            if left.get(x["item"].casefold()):
+                row["kept"] = left[x["item"].casefold()]
             if x["after"] is not None:
                 other = tids[x["after"].casefold()]
                 okey = _key(root, other)
                 try:
                     startwhen.check(root, tid, okey, startwhen.DEFAULT)
-                    tickets.wait(root, tid, None, f"ticket:{okey}", by, event=startwhen.DEFAULT)
+                    tickets.wait(root, tid, None, f"ticket:{okey}", by, event=startwhen.DEFAULT, agent=agent)
                     row.update(state="after", after=okey)
                     if model:  # the person's model for it, kept on the ticket for the start after the wait
                         with contextlib.suppress(Refused):
                             tickets.set_model(root, tid, model, by)
                 except Refused as e:  # cannot happen for a fresh chain; said in its row, never half silent
                     row.update(state="line", why=str(e))
-                    line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
-                out.append(row)
+                    _put_in_line(root, sp["id"], [_entry(tid, by, model, agent)], by, say=False)
+                    waits.append(row["key"])
                 continue
             if not _has_room(root, sp):
                 row.update(state="line")
-                line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
-                out.append(row)
+                waits.append(row["key"])
                 continue
             try:
                 runs.start(root, tid, by, model=model, agent=agent, addons_win=True)
                 row.update(state="started")
             except runs.Busy as e:  # the workspace's own line has it now; it starts from there
                 row.update(state="line", why=str(e))
-            except Refused as e:
+            except Refused as e:  # it keeps its place in the space's line
                 row.update(state="line", why=str(e))
-                line.append({"ticket": tid, "by": by, "model": model, "at": tickets.now()})
-            out.append(row)
-        _put_in_line(root, sp["id"], line, by)
+                waits.append(row["key"])
+                continue
+            _drop_from_line(root, sp["id"], {tid}, by, None)
+        out = [rows[x["item"]] for x in want]
+        if waits:
+            spaces.update(root, sp["id"], lambda s: None, by, f"{', '.join(waits)} {FREE_WORDS}")
     started = [r["key"] for r in out if r["state"] == "started"]
     with contextlib.suppress(Exception):
         if started:
@@ -481,7 +566,7 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
             t.get("space") != sid
             or t.get("status") in tickets.CLOSED
             or t.get("status") in ("review", "waiting")
-            or (rec and runs.state(rec) != "dead")
+            or runs.snapshot(root, rec=rec).held
         ):
             stale.add(tid)  # finished, moved, waiting on something else, or someone works on it already
             continue
@@ -491,7 +576,7 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
         _drop_from_line(root, sid, stale | {tid}, "agent:automation", None)
         stale = set()
         try:
-            runs.start(root, tid, e["by"], model=e.get("model"), addons_win=True)
+            runs.start(root, tid, e["by"], model=e.get("model"), agent=e.get("agent"), addons_win=True)
             out.append({"space": sid, "ticket": tid, "key": key, "done": True})
             line = f"Run now: started {key}, a helper was free"
         except runs.Busy as ex:  # the workspace's own line has it now and starts it from there
@@ -508,7 +593,28 @@ def _start_line_locked(root: Path, sid: str, out: list[dict]) -> None:
         _drop_from_line(root, sid, stale, "agent:automation", None)
 
 
-def start_or_line(root: Path, tid: str, by: str) -> str:
+def start_woken(root: Path, tid: str, by: str, w: dict, priority: str = "normal") -> str:
+    """The start after a wait fired (the watcher's pass, an event from another workspace; ORCH-4850) or an
+    add-on's wake (ORCH-6171): within the space's helper limit, on the tool kept with the wait.
+    Returns how it went, for the history line."""
+    agent = w.get("agent") if isinstance(w.get("agent"), str) else None
+    if not (may := startrule.ask("woken", None)):
+        return f"it could not start: {may.why}"
+    try:
+        got = start_or_line(root, tid, by, agent)
+        if got == "line":
+            return f"it {FREE_WORDS} of its space"
+        if got == "started":
+            return "a helper of its space"
+        more = {} if priority == "normal" else {"priority": priority}
+        return f"run {runs.start(root, tid, by, **_picked(agent), **more)['run']}"
+    except runs.Busy:
+        return "it waits in line for a free slot"
+    except Exception as e:  # noqa: BLE001 - the reason goes into the history
+        return f"it could not start: {e}"
+
+
+def start_or_line(root: Path, tid: str, by: str, agent: str | None = None) -> str:
     """A ticket of a space whose after-wait was just cleared (tend's wake): start it when its space has room,
     else it waits for a free helper of the space. Returns "started", "line" or "free" (no open space: the
     caller starts it as before). runs.start's Busy and Refused go to the caller."""
@@ -522,12 +628,14 @@ def start_or_line(root: Path, tid: str, by: str) -> str:
         return "free"
     if sp.get("finished_at"):
         return "free"
-    entry = [{"ticket": tid, "by": by, "model": None, "at": tickets.now()}]
+    entry = [_entry(tid, by, None, agent)]
     try:
         with send_lock(root, sid):
             sp = spaces.load(root, sid)
             if _has_room(root, sp):
-                runs.start(root, tid, by)  # under the lock: no other start of the space takes the place
+                runs.start(
+                    root, tid, by, **_picked(agent)
+                )  # under the lock: no other start of the space takes the place
                 return "started"
             _put_in_line(root, sid, entry, by)
             return "line"
@@ -541,12 +649,14 @@ def start_or_line(root: Path, tid: str, by: str) -> str:
 def take_out(root: Path, ref, item: str, by: str) -> dict:
     """Take a ticket out of Run now before it starts: off the space's line, or its after-wait cleared (it is
     back in To do, in its stage). Tickets that wait for this one are taken out too. A helper already working
-    is stopped with Stop, not here. Returns {"taken": [keys]}."""
+    is stopped with Stop, not here. Returns {"taken": [keys], "waits": {key: words}}: a taken ticket that
+    still waits for something else (a time, a pull request: `orch wait --also`) starts when that is there."""
     from orch import startwhen
 
     sp = spaces.resolve(root, ref)
     t = _member(root, sp, item)
     taken: list[str] = []
+    waits: dict[str, str] = {}
     with send_lock(root, sp["id"]):
         sp = spaces.load(root, sp["id"])
         todo = [t["id"]]
@@ -568,7 +678,10 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                 tickets.wait(root, cur, None, f"ticket:{ref}", by, clear=True)  # its other waits stay
                 hit = True
             if hit:
-                taken.append(_key(root, cur))
+                key = _key(root, cur)
+                taken.append(key)
+                if more := tickets.active_waits(tickets.load(root, cur)):
+                    waits[key] = " and ".join(tickets.wait_words(w, root) for w in more)
                 for o in spaces.tickets_of(root, sp["id"]):  # the ones that wait for this one go too
                     for ow in spaces.ticket_waits(o):
                         other = startwhen._load(root, str(ow.get("ref") or ""))
@@ -576,4 +689,4 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                             todo.append(o["id"])
     if not taken:
         raise Refused(f"{spaces._key(t)} does not wait in Run now.")
-    return {"taken": taken}
+    return {"taken": taken, "waits": waits}

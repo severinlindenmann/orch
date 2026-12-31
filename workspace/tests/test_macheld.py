@@ -31,7 +31,23 @@ def test_the_phone_view_keeps_it_on_the_computer(tmp_path):
     macheld.add(tmp_path, PNG)
     assert phone_view._scan_verdict(tmp_path, PNG, "shot.png", photo_ok=True) == "mac"
     assert phone_view._away_why(PNG, "shot.png", "mac") == "local"
-    assert "stays on the workspace" in phone_view._skip_why("mac")
+    why = phone_view._skip_why(tmp_path, PNG, "mac")
+    assert why.startswith("it came from your Mac, so it stays on the workspace")
+
+
+def test_the_phone_names_the_customer_a_file_came_from(tmp_path, monkeypatch):
+    """ORCH-6609: what a command in a customer's network brought back said it came from the person's Mac."""
+    (tmp_path / ".orch").mkdir()
+    macheld.add(tmp_path, PNG, "export.png", whose="Muster AG")
+    says = "it came from Muster AG, so it stays on the workspace (open it on the dashboard)"
+    assert phone_view._skip_why(tmp_path, PNG, "mac") == says
+    monkeypatch.setattr(phone_view, "_paired", lambda root: ["ph_1"])
+    monkeypatch.setattr(
+        phone_view, "_card_verdicts", lambda *a: [("s", "export.png", "image/png", PNG, "mac")]
+    )
+    assert phone_view.card_phone_problems(tmp_path, "t_abc123", {}, {}) == [
+        f"export.png will not show on the phone: {says}."
+    ]
 
 
 def test_the_list_keeps_only_hashes_and_never_forgets_one(tmp_path):

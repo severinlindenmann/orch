@@ -8,8 +8,10 @@
 // Text from outside (a call's preview, a file name, a delivery's words, a name) is set as text only, never as markup,
 // and no link in it is clickable (the core already writes https:// as https[:]//).
 const WH_STALE_MS = 20000;  // read again on a page draw when older; the server keeps the relay's answer for a minute
-const whUi = {data:null, at:0, loading:false, again:false, failed:false, filter:'all', q:'', opened:null, more:new Set(), openCalls:new Set(), quotes:new Set(), busy:new Set()};
+const whUi = {data:null, at:0, loading:false, again:false, failed:false, filter:'all', q:'', opened:null, more:new Set(), openCalls:new Set(), quotes:new Set(), busy:new Set(), answered:new Set()};
 const whArr = v => Array.isArray(v) ? v : [];
+// the calls that wait for the person; one just answered here is gone at once, whatever an older list says (ORCH-6731)
+const whHeld = d => whArr(d?.held).filter(x => !whUi.answered.has(x.message));
 const WH_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WH_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WH_REASONS = {
@@ -75,7 +77,7 @@ const whTicketLink = w => w.ticket
 
 // ---- one model for the page: every webhook as an item, its events newest first
 function whItems(d) {
-  const calls = whArr(d?.calls), held = whArr(d?.held), cut = Date.now() - 3 * 24 * 3600 * 1000;
+  const calls = whArr(d?.calls), held = whHeld(d), cut = Date.now() - 3 * 24 * 3600 * 1000;
   const byHook = new Map();
   for (const c of calls) { if (!byHook.has(c.webhook)) byHook.set(c.webhook, []); byHook.get(c.webhook).push(c); }
   const items = [];
@@ -161,7 +163,7 @@ function whHeldCard(x) {
 // ---- the rows of a drawer
 const whFact = (label, ...value) => h('div', {className:'rlog-fact'}, h('span', {className:'muted'}, label), h('span', {className:'grow'}, ...value));
 function whCallRow(it, c) {
-  const w = it.w, held = c.did === 'held' && whArr(whUi.data?.held).some(x => x.message === c.id);
+  const w = it.w, held = c.did === 'held' && whHeld(whUi.data).some(x => x.message === c.id);
   const problem = whCheckOf(c) !== 'safe' && whCheckOf(c) !== 'none';
   const link = whTicketLink(w);
   const check = whCheckOf(c);
@@ -187,6 +189,8 @@ function whCallRow(it, c) {
       c.preview ? h('div', {className:'rlog-fact'}, whQuote(c.id, c.preview)) : null,
       held ? h('div', {className:'rlog-acts'}, h('span', {className:'row'}, whHeldActs(c.id))) : null));
 }
+// after its last retry the relay gives up; then only the admin can start it again (an older relay does not say it)
+const whAgain = o => o.stopped === true ? 'The relay stopped trying. Your admin must start it again.' : 'orch tries again by itself.';
 function whDeliveryRow(it, dv, i) {
   const o = it.w, ok = dv.ok === true, id = o.id + ':' + dv.at + ':' + i;
   return h('details', {className:'rlog-item' + (ok ? ' rlog-did' : ''), 'data-wh-call':id, open:whUi.openCalls.has(id) ? true : null},
@@ -200,7 +204,7 @@ function whDeliveryRow(it, dv, i) {
     h('div', {className:'rlog-more'},
       whFact('Sent to', clean(it.name)),
       whFact('What', clean(dv.what || '')),
-      whFact('Result', ok ? 'Delivered' : (WH_REFUSED[dv.status] || 'It was not delivered') + '. orch tries again by itself.'),
+      whFact('Result', ok ? 'Delivered' : (WH_REFUSED[dv.status] || 'It was not delivered') + '. ' + whAgain(o)),
       whFact('Who decides', 'Your admin decides who receives what.')));
 }
 
@@ -219,7 +223,7 @@ function whItem(it) {
   const body = it.events.length
     ? [shown.map((e, i) => out ? whDeliveryRow(it, e, i) : whCallRow(it, e)),
       it.events.length > 3 ? h('div', {className:'wh-more-row'}, h('button', {type:'button', className:'btn ghost sm', 'data-wh-more':it.id, 'data-key':'wh-more-' + it.id}, all ? 'Show less' : 'Show more (' + (it.events.length - 3) + ' more in 3 days)')) : null]
-    : h('p', {className:'meta wh-none'}, out ? 'No deliveries in the last 3 days.' : (w.last_call_at || w.state === 'off' ? 'No calls in the last 3 days.' : 'No calls yet.'));
+    : h('p', {className:'meta wh-none'}, out ? 'No deliveries in the last 3 days.' + (w.stopped === true ? ' ' + whAgain(w) : '') : (w.last_call_at || w.state === 'off' ? 'No calls in the last 3 days.' : 'No calls yet.'));
   return h('section', {className:'card wh-item', 'aria-label':it.name, 'data-key':'wh-' + it.id, 'data-wh':it.id},
     h('header', {className:'wh-head', 'data-wh-toggle':it.id},
       h('button', {type:'button', className:'wh-tog', 'aria-expanded':String(open), 'aria-controls':'wh-drawer-' + it.id, 'data-key':'wh-tog-' + it.id},
@@ -243,11 +247,18 @@ function webhooksPage() {
       ? pageNotice({tone:'error', what:'Can’t show the webhooks right now.', still:'Nothing was changed.', action:h('button', {type:'button', className:'btn primary sm', 'data-wh-retry':'', 'data-key':'wh-error'}, 'Try again'), dataKey:'wh-error-notice'})
       : h('div', {className:'stack', 'data-key':'wh-loading', 'aria-busy':'true'}, skeletonFor('section')));
   }
-  const all = whItems(d), held = whArr(d.held).slice().sort((a, b) => whMs(b.at) - whMs(a.at));
+  const all = whItems(d), held = whHeld(d).sort((a, b) => whMs(b.at) - whMs(a.at));
   if (!whUi.opened) whUi.opened = new Set(all.slice(0, 2).map(it => it.id));
   const empty = !all.length && !held.length;
+  // ORCH-4802: a relay never connected is no error: one empty page with its one step (R1.1)
+  if (empty && d.relay === 'not-connected') return fragment(heading('Webhooks', 'Addresses other services call to start work here, and what this workspace sends out.'),
+    window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Connect the relay to use webhooks', dataKey:'wh-connect',
+      text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent.',
+      step:{label:'Connect the relay', href:'#addon/relay'}}) : h('p', {className:'muted'}, h('a', {href:'#addon/relay'}, 'Connect the relay to use webhooks')));
   const top = heading('Webhooks', 'Addresses other services call to start work here, and what this workspace sends out.', {actions:empty ? null : ask});
-  const notice = d.relay === 'offline' ? pageNotice({what:'The relay could not be reached.', still:'These are the last lists it gave.', dataKey:'wh-offline'}) : null;
+  const notice = d.relay === 'offline' ? pageNotice({what:'The relay could not be reached.', still:'These are the last lists it gave.', dataKey:'wh-offline'})
+    : d.relay === 'not-connected' ? pageNotice({what:'The relay is not connected.', still:'These calls arrived before.', dataKey:'wh-not-connected',
+      action:h('a', {className:'btn outline sm', href:'#addon/relay', 'data-key':'wh-notice-connect'}, 'Connect the relay')}) : null;
   if (empty) {
     return fragment(top, notice, window.UI?.pageEmpty ? window.UI.pageEmpty({title:'No webhooks yet', dataKey:'wh-empty',
       text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent. Helpers make them, and every call shows up on this page.',
@@ -276,13 +287,14 @@ function webhooksPage() {
 // ---- clicks
 // Drop and Release answer the call's question card on its ticket, as the signed-in person: the same op as a click on the card
 async function whAnswer(message, word) {
-  const x = whArr(whUi.data?.held).find(k => k.message === message);
-  const q = whArr(ticketOf(x?.ticket)?.questions).find(k => k.id === x.question);
-  if (!x || !q?.digest) { window.orch.toast('This call was already settled. Showing the page again.', 'error'); await webhooksLoad(true); return; }
+  const x = whHeld(whUi.data).find(k => k.message === message);
+  const q = whArr(ticketOf(x?.ticket)?.questions).find(k => k.id === x?.question);
+  if (!x || !q?.digest) { window.orch.toast('This call was already answered. The page shows the newest state.', 'error'); await webhooksLoad(true); return; }
   whUi.busy.add(message); render();
   const r = await act('answer', {ticket:x.ticket, question:x.question, digest:q.digest, answer:word});
   whUi.busy.delete(message);
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); await webhooksLoad(true); render(); return; }
+  whUi.answered.add(message); render();
   window.orch.toast(word === 'Drop' ? 'Dropped. The ticket is not woken.' : 'Released. The helper reads it as data.', 'ok');
   await webhooksLoad(true);
 }
@@ -348,4 +360,6 @@ document.addEventListener('toggle', e => {
   if (d?.matches?.('details[data-wh-call]')) d.open ? whUi.openCalls.add(d.dataset.whCall) : whUi.openCalls.delete(d.dataset.whCall);
   whCapCheck();
 }, true);
+// opened: the lists are read now, so a webhook made a moment ago is there (the page kept them for 20 seconds)
+window.addEventListener?.('hashchange', () => { if (route().kind === 'webhooks') webhooksLoad(); });
 window.addEventListener?.('resize', () => whCapCheck());

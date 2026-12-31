@@ -13,7 +13,7 @@ function context(answer) {
     fetch:url => { asked.push(url); return Promise.resolve({ok:true, json:() => Promise.resolve(answer)}); },
   };
   vm.createContext(ctx);
-  vm.runInContext(source.slice(source.indexOf('// A finished ticket with a merged pull request'), source.indexOf('const proofRows')), ctx);
+  vm.runInContext(source.slice(source.indexOf('// A finished ticket with a merged pull request'), source.indexOf('const referenceRows')), ctx);
   return {ctx, asked, renders};
 }
 const text = n => n == null ? '' : typeof n === 'string' ? n : Array.isArray(n) ? n.map(text).join('') : text(n.children);

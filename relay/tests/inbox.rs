@@ -168,11 +168,21 @@ async fn inbox_retention_purges_after_90_days() {
     let (a, b) = pair(&t).await;
     t.send(&a, &b.id, "text", json!({"text": "old"})).await;
     let c = t.app.db.lock().unwrap();
-    let (m, _) =
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 89 * 86400).unwrap();
+    let (m, _) = orch_relay::store::purge(
+        &c,
+        &t.app.key,
+        t.dir.path(),
+        orch_relay::util::now() + 89 * 86400,
+    )
+    .unwrap();
     assert_eq!(m, 0);
-    let (m, _) =
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 91 * 86400).unwrap();
+    let (m, _) = orch_relay::store::purge(
+        &c,
+        &t.app.key,
+        t.dir.path(),
+        orch_relay::util::now() + 91 * 86400,
+    )
+    .unwrap();
     assert_eq!(m, 1);
 }
 
@@ -214,4 +224,36 @@ async fn blob_upload_checks_auth_before_body_and_caps_size_while_streaming() {
         .await
         .unwrap();
     assert_eq!(r.status(), 413);
+}
+
+/// ORCH-4802 (R3.1): a message never confirmed is told to its sender when it is dropped, once; one that
+/// was picked up is not.
+#[tokio::test]
+async fn inbox_retention_tells_the_sender_of_a_message_never_picked_up() {
+    let t = start().await;
+    let (a, b) = pair(&t).await;
+    let lost = t.send(&a, &b.id, "text", json!({"text": "lost"})).await.1["id"].clone();
+    let too = t
+        .send(&a, &b.id, "text", json!({"text": "lost too"}))
+        .await
+        .1["id"]
+        .clone();
+    let got = t.send(&a, &b.id, "text", json!({"text": "got"})).await.1["id"].clone();
+    t.call(&b, "POST", "/v1/inbox/ack", Some(json!({"ids": [got]})))
+        .await;
+    let later = orch_relay::util::now() + 91 * 86400;
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::store::purge_batch(&c, &t.app.key, later).unwrap();
+    }
+    let notes = t.inbox(&a).await;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0]["type"], "control");
+    assert_eq!(notes[0]["from"], "admin");
+    assert_eq!(notes[0]["reply_to"], lost);
+    assert_eq!(
+        notes[0]["body"],
+        json!({"control": "not_delivered", "to": b.id, "type": "text", "ids": [lost, too]})
+    );
+    assert!(t.inbox(&b).await.is_empty());
 }

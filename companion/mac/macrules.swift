@@ -48,6 +48,9 @@ func macFeature(for action: String) -> MacFeature? { macFeatures.first { $0.acti
 /// (proposal, challenge point 5; design note §3.2).
 let macReadingActions: Set<String> = ["mac.files_read", "mac.files_get", "mac.clipboard_get", "mac.whats_open", "mac.screenshot", "mac.files_list", "mac.files_find"]
 
+/// Never "Always": the person sees each picture, file name and text itself.
+let macNoAlways: Set<String> = ["mac.screenshot", "mac.files_put", "mac.clipboard_set"]
+
 /// "Always for this ticket": bound to the workspace's sign key, the ticket, the action and the exact folder and
 /// path or web host; 7 days.
 struct MacGrant: Codable, Equatable {
@@ -100,30 +103,49 @@ func macDecide(action: String, settings: MacSettings, grants: [MacGrant], ws: St
     // a run that read something from this Mac asks again, even under Allowed or a grant (status and tell tell it nothing)
     if runRead, action != "mac.status", action != "mac.tell" { return .ask }
     if rule == .allowed { return .allow(decided: "rule") }
-    if grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
+    if !macNoAlways.contains(action), grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
         return .allow(decided: "always")
     }
     return .ask
 }
 
-/// The Mac's own limits (design note §6; a Mac can only lower the relay's): 600 a day, 3 ask cards at once,
+/// Which runs read something from this Mac (they ask again): kept in a file, so a restart of Companion does not forget
+/// it (ORCH-5174); a run is dropped 7 days after its last read, as long as an "Always" lasts.
+struct MacRunReads: Codable, Equatable {
+    var items: [String: Double] = [:]  // "ws run" -> last read
+    static let life = MacGrant.life
+    mutating func note(_ ws: String, _ run: String, now: Double) {
+        items = items.filter { now - $0.value < MacRunReads.life }
+        items[ws + " " + run] = now
+    }
+    func has(_ ws: String, _ run: String, now: Double) -> Bool {
+        items[ws + " " + run].map { now - $0 < MacRunReads.life } ?? false
+    }
+}
+
+/// The Mac's own limits (design note §6; a Mac can only lower the relay's): 600 a day and 300 of them for one workspace
+/// (the relay's own two numbers, so one workspace cannot use up the day of the others), 3 ask cards at once,
 /// 5 "No" to one workspace in 10 minutes pause it for 15 minutes.
 struct MacLimits: Codable, Equatable {
     var day: String = ""
     var today: Int = 0
+    var todayWs: [String: Int]? = [:]  // ws -> its share of `today` (nil in a file from before ORCH-5174)
     var noes: [String: [Double]] = [:]  // ws -> times of the person's No
     var paused: [String: Double] = [:]  // ws -> until
     static let perDay = 600
+    static let perDayWs = 300
     static let cards = 3
 
     /// Count one request (not cancel or check). Returns a refusal reason or nil.
     mutating func take(ws: String, now: Double, openCards: Int, wantsCard: Bool) -> String? {
         let d = MacLimits.dayKey(now)
-        if d != day { day = d; today = 0 }
+        if d != day { day = d; today = 0; todayWs = [:] }
+        let mine = todayWs?[ws] ?? 0
         if let until = paused[ws], now < until { return "paused" }
-        if today >= MacLimits.perDay { return "rate_limited" }
+        if today >= MacLimits.perDay || mine >= MacLimits.perDayWs { return "rate_limited" }
         if wantsCard && openCards >= MacLimits.cards { return "busy" }
         today += 1
+        todayWs = (todayWs ?? [:]).merging([ws: mine + 1]) { $1 }
         return nil
     }
 
@@ -185,7 +207,13 @@ func macOutcomeWords(_ a: MacActivity) -> String {
     case ("done", "rule"): return "Allowed by your rule"
     case ("done", "once"): return "Allowed once"
     case ("done", "always"): return "Allowed: always for this ticket"
-    case ("failed", _): return "Allowed, but it did not work"
+    case ("failed", _):
+        switch a.reason {
+        case "upload_failed": return "Allowed, but the file did not reach the relay"
+        case "no_screen_permission": return "Not done: Companion may not record the screen"
+        case "no_card", "not_available": return "Not done: this Companion cannot do that yet"
+        default: return "Allowed, but it did not work"
+        }
     case ("refused", "off"): return "Refused: turned off"
     case ("refused", "person"): return "You said No"
     case ("refused", _):
@@ -196,10 +224,18 @@ func macOutcomeWords(_ a: MacActivity) -> String {
         case "locked": return "Refused: Mac locked"
         case "needs_permission": return "Refused: needs Accessibility"
         case "session_busy": return "Refused: a session is already running"
+        case "front_never_listed": return "Refused: an app that is never allowed was in front"
+        case "no_listener": return "Refused: Companion could not watch your input"
         case "never_listed": return "Refused: that app is never allowed"
         case "app_not_allowed": return "Refused: app or site outside the session"
         case "unknown_browser": return "Refused: a browser orch cannot check"
         case "no_ticket": return "Refused: no ticket"
+        case "app_not_in_list": return "Refused: helpers cannot open apps yet"
+        case "unknown_folder": return "Refused: not a folder you picked"
+        case "blocked_path", "alias": return "Refused: outside your folders or private"
+        case "not_a_plain_document", "not_readable_kind": return "Refused: that kind of file"
+        case "concealed": return "Refused: a password was on the clipboard"
+        case "not_https": return "Refused: not a web address (https)"
         case "no_sign": return "Refused: this Companion cannot show the sign yet"
         default: return a.reason.hasPrefix("stopped_") ? "Refused: the session had ended" : "Refused"
         }
@@ -359,6 +395,10 @@ func macLogicSelftest() -> Int {
     check(d("mac.files_read", grants: [g], target: "f_1/Offer.pdf") == .allow(decided: "always"), "grant")
     check(d("mac.files_read", grants: [g], target: "f_1/Other.pdf") == .ask, "grant other path")
     check(d("mac.files_get", grants: [g], target: "f_1/Offer.pdf") == .ask, "grant other action")
+    for a in macNoAlways {
+        var any = g; any.action = a; any.target = ""
+        check(d(a, grants: [any]) == .ask, "\(a) asks each time, whatever was allowed before")
+    }
     var old = g; old.made = now - 8 * 86400
     check(d("mac.files_read", grants: [old], target: "f_1/Offer.pdf") == .ask, "grant after 7 days")
     var other = g; other.wsKey = "ZZZZ"
@@ -377,8 +417,17 @@ func macLogicSelftest() -> Int {
     check(l.take(ws: "a", now: now + 1000, openCards: 0, wantsCard: false) == nil, "pause ends")
     var l2 = MacLimits()
     for _ in 0..<MacLimits.perDay { _ = l2.take(ws: "a", now: now, openCards: 0, wantsCard: false) }
-    check(l2.take(ws: "b", now: now, openCards: 0, wantsCard: false) == "rate_limited", "600 a day")
-    check(l2.take(ws: "b", now: now + 86400, openCards: 0, wantsCard: false) == nil, "next day")
+    check(l2.take(ws: "a", now: now, openCards: 0, wantsCard: false) == "rate_limited", "300 a day for one workspace")
+    check(l2.take(ws: "b", now: now, openCards: 0, wantsCard: false) == nil, "one workspace does not use up the day of another")
+    for _ in 0..<MacLimits.perDay { _ = l2.take(ws: "b", now: now, openCards: 0, wantsCard: false) }
+    check(l2.today == 600 && l2.take(ws: "c", now: now, openCards: 0, wantsCard: false) == "rate_limited", "600 a day")
+    check(l2.take(ws: "a", now: now + 86400, openCards: 0, wantsCard: false) == nil, "next day")
+    let before = try? JSONDecoder().decode(MacLimits.self, from: Data("{\"day\":\"2026-12-22\",\"today\":7,\"noes\":{},\"paused\":{\"a\":5}}".utf8))
+    check(before?.today == 7 && before?.paused["a"] == 5, "a limits file from before the count per workspace is read")
+    var reads = MacRunReads()
+    reads.note("ws_a", "r_1", now: now)
+    check(reads.has("ws_a", "r_1", now: now + 60) && !reads.has("ws_a", "r_2", now: now) && !reads.has("ws_b", "r_1", now: now), "reads per run")
+    check(!reads.has("ws_a", "r_1", now: now + MacRunReads.life), "reads are kept 7 days")
     var seen = MacSeen()
     check(!seen.seen("ws_a", "mq_1", now: now) && seen.seen("ws_a", "mq_1", now: now + 10), "seen")
     check(!seen.seen("ws_b", "mq_1", now: now + 10), "seen per sender")

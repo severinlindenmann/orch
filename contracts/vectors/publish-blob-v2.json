@@ -1,0 +1,90 @@
+{
+  "description": "publish file blob v2, in pieces (crypto.md \"Blob format v2\"). 'good*' must open to header + content; 'three_pieces' is described, not stored: content byte i = (7*i + (i >> 8)) & 255, sealed with the same link key, inner key and wrap IV; every 'must_fail' case must be refused.",
+  "inner_key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "wrap_iv_hex": "6465666768696a6b6c6d6e6f",
+  "good": {
+    "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "header_json": "{\"name\":\"hello.txt\",\"type\":\"text/plain\",\"size\":12}",
+    "content_utf8": "hello, orch\n",
+    "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9adb1"
+  },
+  "good_with_note": {
+    "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "header_json": "{\"name\":\"hello.txt\",\"type\":\"text/plain\",\"size\":12,\"note\":\"Here is the file we talked about. — Anna\"}",
+    "content_utf8": "hello, orch\n",
+    "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000007621165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c8883c5fddf6093f872cd908e13ebe815e0a84fbbccdb9e15319930d0c880583511a3d7a3ee61b6123a618cb0a6d021522aa29015eec3f5ed9b9018045676d831b2914a8b2d85dbcb1f5dfd8ac42e62e9e1c35224740bdc63d60a217a46041c6a01e1"
+  },
+  "good_empty": {
+    "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "header_json": "{\"name\":\"hello.txt\",\"type\":\"text/plain\",\"size\":0}",
+    "content_utf8": "",
+    "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004121165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60dc738b2c5bdf294d8abdb8babf7759dd2f5"
+  },
+  "three_pieces": {
+    "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "header_json": "{\"name\":\"three.bin\",\"type\":\"application/octet-stream\",\"size\":2097157}",
+    "size": 2097157,
+    "start_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000005521165e19f90df091fafff0815a984c2446ec22b2b462c821de86e7df8f40622aaa50d8f675f06a6efad298bf9959ef49c8ca86fe9238d4a92195bdc95bbcf845a4b90ee4d45239e2a5313941c827c7c0d934bdf46f",
+    "last_piece_hex": "393128b6dfd6c6bfb2ada9b0add59b0d8a9f9cc747",
+    "blob_len": 2097358,
+    "blob_sha256": "11408c2df6db03ed5d873a2a59d80f374f1ed05d2e5389ac1ec61fd0150ad55d",
+    "content_sha256": "7ce17a8ebd213e09ddfa67865d4970ed8acd6bc19289266e887d82b50a5642c1"
+  },
+  "must_fail": [
+    {
+      "name": "wrong key",
+      "key_b64url": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9adb1"
+    },
+    {
+      "name": "cut short (last byte missing)",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9ad"
+    },
+    {
+      "name": "last piece missing",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1"
+    },
+    {
+      "name": "one byte too long",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9adb100"
+    },
+    {
+      "name": "changed piece",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9adb0"
+    },
+    {
+      "name": "changed header",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165f19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9adb1"
+    },
+    {
+      "name": "piece of another header",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c35224740bdc63d60a217a46041c6a01e1"
+    },
+    {
+      "name": "size does not fit the length",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c89d25faf1d8381ce065bb47f0c769ac49b03dbcb1f5dfd8ac42e62e9e1c332171dff171862d6d42f09e424c2dab8"
+    },
+    {
+      "name": "size is not a whole number",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046326465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004421165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c8881d2eeba1c31d2bc3e98c2e83cc0680bedcb7adbcb1f5dfd8ac42e62e9e1c3a297fb0091e9637d26d5beaac05bea78"
+    },
+    {
+      "name": "only the magic",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f504632"
+    },
+    {
+      "name": "OPF1 magic on a v2 body",
+      "key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "blob_hex": "4f5046316465666768696a6b6c6d6e6f085a9c253dac10d9762b15a3962824b212935459df39a525ff88f613a7fefb17458bcb45323126a4f0a90af8d41b7f590000004221165e19f90df091fae3fd9f53924c3257f622b2b462c821de86e7df9a556a32ec43d5e375f1266db7c285a08856a60c88d21bf7029819c9d65217d882ba450c44c1dbcb1f5dfd8ac42e62e9e1c3ae93227d92f451e5b6241e446ba9adb1"
+    }
+  ]
+}

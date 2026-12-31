@@ -76,8 +76,12 @@ unguard() { # unguard <path>: clear the locks (uchg, uappnd) and access rules (A
   # never changes it (rm only takes the name away). No process of the user runs while the loop does this.
   # chmod -N opens each file: a named pipe (FIFO) the job left would block it for good (23 Nov, kernel stack in
   # fifo_open), so it only touches files, folders and links; rm removes a pipe, socket or device without opening it
+  # Two walks, never one with two -exec parts: at its end macOS find runs the last chmod before the last chflags, and
+  # chmod -N fails on a file that is still locked, so one with both kept "deny delete" (ORCH-6622)
   [ -e "$1" ] || [ -L "$1" ] || return 0
-  limit "$STEP_MAX" find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} + \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null
+  limit "$STEP_MAX" find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} + 2>/dev/null
+  [ $? = 124 ] && { log "unlocking $1 took longer than ${STEP_MAX}s; stopped it"; return 0; }
+  limit "$STEP_MAX" find -P "$1" -user "$U" \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null
   [ $? = 124 ] && log "unlocking $1 took longer than ${STEP_MAX}s; stopped it"
   return 0
 }
@@ -113,7 +117,8 @@ for p in "$H/Library" "$H/Library/Developer" "$H/Library/Developer/CoreSimulator
   [ -L "$p" ] && exit 1
   [ -d "$p" ] || break
 done
-find -P "$H" -mindepth 1 -exec chflags -h nouchg,nouappnd {} + \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null
+find -P "$H" -mindepth 1 -exec chflags -h nouchg,nouappnd {} + 2>/dev/null
+find -P "$H" -mindepth 1 \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null
 find -P "$H" -mindepth 1 -type d -exec chmod u+rwx {} + 2>/dev/null
 find -P "$H" -mindepth 1 -maxdepth 1 ! -name Library -exec rm -rf {} +
 if [ -d "$H/Library" ] && [ ! -L "$H/Library" ]; then
@@ -137,7 +142,8 @@ exit 0'
 
 # runs as the runner user: empties a folder of its own ($1) without removing the folder; nothing is followed
 EMPTY_AS_USER='set -u; d=$1; cd "$d" || exit 1
-find -P "$d" -mindepth 1 -user "$(id -u)" -exec chflags -h nouchg,nouappnd {} + \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null
+find -P "$d" -mindepth 1 -user "$(id -u)" -exec chflags -h nouchg,nouappnd {} + 2>/dev/null
+find -P "$d" -mindepth 1 -user "$(id -u)" \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null
 find -P "$d" -mindepth 1 -type d -user "$(id -u)" -exec chmod u+rwx {} + 2>/dev/null
 find -P "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
 exit 0'
@@ -160,6 +166,13 @@ blocking_in_home() {
   return 0
 }
 
+left_in() { # left_in <folder> <find tests...>: what is left below the folder, for note_left. Names without the folder
+  # (the line names it already) and sorted, so the cut at 300 characters keeps them and the same things read the same
+  local d=$1 p; shift
+  find -P "$d" -mindepth 1 "$@" -print0 2>/dev/null | LC_ALL=C sort -z |
+    while IFS= read -r -d '' p; do printf '%s ' "${p#"$d"/}"; done | tr '\n' ' ' | cut -c1-300
+}
+
 note_left() { # note_left <where> <list>: log what macOS keeps, only when it changed since the last round
   local f; f="$B/left.$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
   [ "$(cat "$f" 2>/dev/null)" = "$2" ] && return 0
@@ -174,7 +187,7 @@ fresh_home() {
   as_user /bin/bash -p -c "$CLEAN_AS_USER" clean "$H"
   local stop; stop=$(blocking_in_home | head -3 | tr '\n' ' ')
   [ -z "$stop" ] || { log "the runner user's home is not safe to use: $stop"; return 1; }
-  note_left "$H" "$(find -P "$H" -mindepth 1 -maxdepth 2 ! -path "$H/Library" ! -path "$H/Library/Developer" -print0 2>/dev/null | tr '\0\n' '  ' | cut -c1-300)"
+  note_left "$H" "$(left_in "$H" -maxdepth 2 ! -path "$H/Library" ! -path "$H/Library/Developer")"
   # the job's HOME: made anew by root (a rename or removal never follows a link)
   gone "$R" || return 1
   # modes first, then owner from the bottom up while the parent still is root's; -h never follows a link
@@ -213,7 +226,7 @@ fresh() {
         [ -d "$d" ] || continue
         as_user /bin/bash -p -c "$EMPTY_AS_USER" empty "$d"
         # best effort: macOS's services (trustd, CoreSimulator, xcrun) keep or make files here again at once
-        note_left "$d" "$(find -P "$d" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | tr '\0\n' '  ' | cut -c1-300)" ;;
+        note_left "$d" "$(left_in "$d" -maxdepth 1)" ;;
     esac
   done
   # its files in the shared temp folders and in /Users/Shared; the apps and data in its Simulators
@@ -247,8 +260,9 @@ while :; do
     if [ -n "$why" ]; then log "$why"; break; fi
     sleep 5
   done
-  # a runner that ends at once, again and again (no network, sign-up removed on GitHub): wait longer each time
-  if [ $(( $(date +%s) - t0 )) -lt 60 ]; then fails=$((fails + 1)); else fails=0; fi
+  # a runner that ends at once without taking a job, again and again (no network, sign-up removed on GitHub): wait
+  # longer each time. A short job is a good round (the edge loop's rule, ORCH-1932).
+  if [ "$tj" = 0 ] && [ $(( $(date +%s) - t0 )) -lt 60 ]; then fails=$((fails + 1)); else fails=0; fi
   if [ "$fails" -gt 0 ]; then
     w=$((fails * 30)); [ "$w" -gt 600 ] && w=600
     log "the runner ended within a minute ($fails time(s) in a row); next start in ${w}s"; sleep "$w"

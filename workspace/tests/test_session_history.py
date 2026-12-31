@@ -323,6 +323,47 @@ def test_title_first_person_words_after_the_notice(tmp_path):
     assert session_history.sessions(_ticket([]), env)[0]["title"] == "Please also add the returns"
 
 
+def test_the_tools_own_interrupted_line_is_not_the_person(tmp_path):
+    """After a Stop the tool writes "[Request interrupted by user ...]" as a user line: it was shown as the
+    person's message and became the session's title in History."""
+    env = _helper_session(
+        tmp_path,
+        SID,
+        [
+            _u("Work on orch ticket t_72a9ii: Daily summary.", "2026-11-18T20:08:00Z"),
+            _a("Running the report.", "2026-11-18T20:08:05Z"),
+            {
+                "type": "user",
+                "timestamp": "2026-11-18T20:08:20Z",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}],
+                },
+            },
+            _u("[Request interrupted by user]", "2026-11-18T20:08:30Z"),
+            _u("Please also add the returns", "2026-11-18T20:09:00Z"),
+        ],
+    )
+    turns = session_history.read("claude", SID, env)["turns"]
+    assert [t["text"] for t in turns if t["role"] == "user"] == [
+        "Work on orch ticket t_72a9ii: Daily summary.",
+        "Please also add the returns",
+    ]
+    assert session_history.sessions(_ticket([]), env)[0]["title"] == "Please also add the returns"
+
+
+def test_a_stopped_helper_session_keeps_the_tickets_title(tmp_path):
+    env = _helper_session(
+        tmp_path,
+        SID,
+        [
+            _u("Work on orch ticket t_72a9ii: Daily summary.", "2026-11-18T20:08:00Z"),
+            _u("[Request interrupted by user for tool use]", "2026-11-18T20:08:20Z"),
+        ],
+    )
+    assert session_history.sessions(_ticket([]), env)[0]["title"] == "Daily summary"
+
+
 def test_title_step_proved_again_later_stays_with_its_session(tmp_path):
     turns = [
         _u(

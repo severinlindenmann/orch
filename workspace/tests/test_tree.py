@@ -75,8 +75,9 @@ def test_blocked_by_and_came_from(proj, run):
     run("wait", b, "--on", f"ticket:{a}")
     run("ref", "add", b, a)
     text = run("ticket", "show", b)[1]
-    assert f"Blocked by: Move customer data ({a}, Working)" in text
-    assert "References:" in text and a in text
+    key = tickets.load(proj, a)["key"]
+    assert f"Blocked by: Move customer data ({key}, Working)" in text
+    assert "Links:" in text and a in text
     run("wait", b, "--on", "ticket:t_gone99")
     assert "Blocked by: t_gone99" in run("ticket", "show", b)[1]
 
@@ -112,3 +113,10 @@ def test_history_lines_have_no_internal_words():
         ("Edited done_when, note", "Changed the Done when line and note"),
     ]:
         assert tickets.history_line(raw, cl) == want
+
+
+def test_one_open_sub_ticket_is_said_as_one(proj, run):
+    """ORCH-6531: it said "1 sub-tickets are still open"."""
+    p = mk(run, "Close")
+    mk(run, "VAT", "--parent", p)
+    assert "Warning: 1 sub-ticket is still open (VAT)." in run("ticket", "status", p, "done")[2]

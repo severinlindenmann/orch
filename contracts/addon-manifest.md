@@ -28,19 +28,31 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `[dashboard]` | `label` (≤ 24 chars), `icon` (fixed set in the schema), `order`, optional `title` (page heading when it differs from the label, ≤ 40) and `subtitle` (one sentence, ≤ 120), optional `panel` (`repeats`, `links`, `phone` or `browser`: an extra native card the dashboard draws on the tab; `browser` is the whole tab, every helper's browser live, ORCH-1494), optional `place` (`nav`, default, or `settings`: the page opens from the add-on's row in Settings › Add-ons and its menu entry waits under the menu's More until the person puts it in the list, owner D2 A, ORCH-2283), optional `stage = "preview"` (not finished yet: the nav entry and the Settings row show a Preview tag): the add-on has a tab filled by `orch <name> view --json` |
 | `[about]` | optional (ORCH-4149): `group` (`helper`, `tickets`, `share`, `safe` or `computer`: its group on the Settings home; missing = `tickets`), `can` (≤ 90: what the workspace can do while it is on), `until` (≤ 90: what is missing while it is off or not added), `turn_on` (`helpers`, default, or `person`: only a person turns it on). Plain words for Settings; the page never names add-ons |
 | `[rule_area]` | optional (ORCH-4334): the add-on's area on the page of who changed what helpers may do: `id` (`[a-z][a-z0-9-]{1,31}`), `label` (≤ 40), `who` (≤ 90, who can change it), `page` (a dashboard link `#…`), `page_label` (≤ 40, the link's button), `now` (command after `orch <name>` printing `{"line": "<the rule now>"}`, read-only, under 4 s) and `past` (command printing its older changes as JSON rows `{at, what, by, before?, after?, kind?}`, imported once). The add-on calls `orch.rulelog.record(root, id, what, by, before=, after=, kind=)` after every change it saves; `kind="did"` with `by="orch:<id>"` for what its rule did by itself. Read with `orch config changes --json` |
+| `[replaces.<old name>]` | optional (ORCH-4795), read only from the add-ons orch ships: this add-on took over a part of an add-on that left orch. `commands`: old commands it answers for one release (`orch <old> <command>` runs `orch <name> <command>` and names it on stderr). `title` (≤ 60) and `text` (≤ 200): the one row (`core:moved:<old>`, needs.schema.json) that `orch update` leaves on Home where the old add-on was on and this one is off, until the person turns this one on or says Not now. Nothing is turned on by itself |
 | `[[ticket_view]]` | Ticket detail rows from `ext.<name>`: `field`, `label`, `format` = `text` · `time` · `cron-human` · `chips` · `yes-no` · `open-page` (an "Open" button to `[page]` `path` + `/` + the value; needs `[page]`) |
 | `[[selfcheck]]` | At most 3. What orch runs after every update to see the add-on still works: `label`, `fails` (the plain words when it does not, shown on Home), `args` (the command after `orch <name>`, e.g. `["list", "--json"]`; with `--json` the answer must be JSON). A failure after moving to a newer release offers going back one release |
+| `[[watch]]` | At most 3 (ORCH-4655). What the watchdog runs every few minutes while the person turned it on (`workflow.watchdog`): the same fields as `[[selfcheck]]`, and optional `status = true` (ORCH-4920): `orch status` runs it too and shows its line, also when it is fine; only for a check that reads this computer's files (5 s). The command reads only and ends with 0 = fine, 1 and one printed line = the problem (`fails` and the line go on the ticket), 3 = not known now (a server did not answer; nothing changes). Anything else, no line, or no answer in 45 s is the check itself crashing. Both count when they are seen on two passes in a row |
+| `[[manager_task]]` | At most 4 (ORCH-4698). A job of the add-on that is a task of the Manager while the add-on is on: `id`, `title` (≤ 60), `does` (≤ 200, plain words), `every` (minutes, 10 to 1440), `levels` (`off`, `tell`, `ask`, `alone` in this order, `off` and `tell` always), optional `may` (the level until the owner sets one, never `alone`) and `look` (the command after `orch <name>` that prints `{"found": [{"key", "line"}]}`, reads only, within 60 s; the same thing keeps its `key`). `ask` needs `do`: the command that does it, run with the key as its last word after the person's yes; it checks again and ends with 0 and one line of what it did, else says why not. `alone` needs the job's own switch: `setting` (`where` = `workspace` with `key` = `table.key` of `.orch/config.toml`, or `computer` with a key of `<orch home>/<name>/settings.json`; `default`) and the commands `on` and `off` (called with `--by`). That switch on is Alone and the add-on does the job itself, as without the Manager; it tells the Manager's record with `orch.managerparts.did(root, "<name>-<id>", text)` |
+| `[[setup_check]]` | At most 2 (ORCH-4729). The add-on's own row in the setup check (`orch doctor workspace`): `label` and `args` (the command after `orch <name>`). It prints `{"ok": true or false, "fact": "<one sentence>", "next": "<one step>" or null}`, or `{}` for no row. Read only, within 8 seconds; no answer = no row. It only informs and never holds work |
 | `setup` | The command after `orch <name>` (e.g. `["setup"]`) that orch runs once the add-on is turned on in a workspace and after every update, so what it needs (a download) is there before its first use. stdin is empty; its last output line is shown (`<name>: …`); a failure never fails the add or the update. A command only a person may run refuses in a helper's shell and says how a person does it |
 | `[[run_card]]` | At most 8. The add-on's own commands a run card (`orch ask <ticket> "..." --run "orch <name> ..."`) may run for the signed-in person with one click (ORCH-1749): `args` (the command after `orch <name>`, word for word; a word is literal or a slot: `{folder}` = one value, at most 200 characters, not starting with `-` (a slot named `folder` is shown on the card as its full path, and a card refuses a hidden folder in the home folder or the workspace's `.orch/`: ORCH-1911); `{part:notes\|meetings}` = one of these), `changes` (the add-on's words for what it changes, ≤ 120, may name its slots: `Turns on {part}`), optional `undo` (words after `orch <name>`, may use the slots). The card runs `orch <name> <args> --by human:<who>` (so the add-on takes `--by`); the add-on still checks the person itself. Any other `orch <name> ...` stays refused on a card |
+| `starts_waiting` | `true` = while it is on, the add-on starts a ticket once the ticket or pull request it waits on is finished (it calls `orch run tend --wakes`). With no such add-on on, the CLI and the pages say that the ticket waits and how to start it, never that it starts by itself (ORCH-5105) |
+| `[[offer]]` | At most 6 (ORCH-6421). What the add-on can do for a new ticket, so orch can choose it while the ticket is being written (Offers for a new ticket, below) |
+| `reads_record` | `true` = the add-on reads the activity record of tickets that carry its data (`ext.<name>`), also of closed ones. orch then keeps the run files of these tickets when it cleans up old ones (activity.md, Retention), also while the add-on is off (#6658) |
 | `recommended` | `true` = `orch init --recommended` turns it on (the core names no add-on; it reads this key) |
 | `docs` | JSON file inside the add-on folder with the add-on's pages on the dashboard's Documentation page (`docs-pages.md`): flows, states and the commands behind them. Checked when the manifest is read; a bad file refuses the add-on |
 | `gitignore` | Lines kept out of git (own block of `.git/info/exclude`, never the team `.gitignore`), added by `orch addon add`, removed by `orch addon remove`: relative paths inside the workspace, no leading `/`, no `..`, no `\`, no drive letter |
 | `runs_agents` | `true` = the add-on starts agent runs; it does so only through `orch run start` (one claim per ticket, the workspace's agent) |
-| `checks_own_stop` | `true` = `orch <name> stop` is not always a service stop (Factory: `stop <order> --file` is a stop review); core then skips its helper-shell guard for that stop and the add-on calls `service_guard.require_change` itself before it stops a service |
+| `checks_own_stop` | `true` = `orch <name> stop` is not always a service stop (Factory: `stop <order> --file` is a stop review) or is not always refused to a helper (Services: its own ticket's service); core then skips its helper-shell guard for that stop and the add-on calls `service_guard.require_change` itself before it stops a service |
+| `read_commands` | Optional (ORCH-5414), at most 32: the commands after `orch <name>` that only show, each one or more words as typed (`"list"`, `"script list"`; matched as the start of the line, after a leading `--dir <folder>`). With the key, a helper run of another workspace on this computer may run only these here; every other command of the add-on is refused to it ("This helper session belongs to another workspace …"), since it would start work or change settings there. Without the key only `start`, `stop` and `restart` are refused to it. Every shipped add-on names it (ORCH-5506); a command that may write, or where it is not clear, is left out. A `--dir` in front of the command reaches the add-on as the one full path orch checked; a second one is refused. People, and helpers of this workspace, are not touched by it |
 | `requires` | Add-on names that must be active first; `orch addon add` refuses and names the missing ones (nothing is turned on by itself) |
 | `needs` | `true` = implements `orch <name> needs --json` → rows of `needs.schema.json` for `orch needs` (only rows that are not ticket questions: those come from the tickets) |
-| `leave` | `true` = implements `orch <name> leave --json`: `orch uninstall` runs it first, before anything else changes, and the add-on stops and removes everything it put on the computer outside the workspace folder for this workspace (a service entry, a scheduled task, the processes it started). Exit 0 = done (`next` is shown in the uninstall list); exit 2 = `orch uninstall` refuses with its `error` line, the one next step (ORCH-3664) |
+| `leave` | `true` = implements `orch <name> leave --json`: `orch uninstall` runs it first, before anything else changes, and the add-on stops and removes everything it put on the computer outside the workspace folder for this workspace (a service entry, a scheduled task, the processes it started). Exit 0 = done (`next` is shown in the uninstall list); exit 2 = `orch uninstall` refuses with its `error` line, the one next step (ORCH-3664). `orch <name> leave --look --json` changes nothing and answers `{"left": [names]}`, what the leave step would take away: `orch addon remove` asks it while the add-on is still on, names what stays, and keeps the names in the local `.orch/run/addons-left.json`, because an add-on that is off is never run. `orch uninstall` then refuses with those names and `orch addon add <name>` as the next step, and `--purge` is refused while something is left. An add-on without `--look` answers with nothing (ORCH-5502) |
+| `ticket_text` | `true` = implements `orch <name> ticket-text --json <ticket> [--again]`: up to 1 KB the core adds to the text a run of that ticket starts with (Text for a ticket's run). |
+| `[mcp_server]` | Optional (ORCH-4535): one MCP server of the add-on's own that every helper run gets, like the servers of the workspace's list (through orch's MCP door). `name` (starts with `orch-`), `args` (run as `<orch's python> -m <run> <args>`; it speaks MCP over stdio), optional `platforms` (`sys.platform` values) and `needs` (programs that must be on the PATH), and `blocked_tools` (tools of it that helpers never get). No person's OK: it is the add-on's own code. A workspace or admin server of the same name is used instead |
 | `before_start` | `true` = implements `orch <name> before-start --json`: the core asks it before every helper start which tool, model and account to use, or to wait (Before a helper starts, below) |
+| `before_start_required` | Optional, needs `before_start = true` (ORCH-5454): the key of one of the add-on's own true/false settings, `[<name>] <key>` in `.orch/config.toml`. While it is `true`, no answer means wait (Before a helper starts, below) |
+| `before_answer` | Optional, needs `before_start = true` (ORCH-6478): the key of one of the add-on's own settings. While it is set, the add-on is asked before a short answer without tools too (Before a helper starts, below) |
 | `[merge_queue]` | Optional workspace merge queue. `read` and `add` are command argument lists after `orch <name>`, e.g. `read = ["queue", "snapshot"]`, `add = ["queue", "add"]`. Only an active, installed provider counts. |
 | `chat_notes` | Optional, at most 8 (ORCH-3365). The add-on's own commands the Chat of a live session shows as a note when a helper ran them, so the core never names an add-on command: `args` (the command after `orch <name>`, matched as the start of what ran), `kind` (the note's kind the Chat draws, a short lowercase word; never a core kind: `refused`, `handover`, `ticket`, `review`, `push`, `sent`, `secret`), `take`: `url` = the pull request link among its words, note `{kind, url}` (exit 0; the link also counts as a pull request it named); `text` = its first word that is no flag, note `{kind, text}` (exit 0); `line` = the output line that holds `line` (plain words, case does not matter), note `{kind, why}` (any exit). Read from every installed add-on (entry point `orch.addons`) and from the shipped add-ons' catalog (`shipped_addons.json`), so a shipped add-on's line reads the same before it is installed; a bad entry refuses the add-on |
 | `[page]` | `path` (starts with `/`), optional `label`, optional `live_session = true` (its page shows one ticket's live session: the dashboard's Watch live opens it): the add-on serves its own local page; needs `background = true`, unless `live_session = true` (then the dashboard draws the page and there is no server). Its base url is the checked `url` from `orch <name> status --json` (`http://127.0.0.1:<port>`) |
@@ -48,12 +60,34 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `[ticket_fields]` | `section` (heading under the ticket's Details), `schema` (JSON Schema of `ext.<name>`; the same file as `ticket_ext` when both are set), `show_on_card` (≤ 3 field keys shown as a chip on board cards). Ticket references, below |
 | `[acts.<verb>]` | What `orch <name> act <verb> [--by X] --json -- <ticket>` offers: `summary`, `who` (`anyone` · `people`), `writes` (`refs`, `ext.<name>`). Core knows `refresh` (Act: refresh, below) |
 | `[permissions]` | Optional (ORCH-4320): what the add-on says it may touch, each a list of at most 20 short plain entries: `network` (internet addresses it talks to), `reads` (folders or files outside its own folder), `programs` (programs on the computer it runs), `secrets` (keys or logins it uses). Shown on the card of an add-on from a link; an entry that is new in an update is marked "New" on its update card. Its author's words: orch reads them, it cannot fence an add-on in |
-| `[[home_card]]` | Optional (ORCH-4320), at most 3: a card on Home. `title` (≤ 40), `args` (the command after `orch <name>` that prints an `orch.addon-view/1` answer, same pull limits as Views; it runs each time the card is read, so it only reads and changes nothing), `size` (`small` · `wide`, default small), `refresh` (seconds, 30-86400, default 300). Only the blocks `stat`, `list`, `chart` and `chips` are drawn; others are left out. The person can hide a card or move it (kept in that browser) |
+| `[[home_card]]` | Optional (ORCH-4320), at most 3: a card on Home. `title` (≤ 40), `args` (the command after `orch <name>` that prints an `orch.addon-view/1` answer, same pull limits as Views; it runs each time the card is read, so it only reads and changes nothing), `size` (`small` · `wide`, default small), `refresh` (seconds, 30-86400, default 300), `optional` (true: the card shows only while its answer has a block or a notice; default false). Cards of several add-ons with the same `title` are drawn as one card, their chips in one row (ORCH-4922). Only the blocks `stat`, `list`, `chart`, `chips`, `table`, `headline`, `meter` and `board` are drawn there, the last three and a table with at most 5 rows and no buttons; others are left out. The person can hide a card or move it (kept in that browser) |
 | `[[ticket_panel]]` | Optional (ORCH-4320), at most 2: a panel on the ticket page, under the add-on rows. `title` (≤ 40), `args` with the slot `"{ticket}"` exactly once (replaced by the ticket id), `when` (`"ext"`, the default: only tickets that hold `ext.<name>`; or a list of ticket kinds such as `bug`, `feature`, `draft`, `other`: only tickets of those kinds). Same blocks as a Home card (a list row's switch and buttons are left out in both places); the panel names its add-on in small text |
 | `min_orch` | Optional (ORCH-4320): the oldest orch the add-on works with (`"0.30"`, `"0.30.1"`); an older orch refuses to add it and says to update orch first |
+| `commands` | Optional (ORCH-4479), at most 2: more top-level words the add-on brings. `orch <word> <args>` = `<orch's python> -m <run> <word> <args>` (fleet: `orch server setup`). Never a core command or the add-on's own name; only an add-on shipped with orch gets its word, and a word two installed add-ons claim is refused with both names |
+| `outside_workspace` | Optional (ORCH-4479), at most 8: the add-on's first command words that also run where the folder is no workspace (no `.orch/`; an `.agents/` folder alone does not count) while the add-on is installed, without turning it on. They run from `/` without `ORCH_ROOT`; as root with `-I` and only when the add-on's folder and Python are root-owned and no one else can change them. Never `start`, `restart`, `stop` or `act`. Inside a workspace the normal rule holds: off there = refused |
 | `api-credits` | A file inside the add-on folder that lists the API credits it spends on: one `[[credit]]` table each with `name`, `label`, `provider`, `key` (where the key lives: `pass:<vault>/<item>` or `orch:<name>`, never the key), `unit` (`$`, `tokens`, `calls`), `spend` (`report` or `log:<file>`), optional `balance`. The same file a skill names with `metadata: api-credits`. A broken file hides only its credits (shown by `orch skill credits`), never the add-on |
 
 All paths are relative to the manifest's folder and must stay inside it (no `..`, no absolute paths, no symlink leaving it).
+
+## Offers for a new ticket (`[[offer]]`, ORCH-6421)
+
+A person writes one sentence on New ticket. While the ticket gets its title and tasks, orch chooses what fits from the
+offers of the add-ons that are **on**, the workspace's own skills and five ways of working (talk it through first is the chat's). An offer is data: no
+add-on code runs to list or choose it, and an add-on that is off is never named.
+
+| Key | Meaning |
+|---|---|
+| `id` | One short word. On a ticket it is `<add-on>.<id>` |
+| `name` (≤ 40), `say` (≤ 120) | What the person reads: the name, and in one sentence what they get |
+| `when` (≤ 200), `not_when` (≤ 200, optional) | When it fits and when it does not. This decides how often it is chosen wrongly |
+| `examples` | Two requests as a person writes them, best in two languages |
+| `words` | Optional, ≤ 24. Words that ask for it plainly. Without an AI login only these choose |
+| `tell` (≤ 300) | The one instruction the helper reads |
+| `yes` (≤ 120) | Needed when it leaves the workspace, goes to other people, costs extra or happens by itself: the line the person reads about what waits for their yes |
+| `holds` | Needs `yes`. At most 12 commands after `orch <name>` (each also behind `act`, wherever options stand) that a helper on this ticket cannot run before that yes. It asks with `orch ticket choices <ticket> --ask <offer> "<what is ready>"` |
+
+The words are copied onto the ticket (`choices` in ticket.schema.json), so removing the add-on changes no ticket.
+Examples: Automation (`repeat`), Relay (`workspace`), Publish (`link`, `answers`), Browser (`read`), Files (`find`), Personal (`mail`).
 
 ## Install and activation
 
@@ -148,11 +182,13 @@ Labelled "From <host/path>, not checked by orch" everywhere (CLI, Settings › A
 Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › Add-ons "Made here").
 
 - **Where:** `.orch/own-addons/<name>/` inside the workspace (in its git, so the team has it): `orch-addon.toml`,
-  `main.py` (ONE file, standard library only), `skill/SKILL.md` and `skill/AGENTS-block.md`. No `pyproject.toml`, no
+  `main.py` (ONE file, standard library only), `skill/SKILL.md`, `skill/AGENTS-block.md` and, optional, its own
+  design as `.html` files (Views, Own design). No `pyproject.toml`, no
   packages, nothing is installed. The folder name is the `name`; `run = "main"`.
-- **What it may have:** every key above except `event_formats`, `before_start`, `merge_queue`, `[page]`, `setup`,
-  `api-credits`, and `background`, `runs_agents`, `needs`, `leave` set to true (`orch addon check` refuses them).
-- **Make and try:** `orch addon new <name> [--from-skill <skill>] [--title <words>]` writes the template;
+- **What it may have:** every key above except `event_formats`, `before_start`, `ticket_text`, `merge_queue`, `[page]`, `setup`,
+  `api-credits`, and `background`, `runs_agents`, `needs`, `leave`, `starts_waiting` set to true (`orch addon check` refuses them).
+- **Make and try:** `orch addon new <name> [--from-skill <skill>] [--title <words>] [--template <look>]` writes one
+  of the templates (`status-board`, `device-list`, `meter-page`, `table`, `pick-and-look`, `own-page`, `plain`);
   `orch addon try <name> <args...>` runs the folder's `main.py` once (cleaned environment, 30 s, turns nothing on) and
   checks what a Home card, ticket panel or page command prints against the blocks. The skill `orch-addon-maker`
   (installed with `orch init`) says how a helper makes one.
@@ -160,7 +196,8 @@ Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › A
   (git: author, commit, date, subject; or "not saved in git yet"), what it adds, `[permissions]`, the helper text.
   Only a person gives it: refused under a helper's tool, inside an orch run, and from the process of an add-on orch
   does not ship. Off a terminal it needs `--yes --expect <hash>` (the card's content hash); the dashboard's
-  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash).
+  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash), for the owner on any sign-in of theirs
+  (link, password, relay; ORCH-5304), and names the add-on by its folder, so it never reaches one from a link.
 - **What runs:** the folder is copied into the guarded home (`addonsnap`, the same snapshot rule as folder add-ons)
   and that copy runs: `<orch's python> -I <snapshot>/main.py <args>`, with the cleaned environment of an outside
   add-on. Installed list entry: `{"name", "source": "<snapshot>", "version", "hash", "folder":
@@ -200,7 +237,14 @@ An active add-on with `background = true` runs one process per workspace, starte
 - `orch start` (core, in a workspace) calls `start` on every active background add-on, prints one line per add-on (its `url`, or
   `running (pid N)`), opens the first `url` in the browser when run in a terminal (`--no-open`), and records each in
   `running.json` in the user's orch folder: `[{"workspace", "name", "addon", "pid", "url"?, "started_at"}]`.
-  Entries whose pid is gone are dropped whenever the file is read.
+  After `orch <name> start` or `restart` that went well the core asks `status --json` and records the process the same way (#6761).
+  Entries whose pid is gone are dropped whenever the file is read. With `--json` it prints one document,
+  `{"workspace", "addons": [{"addon", "running", "error"?, ...}], "error"?}`: `error` (and exit 2) when an add-on did not start.
+- `orch start --install-service` (Linux): the same start, installed as the systemd user unit
+  `~/.config/systemd/user/orch-workspace-<workspace id>.service` (oneshot, `ExecStart=orch start --no-open`,
+  `ExecStop=orch stop`, the installing terminal's cleaned PATH plus the agent tools' folders) and lingering turned on;
+  `--json` adds `"service": {"unit", "path", "admin_line"}` (`admin_line`: what an admin still runs, else null). Refused
+  on macOS and Windows. `orch stop --remove-service` and `orch uninstall` remove the unit.
 - `orch stop`: in a workspace → that workspace; outside one (or `--pick`) → the running workspaces as a numbered list, the user
   picks a number or `all`; `orch stop <path|name>` / `--all` without asking. It calls `stop` on each active background add-on there.
   An add-on that is no longer on there is never run; its process ends by itself.
@@ -235,7 +279,7 @@ Add-ons without `background` are ignored by all three. The core never starts any
 
 `record`, `job`, `secret`, `conn` (and the `run screen` / `run type` subcommands, under the reserved `run`) are core commands;
 no add-on may take these names (schema; `screen` and `type` are reserved too so they never look like core verbs). Add-ons
-(Focus, Insights, the dashboard) read records, jobs, sessions and counts **only** through them, never from `.orch/record/`,
+(Focus, Usage, the dashboard) read records, jobs, sessions and counts **only** through them, never from `.orch/record/`,
 `.orch/run/` or the key folder:
 
 | Command | Answer | Contract |
@@ -280,6 +324,10 @@ no add-on may take these names (schema; `screen` and `type` are reserved too so 
   `write_json` / `write_text` (new file + rename; on Windows a reader holding the file is waited out) and
   `locked(path, wait=, busy=, error=)` (a lock file naming its holder: a holder that died frees it at once, a holder
   removes only its own lock). Additive: add-ons that still carry their own code keep working.
+- **Files of a running service: `orch.runfiles`** (ORCH-4756). An add-on with a background process keeps its record and
+  log in `.orch/run/<name>/` through the core's one helper, never a copy of its own: `run_dir` (private folder, links
+  refused), `read_json` / `write_json`, `open_append`, `remove`, and the process checks `valid_pid`, `alive`,
+  `proc_start`, `command`, `runs_args` (a pid from a file counts only when the process is proven to be the add-on's).
 
 ## Merge queue (`[merge_queue]`)
 
@@ -289,6 +337,10 @@ Entries have a URL and state (`waiting`, `running`, `merged`, `out`), optionally
 `entries: null` means the queue file is absent or unreadable: do not open a revert. An empty array means a
 readable, empty queue. The base-branch guard applies even before the first entry. `merge_queue.add` accepts
 `<url> --ticket <ticket>` and optionally `--first` for a priority fix. A workspace uses one queue provider.
+A person's Merge click on a card asks it first (ORCH-6770): `<url> --ticket <ticket> --on-click <commit> --json` prints
+`{"taken":true,"line":"..."}` when merging now would throw away a group being checked: the queue then has it in line and
+merges that commit after the group, once the click is written on the ticket; the core shows `line` and merges nothing.
+`{"taken":false,"line":""}`, any other exit code or no answer (a provider that does not know it): the click merges now.
 
 ## Before a helper starts (`before_start = true`)
 
@@ -309,6 +361,11 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   start run on that credit like a start on an API key (keystart.py: one step at a time, spend counted); a json key
   shaped like a model gateway (workspace/src/orch/gateway.py) runs the tool through that gateway. A key the core
   cannot use here leaves the start as usual, with a note (ORCH-2795).
+- **When the start has begun** (ORCH-5433): the question is no start. One that finds every helper place taken waits in
+  line and is asked about again. An answer that wants to know carries `tell`, the add-on's own id for this start (only
+  when the request has `tells: true`); once the helper has begun the core runs `<orch's python> -m <run> start-began
+  --json` once, stdin = `began` (ticket, run, tool, `tell`, the `account` the run really uses, null = the tool's own
+  login). 5 seconds at most; its output and a failure change nothing.
 - Answer `{"go": false, "why", "until"?}`: an automatic start waits in line with its priority, like one that finds
   no free helper place ("<ticket> waits in line: <why>.", `pending: true`, `held`, `hold` = the add-on; ORCH-4807), and
   starts from there once the add-on says go; the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
@@ -316,12 +373,36 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   "Started anyway: <why>" as a note.
 - No answer in time, exit not 0, or not an answer: the start goes on as before, with one note. No add-on with the key:
   nothing is called and nothing changes.
+- `before_start_required = "<key>"` in the manifest (ORCH-5454): while the add-on's own setting `[<name>] <key>` is
+  `true`, no answer counts as `{"go": false}` without `until`: an automatic start waits in line with a plain reason
+  and is asked about again, a person's own start goes ahead with the note. For a switch that promises something an
+  unanswered start would break. The same wait counts when the key an answer named (`keyname`) cannot be used for this
+  start (ORCH-5550: it is gone, or the helper tool cannot start on it); with the setting off that start goes on as
+  usual with a note. A config file that is not valid TOML but names the key counts as on. A start on an
+  API key (`credit`) is not held by a missing answer.
+- `before_answer = "<key>"` in the manifest (ORCH-6478): while the add-on's own setting `[<name>] <key>` is set, orch asks
+  the same question before a **short answer without tools** (a ticket guess, a meeting summary, a webhook check), with
+  `answer: true` and an empty `ticket`. The answer names a model gateway (`account`, `keyname`), says `{"go": true}` (the
+  tool's own sign-in) or refuses. Nothing waits in line: a refusal, no answer and a key that cannot be used mean that the
+  short answer does not run, with the reason. Core: `startask.for_answer`; its spend is counted like a helper's step.
 - Only a real new start asks: when a helper already holds the ticket (the message goes to it), nothing is called.
 - A start on an API key adds `credit` (its label) to the request. Its answer may only refuse it: `go: false` refuses
   the start ("Not started on <credit>: <why>", for a person too, the ticket is not held); `agent`, `model` and
   `account` are not used.
 - The add-on does any switching itself before it answers. It cannot change a running session: an answer counts for
   this start only.
+
+## Text for a ticket's run (`ticket_text = true`)
+
+An add-on may add lines to the text a run of one ticket starts with (Lessons: what earlier helpers learned that fits
+this ticket). Core: `workspace/src/orch/tickettext.py`, tests `test_tickettext.py`.
+
+- For each active add-on with the key, in name order: `<the add-on's python> -m <run> ticket-text --json <ticket>`; with
+  `--again` when the same conversation goes on, so the add-on says only what is new. Stdout: `{"text": "<lines>"}`,
+  empty = nothing to say.
+- At most **1024 bytes** UTF-8 per add-on, cut at the last whole line; characters that do not print are removed.
+- 10 seconds at most. Not in time, exit not 0 or another answer: nothing is added and the start goes on, without a note.
+- The text is data for the helper; the add-on's first line says so.
 
 ## Act (the buttons and switches of a dashboard tab)
 
@@ -334,6 +415,9 @@ A view action `{"op": "addon.act", "args": {"verb", "target"}}` becomes one gene
   `orch` call it makes for this action (`orch ext set … --by <actor>`, `orch run start … --by <actor>`, `orch log … --by <actor>`).
   Without `--by` it uses its own actor (`agent:<name>`).
 - `--json` is accepted too. Exit codes and error text are the CLI contract above (`2` = refused, `{"error": "<plain words>"}`).
+- **Undo after an act** (ORCH-6585, optional): an act that can be taken back answers `undo` = `{"verb", "target"}`, an act of
+  the same add-on that takes it back, beside `next`. The dashboard then shows the first sentence of `next` with an Undo
+  button that runs it. An older dashboard ignores the field. Lessons: `rm` names `restore`.
 - The dashboard has tests that run `addon.act` against the real `automation` add-on, so a mismatch fails the build.
 
 ## Views (dashboard tab)
@@ -375,6 +459,23 @@ also be `app:<page>[/<sub>]`, a page of the dashboard (`app:settings/phone`). Th
 `addon.edit` (the schedule dialog of a ticket), `addon.prompt` (args `verb`, `target`, `value`, `label`: a small dialog with one text line prefilled with `value`, titled `label`; Save sends `addon.act` with that verb and target and the new text as `value` (plain text, 1–200 characters, no control characters); used by Lessons' Edit), `addon.refresh` (read the view again), `addon.allow` (a row's "Allow on this computer": the person signs sync's Allow for that ticket and this add-on's block), `link.share|copy|extend|stop` (the shared
 links of the publish add-on) and, for `radio`, `addon.act` with a plain verb and a plain-word target.
 
+**Building kit (ORCH-4744, all optional, older dashboards skip it):** on the view `layout` (`one`, `two`, `side`) with `column`
+1 or 2 on a block, and `accent` (`mint`, `blue`, `violet`; warning and error colours never change); blocks `headline` (one
+sentence), `meter` (levels as `bars` or `dials`), `board` (things as `rows`, `tiles`, `bars` or `dials`, each with a state,
+a text that wraps, up to 6 levels and up to 4 buttons whose target is the item's own `id`) and `own`; `stat.text`; and
+`meters` in a `split` panel. An unknown layout or accent is the default.
+
+**Own design (ORCH-4744, only an add-on made in a workspace):** `own_page: "<file>.html"` draws the whole page, a block
+`own` {title, file} one piece (at most 4). The file lies beside `main.py`, at most 256 KB with everything inline, and is part
+of the folder the person says yes to. The dashboard serves it at `/api/own-page/<name>/<file>` only from that agreed
+content, only while the add-on is on, only to its own frame, with the lock of Chat's small apps (`mcpapps.py`: sandboxed
+opaque origin, `default-src 'none'`, an empty `Connection-Allowlist`, no frames, no peer connections). In the page
+`orch.show(fn)` gets the view's `data` (an object, at most 64 KB) now and at each change; `orch.act(verb, target)` asks for a
+button. It counts only when the current view offers exactly that button (`board` or `split`), and orch asks the person first
+unless the button says `safe: true`. `blocks` stay needed: orch writes what they call wrong above an own page, and draws them
+when the page fails, does not draw within 5 seconds or did not finish opening the last time (a page that loops forever
+freezes its tab), on a Home card and in older dashboards.
+
 **One product:** the dashboard renders blocks with the orch design system only (tokens, the fixed icon set, motion, skeleton
 while loading, the same empty and error states and wording); add-on tabs sit in the same nav list as Tickets/Inbox, ordered by
 `order` — there is no "plugins" area. Add-on text never carries HTML; the dashboard sets it with `textContent`.
@@ -390,7 +491,7 @@ the copy in `.agents/skills/` is always `orch-<name>`), written like the core sk
 
 ### Live text under an add-on block
 
-An active add-on may keep text that changes between starts (Lessons: what earlier helpers learned) in
+An active add-on may keep text that changes between starts (Lessons: the few that fit most tickets) in
 `.orch/addons/<name>/AGENTS-extra.md`. `harness.rebuild()` appends it right under that add-on's block in
 `AGENTS.orch.md` (so the start text and every copy's `.orch-harness/AGENTS.orch.md` carry it), only while the add-on's
 block exists (turned on here). The core names no add-on: it reads the file for every add-on block. Hard cap **3072 bytes**
@@ -410,8 +511,10 @@ optional `[offline] text` is used while the fact `connected` is false. `descript
 A skill can declare its own boolean tags in the same file: for example, `[service_facts]` with
 `webhooks = "relay"` makes `webhooks` true when the workspace has a relay connection. The only service
 values are `"relay"` and `"publish"`; each checks the saved connection locally, without contacting the service.
+Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
+may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
-it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
+it writes only on change and prints "Skills updated; helpers use them from their next session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at
 most 3 lines. `workspace/tests/test_skills_lint.py` checks all of this for every shipped skill and every fact combination.
 
@@ -423,6 +526,14 @@ A boolean property may carry `"x-orch-off": true|false`: the value that switches
 dropped ticket a helper may still write those fields to that value (nothing else), so it can switch a repeat off there.
 It may also remove the planned next start (`next_run`, `each_run`), and the whole block unless a field whose off value is
 `true` is set (an absent `true`-off field reads as on, an absent `false`-off field as off).
+A property may carry `"x-orch-bookkeeping": true`: a field the add-on writes by itself at every run (its last and next
+run). A write by the add-on itself (`agent:<name>`) that changes only such fields adds no line to the ticket's history;
+any other change, and any write by a person or another agent, still adds one.
+A property may carry `"x-orch-recorded": true`: a field the add-on starts work on. While the helper sandbox is on, orch
+notes outside every helper's reach what it was set to and by whom (`orch ticket set`, `orch ext set|unset`, a new ticket,
+the add-on's refresh, a person's own Allow of what sync holds back). The add-on asks `startnote.field_here` before it acts:
+a value a helper wrote into the ticket's file, or one from another computer that no person allowed here, does not count.
+With the sandbox off the file counts.
 Waiting is core (`waiting_on {kind: time|ticket|question|external, until?, ref?}`): the core records it and never promises
 that something wakes the ticket; an add-on (the scheduler) may wake `kind: time` tickets.
 
@@ -441,7 +552,7 @@ Web references keep `{kind, url, title?, status?, seen_at?, thumb?, at, by}`. Th
 address pattern, or is `url`. `workspace/src/orch/refs.py` chooses the display:
 1. An active add-on kind supplies its label and icon.
 2. Otherwise the known-sites table supplies the site's name and icon.
-3. Otherwise it shows "Reference" and the short address.
+3. Otherwise it shows "Link" and the short address.
 
 A stored `status` is shown for every web reference (first letter upper case), after the site's name (`GitHub · Open`),
 not only for an add-on kind.

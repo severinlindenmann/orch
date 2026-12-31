@@ -8,7 +8,8 @@ quiet hours sends ONE summary text instead of the held warnings. The senders (ph
 `may_send` before each send.
 
 Questions (owner, ORCH-4150 q4) stay off the phone until later: while their switch is off or in quiet hours
-a new question is not sent (`hold_question`; cards wait in phone_view.sync_cards by themselves), and once
+a new question is not sent (`hold_question`; cards wait in phone_view.sync_cards and review questions in
+phone_view.sync_reviews by themselves, stuck tickets in phone_stuck.sync in quiet hours), and once
 allowed again every held question that is still open goes out as itself, so they are not in the summary.
 
 Held: .orch/secrets/notify-held.json, {"kinds": {kind: n}, "since": time, "questions": [[ticket, question]]}.
@@ -116,9 +117,9 @@ def _send_questions(root: Path, held: list) -> list:
             done.append([tid, qid])  # answered, gone, or a card (sync_cards sends those)
             continue
         try:
-            m = relay.send_question(root, t, q)
-            if m.get("sent") is False:
-                raise Refused(m.get("problem") or "not sent")
+            # sent False = it waits in the outbox, which sends it once the relay takes posts again: done
+            # here too, or every pass queues one more copy of the question (ORCH-5067, R3.1)
+            relay.send_question(root, t, q)
             done.append([tid, qid])
         except Exception as exc:  # noqa: BLE001  logged; kept, the next pass tries again
             relay.log_send_failure(root, f"held question {tid}:{qid} not sent yet", exc)

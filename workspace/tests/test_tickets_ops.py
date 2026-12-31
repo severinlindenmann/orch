@@ -287,8 +287,9 @@ def test_sessions_record_and_find(proj, validate, new_ticket):
 def test_core_names_no_addon_or_tool_in_new_code():
     from pathlib import Path
 
-    for f in ("tickets.py", "cli.py"):
-        text = (Path(tickets.__file__).parent / f).read_text(encoding="utf-8").lower()
+    core = Path(tickets.__file__).parent
+    for f in ("tickets.py", "cli.py", *sorted(p.name for p in core.glob("tickets_*.py"))):
+        text = (core / f).read_text(encoding="utf-8").lower()
         for word in ("scheduler", "netbird", "claude", "codex"):
             assert word not in text.replace("claude_code_entrypoint", ""), (f, word)
 
@@ -760,7 +761,7 @@ def test_adoption_serializes_with_record_session(proj, new_ticket, monkeypatch):
             writer = pool.submit(record)
             assert recording.wait(5)
             with pytest.raises(Refused):
-                with tickets._locked(proj, "own-sessions", wait=0):
+                with tickets.locked(proj, "own-sessions", wait=0):
                     pass
             assert not writer.done()
         finally:

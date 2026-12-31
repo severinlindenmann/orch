@@ -50,9 +50,21 @@
     if (!state) return;
     try { window.dispatchEvent(new CustomEvent("orch-update-state", {detail: {state: state, reason: reason || ""}})); } catch (e) {}
   }
+  // Asked every 4 s only while an update runs (this page started one, or the last answer said so or did not come);
+  // else every 30 s, for one started somewhere else. Never again while the last ask is still open (ORCH-5741: on a
+  // busy computer the answer took 22 s and every page asked again every 4 s, until no connection was left for a click).
+  var UPDATE_REST = 30000, asked = -UPDATE_REST, asking = false, updating = false;
+  function updateDue() {
+    var mine = false;
+    try { mine = !!sessionStorage.getItem(UPDATE_KEY); } catch (e) {}
+    return mine || updating || Date.now() - asked >= UPDATE_REST;
+  }
   function updateStatus() {
+    if (asking) return;
+    asking = true; asked = Date.now();
     var gone = false;
     fetch("/api/update-status", {headers: {"Accept": "application/json"}}).then(function (r) { gone = !r.ok; return r.ok ? r.json() : {}; }).then(function (s) {
+      asking = false; updating = gone || !!s && s.state === "running";
       if (!s || !s.state || s.state === "running") {
         tell(s && s.state === "running" ? "running" : gone ? "unreachable" : "");  // Settings > About & updates shows the steps
         updateOverdue(gone); return;
@@ -62,10 +74,10 @@
       var why = (s.reason || "it did not finish").replace(/[.\s]+$/, "");
       var t = s.state === "finished" ? finishedWords(s.release) : "Update failed: " + why + ".";
       if (t !== shown) { shown = t; banner(t, s.state === "finished"); }
-    }).catch(function () { tell("unreachable"); updateOverdue(true); });
+    }).catch(function () { asking = false; updating = true; tell("unreachable"); updateOverdue(true); });
   }
   // A hidden tab does not poll (nobody sees the answer); it asks once when it is shown again.
   function whenShown(fn) { return function () { if (document.visibilityState !== "hidden") fn(); }; }
-  updateStatus(); setInterval(whenShown(updateStatus), 4000);
+  updateStatus(); setInterval(whenShown(function () { if (updateDue()) updateStatus(); }), 4000);
   document.addEventListener("visibilitychange", whenShown(updateStatus));
 })();

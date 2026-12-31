@@ -24,6 +24,8 @@ module.exports = {
     await open('#addon/relay');
     const send = page.locator('.wsc-card').filter({ hasText: 'Kitchen' }).getByRole('link', { name: 'Open in Chat' }).first();
     await send.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('no Open in Chat on the Kitchen card on Relay:\n' + (await text()).slice(0, 500)); });
+    // the contact cards stand on the page itself: a card around them put their heading on its edge
+    must(await page.locator('.blk-wsc').count() === 1 && await page.locator('.blk-wsc.card').count() === 0, 'the workspace cards sit in one more card');
     await send.click();
     const box = page.getByRole('textbox', { name: 'Message Kitchen' });
     await box.waitFor({ timeout: 20000 });
@@ -36,6 +38,13 @@ module.exports = {
     await reload();
     await page.locator('text=Can you cook for twelve on Friday? >> visible=true').first().waitFor({ timeout: 20000 })
       .catch(() => { throw new Error('the message to Kitchen is gone after a reload'); });
+    // ORCH-5724: a half-written text in a workspace conversation is still there after a reload
+    await box.waitFor({ timeout: 20000 });
+    await box.fill('And could you bring');
+    await reload();
+    await box.waitFor({ timeout: 20000 });
+    must((await box.inputValue()) === 'And could you bring', 'the half-written text to Kitchen is gone after a reload');
+    await box.fill('');
 
     // a group chat on a ticket, with Kitchen in it
     const tid = JSON.parse(orch('ticket', 'new', 'Plan the summer party', '--json')).id;
@@ -45,9 +54,9 @@ module.exports = {
     const inGroup = s => (s.groups?.hosted || []).find(g => g.ticket === tid);
     const members = s => (inGroup(s)?.members || []).filter(m => !m.left_at).map(m => m.ws);
     await until(s => members(s).includes('ws_kitchen001'), 'the group with Kitchen');
-    // phone width (390): the page opens on a chat, and "‹ Chats" shows the list; wide: the list is always there
+    // phone width (390): the page opens on a chat, and "‹ Chat" shows the list; wide: the list is always there
     const list = async () => {
-      const back = page.getByRole('button', { name: '‹ Chats' }).first();
+      const back = page.getByRole('button', { name: '‹ Chat' }).first();
       if (await back.isVisible().catch(() => false)) await back.click();
     };
     await open('#chat');

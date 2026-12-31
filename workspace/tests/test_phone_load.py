@@ -135,9 +135,10 @@ def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, 
     artifact(proj, tid, "chart.png", CHART)
     artifact(proj, tid, "shot.png", png_with_text())  # sent as it is, with its text chunk
     artifact(proj, tid, "page.html", b"<html><body>Report</body></html>")
-    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # named, but a PDF stays on the computer
+    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # named: a PDF goes too (ORCH-5925)
+    artifact(proj, tid, "store.kdbx", b"\x03\xd9\xa2\x9a\x00\xff")  # named, but no kind the phone may get
     artifact(proj, tid, "customers.csv", b"name,phone\nAnna Muster,079 000 00 00\n")  # not named: stays
-    run("ticket", "summary", tid, "See chart.png, shot.png, page.html and offer.pdf")
+    run("ticket", "summary", tid, "See chart.png, shot.png, page.html, offer.pdf and store.kdbx")
     proof(proj, run, tid, 1, "totals.txt", b"Q3 total 1200", "result")
     proof(proj, run, tid, 2, "debug-log.txt", b"internal notes, not for the phone", "support")
     conn.inbox.append(load_msg(tid))
@@ -147,13 +148,13 @@ def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, 
     tv = full[-1]
     assert_valid(tv)
     names = {a["name"] for a in tv["attachments"] if a["kind"] in ("image", "file")}
-    assert names == {"chart.png", "shot.png", "page.html", "totals.txt"}
+    assert names == {"chart.png", "shot.png", "page.html", "offer.pdf", "totals.txt"}
     assert [(a["name"], a["why"]) for a in tv["away"]] == [
-        ("offer.pdf", "kind"),
+        ("store.kdbx", "unreadable"),
         ("debug-log.txt", "local"),
         ("customers.csv", "local"),
     ]
-    assert tv["files_total"] == 7
+    assert tv["files_total"] == 8
     sent = list(conn.blobs.values())
     assert not [b for b in sent if b"Anna Muster" in b or b"internal notes" in b], "never uploaded"
     shot = next(a for a in tv["attachments"] if a["name"] == "shot.png")
@@ -177,22 +178,19 @@ def test_a_photo_goes_with_its_location(proj, run, new_ticket, conn):
     assert conn.blobs[photo["blob_id"]] == data and b"GPSLatitude 47.0502" in data
 
 
-def test_a_jpeg_artifact_the_normal_copy_refuses_stays_away_on_load(proj, run, new_ticket, conn):
-    """ORCH-3689: load on open scanned named artifacts with the evidence photo rule, so a JPEG the normal
-    snapshot refuses ("it can't be checked for passwords") went out on load. Now both refuse it."""
+def test_a_jpeg_artifact_goes_to_the_own_phones_and_never_into_a_shared_page(proj, run, new_ticket, conn):
+    """ORCH-3689 kept a named JPEG here because the check can't read it whole. Since the owner's pick (25 Dec)
+    (ORCH-5924) it goes to the person's own phones; a page for anyone else still refuses it."""
     data = jpeg_with_exif()
     tid = new_ticket("Site visit")
     artifact(proj, tid, "site.jpg", data)
     run("ticket", "summary", tid, "Photo in site.jpg")
-    state = phone_view.load_state(proj)
-    normal = phone_view.attachments(proj, tickets.load(proj, tid), state)
-    assert not [a for a in normal if a.get("name") == "site.jpg"], "the normal copy refuses it"
+    shared = phone_view.attachments(proj, tickets.load(proj, tid), phone_view.load_state(proj))
+    assert not [a for a in shared if a.get("name") == "site.jpg"]
     conn.inbox.append(load_msg(tid))
     assert run("relay", "inbox")[0] == 0
     tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
-    assert not [a for a in tv["attachments"] if a.get("name") == "site.jpg"]
-    assert [(a["name"], a["why"]) for a in tv["away"]] == [("site.jpg", "unreadable")]
-    assert data not in conn.blobs.values(), "never uploaded"
+    assert [a["name"] for a in tv["attachments"]] == ["site.jpg"] and not tv.get("away")
 
 
 def test_proof_and_artifacts_share_one_budget(proj, run, new_ticket, conn, monkeypatch):
@@ -340,3 +338,380 @@ def test_light_updates_read_only_open_and_recent_tickets(proj, new_ticket, conn,
     phone_view.sync_light(proj, now=time.time() + 3 * 86400)  # done 3 days ago
     assert live in read and old not in read
     assert phone_view._loadable(proj, phone_view.load_state(proj), old, PHONE), "an old one still loads"
+
+
+def test_the_listener_answers_a_load_itself_and_wakes_no_pass(proj, run, new_ticket, conn):
+    """`orch relay inbox --since` is what waits for the relay. A ticket opened on the phone is answered there,
+    not by the next automation pass (often half a minute later; the phone gives up after 30 seconds)."""
+    tid = new_ticket("Plan the spring fair")
+    phone_view.sync_open(proj)
+    conn.inbox.append(load_msg(tid))
+    code, out, err = run("relay", "inbox", "--since", "0", "--wait", "0", "--json")
+    assert code == 0, err
+    assert [v for v in views_for(conn, tid) if not v.get("light")], "the full page went out in the same call"
+    data = json.loads(out)
+    data = data.get("data", data)
+    assert [(i["id"], i["seen"]) for i in data["items"]] == [(M_LOAD, True)], "nothing left for a pass to do"
+    before = len(views_for(conn, tid))
+    assert run("relay", "inbox")[0] == 0
+    assert len(views_for(conn, tid)) == before, "answered once"
+
+
+def test_the_listener_leaves_every_other_message_to_the_pass(proj, run, new_ticket, conn):
+    tid = new_ticket("Plan the spring fair")
+    phone_view.sync_open(proj)
+    text = load_msg(tid, mid="m_t3xtt1cket00a001")
+    text["body"] = {"text": "How far is it?", "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0e"}
+    conn.inbox += [text, load_msg(tid)]
+    code, out, err = run("relay", "inbox", "--since", "0", "--wait", "0", "--json")
+    assert code == 0, err
+    data = json.loads(out)
+    data = data.get("data", data)
+    assert {i["id"]: i["seen"] for i in data["items"]} == {text["id"]: False, M_LOAD: True}
+
+
+def test_a_load_the_listener_could_not_take_waits_for_the_pass(proj, run, new_ticket, conn, monkeypatch):
+    from orch import relay
+    from orch.errors import Refused
+
+    tid = new_ticket("Plan the spring fair")
+    phone_view.sync_open(proj)
+    conn.inbox.append(load_msg(tid))
+    real = relay._phone_text
+
+    def busy(*a, **kw):
+        raise Refused("busy right now")
+
+    monkeypatch.setattr(relay, "_phone_text", busy)
+    assert run("relay", "inbox", "--since", "0", "--wait", "0")[0] == 0
+    assert not [v for v in views_for(conn, tid) if not v.get("light")]
+    monkeypatch.setattr(relay, "_phone_text", real)
+    assert run("relay", "inbox")[0] == 0
+    assert [v for v in views_for(conn, tid) if not v.get("light")], "nothing is lost"
+
+
+def test_several_tickets_opened_in_a_row_are_answered_by_one_wait(proj, run, new_ticket, conn, monkeypatch):
+    """The work before each wait takes seconds with 10,000 tickets: a wait that only brought a load goes on
+    listening. Any other message still ends it at once."""
+    from orch import relay
+
+    a, b = new_ticket("Plan the spring fair"), new_ticket("Order the flowers")
+    phone_view.sync_open(proj)
+    text = load_msg(a, mid="m_t3xtt1cket00a001")
+    text["body"] = {"text": "How far is it?", "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0e"}
+    coming = [load_msg(a), load_msg(b, mid="m_l0adt1cket000b02"), text, load_msg(a, mid="m_l0adt1cket000a03")]
+    waits, before = [], []
+    real_pull, real_sync = relay._pull, relay.sync_phone_views
+
+    def pull(root, wait):
+        if not wait:  # the looks between the steps before the wait (ORCH-5826)
+            return [], {}
+        waits.append(wait)
+        conn.inbox.append(coming.pop(0))
+        return real_pull(root, 0)
+
+    monkeypatch.setattr(relay, "_pull", pull)
+    monkeypatch.setattr(relay, "sync_phone_views", lambda root, *a: before.append(1) or real_sync(root, *a))
+    got = relay.since(proj, 0, 30)
+    assert len(waits) == 3 and len(coming) == 1, "two opens, then the text ends the wait"
+    assert before == [1], "the work before the wait ran once"
+    assert 0 < waits[2] <= waits[1] <= waits[0] == 30, "never longer than it was asked to wait"
+    assert [i["seen"] for i in got["items"]] == [True, True, False]
+    for tid in (a, b):
+        assert [v for v in views_for(conn, tid) if not v.get("light")]
+
+
+# ---- a tap on a name fetches that one file (ORCH-5924, ORCH-5925) ----
+
+KINDS = {
+    "offer.pdf": b"%PDF-1.7\n1 0 obj\n\xff\xfe",
+    "walk.mp4": b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\xff\xfe\x00",
+    "walk.webm": b"\x1aE\xdf\xa3\x9fB\x86\x81\x01B\x82\x84webmB\x87\x81\x04\xff\xfe\x00",
+    "memo.m4a": b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A \xff\xfe\x00",
+    "song.mp3": b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00",
+    "prices.xlsx": b"PK\x05\x06" + b"\x00" * 18,
+    "pack.zip": b"PK\x05\x06" + b"\x00" * 18,
+}
+
+
+def full_pages(conn, tid):
+    return [v for v in views_for(conn, tid) if not v.get("light")]
+
+
+def tap(proj, conn, tid, name, mid="m_tap1", **row):
+    """The phone asks for one file of its page; the page that answers."""
+    phone_view.queue_load(proj, tid, PHONE, mid, {"name": name, **row})
+    assert phone_view.sync_loads(proj) == [tid]
+    return full_pages(conn, tid)[-1]
+
+
+@pytest.mark.parametrize("name,data", [("shot.png", png_with_text()), ("site.jpg", jpeg_with_exif())])
+def test_a_tap_on_a_picture_name_fetches_only_that_picture(proj, run, new_ticket, conn, name, data):
+    tid = new_ticket("New start page")
+    proof(proj, run, tid, 1, name, data, "support")
+    proof(proj, run, tid, 2, "other.png", CHART, "support")
+    phone_view.sync_open(proj)
+    conn.inbox.append(load_msg(tid))
+    assert run("relay", "inbox")[0] == 0
+    page = full_pages(conn, tid)[-1]
+    row = next(a for a in page["away"] if a["name"] == name)
+    assert row["why"] == "local" and conn.blobs == {}, "nothing leaves the computer before the tap"
+    before = len(conn.sent)
+    ask = load_msg(tid, "m_l0adt1cket000a02")
+    ask["body"]["load_file"] = {"name": name, "at": row["at"]}
+    conn.inbox.append(ask)
+    assert run("relay", "inbox")[0] == 0
+    page = full_pages(conn, tid)[-1]
+    assert_valid(page)
+    (a,) = page["attachments"]
+    assert a["name"] == name and a["kind"] == "image" and conn.blobs[a["blob_id"]] == data
+    assert list(conn.blobs.values()) == [data], "that one picture and nothing else"
+    assert [x["name"] for x in page["away"]] == ["other.png"]
+    new = conn.sent[before:]
+    assert [m["body"]["update"]["kind"] for m in new] == ["note"], "one quiet answer, never a notification"
+    assert name not in json.dumps(tickets.load(proj, tid)["history"][-1]), "no line on the ticket"
+
+
+def test_a_fetched_file_stays_on_the_page_and_a_shared_page_never_has_it(proj, run, new_ticket, conn):
+    tid = new_ticket("Start page")
+    artifact(proj, tid, "shot.png", png_with_text())
+    phone_view.sync_open(proj)
+    tap(proj, conn, tid, "shot.png")
+    tickets.log(proj, tid, "A new line", "agent:t")
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+    page = full_pages(conn, tid)[-1]
+    assert [a["name"] for a in page["attachments"]] == ["shot.png"] and not page.get("away")
+    assert phone_view.view_for(proj, tid)["attachments"] == [], "a page for a group has only its own files"
+    assert phone_view.view_for(proj, tid, full=True)["attachments"] == []
+
+
+@pytest.mark.parametrize("name", KINDS)
+def test_every_kind_reaches_the_own_phone_on_a_tap(proj, new_ticket, conn, name):
+    tid = new_ticket("Offer")
+    artifact(proj, tid, name, KINDS[name])
+    phone_view.sync_open(proj)
+    page = tap(proj, conn, tid, name)
+    assert_valid(page)
+    (a,) = page["attachments"]
+    assert a["name"] == name and a["kind"] == "file" and conn.blobs[a["blob_id"]] == KINDS[name]
+
+
+@pytest.mark.parametrize("name", KINDS)
+def test_a_result_of_every_kind_goes_to_the_own_phones_only(proj, run, new_ticket, conn, name):
+    from orch import relay
+
+    tid = new_ticket("Offer")
+    proof(proj, run, tid, 1, name, KINDS[name], "result")
+    assert phone_view.view_for(proj, tid)["attachments"] == [], "a group or another workspace never gets it"
+    assert conn.blobs == {}
+    relay.send_text(proj, "phones", "Done", tid, "result")
+    assert full_pages(conn, tid)[-1]["attachments"] == [], "a relay whose subscribers read it too: not sent"
+    assert conn.blobs == {}
+    relay.send_text(proj, PHONE, "Done", tid, "result")
+    (a,) = full_pages(conn, tid)[-1]["attachments"]
+    assert a["name"] == name and conn.blobs[a["blob_id"]] == KINDS[name]
+
+
+def test_what_may_not_go_is_named_with_the_reason(proj, new_ticket, conn, monkeypatch):
+    tid = new_ticket("Mixed")
+    fake = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    artifact(proj, tid, "leak.pdf", b"%PDF-1.7\n" + fake.encode() + b"\n\xff")
+    artifact(proj, tid, "keys.p12", b"\x30\x82\x00\xff\xfe")
+    artifact(proj, tid, "long.mp4", KINDS["walk.mp4"] * 9)
+    phone_view.sync_open(proj)
+    assert tap(proj, conn, tid, "leak.pdf", "m_1")["away"][0] | {"at": ""} == {
+        "name": "leak.pdf", "why": "secret", "at": "", "size": len(fake) + 11,
+    }  # fmt: skip
+    assert tap(proj, conn, tid, "keys.p12", "m_2")["away"][0]["why"] == "unreadable"
+    monkeypatch.setattr(tickets, "MAX_PROOF_BYTES", 64)
+    page = tap(proj, conn, tid, "long.mp4", "m_3")
+    assert (page["away"][0]["name"], page["away"][0]["why"]) == ("long.mp4", "size")
+    assert page["attachments"] == [] and conn.blobs == {}
+    assert_valid(page)
+
+
+def test_a_big_video_waits_for_the_tap(proj, run, new_ticket, conn, monkeypatch):
+    monkeypatch.setattr(phone_view, "EAGER_MAX", 8)
+    tid = new_ticket("Walk")
+    proof(proj, run, tid, 1, "walk.mp4", KINDS["walk.mp4"], "result")
+    phone_view.sync_open(proj)
+    assert phone_view.view_for(proj, tid, own=True)["attachments"] == [] and conn.blobs == {}
+    phone_view.queue_load(proj, tid, PHONE, "m_1")
+    phone_view.sync_loads(proj)
+    assert [a["why"] for a in full_pages(conn, tid)[-1]["away"]] == ["size"]
+    page = tap(proj, conn, tid, "walk.mp4")
+    assert [a["name"] for a in page["attachments"]] == ["walk.mp4"] and not page.get("away")
+
+
+def test_a_tap_never_reaches_outside_the_tickets_files(proj, new_ticket, conn):
+    tid = new_ticket("Mine")
+    artifact(proj, tid, "shot.png", CHART)
+    phone_view.sync_open(proj)
+    for i, name in enumerate(("../ticket.json", "/etc/hosts", "evidence/x", "other.png")):
+        page = tap(proj, conn, tid, name, f"m_{i}")
+        assert page["attachments"] == [] and [a["name"] for a in page["away"]] == ["shot.png"]
+    assert conn.blobs == {} and not phone_view.load_state(proj).get("asked")
+    for bad in ("x", {"name": ""}, {"name": 3}, {"name": "a" * 256}):  # no file: the plain page
+        phone_view.queue_load(proj, tid, PHONE, "m_b", bad)
+        assert "file" not in phone_view.load_state(proj)["loads"][-1]
+
+
+def test_two_files_of_one_name_are_told_apart_by_their_time(proj, new_ticket, conn):
+    tid = new_ticket("Twins")
+    artifact(proj, tid, "shot.png", CHART)
+    p = proj / ".orch" / "tickets" / tid / "evidence" / "shot.png"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(png_with_text())
+    t = tickets.load(proj, tid)
+    ref = f".orch/tickets/{tid}/evidence/shot.png"
+    ev = {"type": "file", "ref": ref, "at": "2026-12-01T09:00:00Z", "by": "agent:t"}
+    t["checklist"] = [{"id": "c1", "text": "Shot", "done": True, "evidence": [ev]}]
+    tickets.save(proj, t)
+    phone_view.sync_open(proj)
+    page = tap(proj, conn, tid, "shot.png", at="2026-12-01T09:00:00Z")
+    assert [conn.blobs[a["blob_id"]] for a in page["attachments"]] == [png_with_text()]
+
+
+def test_a_key_under_another_name_stays_on_the_computer(proj, new_ticket, conn):
+    """Only what the extension says goes: a raw key called slides or a key store called PDF is neither."""
+    tid = new_ticket("Names")
+    der = b"\x30\x82\x04\xa3\x02\x01\x00\x02\x82\x01\x01\x00\xff\xfe" + bytes(range(256))
+    names = ("server.key", "cert.pdf", "store.zip", "memo.mp3", "walk.mp4", "walk.webm", "shot.heic")
+    for i, name in enumerate(names):
+        artifact(proj, tid, name, der)
+        phone_view.sync_open(proj)
+        page = tap(proj, conn, tid, name, f"m_{i}")
+        assert next(a["why"] for a in page["away"] if a["name"] == name) == "unreadable", name
+        assert page["attachments"] == [], name
+    assert conn.blobs == {}
+
+
+def test_only_a_webm_goes_under_the_webm_name():
+    """The EBML start alone is not enough: a Matroska file called .webm stays."""
+    matroska = KINDS["walk.webm"].replace(b"\x84webm", b"\x88matroska")
+    assert phone_view._own_kind(KINDS["walk.webm"], "walk.webm")
+    assert not phone_view._own_kind(matroska, "walk.webm")
+
+
+def test_a_fetched_video_is_checked_once_not_for_every_page(proj, new_ticket, conn, monkeypatch):
+    from orch import relay
+
+    tid = new_ticket("Walk")
+    artifact(proj, tid, "walk.mp4", KINDS["walk.mp4"])
+    phone_view.sync_open(proj)
+    reads, real = [], relay.scan_blob
+    monkeypatch.setattr(
+        relay, "scan_blob", lambda data, *a, **k: reads.append(len(data)) or real(data, *a, **k)
+    )
+    tap(proj, conn, tid, "walk.mp4")
+    assert len(reads) == 1
+    tickets.log(proj, tid, "A new line", "agent:t")
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+    assert [a["name"] for a in full_pages(conn, tid)[-1]["attachments"]] == ["walk.mp4"] and len(reads) == 1
+    assert phone_view.view_for(proj, tid, full=True)["attachments"] == [], (
+        "a page for others is not helped by it"
+    )
+
+
+def test_nothing_unreadable_goes_while_the_stored_keys_can_not_be_read(proj, new_ticket, conn, monkeypatch):
+    from orch import phone_results
+
+    root_ok = phone_view._scan_verdict(proj, KINDS["walk.mp4"], "walk.mp4", own=True)
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: None)
+    assert (root_ok, phone_view._scan_verdict(proj, KINDS["walk.mp4"], "walk.mp4", own=True)) == (
+        "ok",
+        "unknown",
+    )
+
+
+def test_a_locked_file_in_a_zip_never_hides_the_next_one(proj, new_ticket, conn):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.txt", "locked")
+        z.writestr("b.txt", "token = ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")
+    data = bytearray(buf.getvalue())
+    data[data.index(b"PK\x01\x02") + 8] |= 1  # the first file says it is encrypted
+    data[6] |= 1
+    assert phone_view._scan_verdict(proj, bytes(data), "pack.zip", own=True) == "secret"
+
+
+def test_a_text_called_pdf_still_passes_the_check_on_the_way_out(proj, new_ticket, conn, monkeypatch):
+    from orch import relay
+
+    tid = new_ticket("Text")
+    artifact(proj, tid, "words.pdf", b"only words")
+    phone_view.sync_open(proj)
+    out, real = [], relay._api
+    monkeypatch.setattr(
+        relay, "_api", lambda root, m, path, *a, **k: out.append(path) or real(root, m, path, *a, **k)
+    )
+    tap(proj, conn, tid, "words.pdf")
+    assert ("/v1/blobs" in out) == bool(conn.blobs), "no short cut for a file that is not what its name says"
+
+
+def test_broken_files_in_a_zip_use_up_the_unpack_budget():
+    import io
+    import zipfile
+
+    from orch import secretscan
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in range(4):
+            z.writestr(f"{i}.txt", b"x" * 200_000)
+    data = bytearray(buf.getvalue())
+    at = -1
+    while (at := data.find(b"PK\x01\x02", at + 1)) >= 0:
+        data[at + 16] ^= 1  # a wrong checksum: read to the end, then refused
+    with pytest.raises(OverflowError):
+        list(secretscan._unpacked(bytes(data), [450_000]))
+
+
+def test_a_wrong_checksum_in_a_zip_hides_nothing(proj):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("b.txt", "token = ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")
+    data = bytearray(buf.getvalue())
+    data[data.index(b"PK\x01\x02") + 16] ^= 1
+    assert phone_view._scan_verdict(proj, bytes(data), "pack.zip", own=True) == "secret"
+
+
+def test_a_part_of_a_zip_that_breaks_off_is_still_read(proj):
+    """The words in front of the broken place are readable for whoever gets the file: they are checked."""
+    import struct
+    import zlib
+
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15)
+    body = pack.compress(b"token = ghp_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8\n" + b"plain words\n" * 40)
+    body += pack.flush(zlib.Z_FULL_FLUSH) + b"\xff" * 40  # then a block no reader knows
+    head = struct.pack("<5H3I2H", 20, 0, 8, 0, 0, 0, len(body), 9000, 5, 0)
+    data = b"PK\x03\x04" + head + b"a.txt" + body
+    index = b"PK\x01\x02" + struct.pack("<H", 20) + head + struct.pack("<3H2I", 0, 0, 0, 0, 0) + b"a.txt"
+    data += index + b"PK\x05\x06" + struct.pack("<4H2IH", 0, 0, 1, 1, len(index), len(data), 0)
+    assert phone_view._scan_verdict(proj, data, "pack.zip", own=True) == "secret"
+
+
+def test_a_key_saved_later_is_looked_for_in_a_file_that_already_went(proj, new_ticket, conn, monkeypatch):
+    from orch import keystore
+
+    tid = new_ticket("Offer")
+    word = "Zephyr-Quill-4417"
+    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n" + word.encode() + b"\n\xff\xfe")
+    phone_view.sync_open(proj)
+    assert [a["name"] for a in tap(proj, conn, tid, "offer.pdf")["attachments"]] == ["offer.pdf"]
+    real = keystore.all_needles
+    monkeypatch.setattr(keystore, "all_needles", lambda root: {**real(root), "LATER": word})
+    tickets.log(proj, tid, "A new line", "agent:t")
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+    page = full_pages(conn, tid)[-1]
+    assert page["attachments"] == [] and [a["why"] for a in page["away"]] == ["secret"]
+    assert word not in json.dumps(phone_view.load_state(proj))

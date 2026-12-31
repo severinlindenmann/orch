@@ -21,11 +21,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any
 
 from orch import procs
+from orch.errors import Refused
 
 MAX_BYTES = 4 * 1024 * 1024
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -53,9 +55,9 @@ def read_json(
     max_bytes: int = MAX_BYTES,
 ) -> Any:
     """The JSON value in `path` (utf-8, a leading byte order mark is skipped). Missing: `default` ({} unless
-    given). A link, a file over `max_bytes`, bytes that are not JSON or a value that is not of `kind` (dict
-    unless given; None = any): `default`, and one line in `notes` (when given) that names the file and says
-    what to do."""
+    given). A link, anything that is no file (a pipe would wait for ever), a file over `max_bytes`, bytes
+    that are not JSON or a value that is not of `kind` (dict unless given; None = any): `default`, and one
+    line in `notes` (when given) that names the file and says what to do."""
     if default is _DICT:
         default = {}
     p = Path(path)
@@ -70,13 +72,16 @@ def read_json(
             return bad("it is a link")
         # Windows: a writer renaming a new file over this one makes open refuse for a moment; wait that out
         # (procs.FILE_BUSY_SECONDS) so a busy file is never reported as a broken one (ORCH-4343)
-        fd = procs._wait_free(lambda: os.open(p, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0)))
+        flags = os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = procs._wait_free(lambda: os.open(p, flags))
     except FileNotFoundError:
         return default
     except OSError as e:
         return bad(e.strerror or type(e).__name__)
     try:
         with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return bad("it is not a file")
             raw = f.read(max_bytes + 1)
     except OSError as e:
         return bad(e.strerror or type(e).__name__)
@@ -100,6 +105,24 @@ def write_text(path, text: str, *, fsync: bool = False) -> None:
 def write_json(path, data: Any, *, indent: int | None = 2, fsync: bool = False) -> None:
     """`data` as JSON (utf-8, other letters kept as they are) through `write_text`."""
     write_text(path, json.dumps(data, indent=indent, ensure_ascii=False) + "\n", fsync=fsync)
+
+
+GONE = "This workspace folder was moved or removed, so nothing was written in its old place."
+
+
+def make_folder(root, folder) -> Path:
+    """Make `folder` below `<root>/.orch`, one level at a time and never `.orch` itself. A background process
+    whose workspace was moved away would else bring the old folder back, and then the moved one counts as a
+    copy of it and `orch workspace move-here` is refused."""
+    base = Path(root).absolute() / ".orch"
+    at = base
+    try:
+        for part in Path(folder).absolute().relative_to(base).parts:
+            at /= part
+            at.mkdir(exist_ok=True)
+    except FileNotFoundError:
+        raise Refused(GONE) from None
+    return at
 
 
 def replace(src, dst) -> None:
@@ -131,8 +154,12 @@ def locked(
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _NOFOLLOW, 0o600)
             try:
                 os.write(fd, token)
-            finally:
+            except OSError:  # a full disk: no lock without a name stays behind
                 os.close(fd)
+                with contextlib.suppress(OSError):
+                    procs.unlink(lock)
+                raise
+            os.close(fd)
             break
         except PermissionError:
             # Windows: a lock another holder is deleting right now ("delete pending") refuses with EACCES
@@ -158,9 +185,9 @@ def _stale(lock: Path, stale_after: float | None, looked: dict[str, float]) -> b
     """True when this call removed a lock whose holder is gone (or, with stale_after, too old)."""
     from orch import tickets
 
-    if not tickets._left_behind(lock, float("inf") if stale_after is None else stale_after, looked):
+    if not tickets.left_behind(lock, float("inf") if stale_after is None else stale_after, looked):
         with contextlib.suppress(OSError):  # a lock with no name yet (its maker died between open and write)
-            if lock.stat().st_size == 0 and time.time() - lock.stat().st_mtime > tickets._NAMELESS_STALE:
-                return tickets._break_stale(lock, after=stale_after)
+            if lock.stat().st_size == 0 and time.time() - lock.stat().st_mtime > tickets.NAMELESS_STALE:
+                return tickets.break_stale(lock, after=stale_after)
         return False
-    return tickets._break_stale(lock, after=stale_after)
+    return tickets.break_stale(lock, after=stale_after)

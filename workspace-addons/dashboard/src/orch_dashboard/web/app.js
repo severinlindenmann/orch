@@ -92,12 +92,15 @@ const age = value => {
   return window.DashHelpers.ago(d.toISOString(), now().getTime());  // one calm format: 'just now', '3 min ago'
 };
 const tickets = () => array(state?.tickets).filter(t => t.status !== 'dropped');
+// The dropped ones too: what a waiting ticket waits for is still named after it was dropped.
+const ticketsAndDropped = () => array(state?.tickets);
 const addons = () => array(state?.addons);
 // Every ticket, Won't do and Superseded too: their board cards open the ticket page and can move back.
 const sameTicket = (t, id) => t && (String(t.id) === String(id) || (typeof t.key === 'string' && t.key.toUpperCase() === String(id).toUpperCase()));
 // ORCH-522: the live state holds open and recently finished tickets, as rows cut short ("slim": the last history lines
 // and proofs). The ticket page reads one whole ticket from GET /api/ticket/<id>, kept here; a newer live row reads it again.
 const fullTickets = new Map(), fullLoading = new Set(), fullMissing = new Set();
+const brokenTickets = new Map();  // the asked id or key -> {text, sure}: its ticket file is broken (ORCH-5108)
 function loadFullTicket(ref) {
   const key = String(ref);
   if (snapshot || fullLoading.has(key)) return null;
@@ -112,7 +115,7 @@ function loadFullTicket(ref) {
   // without an early read the read starts at once, as before
   const first = fresh ? Promise.resolve(fresh).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
   return first
-    .then(body => { const t = body?.ticket; if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
+    .then(body => { const t = body?.ticket; if (body?.broken?.text) brokenTickets.set(key, body.broken); else brokenTickets.delete(key); if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
     .catch(() => { fullMissing.add(key); return null; })
     .finally(() => { fullLoading.delete(key); if (typeof render === 'function') render(); });
 }
@@ -210,8 +213,6 @@ function activityInfo(t) {
   return {run, live, agent, busy, text};
 }
 const needsList = () => window.DashHelpers.uniqueNeeds(state?.needs);
-// one line of the question a waiting ticket asks, under its title
-const questionLine = t => { const q = snapshot || window.DashHelpers.inNeeds(needsList(), t.id) ? '' : window.DashHelpers.questionPreview(t); return q ? h('p', {className:'meta question-line'}, clean(q)) : null; };
 // "why · just now" under a ticket row's title; board and tree rows keep it under the chip
 function activityNote(t) {
   const {live, agent, helper, text} = activityInfo(t);
@@ -228,18 +229,13 @@ function activity(t, where = '') {
   const text = full;
   const note = where === 'row' ? '' : activityNote(t);  // in a row the chip sits on the Move to line, the note goes under the title
   const open = live?.state === 'attention' ? liveLinkFor(t) : null;
-  return h('div', {className:'activity', 'data-key':'activity-' + t.id}, Object.assign(helper ? (window.UI?.helperPill ? window.UI.helperPill(helper.state, helper.word) : chip(text, busy ? 'active' : '')) : chip(text, busy && (text === 'Getting started…' || text.endsWith(' is working')) ? 'active activity-pulse' : 'attn'), text === window.DashHelpers.statusWord('review') ? {title:'Ready for you to review'} : text === 'Needs you' ? {title:'The agent asked you something'} : {}),
+  return h('div', {className:'activity', 'data-key':'activity-' + t.id}, Object.assign(helper ? (window.UI?.helperPill ? window.UI.helperPill(helper.state, helper.word) : chip(text, busy ? 'active' : '')) : chip(text, busy && (text === 'Getting started…' || text.endsWith(' is working')) ? 'active activity-pulse' : 'attn'), text === window.DashHelpers.statusWord('review') ? {title:'Ready for you to review'} : text === 'Needs you' ? {title:'The helper asked you something'} : {}),
     note ? h('p', {className:'meta'}, note) : null,
     open ? h('a', {className:'btn outline xs', href:open.url, 'data-key':'activity-open-' + t.id}, 'Open the live session') : null);
 }
 const reviewActions = t => !snapshot && t.status === 'review' ? h('div', {className:'row'}, [['done', 'Close it'], ['active', 'Keep working']].map(([status, label]) => h('button', {type:'button', className:'btn outline xs', 'data-action':'status-set', 'data-ticket':t.id, 'data-status':status}, label))) : null;
 const statusSel = (t, value) => value === 'blocked' || value === 'superseded' || (t.status === 'dropped' && value === 'dropped') ? laneHere(t) === value : t.status !== 'dropped' && (moveHome(t.status) === value || t.status === value);
 const statusItems = (t, scope, choices = MOVE_CHOICES) => choices.map(([value, label]) => h('button', {type:'button', className:'menu-item' + (statusSel(t, value) ? ' sel' : ''), role:'menuitemradio', 'aria-checked':statusSel(t, value), 'data-action':'status-set', 'data-ticket':t.id, 'data-status':value, 'data-key':'status-' + scope + '-' + t.id + '-' + value}, label));
-// The visible "Move to" control: a labelled button (Apple HIG: a control says what it does; WCAG 2.5.3 label in name).
-const statusControl = (t, scope) => {
-  if (snapshot) return statusChip(t);
-  return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id}, h('summary', {className:'btn outline xs status-sum', 'aria-label':'Move to… ' + clean(t.title) + ' (now ' + statusWord(shown(t)) + ')'}, 'Move to', iconEl('down')), h('div', {className:'menu-pop', role:'menu', 'aria-label':'Move to'}, statusItems(t, scope)));
-};
 // Page header: one top for every page (owner D1, ORCH-2282), the master UI.pageTop. Title + one muted line, Settings
 // first on the right and the page's one filled button last; a page inside another page gets `back` ({label, href}),
 // '← Tickets' above its name. The plain frame below only when the kit is not loaded (a test without the master).
@@ -277,7 +273,8 @@ const inboxWaitingWords = () => { const n = state?.inbox?.waiting || 0; return n
 function navEntry(here, url, text, glyph, tail = null) {
   // The spoken name starts with the words on screen and then says the count ("Review, 1 needs you"; label in name, #2243)
   const said = tail ? (tail.getAttribute?.('aria-label') || tail.textContent || '').trim() : '';
-  return h('a', {className:'nav-item', href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
+  const twin = ['#home', '#tickets', '#inbox', '#review'].includes(url) ? url.slice(1) : null;  // ORCH-4802: a phone tab too
+  return h('a', {className:'nav-item', 'data-tab-twin':twin, href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
 }
 // The menu before the state is there (report r-1118-2330, ORCH-692): on a busy machine the first state can take
 // seconds after 'orch start', and the menu stayed empty until then. Home, Tickets and Review never depend on the
@@ -351,7 +348,6 @@ function navIcon(name) {
   return node;
 }
 const VIEWS_OPEN = 'orch.nav.views';
-const viewsOpen = () => { try { return localStorage.getItem(VIEWS_OPEN) === 'open'; } catch (_) { return false; } };
 // The menu's add-ons (ORCH-1184, tidied by owner D2 A, ORCH-2283): the person keeps the ones they use in the menu, in
 // their own order; the rest wait under More. Kept in this browser; a browser that refuses storage still shows the menu
 // with the first add-ons in the list.
@@ -391,6 +387,7 @@ const navMoreOpen = () => navRead(NAV_MORE) === 'open';
 // (place = "settings") wait under More (D2 A: nothing is hidden for good).
 const menuPages = () => addons().filter(a => a.dashboard && a.dashboard.panel !== 'phone');
 let lastOk = 0, lastFetch = 0;
+let stateOldAt = 0, oldChanged = false;  // noteOld: since when the copy misses changes (0: it does not); changed: not drawn yet
 function paintUpdated() {
   const node = document.getElementById('updated');
   if (!node) return;
@@ -398,8 +395,10 @@ function paintUpdated() {
   const down = banner && banner.hidden === false && banner.dataset.kind !== 'slow';
   // unreachable or failing: the real time of the last good answer, never a fresh-looking "just now"; in the one date and
   // time format of every page ("today 15:34", ORCH-3780: not the browser's "03:35 PM")
-  const at = new Date(lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
-  const text = !lastOk ? '' : down ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
+  // ORCH-6431: the same for a page that misses changes for a while (noteOld)
+  const old = typeof stateOldAt === 'undefined' ? 0 : stateOldAt;
+  const at = new Date(old || lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
+  const text = !lastOk ? '' : down || old ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
   if (node.textContent !== text) node.textContent = text;
 }
 // ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside an open side panel, on a
@@ -434,14 +433,15 @@ const card = (key, title, suffix, body, chevron = false) => h('section', {classN
 const stateNote = (title, text = '', kind = 'empty', action = null) => window.UI?.state ? window.UI.state({kind, title, text, ...(action ? {action} : {})}) : h('p', {className:'meta'}, title + (text ? ' ' + text : ''));
 const emptyRow = text => h('div', {className:'card-row muted'}, text);
 const newButton = () => snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'new'}, 'New ticket');
-const firstTicket = () => h('div', {className:'card-row'}, h('p', {className:'grow muted'}, 'Your first ticket starts here.'), newButton());
 // Reconcile matching DOM nodes so polling cannot replace a focused control or a draft.
 const locks = new Set();
+const busyNow = new Set();  // the pressed buttons whose click is not answered yet (busyOn)
 const mounts = new Map();
 const nodeKey = node => node?.nodeType === 1 ? node.dataset?.key || node.id || (node.dataset?.action ? [node.dataset.action, node.dataset.need, node.dataset.ticket, node.dataset.group].join(':') : '') || (node.tagName === 'A' ? node.getAttribute('href') : '') : '';
 function sync(target, source) {
   if (target.nodeType === 3) { if (target.data !== source.data) target.data = source.data; return; }
   if (target.nodeType !== 1) return;
+  if (busyNow.has(target)) return;  // its click is on its way: it stays busy, a redraw never makes it ready to press again
   if (locks.has(target.dataset?.key) || mounts.has(target) || target.id === 'addon-body' || target.classList.contains('fv-pthumb')) return;  // a live thumbnail keeps its frame
   if (target.dataset?.resultsHost !== undefined && target.dataset.resultsHost === source.dataset?.resultsHost) return;  // result widgets fill themselves (pages/results-feed.js)
   for (const attr of [...target.attributes]) {
@@ -458,7 +458,8 @@ function sync(target, source) {
     else target.setAttribute(attr.name, attr.value);
   }
   reconcile(target, source);
-  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
+  if (target.matches('[data-settings-agent],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick],[data-mgr-always]')) target.checked = source.checked;
+  if (target.matches('[data-mgr-limit]') && target.value !== source.value) { target.value = source.value; window.UI?.select?.sync?.(); }
   if (target.matches('[data-pick]')) { target.checked = source.checked; target.indeterminate = source.dataset.mixed === 'true'; }
   if (target.matches('[data-settings-field]')) {
     if (target.type === 'checkbox') target.checked = source.checked;
@@ -478,6 +479,7 @@ function holdsPlace(node) {
   if (node.nodeType !== 1 || typeof document !== 'object') return false;
   const at = document.activeElement;
   if (at && at !== document.body && node.contains(at)) return true;
+  if (node.querySelector('iframe.chat-app-frame')) return true;  // a frame that is moved loads again: the app in it would start over (ORCH-4673)
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {
@@ -509,8 +511,29 @@ function asBrowserPerson(next) {  // a token login (login.js, ORCH-1035): this b
   if (!p || !next) return next;
   return {...next, who: p, me: next.me == null ? next.me : p, people: next.people ? {...next.people, me: p} : next.people};
 }
-window.addEventListener('orch:person', () => { if (state) accept(state); });
+window.addEventListener('orch:person', () => { if (state) accept(served || state); });
+// ORCH-5740: the page keeps refreshing while a click on a ticket is on its way. `served` is the state as the server sent
+// it, the base of the next delta; a ticket whose click is not answered yet (`saving`: id -> open clicks) keeps the row the
+// page shows (a move or a tick shows at once), so a refresh in between never puts the old one back.
+let served = null;
+const saving = new Map();
+let savedOver = false;  // a refresh came while a click was open: its answer may be older, so one more refresh follows
+function savingOverlay(next) {
+  if (!saving.size || !state || !Array.isArray(next?.tickets) || !next.tickets.some(t => t && saving.has(t.id))) return next;
+  const mine = new Map(array(state.tickets).filter(t => t && saving.has(t.id)).map(t => [t.id, t]));
+  return {...next, tickets:next.tickets.map(t => mine.get(t?.id) || t)};
+}
+// The click on this ticket is over: refused, its row is the server's again (the page's own change goes).
+function savingEnd(id, ok) {
+  const n = (saving.get(id) || 1) - 1;
+  if (n > 0) { saving.set(id, n); return; }
+  saving.delete(id);
+  const row = !ok && savedOver ? array(served?.tickets).find(t => t && t.id === id) : null;
+  if (row && state) state.tickets = array(state.tickets).map(t => t && t.id === id ? row : t);
+}
 function accept(next) {
+  served = {...next};
+  next = savingOverlay(next);
   if (typeof acceptOverlay === 'function') next = acceptOverlay(next);  // a Looks good still being saved (ORCH-548)
   next = asBrowserPerson(next);
   const first = !state;
@@ -536,13 +559,13 @@ function pageRoute() {
   // `orch review link` prints .../#/review: the same page
   if (hash === '#/review') { history.replaceState(null, '', '#review'); return {kind:'review', hash:'#review'}; }
   // ORCH-1804: #review?ticket=<id> is Review with that ticket beside the deck; opening or closing it is no page change,
-  // nor is a switch of its tab (tab=, term=; ORCH-2185)
+  // nor is a switch of its tab (tab=, term=; ORCH-2185) or of its card group (group=; ORCH-4802)
   if (hash === '#review') {
     // ORCH-4412: a link to a card of a ticket in a Space (from a message, the phone, a bookmark) opens it in that Space's Review
     const card = /(?:^|&)card=core%3A(?:q|review)%3A(t_[a-z0-9]{6,16})(?:%3A|&|$)/.exec(query < 0 ? '' : full.slice(query + 1));
     const sid = card && !snapshot && typeof needSpaceOf === 'function' ? needSpaceOf(card[1]) : '';
     if (sid) { history.replaceState(null, '', '#space/' + sid + '/review' + full.slice(query)); return pageRoute(); }
-    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&');
+    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&');
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
@@ -557,16 +580,19 @@ function pageRoute() {
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
   // Rules (ORCH-4334, pages/rules.js): one timeline of who changed what helpers may do
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
+  // Manager (ORCH-4697, pages/manager.js): what it looks after, what needs you, what it used
+  const managerAt = /^#manager(?:\/(did|cost))?$/.exec(hash);  // each tab has its own address, as the Inbox's views
+  if (managerAt && typeof managerPage === 'function' && mgOffered()) return {kind:'manager', hash:'#manager', tab:managerAt[1] || 'tasks'};
   const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|links|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
-    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
+    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
   }
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|notify|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|computers|safety|notify|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
   if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
@@ -588,6 +614,11 @@ function pageRoute() {
     // proposal): it goes to the frame as the page's own hash.
     const own = /^#addon\/([a-z][a-z0-9-]{1,31})(?:\/([A-Za-z0-9_./-]*))?(?:#([A-Za-z0-9_/-]*))?$/.exec(hash);
     if (own && !(own[2] || '').startsWith('/') && !(own[2] || '').includes('..') && addons().some(a => a.name === own[1] && a.page)) return {kind:'page', id:own[1], path:own[2] || '', ...(own[3] ? {inner:own[3]} : {}), hash};
+    // ORCH-4795: Insights is the Work part of Usage now. An old link opens it; with Usage off, its place in Settings.
+    if (/^#addon\/insights(?:[/#]|$)/.test(hash) && !addons().some(a => a.name === 'insights')) {
+      if (addons().some(a => a.name === 'usage' && a.page)) return {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'};
+      if (!snapshot && state?.settings) return {kind:'settings', hash:'#settings', tab:'addons', addon:'usage'};
+    }
     if (hash.startsWith('#addon/')) {
       const id = decodeURIComponent(hash.slice(7));
       if (addons().some(a => a.name === id && a.dashboard)) return {kind:'addon', id, hash};
@@ -620,7 +651,9 @@ globalThis.addEventListener?.('message', e => {
 // loaded, and when the window crosses the phone width. A yes or no only, to this page's own frames.
 const windowWide = () => !!globalThis.matchMedia?.('(min-width: 721px)').matches;
 function postWindowWide(win) {
-  try { win?.postMessage({type:'orch.window', wide:windowWide()}, '*'); } catch (_) { /* the page was left */ }  // the frame's origin is opaque (sandboxed)
+  // ORCH-6586: owner false: the add-on page says who can change it, in place of buttons that would only refuse
+  const owner = typeof ownerOnly !== 'object' || !ownerOnly.may;
+  try { win?.postMessage({type:'orch.window', wide:windowWide(), owner}, '*'); } catch (_) { /* the page was left */ }  // the frame's origin is opaque (sandboxed)
 }
 const embedFrames = () => [...(globalThis.document?.querySelectorAll?.('iframe.embed') || [])];
 globalThis.addEventListener?.('message', e => {
@@ -649,7 +682,9 @@ function pulseNav(navLink) {
 }
 function liveNav(navLink) {
   const live = menuPages().find(a => a.page?.live_session === true);
-  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  const link = live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  link?.setAttribute?.('data-tab-twin', 'live');  // ORCH-4802: on a phone More leaves it out while Live is a tab
+  return link;
 }
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
@@ -703,20 +738,41 @@ function rulesNavRow(navLink) {
   if (snapshot || typeof RULES_PAGE_NAME !== 'string' || typeof rulesPage !== 'function') return null;
   return h('div', {className:'nav-row', 'data-key':'nav-row-rules'}, navLink('#rules', RULES_PAGE_NAME, 'shield'));
 }
-// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then each open space by its icon and name, the shown one marked.
-// Shown with a core that knows spaces (state.spaces), never in a shared copy.
+// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then the open spaces used last by icon and name, the shown one
+// marked. Shown with a core that knows spaces (state.spaces), never in a shared copy.
 // ORCH-4412: each Space shows its own number (its questions are not in the Review badge); a finished Space is not listed.
+// ORCH-6221: at most SPACES_IN_MENU rows; the Spaces page has all of them. What the other ones wait for stands on the
+// Spaces row, so no question goes unseen. Which were used last is kept in this browser; never opened: newest first.
+const NAV_SPACES = 'orch.nav.spaces', SPACES_IN_MENU = 3;
+function menuSpaces(open, here) {
+  let used = navList(NAV_SPACES) || [];
+  const shown = here.startsWith('#space/') ? here.slice('#space/'.length) : '';
+  if (used[0] !== shown && open.some(sp => sp.id === shown)) {
+    used = [shown, ...used.filter(id => id !== shown && open.some(sp => sp.id === id))];
+    navWrite(NAV_SPACES, JSON.stringify(used));
+  }
+  const rank = sp => { const at = used.indexOf(sp.id); return at < 0 ? used.length : at; };
+  return open.slice().reverse().sort((a, b) => rank(a) - rank(b)).slice(0, SPACES_IN_MENU);  // state.spaces is oldest first
+}
 function spacesNav(here, navLink) {
   if (snapshot || !Array.isArray(state?.spaces)) return null;
-  const list = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
-  const item = sp => {
-    const n = typeof needsToday === 'function' ? needsToday(sp.id).count : 0, words = window.DashHelpers.needsYou(n);
-    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':clean(sp.name) + (n ? ', ' + words : ''), 'data-key':'nav-space-' + sp.id},
-      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, clean(sp.name)),
-      n ? h('span', {className:'count', title:words, 'data-key':'nav-space-n-' + sp.id}, String(n)) : null);
+  const open = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+  const list = menuSpaces(open, here);
+  const waits = sp => typeof needsToday === 'function' ? needsToday(sp.id).count : 0;
+  const badge = (n, key) => {
+    const words = window.DashHelpers.needsYou(n);
+    return n ? h('span', {className:'count', title:words, 'aria-label':words, 'data-key':key}, String(n)) : null;
   };
-  return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
+  const item = sp => {
+    const n = waits(sp), name = clean(sp.name);
+    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, title:name, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':name + (n ? ', ' + window.DashHelpers.needsYou(n) : ''), 'data-key':'nav-space-' + sp.id},
+      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, name),
+      badge(n, 'nav-space-n-' + sp.id));
+  };
+  const hidden = open.filter(sp => !list.includes(sp)).reduce((sum, sp) => sum + waits(sp), 0);
+  return fragment(navLink('#spaces', 'Spaces', 'space', badge(hidden, 'nav-spaces-n')), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
+let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
   if (!state) return;
   // ORCH-2159: changing Tickets filters is an in-page update. Keep the search input, caret and scroll.
@@ -728,9 +784,11 @@ function render(arrived = new Set()) {
   const scroll = [window.scrollX, window.scrollY];
   const active = document.activeElement;
   const activeKey = nodeKey(active);
-  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
+  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'manager' ? MG_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
+  // on a phone the button stands in the slim top bar only where the page has a chat of its own (ORCH-4701, draft C)
+  document.getElementById('open-agent').classList?.toggle?.('menu-open-only', !(typeof chatFollowPage === 'function' && liveLayerPage() && chatFollowPage()));
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
   document.getElementById('workspace-mode').textContent = window.DashHelpers.footerState(state, snapshot);
   const crumb = document.getElementById('crumb');
@@ -755,7 +813,8 @@ function render(arrived = new Set()) {
     crumb.replaceChildren(h('a', {href:'#spaces'}, pageName), ' › ', title);
   } else if (r.kind === 'new') crumb.replaceChildren(h('a', {href:'#tickets'}, 'Tickets'), ' › ', pageName);
   else crumb.textContent = pageName;
-  document.title = title + ' · orch';
+  // a helper's answer nobody opened yet: a dot in front, on every page (ORCH-5724)
+  document.title = (typeof chatTitleMark === 'function' ? chatTitleMark() : '') + title + ' · orch';
   paintUpdated();
   paintSlowNote();  // a page's own slow word stays with that page
   // On a narrow screen the header is one row: workspace icon, page name, New ticket, "Menu · N".
@@ -791,6 +850,7 @@ function render(arrived = new Set()) {
     pulseNav(navLink),
     state.chat || state.general ? navLink('#chat', 'Chat', 'chat', chatBadge()) : null,
     // ORCH-4002: the Inbox under Chat, with the number of drops that wait
+    typeof managerPage === 'function' && mgOffered() ? navLink('#manager', MG_NAME, 'user') : null,
     !snapshot && state.inbox ? navLink('#inbox', 'Inbox', 'inbox', state.inbox.waiting ? h('span', {className:'count', title:inboxWaitingWords(), 'aria-label':inboxWaitingWords()}, String(state.inbox.waiting)) : null) : null,
     // Relay (the phone and workspaces add-on) is a top-level entry, not inside the Add-ons fold-out
     contactsAddon ? navLink('#addon/' + encodeURIComponent(contactsAddon.name), addonLabel(contactsAddon), contactsAddon.dashboard.icon || contactsAddon.icon) : null,
@@ -805,15 +865,19 @@ function render(arrived = new Set()) {
   // icons in the one-row person block (ORCH-1880), their words on hover
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
-  if (changed) {
-    for (const [host, mounted] of mounts) { if (main.contains(host)) { mounted.destroy(); mounts.delete(host); } }
+  // ORCH-4506: another tab of the same Space keeps the head and the tabs; only the page under them changes, and glides
+  const tabSwitch = r.kind === 'space' && typeof spaceTabFrom === 'function' ? spaceTabFrom(main, r) : null;
+  const moving = !changed && !tabSwitch && r.kind === 'space' && typeof spaceRowsFrom === 'function' ? spaceRowsFrom(main) : null;
+  if ((changed || tabSwitch) && main.style.minHeight) main.style.minHeight = '';
+  if (changed && !tabSwitch) {
+    for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
   // ORCH-576: where the board tiles are now, so they glide to their new place after this render
   const tileRects = r.kind === 'tickets' && !changed && typeof boardTileRects === 'function' ? boardTileRects(main) : null;
   // a page that cannot be drawn softly loads once the normal way (pages/soft.js)
   try {
-  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'webhooks' ? webhooksPage() : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'rules' ? rulesPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
+  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'webhooks' ? webhooksPage() : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'rules' ? rulesPage() : r.kind === 'manager' ? managerPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
   window.FileViewer?.linkify?.(content);
   reconcile(main, content);
   } catch (err) {
@@ -821,7 +885,8 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
-  for (const [host, mounted] of mounts) if (!host.isConnected) { mounted.destroy(); mounts.delete(host); }
+  if (moving) spaceRowsGlide(main, moving);
+  for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
   if (typeof liveOpenFromAddress === 'function') liveOpenFromAddress(r);  // a ticket's address opens its session (ORCH-465)
@@ -831,6 +896,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
   if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
+  if (typeof mountOneChat === 'function') mountOneChat(main);  // the one chat of the Chat page and Review (pages/onechat.js, ORCH-4701)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)
@@ -838,28 +904,41 @@ function render(arrived = new Set()) {
     if (!mounts.has(host)) {
       const t = ticketOf(host.dataset.ticket), q = array(t?.questions).find(q => q.id === host.dataset.question);
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
-      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
+      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end). Every answer waits 5 s with Undo,
+      // on the ticket page too (ORCH-6585): once a helper read it, an answer cannot be taken back
       const compact = host.dataset.compact === '1';
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))},
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
-  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => { if (!mounts.has(host)) mountHomeResult(host); });
+  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => {
+    const old = mounts.get(host);
+    if (old?.stale?.(reviewCardOf(host.dataset.result))) { old.destroy(); mounts.delete(host); }
+    if (!mounts.has(host)) mountHomeResult(host);
+  });
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
-    else if (!document.getElementById('addon-body')?.childNodes.length) paintAddon(shown);
+    else if (!document.getElementById('addon-body')?.childNodes.length || addonStoppedWas !== !!stoppedNotice(shown, true)) paintAddon(shown);
   } else {
     clearInterval(addonTimer); activeAddon = null;
   }
   if (!changed && renderedRoute === r.hash && r.kind === 'home') {
     main.querySelectorAll('[data-need-row]').forEach(row => { if (arrived.has(row.dataset.needRow)) window.orch.needsIn(row); });
   }
-  if (changed) window.orch.enter(main);
+  if (changed && !tabSwitch) window.orch.enter(main);
   window.paintLiveBar?.();  // the live bar under every page (pages/livebar.js)
   renderedRoute = r.hash;
   if (!active?.isConnected && activeKey && !document.querySelector('dialog[open]')) {
     [...document.querySelectorAll('a,button,summary')].find(n => nodeKey(n) === activeKey)?.focus({preventScroll:true});
+  }
+  // ORCH-5516: a pressed switch or button is off while it saves, and the browser takes the keyboard from it: it gets it back when
+  // it is on again, unless the person went on to something else in between.
+  if (changed) busyKey = '';
+  else if (active?.isConnected && active.disabled && activeKey) busyKey = activeKey;
+  else if (busyKey) {
+    const back = document.activeElement === document.body ? [...document.querySelectorAll('button')].find(n => nodeKey(n) === busyKey) : null;
+    if (!back?.disabled) { back?.focus({preventScroll:true}); busyKey = ''; }
   }
   const soft = typeof SoftNav === 'object' ? SoftNav : null;
   // Another kind of page, or the focused control went with the old page: the keyboard place and a screen reader
@@ -867,7 +946,8 @@ function render(arrived = new Set()) {
   const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
   if (soft && changed && !document.querySelector('dialog[open]') && (r.kind !== renderedKind || lost)) soft.arrive(main, title);
   renderedKind = r.kind;
-  window.scrollTo(...(changed ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll));
+  const to = changed || tabSwitch ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll;
+  if (tabSwitch) spaceTabGlide(main, tabSwitch, scroll, to); else window.scrollTo(...to);
   if (soft) { soft.hold(false); if (changed || first) soft.said(first ? '' : was, r.hash, r.kind); }
 }
 // Pointing at an add-on in the menu starts fetching its view, so the click finds it ready.
@@ -947,6 +1027,7 @@ async function addonSet(name, on, tries = 24, pause = 1500, settle = true, again
   const result = await act('addon.set', {name, on}, {check:false});  // the server restarts: its click ids are gone
   if (snapshot || (!result.ok && result.status !== 0)) return result;
   if (result.ok && !settle) return result;
+  if (result.ok && on && typeof addonPeek === 'function') addonPeek(name);  // its page shows now, not after the wait
   return addonWait(name, async () => {
     const next = await afterRestart(boot, tries, pause);
     if (result.ok || !next) return result;
@@ -1004,10 +1085,12 @@ function busyOn() {
   const was = p.control.getAttribute('aria-disabled');
   p.control.setAttribute('aria-busy', 'true');
   p.control.setAttribute('aria-disabled', 'true');
+  busyNow.add(p.control);
   return {control:p.control, was};
 }
 function busyOff(busy) {
   if (!busy) return;
+  busyNow.delete(busy.control);
   busy.control.removeAttribute('aria-busy');
   if (busy.was === null) busy.control.removeAttribute('aria-disabled'); else busy.control.setAttribute('aria-disabled', busy.was);
 }
@@ -1015,20 +1098,25 @@ function busyOff(busy) {
 // opts.id: the click id to send (a form keeps one for its retries, ORCH-580); opts.check false: no lost-answer check.
 async function act(op, args, opts = {}) {
   if (snapshot) return {ok:false, status:0, text:'This is a shared copy.'};
-  const busy = busyOn();
+  // opts.press false: the page shows the progress itself and the button stays usable (a chat's Send, ORCH-6737)
+  const busy = opts.press === false ? (pressed = null) : busyOn();
   // Prepare (Save without starting, ORCH-738) keeps the ticket in Backlog: it is never shown as Working at once
   const before = op === 'run.start' && !args.prepare ? ticketOf(args.ticket)?.status : null;
-  let succeeded = false, queued = false;
+  let succeeded = false, queued = false, answered = false;
   if (before) { starting.add(args.ticket); state.tickets = state.tickets.map(t => t.id === args.ticket ? {...t, status:'active'} : t); render(); }
-  writing++;
-  mutation++;
+  // a click on one ticket holds only that ticket's row (savingOverlay); any other change holds the refreshes, as its
+  // place on the page (a switch, a list) shows the old value until the answer came
+  const own = typeof args?.ticket === 'string' && args.ticket ? args.ticket : '';
+  if (own) saving.set(own, (saving.get(own) || 0) + 1); else { writing++; mutation++; }
+  const held = state?.rev ? served || state : null;  // the answer is a delta to this copy, whatever a refresh brings meanwhile
+  const seen = mutation;
   const id = opts.id || newActId();
   const boot = serverBoot;  // the run of the dashboard this click goes to, as far as the page knows
   let sent = false;
   try {
     const body = JSON.stringify({op, args});
     const headers = {'Content-Type':'application/json', 'X-Orch-Op':String(op), 'X-Orch-Act-Id':id};
-    if (state?.rev) headers['X-Orch-Have'] = String(state.rev);
+    if (held?.rev) headers['X-Orch-Have'] = String(held.rev);
     let next;
     try {
       const res = await fetch('/api/act', {method:'POST', ...(body.length < 60000 ? {keepalive:true} : {}), headers, body});
@@ -1038,13 +1126,13 @@ async function act(op, args, opts = {}) {
         const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text);
         const keepKey = res.headers?.get?.('X-Orch-Keep-Key') || '';  // ORCH-3022: the name Keep it as a key offers
         const keepPart = Number.parseInt(res.headers?.get?.('X-Orch-Keep-Part') ?? '', 10);  // ORCH-4312: which part of an epic
-        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
+        return {ok:false, status:res.status, text, queued, ...(res.headers?.get?.('X-Orch-Decided') === '1' ? {decided:true} : {}), ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
       }
-      next = await actAnswer(await res.json());
+      next = await actAnswer(await res.json(), held);
     } catch (err) {
       // No answer, or a cut one (ERR_CONTENT_LENGTH_MISMATCH): did the click go through?
       if (opts.check === false) throw err;
-      const lost = await actLost(id, boot);
+      const lost = await actLost(id, boot, opts.long);
       if (!lost.ok) return lost;
       succeeded = true;
       if (before) startedAt.set(args.ticket, Date.now());
@@ -1054,12 +1142,21 @@ async function act(op, args, opts = {}) {
     succeeded = true;
     if (before) startedAt.set(args.ticket, Date.now());
     starting.delete(args.ticket);
+    if (own) {
+      if (mutation !== seen) savedOver = true;  // another click was answered meanwhile: this answer may be the older one
+      savingEnd(own, true); answered = true;  // the answer holds the ticket as saved
+    }
+    mutation++;  // a refresh read before this answer is dropped and asked again
     accept(next);
     return {ok:true, status:200, state:next};
   } catch (err) { return {ok:false, status:0, text:window.DashHelpers.answerText(0, ''), sent}; }
   finally {
     busyOff(busy);
-    writing--;
+    if (!own) writing--;
+    else {
+      if (saving.has(own) && !answered) savingEnd(own, succeeded);
+      if (savedOver) { if (!saving.size) savedOver = false; refreshAgain = true; }
+    }
     if (!writing && refreshAgain) refresh();  // a change notice that came during the write
     if (before) {
       starting.delete(args.ticket);
@@ -1102,7 +1199,9 @@ function noteBoot(res) {
 }
 // The answer was lost: ask whether this id went through (a few tries, the server may still be at it). `boot`: the
 // run of the dashboard the click was sent to; "unknown" from another run (restarted meanwhile) cannot tell.
-async function actLost(id, boot, tries = 20, pause = 1500) {
+// `long`: a step that may run for an hour (a big file on its way out), longer than some browsers keep a call open: it is
+// looked at for as long as it runs (ORCH-5204).
+async function actLost(id, boot, long = false, tries = 20, pause = 1500) {
   for (let i = 0; i < tries; i++) {
     if (i) await new Promise(done => setTimeout(done, pause));
     let st = null;
@@ -1110,6 +1209,7 @@ async function actLost(id, boot, tries = 20, pause = 1500) {
       const res = await fetch('/api/act/status?id=' + encodeURIComponent(id), {cache:'no-store'});
       if (res.ok) st = await res.json();
     } catch (_) { /* not reachable yet */ }
+    if (long && st?.state === 'running') i = 0;
     if (!st || st.state === 'running') continue;
     if (st.state !== 'done') {
       if (!boot || st.boot !== boot) return {ok:false, status:0, text:LOST_UNKNOWN, lost:'unknown'};
@@ -1127,9 +1227,9 @@ async function actLost(id, boot, tries = 20, pause = 1500) {
 }
 // A click's answer may be only what changed since the revision this page holds (ORCH-580): merged here; one
 // that does not fit is replaced by the whole state, with the click's own keys kept (the server lists them in `reply`).
-async function actAnswer(next) {
+async function actAnswer(next, held = state) {
   if (!next || !next.delta) return next;
-  const merged = window.DashHelpers.applyStateDelta(state, next);
+  const merged = window.DashHelpers.applyStateDelta(held, next);
   if (merged) return merged;
   const own = Object.fromEntries((Array.isArray(next.reply) ? next.reply : []).filter(k => next.set && k in next.set).map(k => [k, next.set[k]]));
   const res = await fetch('/api/state', {cache:'no-store'});
@@ -1139,6 +1239,15 @@ async function actAnswer(next) {
 // A notice that comes while a fetch or a change is under way is kept, never dropped: that fetch may have read the
 // tickets before the change (load_state reads tickets first, run status last), so one more fetch follows it.
 let refreshAgain = false;
+// ORCH-6431: since when the copy this page shows misses changes (0: it holds them all). Said from STATE_OLD_MS on: a
+// normal build takes a few seconds and is no news.
+const STATE_OLD_MS = 30000;
+function noteOld(res) {
+  const ms = Number(res.headers?.get?.('X-State-Behind-Ms')) || 0, was = stateOldAt;
+  // the same moment as before, but for the time the answer took on its way: the words stay still
+  stateOldAt = ms < STATE_OLD_MS ? 0 : was && Math.abs(Date.now() - ms - was) < 5000 ? was : Date.now() - ms;
+  return stateOldAt !== was;
+}
 let wantFull = false;  // the last delta did not fit the state held: ask for the whole state once
 // ORCH-3569: no sign-in (an ended or old session, a restart that did not keep it): the sign-in opens at once, whatever
 // words the 401 carries (session.js knows only the server's own), never the loading shapes and "Still loading".
@@ -1170,12 +1279,15 @@ async function refresh() {
   const late = setTimeout(() => { if (connection.hidden) { connectionNotice(connection, !!state, 'slow'); lateSignInCheck(); } }, 4000);
   try {
     // Say which revision we hold: an unchanged state comes back as a few bytes, not the whole state again.
-    const have = state?.rev && !wantFull ? '?have=' + encodeURIComponent(state.rev) : '';
+    const base = state?.rev && !wantFull ? served || state : null;
+    const have = base?.rev ? '?have=' + encodeURIComponent(base.rev) : '';
     wantFull = false;
+    // ORCH-5935: the first read after the person came back says so, and the server treats it like a reload
+    const back = window.orchCameBack; window.orchCameBack = false;
     // ORCH-3569: the page's first read was started by session.js while the scripts loaded; taken once
     const early = !state && !have ? window.orchFirstState : null;
     window.orchFirstState = null;
-    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1'}});
+    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1', ...(back ? {'X-Orch-Back':'1'} : {})}});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     // ORCH-3967: orch was updated and this server restarts; the page reloads into its "restarting" page
@@ -1183,9 +1295,10 @@ async function refresh() {
     if (res.headers?.get?.('X-Orch-Updated') === '1') { location.reload(); return; }
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);
+    if (noteOld(res)) oldChanged = true;
     let next = await res.json();
     if (next.delta) {  // only what changed since the revision held (ORCH-517); a delta that does not fit: the whole state
-      const merged = window.DashHelpers.applyStateDelta(state, next);
+      const merged = window.DashHelpers.applyStateDelta(base, next);
       if (!merged) { wantFull = true; refreshAgain = true; return; }
       next = merged;
     }
@@ -1194,6 +1307,7 @@ async function refresh() {
       connection.hidden = true;
       lastOk = Date.now();
       paintUpdated();
+      if (oldChanged) { oldChanged = false; render(); }
       return;
     }
     if (writing || version !== mutation) { refreshAgain = true; return; }
@@ -1202,7 +1316,8 @@ async function refresh() {
     paintUpdated();
     // rev is the server's hash of the whole state (every ticket field, runs, needs ...); without one, always take it.
     window.DiagTrail?.install(window).state(state?.rev, next.rev, res.headers.get('X-State-Age-Ms'));  // client vs server revision, cache age
-    if (!state || !next.rev || next.rev !== state.rev) accept(next);
+    if (!state || !next.rev || next.rev !== state.rev) { if (saving.size) savedOver = true; oldChanged = false; accept(next); }
+    else if (oldChanged) { oldChanged = false; render(); }
   } catch (_) {
     connectionNotice(connection, !!state, failKind);
   } finally {
@@ -1226,7 +1341,7 @@ function dialog(title, cls = 'dialog', lock = '') {
   d.addEventListener('close', () => {
     const resolving = d.dataset.resolving === 'true';
     if (lock && !resolving) locks.delete(lock);
-    for (const [host, mounted] of mounts) if (d.contains(host)) { mounted.destroy(); mounts.delete(host); }
+    for (const [host, mounted] of mounts) if (d.contains(host)) leaveMount(host, mounted);  // an answer in its Undo window goes out first
     d.remove();
     if (!resolving) render();
     // The trigger is already focused (kit/overlay.js, ORCH-2060); only a trigger the render above replaced is found again
@@ -1260,6 +1375,7 @@ function shortcutFor(e, typing, windowOpen) {
   return e.key === '/' ? 'search' : e.key === 'n' ? 'new' : '';
 }
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented && route().kind === 'tickets' && bulkEscape(e.target)) { e.preventDefault(); return; }  // ORCH-5117
   const t = e.target, typing = !!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')));
   const what = shortcutFor(e, typing, !!document.querySelector('dialog[open]'));
   if (!what || snapshot) return;
@@ -1279,7 +1395,8 @@ try {
   html.style.setProperty('--scrollbar-w', room + 'px');
 } catch (_) { /* no layout (a test page): the top bar keeps its own padding */ }
 document.getElementById('open-agent').hidden = snapshot;
-document.getElementById('open-agent').addEventListener('click', () => chatOpenAgent());
+// on a phone: the chat of what the page shows, over the whole screen (ORCH-4701, chatfollow.js); else the Chat page
+document.getElementById('open-agent').addEventListener('click', () => { if (!liveLayerPhone() || !chatFollowPhone()) chatOpenAgent(); });
 document.getElementById('report-problem').hidden = snapshot;
 document.getElementById('report-problem').addEventListener('click', () => reportOpen());
 const toggle = document.getElementById('menu-toggle');
@@ -1337,11 +1454,14 @@ function paintTabbar(here, needCount, needsWords) {
   const open = document.querySelector('.sidebar')?.dataset.open === 'true';
   const live = snapshot ? null : window.LiveBar?.tab?.(here) || null;
   const mark = window.DashHelpers.phoneTabMarks(here, open, live);  // E2E r12 #24: one marked tab
+  // ORCH-5724: Chat sits behind More; while its menu entry has a number or the New answer dot, More carries a dot
+  const chatMark = (state?.chat || state?.general) && typeof chatBadge === 'function' ? chatBadge() : null;
+  const moreMark = chatMark ? 'Chat: ' + (chatMark.getAttribute?.('aria-label') || 'something new') : '';
   const items = [{key:'home', label:'Home', href:'#home', current:mark.home}, {key:'tickets', label:'Tickets', href:'#tickets', current:mark.tickets},
     // ORCH-4002 (look M): Inbox is a tab of its own on the phone, between Tickets and Review
     !snapshot && state?.inbox ? {key:'inbox', label:'Inbox', href:'#inbox', current:mark.inbox, count:state.inbox.waiting || 0, countLabel:inboxWaitingWords()} : null,
     snapshot ? null : {key:'review', label:'Review', href:'#review', current:mark.review, count:needCount, countLabel:needsWords}, live ? {...live, current:mark.live, expanded:mark.live && live.expanded} : null,
-    {key:'more', label:'More', expanded:open, current:mark.more && !open, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
+    {key:'more', label:'More', expanded:open, current:mark.more && !open, dot:moreMark, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
   let bar = document.getElementById('tabbar');
   if (!bar || [...bar.children].map(c => c.dataset.tab).join() !== items.map(it => it.key).join()) {
     bar?.remove();
@@ -1401,6 +1521,8 @@ main.addEventListener('change', async event => {
   if (num) { await settingNumber(num); return; }
   const pick = event.target.closest('[data-setting-pick]');
   if (pick) { await settingChoice(pick); return; }
+  const queueSize = event.target.closest('[data-queue-size]');  // ORCH-5019: Merge queue card (pages/settings.js)
+  if (queueSize) { await mergeQueueSize(queueSize); return; }
   const quiet = event.target.closest('[data-quiet]');  // ORCH-4150: Notifications > Quiet hours
   if (quiet) { await settingQuiet(quiet); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
@@ -1408,20 +1530,7 @@ main.addEventListener('change', async event => {
     if (snapshot) return;
     const v = most.value === 'none' ? null : Number(most.value);
     const result = await settingsChoose('live', v, () => settingsSend('live.set', {max:v}, 'live'));
-    if (result?.ok) window.orch.toast(v ? 'Up to ' + v + ' helpers at once.' : 'No limit: any number of helpers at once.', 'ok');
-    return;
-  }
-  const perm = event.target.closest('[data-settings-permissions]');
-  if (perm) {
-    if (snapshot) return;
-    const mode = perm.dataset.settingsPermissions;
-    const send = async () => {
-      const result = await settingsChoose('permissions', mode, () => settingsSend('config.permissions', mode === 'full' ? {mode, confirm:true} : {mode}, 'permissions'));
-      if (result?.ok) window.orch.toast('Saved. New helper runs use ' + capitalise(mode) + '.', 'ok');
-    };
-    if (mode !== 'full') { await send(); return; }
-    perm.checked = false;  // stays on the old choice until the person says Yes
-    settingsConfirm('Let the helper do everything?', FULL_WARNING, '', 'Yes, use Full', send);
+    if (result?.ok) window.orch.toast(v ? 'Never more than ' + v + ' helpers at once.' : 'No helper limit: as many helpers as needed may work at once.', 'ok');
     return;
   }
   const control = event.target.closest('[data-settings-agent]');
@@ -1512,12 +1621,12 @@ main.addEventListener('click', async event => {
   if (action === 'settings-rule') { await ruleSet(control.dataset.rule, control.dataset.val); return; }
   if (action === 'settings-preset') { rulePresetShow(Number(control.dataset.preset)); return; }
   if (action === 'settings-preset-apply') { await rulePresetApply(); return; }
-  // Share, the copies switch, Clean up now and "Helpers may mark tickets Done" first show a review (settings.js).
+  // Share, the copies switch and Clean up now first show a review (settings.js).
   if (action === 'settings-share') { settingsReviewOpen('share', control); return; }
-  if (action === 'workflow-set') { settingsReviewOpen('workflow', control); return; }
   if (action === 'reviewer-set') { await reviewerSwitch(); return; }
   if (action === 'reviewer-kind') { await reviewerKindToggle(control); return; }
   if (action === 'release-merge-set') { await releaseMergeSwitch(); return; }
+  if (action === 'queue-check') { await mergeQueueCheck(control); return; }
   if (action === 'prepare-set') { await prepareSwitch(); return; }
   if (action.startsWith('people-')) { await peopleAction(action, control); return; }
   if (action === 'auto-reviewer-set') { await reviewSwitch('auto'); return; }
@@ -1588,6 +1697,7 @@ main.addEventListener('click', async event => {
   if (action === 'relay-reconnect') { await relayReconnect(control); return; }
   if (action === 'relay-connect') { await relayConnect(); return; }
   if (action === 'relay-web-app') { await relayWebApp(control); return; }
+  if (action === 'relay-rule') { await relayRule(control); return; }
   if (action === 'relay-note') { await relayNote(); return; }
   if (action === 'addon-shared') { if (!settingsBusy.has('shared')) await settingsSend('look.shared', {on:control.dataset.on === 'true'}, 'shared'); return; }
   if (action === 'settings-addon') {
@@ -1618,6 +1728,7 @@ main.addEventListener('click', async event => {
       window.orch.toast(result.ok ? 'Removed.' : result.text, result.ok ? 'ok' : 'error');
       if (result.ok) { settingsBack = null; location.hash = '#settings/addons'; }
       render();
+      addonCatchUp();
     };
     settingsConfirm('Remove ' + addonRowLabel(addon) + '?', 'It is turned off and removed. Your tickets stay as they are. You can add it again any time.', '', 'Remove', send);
     return;
@@ -1638,7 +1749,8 @@ main.addEventListener('click', async event => {
   if (action === 'status-set') { await moveToLane(control.dataset.ticket, control.dataset.status, control); return; }
   if (action === 'keep-open') { control.closest('details')?.removeAttribute('open'); await keepOpen(control.dataset.ticket, control.dataset.on === '1'); return; }  // ORCH-2581
   if (action === 'bulk-set') { await bulkAction(control); return; }  // ORCH-2034: pick several (pages/tickets.js)
-  if (action === 'bulk-clear') { picked.clear(); render(); return; }
+  if (action === 'bulk-go') { bulkGo(control.dataset.ticket); return; }
+  if (action === 'bulk-clear') { bulkClear(event.detail === 0); return; }  // a mouse click never scrolls the page
   if (action === 'lane-up' || action === 'lane-down') { control.closest('details')?.removeAttribute('open'); await laneStep(control.dataset.ticket, control.dataset.lane, action === 'lane-up' ? -1 : 1); return; }
   if (action === 'view') {
     ticketView = ['board', 'calendar'].includes(control.dataset.view) ? control.dataset.view : 'list';
@@ -1690,6 +1802,7 @@ main.addEventListener('click', async event => {
     render();
   }
   if (action === 'addon-more') { const n = control.dataset.name; if (addonOpen.has(n)) addonOpen.delete(n); else addonOpen.add(n); render(); }
+  if (action === 'switch-here') turnOnHere(String(control.dataset.keys || '').split(' ').filter(Boolean), control);
   if (action === 'need') openNeed(array(state.needs).find(n => n.id === control.dataset.need), control);
   if (action === 'retry-addon') loadAddon(shownAddon(), true);
   if (action === 'start') {
@@ -1701,13 +1814,14 @@ main.addEventListener('click', async event => {
     control.disabled = true;
     control.setAttribute('aria-busy', 'true');
     control.textContent = 'Starting…';
-    const result = await act('addon.start', {});
+    const result = await act('addon.start', control.dataset.name ? {name:control.dataset.name} : {});
     if (!result.ok) window.orch.toast(result.text, 'error');
     locks.delete('background');
     control.disabled = false;
     control.removeAttribute('aria-busy');
     control.textContent = was;
     render();
+    if (result.ok && shownAddon()) loadAddon(shownAddon());  // its view was read while it was stopped
   }
 });
 window.addEventListener('hashchange', async event => {
@@ -1842,7 +1956,21 @@ else {
     const whenShown = fn => () => { if (document.visibilityState !== 'hidden') fn(); };
     let poll = setInterval(whenShown(refresh), 3000), pending;
     const cadence = up => { clearInterval(poll); poll = setInterval(whenShown(refresh), up ? 20000 : 3000); };
-    document.addEventListener('visibilitychange', whenShown(refresh));
+    // ORCH-6800: coming back draws again with fresh lists of earlier sessions: the server gave a page nobody touched kept
+    // ones. The first click or key after a minute counts too: a page on a second screen is never hidden or picked again.
+    let lastHere = Date.now();
+    const comeBack = whenShown(() => {
+      lastHere = Date.now();
+      window.orchCameBack = true;
+      if (typeof startSessionsOld === 'function') { startSessionsOld(); oldChanged = true; }
+      refresh();
+    });
+    const here = () => { if (Date.now() - lastHere > 60000) comeBack(); else lastHere = Date.now(); };
+    document.addEventListener('click', here, true);
+    document.addEventListener('keydown', here, true);
+    document.addEventListener('visibilitychange', comeBack);
+    // its window picked again without having been hidden (a second screen): the same, not twice in a row
+    window.addEventListener?.('focus', () => { if (Date.now() - lastFetch > 2000 || Date.now() - lastHere > 60000) comeBack(); });
     if (typeof EventSource !== 'undefined') {
       const onRev = () => { clearTimeout(pending); pending = setTimeout(whenShown(refresh), 50); };
       sharedEvents(window, onRev, cadence);

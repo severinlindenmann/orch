@@ -33,7 +33,7 @@ struct ShellAvatar: View {
     }
     var body: some View {
         Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
-            .themeFont(size * 0.44, .semibold).foregroundStyle(tint)
+            .font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(tint)
             .frame(width: size, height: size).background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.Radius.avatar(size), style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 if let lastSeen {
@@ -80,11 +80,22 @@ enum ShellTime {
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
         return formatted(date, calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "d MMM", timeZone: calendar.timeZone)
     }
+    /// "09:35", the one clock of every screen.
+    static func clock(_ date: Date) -> String { formatted(date, "HH:mm") }
     static func day(_ iso: String?) -> String {
         guard let date = date(iso) else { return "" }
         if Calendar.current.isDateInToday(date) { return "today" }
         if Calendar.current.isDateInYesterday(date) { return "yesterday" }
         return formatted(date, "EEE d MMM")
+    }
+    /// "09:35" of a line under a day's heading; "" when the time is not known.
+    static func clock(_ iso: String?) -> String { date(iso).map { clock($0) } ?? "" }
+    static func heading(_ iso: String?) -> String { date(iso).map { heading($0) } ?? "" }
+    /// The heading over the lines of one day: "Today", "Yesterday", "Mon 21 Dec".
+    static func heading(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        return formatted(date, "EEE d MMM", timeZone: calendar.timeZone)
     }
     private static func formatted(_ date: Date, _ format: String, timeZone: TimeZone = .current) -> String {
         SharedISO.formatter(format, localeId: "en_GB", timeZone: timeZone).string(from: date)

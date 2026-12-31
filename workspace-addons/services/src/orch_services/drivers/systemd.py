@@ -49,8 +49,8 @@ def render(spec: Spec) -> str:
         f"StandardOutput=append:{_spec_escape(str(spec.log))}\n"
         f"StandardError=append:{_spec_escape(str(spec.log))}\n"
         "Restart=on-failure\n"
-        "RestartSec=2\n"
-        "\n"
+        "RestartSec=2\n" + ("KillMode=mixed\nTimeoutStopSec=45\n" if spec.closes_itself else "") + "\n"
+        # Without this a stop signals every program of the job at once (a browser then loses its newest logins).
         "[Install]\n"
         "WantedBy=default.target\n"
     )
@@ -176,8 +176,8 @@ class Systemd(Driver):
         cp = self._run(*args, "--timestamp=utc")
         if cp.returncode != 0:  # systemd before 248 has no --timestamp: no `since` then
             cp = self._run(*args)
-        if cp.returncode != 0:
-            return Status(running=False)
+        if cp.returncode != 0:  # a unit it does not know still answers: this is the manager not answering
+            return Status(running=False, unknown=True)
         v = dict(line.split("=", 1) for line in cp.stdout.splitlines() if "=" in line)
         running = v.get("ActiveState") == "active"
         pid = int(v["MainPID"]) if v.get("MainPID", "").isdigit() and int(v["MainPID"]) > 0 else None

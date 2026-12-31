@@ -733,6 +733,48 @@ def test_finisher_serves_the_updating_page_while_the_services_are_off(tmp_path, 
         assert set(json.loads(took.read_text())) == set(st["names"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake orch is a shell script")
+def test_a_failed_update_with_new_consents_keeps_the_step_names_on_the_page(tmp_path):
+    """Dropping the job's consents after a failure reused the name `names`, which is the page's list of step
+    names: the last state an open page read ("Starting the dashboard again", how it ended) then listed the
+    add-on names as its steps."""
+    import threading
+
+    port = _free_port()
+    cpath = tmp_path / "consent.json"
+    cpath.write_text(json.dumps([{"workspace_id": "w1", "name": "automation"}]))
+    job, _calls = _with_services(tmp_path, uv_code="raise SystemExit(3)")
+    job["consents"] = [str(cpath), "w1", ["automation", "dashboard"]]
+    job["page"] = winfinish._copy_page(tmp_path / "page", [["127.0.0.1", port]])
+    job["page_linger"] = 1.2
+    states, done = [], threading.Event()
+
+    def poll():
+        while not done.is_set():
+            try:
+                states.append(json.loads(_get(f"http://127.0.0.1:{port}/orch-updating/state")[2]))
+            except (OSError, ValueError):
+                pass
+            done.wait(0.1)
+
+    t = threading.Thread(target=poll)
+    t.start()
+    try:
+        assert _run_finisher(tmp_path, job).returncode == 1
+    finally:
+        done.set()
+        t.join()
+    assert json.loads(cpath.read_text()) == []  # the consents were dropped as before
+    end = states[-1]
+    assert end["result"] == "fail" and end["n"] == 4
+    assert end["names"] == [
+        "Stopping the dashboard",
+        "Getting the new orch",
+        "Updating this workspace",
+        "Starting the dashboard again",
+    ]
+
+
 def test_start_copies_the_page_next_to_the_finisher(tmp_path, monkeypatch):
     monkeypatch.setattr(winfinish, "_popen", lambda argv, **kw: 4242)
     base = str(tmp_path / "base" / "python.exe")
@@ -837,3 +879,32 @@ def test_start_names_the_stand_in_inside_orchs_own_tool_folder(tmp_path):
     assert s and s["path"].endswith("orch_entry.py") and "def main():" in s["source"]
     assert Path(s["path"]).resolve().is_relative_to(Path(sys.prefix).resolve())
     assert winfinish._stand_in(tmp_path) is None
+
+
+def test_uv_has_longer_than_it_gives_compiling(tmp_path, monkeypatch):
+    # ORCH-6783: uv was ended after 480 s while its compiling alone was given 600 s
+    monkeypatch.delenv("UV_COMPILE_BYTECODE_TIMEOUT", raising=False)
+    said = tmp_path / "limit.txt"
+    code = f"import os; open({str(said)!r}, 'w').write(os.environ['UV_COMPILE_BYTECODE_TIMEOUT'])"
+    assert _run_finisher(tmp_path, _job(tmp_path, uv_code=code)).returncode == 0
+    assert winfinish.UV_TIMEOUT >= int(said.read_text()) + 300  # and time to download and install
+
+
+def test_the_marks_stay_fresh_while_uv_runs(tmp_path):
+    # ORCH-6783: with uv allowed longer than a mark lives, a second install must not start meanwhile
+    job = _job(tmp_path)
+    marks = [job["pending"], job["updating"]]
+    said = tmp_path / "ages.json"
+    job["uv"] = [
+        sys.executable,
+        "-c",
+        "import json, os, time\n"
+        f"marks = {marks!r}\n"
+        "for m in marks: os.utime(m, (0, 0))\n"
+        "time.sleep(1.5)\n"
+        f"json.dump([time.time() - os.stat(m).st_mtime for m in marks], open({str(said)!r}, 'w'))\n",
+    ]
+    job["beat"] = 0.1
+    (tmp_path / "finish.pending").write_text("1")
+    assert _run_finisher(tmp_path, job).returncode == 0
+    assert all(age < 60 for age in json.loads(said.read_text()))

@@ -2,13 +2,14 @@
 read and write of a pass simulated. The pass-level tests are the script's 52 tests, carried over."""
 
 import json
+import re
 import subprocess
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from orch import brake, tickets
+from orch import brake, secreview, tickets
 from orch import releasekeeper as rk
 from orch.errors import Refused
 
@@ -167,6 +168,65 @@ def test_runs_that_do_not_finish_in_4_hours_are_given_up(tmp_path, capsys, monke
     at(monkeypatch, "2026-11-17T05:00:00+00:00")
     out = go(tmp_path, capsys, state={"release": in_testing()}, runs={"ci.yml": [], "e2e.yml": []})
     assert "did not finish in 4 h" in out["lines"][0] and out["state"]["release"] is None
+
+
+def red_twice(tmp_path, capsys, state, **kw):
+    """The pass after the one more try (ORCH-6233): the candidate's red run is red again."""
+    first = go(tmp_path, capsys, state=state, **kw)
+    assert [d.split(":")[0] for d in first["did"]] == ["rerun"] * len(first["did"]) and first["did"]
+    assert first["state"]["release"]["phase"] == "testing"
+    return go(tmp_path, capsys, state=first["state"], **kw)
+
+
+def test_a_red_test_run_runs_its_failed_jobs_once_more_before_a_ticket(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = go(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs)
+    assert out["did"] == ["rerun:9"] and out["state"]["release"]["second_try"] == ["e2e (2/2)"]
+    assert "once more" in out["lines"][-1]
+    green = {**runs, "e2e.yml": [run(DEV, "workflow_dispatch", rid=9)]}
+    after = go(tmp_path, capsys, state=out["state"], runs=green)
+    assert [d.split(":")[0] for d in after["did"]] == ["cut"]
+
+
+def test_a_red_test_run_that_still_runs_is_waited_for_then_run_again(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-11-17T01:00:00+00:00")
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch", None, "in_progress", rid=5)],
+        "e2e.yml": [run(DEV, "workflow_dispatch")],
+    }
+    jobs = {"5": [{**job("mobile / test", "failure"), "databaseId": 50}]}
+    out = go(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs, running_runs=[5])
+    assert out["did"] == [] and "when the whole run finished" in out["lines"][-1]
+    done = go(tmp_path, capsys, state=out["state"], runs=runs, jobs=jobs)
+    assert done["did"] == ["rerun:5"]
+
+
+def test_a_red_test_run_that_is_red_again_opens_the_ticket(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = red_twice(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs)
+    assert out["did"] == ["ticket:e2e run is red on develop (release 31 blocked)"]
+    assert out["state"]["release"] is None and out["state"]["skip_sha"] == DEV
+
+
+def test_a_refused_rerun_of_a_test_run_opens_the_ticket_at_once(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = go(
+        tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs, results={"rerun": False}
+    )
+    assert out["did"] == ["rerun:9", "ticket:e2e run is red on develop (release 31 blocked)"]
+    assert out["state"]["release"] is None
 
 
 def test_red_run_opens_one_top_ticket_and_skips_the_commit(tmp_path, capsys):
@@ -391,6 +451,60 @@ def test_deploy_go_opens_a_helper_ticket(tmp_path, capsys):
     assert out["did"] == ["ticket:Deploy release 31 relay to production"] and out["state"]["deploy"] is None
 
 
+# ---- ORCH-5156: a check's older failed try does not count once its newest try passed
+
+
+def _check(name, conclusion, started, run_id):
+    return {
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "startedAt": started,
+        "detailsUrl": RUN_URL.format(run_id),
+    }
+
+
+OLD_RED = _check("flaky", "FAILURE", "2026-11-17T01:00:00Z", 11)
+NEW_GREEN = _check("flaky", "SUCCESS", "2026-11-17T02:00:00Z", 11)
+
+
+def test_failed_checks_reads_the_newest_try_of_each_check():
+    assert rk.checks_green([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == "green"
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == []
+    assert rk.failed_checks([NEW_GREEN, OLD_RED, ROLLUP_DONE]) == []  # whatever the order
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, still]) == ["broken"]
+
+
+def test_the_red_ticket_names_only_the_checks_that_are_still_red(tmp_path, capsys):
+    """A flaky check went green on its second try, another one stayed red: the ticket (and the exception
+    the keeper records for a linked fix) named both."""
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    st = {"release": dict(gate(), reran={"runs": ["11", "12"], "at": "2000-01-01T00:00:00Z"})}
+    out = go(
+        tmp_path,
+        capsys,
+        state=st,
+        open_release={"number": 9031},
+        prs=pr(checks=[OLD_RED, NEW_GREEN, still, ROLLUP_DONE]),
+        heads={"develop": DEV, "main": MAIN, "unreleased": UN3},
+    )
+    assert out["did"] == ["ticket:Release 31 checks are red: broken"]
+
+
+def test_a_release_merged_after_a_green_second_try_has_no_proof_gap(tmp_path, capsys):
+    """Merged while the keeper still watched its checks: "red checks with no recorded exception: flaky" was
+    written on the role ticket although the check's newest try had passed."""
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate()},
+        open_release=None,
+        prs=pr("MERGED", checks=[OLD_RED, NEW_GREEN, ROLLUP_DONE]),
+    )
+    assert not any("no recorded exception" in text for text in out["did"] + out["lines"]), out
+
+
 def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
     out = go(tmp_path, capsys, open_release={"number": 1095})
     assert out["did"] == [] and "watching only" in out["lines"][0]
@@ -419,6 +533,31 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
         (
             [
                 {"context": "x", "state": "PENDING"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
+        (  # ORCH-5068: a status GitHub still expects has not failed (not_reported reads it the same way)
+            [
+                {"context": "x", "state": "EXPECTED"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
+        (  # ORCH-6645: only the short Windows set ran: yellow for good, the release does not wait for it
+            [
+                {
+                    "context": "windows (winvm)",
+                    "state": "PENDING",
+                    "targetUrl": "https://github.com/x/y/blob/develop/docs/ci-checks.md#windows-not-fully-checked",
+                },
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "green",
+        ),
+        (  # the same check while it still runs
+            [
+                {"context": "windows (winvm)", "state": "PENDING", "targetUrl": ""},
                 {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
             ],
             "pending",
@@ -817,7 +956,7 @@ def test_heads_reads_the_pr_title_from_the_merge_body(monkeypatch, tmp_path):
 
 # ---- deploy preparation (ORCH-178): fetched and checked before the card; production only on the owner's go
 BUILT = {"relay": {"databaseId": 777, "headSha": "b" * 40}}
-FETCHED = {"relay": {"path": "/st/relay-r31/orch-relay", "sha256": "a" * 64, "linux": True}}
+FETCHED = {"relay": {"path": "/st/relay-r31/orch-relay", "sha256": "a" * 64, "linux": True, "commit": True}}
 
 
 def test_deploy_card_comes_with_the_prepared_server(tmp_path, capsys):
@@ -872,6 +1011,333 @@ def test_a_build_not_for_linux_is_not_prepared(tmp_path, capsys):
     p = out["state"]["deploy"]["prep"]["relay"]
     assert not p["ready"] and "not for Linux" in p["why"] and "deploy-card:relay" in out["did"]
     assert "not prepared" in rk.prep_line("relay", p)
+
+
+def test_a_program_that_does_not_name_its_runs_commit_is_not_prepared(tmp_path, capsys):
+    bad = {"relay": dict(FETCHED["relay"], commit=False)}
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=["relay/src/main.rs"],
+        built=BUILT,
+        fetched=bad,
+    )
+    p = out["state"]["deploy"]["prep"]["relay"]
+    assert not p["ready"] and "does not name the commit of its run" in p["why"]
+    assert "path" not in p and "not prepared" in rk.helper_steps({"relay": p})
+
+
+# ORCH-5166: which ci run's program is the release's. A real git clone, GitHub's answers scripted.
+def _commit(clone, files: dict, msg="c"):
+    for name, text in files.items():
+        f = clone / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", msg)
+    return _git(clone, "rev-parse", "HEAD")
+
+
+def build_world(tmp_path, runs):
+    """A keeper on a real clone whose GitHub knows `runs`; every run has a green relay job and its program."""
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+
+    def gh_json(args):
+        if args[:2] == ["run", "list"]:
+            want = {k: args[args.index(f"--{k}") + 1] for k in ("event", "branch") if f"--{k}" in args}
+            return [
+                r
+                for r in runs
+                if r["workflow"] == args[args.index("--workflow") + 1]
+                and want.get("event", r["event"]) == r["event"]
+                and want.get("branch", r["headBranch"]) == r["headBranch"]
+            ]
+        return {"artifacts": [{"name": "orch-relay-linux-x86_64", "expired": False}]}
+
+    w._gh_json = gh_json
+    job_of = {r["databaseId"]: "relay / test" if r["workflow"] == "ci.yml" else "relay" for r in runs}
+    w.jobs = lambda run_id, strict=False: [{"name": job_of[run_id], "conclusion": "success"}]
+    return w
+
+
+def run_row(n, sha, branch="develop", event="push", workflow=None):
+    """A push run is ci.yml's; a hand-started one is the build-only workflow's unless said otherwise."""
+    return {
+        "workflow": workflow or ("ci.yml" if event != "workflow_dispatch" else rk.PROGRAMS),
+        "databaseId": n,
+        "headSha": sha,
+        "headBranch": branch,
+        "event": event,
+        "createdAt": f"2026-12-23T00:00:{n:02d}Z",
+    }
+
+
+@pytest.fixture
+def clone(tmp_path):
+    c = tmp_path / "clone"
+    c.mkdir()
+    _git(c, "init", "-q", "-b", "develop")
+    _git(c, "config", "user.email", "t@example.com")
+    _git(c, "config", "user.name", "t")
+    _commit(c, {"relay/src/main.rs": "fn main() {}\n", "contracts/message.schema.json": "{}\n"})
+    return c
+
+
+def test_a_run_on_the_release_commit_or_one_before_with_the_same_program_files_is_taken(tmp_path, clone):
+    before = _git(clone, "rev-parse", "HEAD")
+    rel = _commit(clone, {"docs/x.md": "words\n"})  # nothing the relay program is built from
+    w = build_world(tmp_path, [run_row(1, before)])
+    assert w.built_run("relay", rel)["databaseId"] == 1
+    own = run_row(2, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")
+    w = build_world(tmp_path, [run_row(1, before), own])
+    w.own_runs = [2]  # the keeper started run 2 itself
+    assert w.built_run("relay", rel)["databaseId"] == 2
+
+
+# ORCH-5297: "the keeper's own run" is the run id GitHub named at the keeper's start, never a branch name.
+def test_a_hand_started_run_on_a_branch_named_like_the_keepers_is_not_the_releases_program(tmp_path, clone):
+    rel = _git(clone, "rev-parse", "HEAD")
+    theirs = run_row(7, rel, f"release-test/9999-{rel[:8]}", "workflow_dispatch")
+    same_name = run_row(8, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")  # the keeper's very branch
+    w = build_world(tmp_path, [theirs, same_name])
+    w.own_runs = [5]  # what the keeper started itself: another run
+    assert w.built_run("relay", rel) is None
+    assert rk.prepare(w, "relay", 31, rel, rel)["why"] == "no green relay build of this tree yet"
+    w.own_runs = [5, 8]
+    assert w.built_run("relay", rel)["databaseId"] == 8
+    # an older push run on develop still serves when the newest fitting run is somebody's hand start
+    w = build_world(tmp_path, [run_row(1, rel), theirs])
+    assert w.built_run("relay", rel)["databaseId"] == 1
+
+
+def test_the_keepers_own_ci_test_run_is_never_the_releases_program(tmp_path, clone):
+    """Its jobs restore caches kept per branch name, which whoever may push can fill first, and code from a
+    cache can replace the program after it was built. Only the build-only run counts."""
+    rel = _git(clone, "rev-parse", "HEAD")
+    br = f"release-test/31-{rel[:8]}"
+    tests = run_row(9, rel, br, "workflow_dispatch", "ci.yml")
+    w = build_world(tmp_path, [tests])
+    w.own_runs = [8, 9]  # the keeper started both itself
+    assert w.built_run("relay", rel) is None
+    w = build_world(tmp_path, [tests, run_row(8, rel, br, "workflow_dispatch")])
+    w.own_runs = [8, 9]
+    assert w.built_run("relay", rel)["databaseId"] == 8
+    w.jobs = lambda run_id, strict=False: [{"name": "relay", "conclusion": "failure"}]
+    assert w.built_run("relay", rel) is None
+
+
+def test_the_keeper_starts_the_program_build_beside_the_tests(tmp_path, monkeypatch):
+    at(monkeypatch, "2026-11-17T00:30:00+00:00")
+    pick = {"develop": DEV, "green": G1, "main": MAIN, "unreleased": UN3}
+    out = go(tmp_path, heads=pick, programs=True, results={"dispatch": 41})
+    assert out["did"][1:] == ["dispatch:ci.yml", "dispatch:e2e.yml", f"dispatch:{rk.PROGRAMS}"]
+    assert out["state"]["release"]["runs"] == [41, 41]  # the build is not judged with the tests
+    assert out["state"]["own_runs"] == [41, 41, 41]
+
+    class NoBuild(rk.World):  # GitHub refuses the build: the tests go on, and the pass says so
+        def dispatch(self, workflow, extra, ref="develop"):
+            if workflow == rk.PROGRAMS:
+                raise rk.Refused("HTTP 500")
+            return super().dispatch(workflow, extra, ref)
+
+    st: dict = {}
+    w = NoBuild(None, cfg(tmp_path), {"heads": pick, "last_release": 30, "programs": True}, known=KNOWN)
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["phase"] == "testing"
+    assert any("server programs did not start: HTTP 500" in x for x in lines)
+
+
+def test_the_program_build_starts_only_for_servers_and_when_the_commit_has_it(tmp_path, clone):
+    before = _git(clone, "rev-parse", "HEAD")
+    has = _commit(clone, {f".github/workflows/{rk.PROGRAMS}": "on: workflow_dispatch\n"})
+    for servers, sha, want in (("relay", has, 1), ("relay", before, 0), ("", has, 0)):
+        w = rk.World(None, cfg(tmp_path, servers=servers), None, known=KNOWN)
+        started = []
+        w.dispatch = lambda wf, extra, ref, started=started: started.append((wf, ref))
+        assert w.start_programs(sha, "release-test/31-x") is None
+        assert started == [(rk.PROGRAMS, "release-test/31-x")] * want
+
+
+def test_own_run_ids_are_numbers_from_the_keepers_starts_only():
+    rel = "a" * 40
+    row = run_row(7, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")
+    assert rk.release_build_run(row, rel, [7])
+    for own in ((), None, [], [8], ["7"], [True]):
+        assert not rk.release_build_run(row, rel, own), own
+    assert not rk.release_build_run({**row, "databaseId": True}, rel, [1])
+    assert not rk.release_build_run({**row, "databaseId": None}, rel, [None])
+
+
+def test_the_started_run_is_read_from_what_gh_prints():
+    repo = "severinlindenmann/orch"
+    said = "Created workflow_dispatch event for ci.yml at release-test/31-dddddddd\n"
+    assert rk.started_run(said + f"https://github.com/{repo}/actions/runs/20411223344\n", repo) == 20411223344
+    assert rk.started_run(said, repo) is None  # an older gh names no run: nothing is the keeper's
+    assert rk.started_run("https://github.com/someone/else/actions/runs/5\n", repo) is None
+    assert rk.started_run(f"https://github.com/x-{repo}/actions/runs/5\n", repo) is None
+
+
+def test_a_start_keeps_the_run_id_gh_named(tmp_path):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+    w.bot_ok = lambda: None
+    said = iter(
+        [
+            "https://github.com/severinlindenmann/orch/actions/runs/41\n",
+            "Created workflow_dispatch event\n",  # no run named
+        ]
+    )
+    calls = []
+
+    def gh(argv, **k):
+        calls.append(argv[1:])
+        return subprocess.CompletedProcess(argv, 0, next(said), "")
+
+    w._run = gh
+    assert w.dispatch("ci.yml", ["-f", "windows=true"], "release-test/31-dddddddd") == 41
+    assert w.dispatch("e2e.yml", [], "release-test/31-dddddddd") is None
+    assert w.own_runs == [41]
+    assert calls[0][:3] == ["workflow", "run", "ci.yml"] and calls[0][-2:] == ["-f", "windows=true"]
+
+
+def test_the_keepers_run_ids_stay_in_the_state_and_only_they_are_judged(tmp_path, monkeypatch):
+    """The start writes the ids down; a later pass judges only those runs, and knows them when it looks for
+    the release's program. A run somebody started by hand on the keeper's branch decides nothing."""
+    at(monkeypatch, "2026-11-17T00:30:00+00:00")
+    pick = {"develop": DEV, "green": G1, "main": MAIN, "unreleased": UN3}
+    st: dict = {"own_runs": [3]}
+    w = rk.World(None, cfg(tmp_path), {"heads": pick, "last_release": 30, "results": {"dispatch": 41}})
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["runs"] == [41, 41] and st["own_runs"] == [3, 41, 41]
+    br = st["release"]["test_branch"]
+    at(monkeypatch, "2026-11-17T01:30:00+00:00")
+    theirs = {**run(G1, "workflow_dispatch", at="2026-11-17T01:20:00Z", rid=99), "headBranch": br}
+    out = go(tmp_path, heads=pick, state=st, runs={"ci.yml": [theirs], "e2e.yml": [theirs]})
+    assert out["state"]["release"]["phase"] == "testing" and "cut" not in [
+        d.split(":")[0] for d in out["did"]
+    ]
+    assert "ci none" in out["lines"][-1]
+    assert out["state"]["own_runs"] == [3, 41, 41]
+    ours = {**run(G1, "workflow_dispatch", at="2026-11-17T01:00:00Z", rid=41), "headBranch": br}
+    out = go(tmp_path, heads=pick, state=st, runs={"ci.yml": [theirs, ours], "e2e.yml": [theirs, ours]})
+    assert "cut" in [d.split(":")[0] for d in out["did"]]
+
+
+def test_the_state_keeps_only_the_newest_own_run_ids(tmp_path):
+    st = {"own_runs": list(range(1, 200)) + ["x", True]}
+    w = rk.World(
+        None, cfg(tmp_path), {"heads": {"develop": DEV, "main": MAIN, "unreleased": []}}, known=KNOWN
+    )
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["own_runs"] == list(range(200 - rk.OWN_RUNS_KEPT, 200))
+
+
+def test_a_run_started_by_hand_on_a_side_branch_is_never_the_releases_program(tmp_path, clone):
+    rel = _git(clone, "rev-parse", "HEAD")
+    _git(clone, "checkout", "-q", "-b", "side")
+    side = _commit(clone, {"docs/x.md": "relay/ untouched\n"})
+    rows = [
+        run_row(1, side, "side", "workflow_dispatch"),
+        run_row(2, rel, "side", "workflow_dispatch"),  # even on the release commit: not the keeper's run
+        run_row(3, side, f"release-test/31-{rel[:8]}", "workflow_dispatch"),  # the name alone is not enough
+        run_row(4, side, "develop", "push"),  # says develop, but the commit is not before the release
+        run_row(5, rel, "develop", "pull_request"),
+    ]
+    w = build_world(tmp_path, rows)
+    assert w.built_run("relay", rel) is None
+    assert rk.prepare(w, "relay", 31, rel, rel)["why"] == "no green relay build of this tree yet"
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["contracts/message.schema.json", "workspace/src/orch_ui/static/widgets.css", ".github/workflows/ci.yml"]
+    + [".github/actions/setup-uv/action.yml"],
+)
+def test_a_run_with_another_file_the_program_is_built_from_is_not_taken(tmp_path, clone, changed):
+    before = _git(clone, "rev-parse", "HEAD")
+    rel = _commit(clone, {changed: "changed\n"})  # relay/ itself is the same in both
+    w = build_world(tmp_path, [run_row(1, before)])
+    assert w.built_run("relay", rel) is None
+    assert rk.prepare(w, "relay", 31, rel, rel)["why"] == "no green relay build of this tree yet"
+
+
+def test_the_fetched_program_must_name_its_runs_commit(tmp_path):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+    elf = b"\x7fELF\x02\x01\x01" + b"\0" * 11 + b"\x3e\x00" + b"\0" * 8 + b"orch-relay\0abcd1234\0"
+
+    def gh(argv, **k):
+        dest = Path(argv[argv.index("-D") + 1])
+        (dest / "orch-relay").write_bytes(elf)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    w._run = gh
+    assert w.fetch_built("relay", 7, tmp_path / "st", "abcd1234" + "0" * 32)["commit"] is True
+    other = w.fetch_built("relay", 7, tmp_path / "st", "e" * 40)
+    assert other["linux"] and other["commit"] is False
+    assert w.fetch_built("relay", 7, tmp_path / "st")["commit"] is False  # no commit to compare with
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["contracts/message.schema.json", "workspace/src/orch_ui/static/widgets.css", "relay/src/main.rs"],
+)
+def test_production_runs_the_release_only_when_every_file_the_program_holds_is_the_same(
+    tmp_path, clone, changed
+):
+    """ORCH-5182: relay/ alone being the same was taken as "already deployed"."""
+    on = _git(clone, "rev-parse", "HEAD")
+    w = build_world(tmp_path, [])
+    w.deployed = lambda: {"relay": {"sha": on}}
+    words = _commit(clone, {"docs/x.md": "words\n"})
+    assert w.running("relay", words) == {"sha": on}
+    rel = _commit(clone, {changed: "changed\n"})
+    assert w.running("relay", rel) is None
+    assert w.changed(on, rel, rk.holds("relay")) == [changed]
+
+
+@pytest.mark.parametrize(
+    "changed, card",
+    [
+        ("contracts/message.schema.json", "deploy-card:publish and relay"),
+        ("workspace/src/orch_ui/static/widgets.css", "deploy-card:relay"),
+        (".github/workflows/ci.yml", None),
+        ("docs/x.md", None),
+    ],
+)
+def test_a_changed_file_the_server_holds_asks_for_a_deploy(tmp_path, capsys, changed, card):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=[changed],
+    )
+    assert next((d for d in out["did"] if d.startswith("deploy-card")), None) == card
+
+
+def test_every_file_a_server_program_holds_is_compared():
+    """include_str!/include_bytes! of a file outside the server's folder: it must be in built_from."""
+    repo = Path(__file__).resolve().parents[2]
+    for part in ("relay", "publish"):
+        src = repo / part / "src"
+        if not src.is_dir():
+            pytest.skip("not the monorepo")
+        held = set()
+        for f in src.rglob("*.rs"):
+            for m in re.finditer(
+                r'include_(?:str|bytes)!\(\s*"((?:\.\./)+[^"]+)"', f.read_text(encoding="utf-8")
+            ):
+                held.add((f.parent / m[1]).resolve().relative_to(repo).as_posix())
+        outside = {h for h in held if not h.startswith(f"{part}/")}
+        assert outside, part
+        paths = rk.built_from(part)
+        missing = [
+            h for h in outside if not any(h == x or (x.endswith("/") and h.startswith(x)) for x in paths)
+        ]
+        assert not missing, f"{part} holds {missing}: add them to releasekeeper.BUILT_FROM"
 
 
 def test_deploy_card_says_when_production_could_not_be_read(tmp_path, capsys):
@@ -1231,6 +1697,75 @@ def test_green_develop_is_none_when_nothing_finished_green(tmp_path):
     )
 
 
+def _replaced(*names):
+    return [{**job(n, "cancelled"), "steps": []} for n in names]
+
+
+def _two_pushes(tmp_path, older, newer=None):
+    """The push run of G1 with the jobs `older`, and after it one of G2."""
+    runs = [run(G1, "push", conclusion="cancelled", at="2026-11-17T01:00:00Z", rid=1)]
+    jobs = {"1": older}
+    if newer is not None:
+        runs.insert(0, run(G2, "push", at="2026-11-17T02:00:00Z", rid=2))
+        jobs["2"] = newer
+    return world(tmp_path, runs={"ci.yml": runs}, jobs=jobs)
+
+
+@pytest.mark.parametrize(
+    "names", [("mobile / build",), ("mobile",), ("mobile / test (1/2)", "mobile / test (2/2)")]
+)
+def test_a_replaced_phone_suite_is_neither_red_nor_green(tmp_path, names):
+    older = [job("brand"), job("gate"), *_replaced(*names)]
+    w = _two_pushes(tmp_path, older, newer=[job("brand")])
+    assert rk.run_state(w, "ci.yml", G1, None, ("push",), {})[0] == "none"
+    # green_develop takes the newer commit; with that one red, never the untested older one
+    assert w.green_develop() == G2
+    assert _two_pushes(tmp_path, older, newer=[job("brand", "failure")]).green_develop() is None
+
+
+@pytest.mark.parametrize(
+    "older",
+    [
+        [job("brand", "failure"), *_replaced("mobile / build")],  # something else is red
+        [{**job("mobile / test (1/2)", "cancelled"), "steps": [{"name": "Set up job"}]}],  # it had started
+        [job("mobile / test (1/2)", "failure"), *_replaced("mobile / test (2/2)")],
+        [job("mobile / test", "cancelled")],  # no step list: not known
+        _replaced("relay / test"),  # only the phone suite is ever replaced
+    ],
+)
+def test_any_other_cancelled_or_failed_job_stays_red(tmp_path, older):
+    w = _two_pushes(tmp_path, older, newer=[job("brand")])
+    assert rk.run_state(w, "ci.yml", G1, None, ("push",), {})[0] == "red"
+
+
+def test_the_newest_push_replaced_by_a_late_older_one_is_not_red_either(tmp_path):
+    w = _two_pushes(tmp_path, _replaced("mobile / build"))
+    assert rk.run_state(w, "ci.yml", G1, None, ("push",), {})[0] == "none"
+
+
+def test_a_hand_started_run_is_never_taken_for_replaced(tmp_path):
+    runs = [run(G1, "workflow_dispatch", conclusion="cancelled", rid=1)]
+    w = world(tmp_path, runs={"ci.yml": runs}, jobs={"1": _replaced("mobile / build")})
+    assert rk.run_state(w, "ci.yml", G1, None, ("workflow_dispatch",), {})[0] == "red"
+
+
+def test_a_replaced_phone_suite_runs_nothing_again_and_opens_no_ticket(tmp_path):
+    # the newest finished push run is the replaced one: G1's phone suite still runs, DEV's waits behind it
+    runs = [
+        run(DEV, "push", status="in_progress", conclusion=None, at="2026-11-17T03:00:00Z", rid=3),
+        run(G2, "push", conclusion="cancelled", at="2026-11-17T02:00:00Z", rid=2),
+        run(G1, "push", at="2026-11-17T01:00:00Z", rid=1),
+    ]
+    jobs = {
+        "3": [job("mobile / build", None, "queued")],
+        "2": [job("brand"), *_replaced("mobile / build")],
+        "1": CI_JOBS,
+    }
+    st: dict = {}
+    w = world(tmp_path, runs={"ci.yml": runs}, jobs=jobs)
+    assert rk.develop_red(w, st, "ORCH-79") == [] and w.did == []
+
+
 def test_green_develop_ignores_known_red_and_the_rollup(tmp_path):
     runs = [run(G1, "push", conclusion="failure", rid=1)]
     jobs = {"1": [job(WIN_FULL, "failure"), job("gate", "failure"), job("mobile / test")]}
@@ -1403,6 +1938,20 @@ def test_red_develop_push_run_opens_the_red_develop_ticket_once(tmp_path, capsys
     assert out["state"]["develop_red_sha"] == DEV
     again = go(tmp_path, capsys, state=out["state"], runs=runs, jobs=jobs)
     assert not any(d.startswith("ticket:") for d in again["did"])
+
+
+# ORCH-6591: queue groups leave the short macOS check to develop, so a red one there must be seen and must
+# hold the release, and a commit whose Mac check still waits for a machine is no release candidate yet.
+def test_a_red_mac_smoke_on_develop_opens_the_ticket_and_stops_the_release(tmp_path, capsys):
+    mac = "cli-smoke / smoke (macos-15)"
+    runs = {"ci.yml": [run(DEV, "push", "failure", rid=7, attempt=2)], "e2e.yml": []}
+    red = {"7": [*CI_JOBS, job(mac, "failure"), job("gate", "failure")]}
+    assert "ticket:ci run is red on develop (dddddddd)" in go(tmp_path, capsys, runs=runs, jobs=red)["did"]
+    assert world(tmp_path, runs=runs, jobs=red).green_develop() is None
+    waits = {"7": [*CI_JOBS, job(mac, None, "queued")]}
+    assert world(tmp_path, runs=runs, jobs=waits).green_develop() is None
+    passed = {"7": [*CI_JOBS, job(mac)]}
+    assert world(tmp_path, runs=runs, jobs=passed).green_develop() == DEV
 
 
 def test_red_develop_with_an_open_ticket_makes_no_second(tmp_path, capsys):
@@ -2549,6 +3098,7 @@ def test_a_run_red_only_by_a_time_limit_runs_again_once(tmp_path, capsys):
     assert out["did"] == ["rerun:77"]
     assert out["state"]["release"]["phase"] == "testing" and out["state"]["release"]["retried"] == ["77"]
     assert "time limit" in out["lines"][-1]
+    assert out["state"]["release"]["second_try"] == [WIN12]
     again = go(
         tmp_path,
         capsys,
@@ -2561,8 +3111,8 @@ def test_a_run_red_only_by_a_time_limit_runs_again_once(tmp_path, capsys):
     assert again["did"] == ["ticket:ci run is red on develop (release 31 blocked)"]  # the second time is real
 
 
-def test_a_time_limit_with_a_failed_test_is_not_run_again(tmp_path, capsys):
-    out = go(
+def test_a_time_limit_with_a_failed_test_is_a_red_with_one_more_try(tmp_path, capsys):
+    out = red_twice(
         tmp_path,
         capsys,
         state={"release": in_testing()},
@@ -2574,7 +3124,7 @@ def test_a_time_limit_with_a_failed_test_is_not_run_again(tmp_path, capsys):
     assert out["did"] == ["ticket:ci run is red on develop (release 31 blocked)"]
 
 
-def test_a_time_limit_next_to_a_real_red_is_not_run_again(tmp_path, capsys):
+def test_a_time_limit_next_to_a_real_red_is_a_red_with_one_more_try(tmp_path, capsys):
     jobs = {
         "77": [
             {**job(WIN12, "cancelled"), "databaseId": 501},
@@ -2590,7 +3140,7 @@ def test_a_time_limit_next_to_a_real_red_is_not_run_again(tmp_path, capsys):
         time_limit=[501],
         passed_log=[501],
     )
-    assert not any(d.startswith("rerun:") for d in out["did"])
+    assert out["did"] == ["rerun:77"] and "time limit" not in out["lines"][-1]
 
 
 @pytest.mark.parametrize(
@@ -2635,6 +3185,36 @@ def test_open_prs_reads_every_open_pull_request_not_just_the_newest_60(tmp_path)
     w = rk.World(None, cfg(tmp_path))
     w._run = fake_run
     assert len(w.open_prs()) == 106
+
+
+def test_open_prs_gives_each_renamed_file_its_old_path(tmp_path):
+    # ORCH-5490: gh's list names only the new path; the security check needs the one the file came from
+    prs = [
+        {"number": 5, "files": [{"path": "attic/auth.rs", "changeType": "RENAMED"},
+                                {"path": "docs/a.md", "changeType": "MODIFIED"}]},
+        {"number": 6, "files": [{"path": "docs/a.md", "changeType": "MODIFIED"}]},
+        {"number": 7, "isDraft": True, "files": [{"path": "x.rs", "changeType": "RENAMED"}]},
+        {"number": 8, "files": [{"path": "y.rs", "changeType": "RENAMED"}]},
+    ]  # fmt: skip
+    asked = []
+
+    def fake_run(argv, cwd=None, timeout=120):
+        if "list" in argv:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(prs), "")
+        asked.append(argv[argv.index("--paginate") + 1])
+        if "/pulls/8/" in asked[-1]:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 502")
+        return subprocess.CompletedProcess(argv, 0, '["attic/auth.rs","relay/src/auth.rs"]\nnot json\n', "")
+
+    w = rk.World(None, cfg(tmp_path))
+    w._run = fake_run
+    got = {p["number"]: p["files"] for p in w.open_prs()}
+    assert got[5][0]["previousPath"] == "relay/src/auth.rs" and "previousPath" not in got[5][1]
+    # asked only for a pull request with a renamed file that is not a draft
+    assert [a.split("/pulls/")[1].split("/")[0] for a in asked] == ["5", "8"]
+    pats = secreview.patterns(None)
+    assert secreview.open_hits({"files": got[5]}, pats) == ["relay/src/auth.rs"]
+    assert secreview.open_hits({"files": got[8]}, pats)  # GitHub did not answer: counted as matched
 
 
 # ---- ORCH-2363: quarantined checks (quarantine.yml) never count; a red nightly run opens a later ticket
@@ -2716,6 +3296,31 @@ def test_a_red_orch_quarantine_nightly_opens_the_later_ticket(tmp_path, capsys):
         tmp_path, capsys, runs={"quarantine.yml": [nightly(DEV, "quarantine (nightly)", "failure", rid=93)]}
     )
     assert f"ticket:{rk.QUARANTINE_WORDS}" in out["did"] and out["state"]["quarantine_red_run"] == "93"
+
+
+# ---- ORCH-6325: the nightly known-flaws run (held package versions) opens a ticket with a helper
+def test_a_red_known_flaws_nightly_opens_one_ticket(tmp_path, capsys):
+    runs = {"known-flaws.yml": [nightly(DEV, "known-flaws (nightly)", "failure", rid=95)]}
+    out = go(tmp_path, capsys, runs=runs)
+    assert f"ticket:{rk.FLAWS_WORDS}" in out["did"] and out["state"]["flaws_red_run"] == "95"
+    again = go(tmp_path, capsys, state=out["state"], runs=runs)
+    assert not any(rk.FLAWS_WORDS in d or d.startswith("note:") for d in again["did"])
+
+
+def test_a_new_red_known_flaws_run_notes_the_open_ticket(tmp_path, capsys):
+    runs = {"known-flaws.yml": [nightly(DEV, "known-flaws (nightly)", "failure", rid=96)]}
+    open_t = [{"id": "t_f", "key": "ORCH-902", "status": "active", "title": rk.FLAWS_WORDS}]
+    out = go(tmp_path, capsys, runs=runs, tickets=open_t, state={"flaws_red_run": "95"})
+    assert not any(d.startswith(f"ticket:{rk.FLAWS_WORDS}") for d in out["did"])
+    assert any(d.startswith("note:Release keeper: still red. The known-flaws check") for d in out["did"])
+
+
+def test_a_green_known_flaws_run_opens_nothing_and_its_checks_never_count(tmp_path, capsys):
+    out = go(tmp_path, capsys, runs={"known-flaws.yml": [nightly(DEV, "known-flaws (nightly)", rid=97)]})
+    assert not any(rk.FLAWS_WORDS in d for d in out["did"])
+    red = {"workflowName": "known-flaws", "name": "check", "status": "COMPLETED", "conclusion": "FAILURE"}
+    ok = {"workflowName": "ci", "name": "gate", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    assert rk.checks_green([ok, red]) == "green" and rk.failed_checks([ok, red]) == []
 
 
 def test_world_runs_reads_an_orch_nightly_as_schedule_and_never_as_manual(tmp_path, monkeypatch):
@@ -3221,3 +3826,194 @@ def test_no_named_pull_request_falls_back_to_the_commit_subjects(tmp_path, monke
     )
     merged_release(tmp_path, merged_between=[], companion_log=["Companion: menu text"])
     assert "- Companion: menu text" in seen["note"]
+
+
+# ---- ORCH-5447: a dry run never calls a release "failed", and a refused Merge card is said
+def dry_pass(tmp_path, monkeypatch, **sim):
+    """One dry pass on the sim's reads, with the cut itself going the real dry way (nothing is run)."""
+
+    def real_cut(name):
+        orig = getattr(rk.World, name)
+
+        def cut(self, *a):
+            was, self.sim = self.sim, None
+            try:
+                return orig(self, *a)
+            finally:
+                self.sim = was
+
+        monkeypatch.setattr(rk.World, name, cut)
+
+    real_cut("cut")
+    real_cut("cut_fix")
+    sim.setdefault("heads", {"develop": DEV, "main": MAIN, "unreleased": UN3})
+    sim.setdefault("last_release", 30)
+    w = rk.World(None, cfg(tmp_path), sim, dry=True, known=KNOWN)
+    return rk.pass_once(w, {}, "ORCH-79", None), w.did
+
+
+def test_a_dry_run_says_the_release_would_be_cut(tmp_path, monkeypatch):
+    green = {"ci.yml": [run(DEV, "schedule")], "e2e.yml": [run(DEV, "schedule")]}
+    lines, did = dry_pass(tmp_path, monkeypatch, runs=green)
+    assert f"release 31: would be cut from {DEV[:8]}" in lines
+    assert not any("fail" in x for x in lines)
+    assert did == [f"cut:release 31 from {DEV[:8]}"]
+
+
+def test_a_real_cut_that_gave_nothing_still_says_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(rk.World, "cut", lambda *a: None)
+    green = {"ci.yml": [run(DEV, "schedule")], "e2e.yml": [run(DEV, "schedule")]}
+    assert "release 31: cut failed (see the log)" in go(tmp_path, runs=green)["lines"]
+
+
+def refused_card(tmp_path, state, error="Refused: This ticket is closed."):
+    return go(
+        tmp_path,
+        state=state,
+        open_release={"number": 9031},
+        prs=pr(),
+        ask={"returncode": 2, "stdout": "", "stderr": error},
+    )
+
+
+def test_a_refused_merge_card_is_kept_and_written_on_the_release_ticket_once(tmp_path):
+    one = refused_card(tmp_path, {"release": gate()})
+    rel = one["state"]["release"]
+    assert rel["phase"] == "gate" and rel["card_error"] == "This ticket is closed."
+    assert rel["card_at"] and rel["url"].endswith("/9031")
+    assert any("the Merge card was refused" in x for x in one["lines"])
+    assert [d for d in one["did"] if d.startswith("note:Release 31 is green")]
+    two = refused_card(tmp_path, one["state"])
+    assert not [d for d in two["did"] if d.startswith("note:")]
+    assert two["state"]["release"]["card_at"] == rel["card_at"]
+
+
+def test_a_saved_merge_card_forgets_the_refusal(tmp_path):
+    state = {"release": gate(card_error="x", card_at="2026-12-24T00:00:00+00:00")}
+    out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr())
+    rel = out["state"]["release"]
+    assert rel["phase"] == "card" and "card_error" not in rel and "card_at" not in rel
+
+
+def test_a_refusal_is_forgotten_once_the_checks_run_again(tmp_path):
+    state = {"release": gate(card_error="x", card_at="2026-12-24T00:00:00+00:00")}
+    busy = [{"name": "t", "status": "IN_PROGRESS"}, ROLLUP_DONE]
+    out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr(checks=busy))
+    assert "card_error" not in out["state"]["release"]
+
+
+def test_a_status_github_still_expects_is_not_a_failed_check():
+    """ORCH-5068: an expected status counted as red: the release's failed jobs were run again and a fix
+    ticket opened for a check that had not reported yet."""
+    rollup = [
+        {"context": "x", "state": "EXPECTED", "targetUrl": "https://github.com/o/r/actions/runs/7"},
+        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]
+    assert rk.failed_checks(rollup) == []
+    assert rk.failed_runs(rollup) == []
+
+
+def test_the_release_note_names_what_needed_a_second_try(tmp_path, capsys, monkeypatch):
+    notes = []
+    monkeypatch.setattr(rk.World, "note", lambda self, ref, text: notes.append(text))
+    go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card", second_try=["e2e (2/2)", "mobile / test"])},
+        open_release=None,
+        prs=pr("MERGED"),
+    )
+    assert "\nGreen only on the second try: e2e (2/2), mobile / test." in notes[-1]
+
+
+# ---- ORCH-6436: a run that was only cancelled is not red
+def _off_jobs(*extra):
+    return {
+        "77": [
+            {**job("mobile / test (1/2)", "cancelled"), "databaseId": 601},
+            {**job("workspace / test (ubuntu-latest, 1/2)"), "databaseId": 602},
+            job("gate", "failure"),
+            *extra,
+        ]
+    }
+
+
+def test_a_cancelled_release_run_drops_the_release_and_opens_no_ticket(tmp_path, capsys):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": in_testing()},
+        runs=_red_ci_runs(),
+        jobs=_off_jobs(),
+        called_off=[601],
+    )
+    assert not any(d.startswith(("ticket:", "rerun:")) for d in out["did"])
+    assert out["state"]["release"] is None and not out["state"].get("skip_sha")
+    assert out["state"]["cancelled_sha"] == DEV
+    assert "cancelled, not red" in out["lines"][-1]
+
+
+def test_the_same_commit_cancelled_twice_waits_for_develop_to_move(tmp_path, capsys):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": in_testing(), "cancelled_sha": DEV},
+        runs=_red_ci_runs(),
+        jobs=_off_jobs(),
+        called_off=[601],
+    )
+    assert out["state"]["skip_sha"] == DEV
+    assert not any(d.startswith("ticket:") for d in out["did"])
+
+
+@pytest.mark.parametrize(
+    "extra, off",
+    [
+        ([{**job("brand", "failure"), "databaseId": 603}], [601, 603]),  # something really failed
+        ([{**job(WIN12, "cancelled"), "databaseId": 604}], [601]),  # no cancel note: a time limit
+        (
+            [{**job("brand", "cancelled"), "databaseId": 605, "steps": [{"conclusion": "failure"}]}],
+            [601, 605],
+        ),
+    ],
+)
+def test_a_cancel_next_to_anything_else_stays_red(tmp_path, extra, off):
+    w = world(tmp_path, runs=_red_ci_runs(), jobs=_off_jobs(*extra), called_off=off)
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "red"
+
+
+def test_a_cancel_still_ending_other_jobs_is_pending(tmp_path):
+    w = world(
+        tmp_path,
+        runs=_red_ci_runs(),
+        jobs=_off_jobs(job("brand", None, "in_progress")),
+        called_off=[601],
+    )
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "pending"
+
+
+def test_a_cancelled_develop_push_opens_no_ticket(tmp_path):
+    runs = {"ci.yml": [run(G1, "push", conclusion="cancelled", rid=77)]}
+    w = world(tmp_path, runs=runs, jobs=_off_jobs(), called_off=[601])
+    assert rk.develop_red(w, {}, "ORCH-79") == [] and w.did == []
+
+
+@pytest.mark.parametrize(
+    "rec, real",
+    [
+        (None, False),
+        ({"phase": "cancelled"}, False),
+        ({"phase": "cancelled", "last": True}, True),
+        ({"phase": "stopped"}, True),
+        ({"phase": "gave-up"}, True),
+    ],
+)
+def test_only_a_hang_the_keeper_gave_up_on_is_a_real_red(rec, real):
+    assert rk.cihang.gave_up({"hung": {"7": rec} if rec else {}}, 7) is real
+
+
+def test_a_failed_job_is_red_without_any_cancel_note_being_read(tmp_path, monkeypatch):
+    jobs = _off_jobs({**job("brand", "failure"), "databaseId": 603})
+    w = world(tmp_path, runs=_red_ci_runs(), jobs=jobs)
+    monkeypatch.setattr(rk.cicancel, "called_off", lambda w, job_id: None)
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "red"

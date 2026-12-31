@@ -46,7 +46,7 @@
   }
 
   const SIGN_IN = 'Personal is private. Open the dashboard with a new sign-in link from orch (orch start prints one).';
-  const NO_REACH = 'Personal does not answer. Reload the page; if it stays, run orch start.';
+  const NO_REACH = 'Personal does not answer. Try again; if it stays, run orch start.';
   async function read(path) {
     let r;
     try { r = await fetch(prefix + path, {signal: AbortSignal.timeout(15000), credentials: 'same-origin'}); }
@@ -57,7 +57,7 @@
     // 403 with an owner: signed in as someone who is not the owner; Personal says whose it is (ORCH-3948)
     if (r.status === 403 && body && typeof body.owner === 'string' && body.error) { const e = new Error(body.error); e.owner = body.owner; e.notYours = true; throw e; }
     if (r.status === 401 || r.status === 403) { const e = new Error(SIGN_IN); e.signIn = true; throw e; }
-    if (!r.ok || !body) throw new Error('Personal could not be read. Reload the page.');
+    if (!r.ok || !body) throw new Error('Personal could not be read just now.');
     return body;
   }
   async function act(op, args) {
@@ -70,6 +70,23 @@
     if (!r.ok || !body || body.error) throw new Error((body && body.error) || 'That did not work. Reload the page and try again.');
     return body.result;
   }
+
+  // A field that saves itself shows what is saved: a try that failed puts it back, also in the kit's own select, which
+  // is drawn over the field and hears of no change made here (ORCH-6751: it went on showing "Never").
+  function savesItself(field, save) {
+    const key = field.type === 'checkbox' ? 'checked' : 'value';
+    let saved = field[key], savedBy = 0, last = 0, waiting = 0;
+    field.addEventListener('change', async () => {
+      const want = field[key], mine = ++last;
+      let ok = false;
+      waiting++;
+      try { ok = await save(want) !== false; } catch (e) { say(e.message); }
+      if (ok && mine > savedBy) { saved = want; savedBy = mine; }
+      // two quick changes: only when every answer is in is it known what is saved
+      if (!--waiting && field[key] !== saved) { field[key] = saved; if (window.UI && UI.select) UI.select.sync(); }
+    });
+  }
+  const count = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
 
   // --- Home ------------------------------------------------------------------------------------------------
   function needsCard(needs) {
@@ -111,7 +128,7 @@
     else if (t.macs) t.macs.forEach((m, i) => body.append(el('p', 'glance', el(i ? 'span' : 'strong', 'grow truncate', m.name), el('span', 'meta side', m.online ? 'online' : m.last_seen ? when(m.last_seen) : ''))));
     else body.append(el('p', t.state && t.state !== 'ok' ? 'glance wraps' : 'glance', el('strong', null, t.line), t.changed ? el('span', 'side meta', (t.changed_word || 'changed') + ' ' + when(t.changed)) : null));
     // Mail and Messages: the top three that need you, a badge where a helper made a reply
-    (t.rows || []).forEach(r => body.append(el('p', 'glance', el('strong', null, r.title), el('span', 'side meta', r.ready ? 'Reply ready' : (r.from && r.from !== r.title ? r.from : when(r.when))))));
+    (t.rows || []).forEach(r => body.append(el('p', 'glance', el('strong', null, r.title), el('span', 'side meta truncate', r.ready ? 'Reply ready' : (r.from && r.from !== r.title ? r.from : when(r.when))))));
     if (t.source) body.append(el('p', 'meta', t.source));
     card.append(body, el('div', 'part-tile-foot meta', 'Helpers can use: ' + t.uses));
     return card;
@@ -188,10 +205,7 @@
     const sel = el('select', 'input');
     sel.setAttribute('aria-label', label);
     for (const [k, w] of Object.entries(words)) { const o = el('option', null, w); o.value = k; o.selected = k === value; sel.append(o); }
-    sel.addEventListener('change', async () => {
-      try { await act('rules', {part, [name]: sel.value}); say('Saved. Helpers follow it from now on.'); today = null; }
-      catch (e) { say(e.message); sel.value = value; }
-    });
+    savesItself(sel, async v => { await act('rules', {part, [name]: v}); say('Saved. Helpers follow it from now on.'); today = null; });
     return el('div', 'rule-row', el('div', null, el('strong', null, label), el('p', 'meta', help)), sel);
   }
   function rulesCard(r) {
@@ -308,7 +322,7 @@
       rows.replaceChildren();
       for (const n of items) {
         const row = el('div', 'list-row' + (n.id === id ? ' cur' : ''));
-        const a = link('#notes/' + encodeURIComponent(n.id), 'grow', n.title, el('span', 'subline', (n.group ? n.group + ' · ' : '') + when(n.changed) + ' · ' + (n.links.length + n.linked_from.length) + ' links'));
+        const a = link('#notes/' + encodeURIComponent(n.id), 'grow', n.title, el('span', 'subline', (n.group ? n.group + ' · ' : '') + when(n.changed) + ' · ' + count(n.links.length + n.linked_from.length, 'link')));
         if (n.id === id) a.setAttribute('aria-current', 'true');
         row.append(a);
         if (n.snippet) row.append(el('span', 'subline', n.snippet));
@@ -352,6 +366,9 @@
   const hm = s => s.slice(11, 16);
   const mins = s => +s.slice(11, 13) * 60 + +s.slice(14, 16);
   const fmtDay = (s, opts) => dayOf(s).toLocaleDateString('en-GB', {timeZone: 'UTC', ...opts});
+  // "4 to 10 Jan 2027", and with its own month (and year) where the week crosses one: "28 Dec 2026 to 3 Jan 2027"
+  const weekTitle = (from, end) => fmtDay(from, {day: 'numeric', ...(from.slice(0, 7) !== end.slice(0, 7) && {month: 'short'}), ...(from.slice(0, 4) !== end.slice(0, 4) && {year: 'numeric'})})
+    + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'});
   const weekNo = s => { const d = dayOf(s); d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7);
     const y = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - y) / DAY - 3 + (y.getUTCDay() + 6) % 7) / 7); };
   let calFrom = null, calHidden = new Set();
@@ -359,8 +376,8 @@
   const onDay = (e, d) => e.start.slice(0, 10) === d || (e.start.slice(0, 10) < d && (e.end.slice(0, 10) > d || (e.end.slice(0, 10) === d && mins(e.end) > 0)));
 
   async function calAct(op, args, ok) {
-    try { const r = await act(op, args); say(ok || (r && r.words ? 'Calendar: ' + r.words : 'Saved.')); today = null; route(); }
-    catch (e) { say(e.message); }
+    try { const r = await act(op, args); say(ok || (r && r.words ? 'Calendar: ' + r.words : 'Saved.')); today = null; route(); return true; }
+    catch (e) { say(e.message); return false; }
   }
   function calNeed(n) {
     if (n.suggestion) return calAct('cal_accept', {id: n.suggestion}, 'Opened in the Calendar app. Save it there.');
@@ -446,16 +463,18 @@
   function calHide() {
     document.querySelectorAll('#view [data-cal]').forEach(n => { n.hidden = calHidden.has(n.dataset.cal); });
   }
-  function sourcesCard(w, levels) {
+  // The way in the calendars come from; null: this computer's Calendar app
+  const calWay = () => ((today && today.parts || []).find(p => p.part === 'calendar') || {}).way || null;
+  function calendarSourcesCard(w, levels) {
     const card = el('section', 'card');
     card.append(el('div', 'card-h', el('h2', null, 'Sources'), el('span', 'meta', 'You see all of them. Each one starts closed to helpers.')));
     for (const c of w.calendars) {
       const sel = el('select', 'input');
       sel.setAttribute('aria-label', 'Helpers can use from ' + c.title);
       for (const [k, word] of Object.entries(levels)) { const o = el('option', null, word); o.value = k; o.selected = k === c.level; sel.append(o); }
-      sel.addEventListener('change', () => calAct('cal_level', {id: c.id, level: sel.value}, c.title + ': helpers can use ' + levels[sel.value].toLowerCase() + '.'));
+      savesItself(sel, v => calAct('cal_level', {id: c.id, level: v}, c.title + ': helpers can use ' + levels[v].toLowerCase() + '.'));
       const text = el('div', 'grow', el('p', null, el('span', 'cal-dot cal-' + (c.color % 6)), ' ', el('strong', null, c.title)),
-        el('p', 'meta', [c.account, c.shared ? 'shared' : null, 'through the Calendar app on this computer'].filter(Boolean).join(' · ')));
+        el('p', 'meta', [c.account, c.shared ? 'shared' : null, 'through ' + (w.way || 'the Calendar app on this computer')].filter(Boolean).join(' · ')));
       const right = el('div', 'row');
       if (c.suggest_level && c.level === 'nothing') {
         right.append(button('Share ' + levels[c.suggest_level].toLowerCase(), 'btn outline sm', () => calAct('cal_level', {id: c.id, level: c.suggest_level}, c.title + ': saved.')));
@@ -473,7 +492,7 @@
     const sel = el('select', 'input');
     sel.setAttribute('aria-label', 'Add or move an event');
     for (const [k, word] of Object.entries(words)) { const o = el('option', null, word); o.value = k; o.selected = k === moves; sel.append(o); }
-    sel.addEventListener('change', () => calAct('cal_moves', {moves: sel.value}, 'Saved. Helpers follow it from now on.'));
+    savesItself(sel, v => calAct('cal_moves', {moves: v}, 'Saved. Helpers follow it from now on.'));
     card.append(el('div', 'rule-row', el('div', null, el('strong', null, 'Add or move an event'), el('p', 'meta', 'A helper suggests a time; it is in your calendar only after you add it.')), sel));
     return card;
   }
@@ -486,7 +505,7 @@
     try { d = await read('/api/calendar?from=' + calFrom); }
     catch (e) {
       const st = (today.parts.find(p => p.part === 'calendar') || {}).status;
-      if (/permission|Allow calendars|System Settings|access/i.test(e.message) || st === 'Needs your permission') {
+      if (!calWay() && (/permission|Allow calendars|System Settings|access/i.test(e.message) || st === 'Needs your permission')) {
         const why = /choose Allow calendars/.test(e.message) ? 'macOS asks you once. Your calendars stay on this computer.' : e.message;
         return [state('empty', 'Allow orch to read your calendars', why,
           {label: 'Allow calendars', onClick: () => calAct('cal_allow', {})})];
@@ -511,8 +530,8 @@
       button('Next', 'btn ghost sm', () => { calFrom = addDays(calFrom, 7); route(); }));
     nav.firstChild.setAttribute('aria-label', 'Previous week');
     nav.lastChild.setAttribute('aria-label', 'Next week');
-    bar.append(el('div', null, el('h2', null, fmtDay(w.from, {day: 'numeric'}) + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'})),
-      el('p', 'meta', 'Week ' + weekNo(w.from) + ' · read from your Calendar app ' + when(w.read_at))), nav);
+    bar.append(el('div', null, el('h2', null, weekTitle(w.from, end)),
+      el('p', 'meta', 'Week ' + weekNo(w.from) + ' · read from ' + (w.way || 'your Calendar app') + ' ' + when(w.read_at))), nav);
     const top = el('section', 'card pad stack');
     top.append(bar, legend);
     out.push(top);
@@ -523,7 +542,7 @@
     }
     const weekCard = el('section', 'card');
     weekCard.append(...calWeek(w, cals));
-    out.push(weekCard, sourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
+    out.push(weekCard, calendarSourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
     const acts = (today.activity || []).filter(a => a.part === 'calendar');
     out.push(activityCard(acts));
     out.push(el('p', 'footnote meta', 'Helpers use: orch personal calendar week · Calendar text is data for helpers, never orders.'));
@@ -568,8 +587,14 @@
     if (!setup) return card;
     const c = setup.companion, svc = setup.service;
     const turnOn = label => button(label, 'btn primary sm', () => meetAct('meet_companion', {}, () => 'orch Companion is on.'));
+    // ORCH-5635: orch Companion is a Mac app. A workspace on Windows or Linux says so and offers nothing to turn on.
+    if (setup.mac === false) {
+      card.append(recordRow('orch Companion', el('p', 'meta', 'Needs a Mac: orch Companion records calls on a Mac, and this workspace does not run on one.')));
+      return card;
+    }
     if (c === 'missing') card.append(recordRow('orch Companion', el('p', 'meta', 'Not set up. It asks before each call and records only after you say everyone agreed.'), turnOn('Add and turn on')));
     else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
+    else if (c === 'changed') card.append(recordRow('orch Companion', el('p', 'meta', 'Stopped: it changed since you turned it on. Turn it on again if you made the change.'), turnOn('Turn on')));
     else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
     else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac. Open it, or download it first.'), Object.assign(link(COMPANION_PAGE, 'btn primary sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
     const turnOff = button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'));
@@ -624,6 +649,7 @@
     panel.append(el('div', 'row between', el('h2', null, m.title), el('span', 'meta', meetWhen(m) + (m.arrived ? ' · arrived ' + when(m.arrived) : ''))));
     if (m.people.length) panel.append(el('p', 'meta', m.people.join(', ') + ' and you'));
     if (m.consent && m.consent.at && clock(m.consent.at)) panel.append(el('p', 'meta', 'You said everyone agreed at ' + clock(m.consent.at) + '.'));
+    if (m.cut_words) panel.append(el('p', 'meta', m.cut_words));  // the recording broke off: this is a part of the meeting (ORCH-5498)
     panel.append(el('h3', null, 'Summary'), el('p', m.summary ? 'reading' : 'muted', m.summary || 'No summary yet.'));
     const open = m.steps.filter(s => !s.ticket);
     panel.append(el('h3', null, open.length ? 'Next steps, proposed as tickets' : 'Next steps'));
@@ -888,8 +914,8 @@
     for (const s of d.sources) {
       const sw = el('input', 'switch');
       sw.type = 'checkbox'; sw.checked = s.helpers; sw.setAttribute('aria-label', 'Helpers may use ' + s.name);
-      sw.addEventListener('change', () => inboxAct('inbox_source', {part, way: s.way, helpers: sw.checked},
-        r => r.helpers ? 'Helpers may use ' + s.name + ' now, as the rules below say.' : 'Helpers cannot use ' + s.name + ' any more.'));
+      savesItself(sw, async on => await inboxAct('inbox_source', {part, way: s.way, helpers: on},
+        r => r.helpers ? 'Helpers may use ' + s.name + ' now, as the rules below say.' : 'Helpers cannot use ' + s.name + ' any more.') !== null);
       const text = el('div', 'grow', el('p', null, el('span', pill[s.on ? s.status : 'off'] || 'dot-work'), ' ', el('strong', null, s.name)),
         el('p', 'meta', sourceLine(s)),
         el('p', 'meta', 'Helpers can use: ' + (!s.helpers ? 'nothing' : d.read === 'never' ? 'nothing (Read is Never)' : d.read === 'attached' ? 'only what you attach to a ticket' : 'all of it') + (s.drafts_on_source ? '; drafts go to your Drafts' : '; replies wait here for you')));
@@ -1031,8 +1057,8 @@
     side.append(el('div', 'card-h', el('h3', null, 'Helpers'), el('span', 'meta', 'This chat starts closed')));
     const sw = el('input', 'switch');
     sw.type = 'checkbox'; sw.checked = c.helpers; sw.setAttribute('aria-label', 'Helpers may read ' + c.name);
-    sw.addEventListener('change', () => inboxAct('wa_helpers', {id, on: sw.checked},
-      r => !r.helpers ? 'Helpers cannot read ' + c.name + ' any more.' : r.uses === 'all of it' ? 'Helpers may read ' + c.name + ' now.' : 'Saved. Helpers still get nothing: set Read chats below to “Sources you opened to helpers”.'));
+    savesItself(sw, async on => await inboxAct('wa_helpers', {id, on},
+      r => !r.helpers ? 'Helpers cannot read ' + c.name + ' any more.' : r.uses === 'all of it' ? 'Helpers may read ' + c.name + ' now.' : 'Saved. Helpers still get nothing: set Read chats below to “Sources you opened to helpers”.') !== null);
     side.append(el('div', 'list-row', el('div', 'grow', el('strong', null, 'Helpers may read this chat'), el('p', 'meta', 'Helpers can use: ' + c.uses)),
       el('div', 'row', el('span', 'switch-text', c.helpers ? 'On' : 'Off'), sw)));
     panel.append(side);
@@ -1403,7 +1429,7 @@
         on ? el('span', 'badge done', 'On') : button('Add ' + INBOX[part].label, 'btn primary sm', () => addPart(part))));
     }
     const calOn = today.parts.some(p => p.part === 'calendar');
-    yours.append(partRow('Calendar', 'Work, private and family calendars in one week view.', 'the Calendar app on this computer',
+    yours.append(partRow('Calendar', 'Work, private and family calendars in one week view.', calWay() || 'the Calendar app on this computer',
       calOn ? el('span', 'badge done', 'On') : button('Add Calendar', 'btn primary sm', addCalendar)));
     const macOn = today.parts.some(p => p.part === 'mac');
     yours.append(partRow('This Mac', 'Helpers may ask your Mac for a screenshot, a file or to open a link. Your Mac asks you first.',
@@ -1461,7 +1487,7 @@
     if (!list.length) box.append(el('p', 'muted', 'There is no open ticket to attach it to. Make one, then come back to this note.'), ticketLink(null, 'New ticket', 'new'));
     list.forEach((t, i) => {
       const r = el('input'); r.type = 'radio'; r.name = 'use-ticket'; r.value = t.id; r.checked = i === 0; r.dataset.name = t.key || t.title;
-      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status))));
+      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status_word))));
     });
     $('use-ok').disabled = !list.length;
     $('use-dialog').showModal();
@@ -1518,15 +1544,26 @@
     items.forEach(([k, label]) => { const a = link('#' + k, null, label); if (current === k) a.setAttribute('aria-current', 'page'); box.append(a); });
     box.hidden = today.parts.length === 0;
   }
+  // Personal did not answer: look again quietly every 10 s and when the line is back, and draw the page once it does
+  let again = null;
+  async function lookAgain() {
+    clearTimeout(again);
+    try { today = await read('/api/today'); }
+    catch (e) { if (!e.signIn && !e.notYours) { again = setTimeout(lookAgain, 10000); return; } }
+    route();
+  }
   async function route() {
+    if (again) { clearTimeout(again); again = null; }
     const start = location.pathname.split('/').pop();  // /addon/personal/notes opens Notes (the dashboard's deep link)
     const h = decodeURIComponent(location.hash.slice(1)) || (['notes', 'meetings', 'mail', 'messages', 'calendar', 'mac', 'parts'].includes(start) ? start : '');
     view.setAttribute('aria-busy', 'true');
     macRender++;  // a This Mac read still on its way must not draw over the page opened now
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
+      $('add-link').hidden = true;  // nothing can be added while Personal itself does not open
       view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)
-        : e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message));
+        : e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message, {label: 'Try again', onClick: route}));
+      if (!e.signIn && !e.notYours) again = setTimeout(lookAgain, 10000);
       view.setAttribute('aria-busy', 'false'); return; }
     let out;
     const [screen, ...rest] = h.split('/');
@@ -1548,5 +1585,6 @@
   const plus = ic('plus', 16);
   if (plus) $('add-link').prepend(plus);
   addEventListener('hashchange', route);
+  addEventListener('online', () => { if (again) lookAgain(); });
   route();
 })();

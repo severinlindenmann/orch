@@ -70,7 +70,7 @@ Reviewer points not taken:
 | orch-core proof/signing leftovers in the repo | Remove them (one clean-up PR) |
 | Relay and publish clients: add-ons or core? | Keep them in the core as optional built-ins, opt-in; agents see no trace of them until turned on (R1.1) |
 | Add-on stylesheets and the copied kit | Merge into the master design system and add the style lint |
-| Windows testing | CLI smoke on Windows + macOS on every PR touching workspace/add-ons; full run nightly |
+| Windows testing | CLI smoke on Windows on every PR touching workspace/add-ons, on macOS after every merge into develop; full run nightly |
 | Sharing agent context | Summary plus picked items with a preview; full ticket opt-in per send |
 | Incoming work from other workspaces | Data, never instructions; runs only after the receiver's allow |
 
@@ -78,10 +78,11 @@ Reviewer points not taken:
 
 The repo check found places where the code already breaks the rules. Each one is a GitHub issue labelled `rules` (#794–#799):
 
-- **R4.1, banned concepts.** Still in the code:
-  - `workspace/src/orch/humanproof.py`, `pageproof.py`, `filesig.py`, `keystore.py`, `denyrules.py`;
-  - `contracts/human-proof.md` and its schema;
-  - `syncgate.py`.
+- **R4.1, banned concepts** (#799, closed). `humanproof.py`, `pageproof.py` and `denyrules.py` are gone from `workspace/src/orch/`.
+  Still in the repo:
+  - `workspace/src/orch/filesig.py` (did files change since a check), `keystore.py` (the keys a person saved) and `syncgate.py`
+    (holds writes while sync merges);
+  - `contracts/human-proof.md` and its schema.
 - **R1.1, relay/publish visible before opt-in?** Check help text, the skill, the AGENTS block and hints (#794).
 - **R1.2, the core names add-on packages.** `workspace/src/orch/addons.py` (`SHIPPED_ADDONS`), and "dashboard" is
   hard-coded in `chat.py` and `chat_groups.py`.

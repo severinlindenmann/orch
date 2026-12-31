@@ -103,6 +103,7 @@ function page(first) {
     act:(op, args) => ctx.window.orchAct(op, args),
     count:key => main.querySelectorAll('[data-key="' + key + '"]').length,
     text:() => main.textContent,
+    workspace:() => vm.runInContext('state.workspace', ctx),
     poll:async next => { replies.push(next); await vm.runInContext('refresh()', ctx); },
     h:(...a) => vm.runInContext('h', ctx)(...a),
   };
@@ -137,14 +138,16 @@ test('a change notice that arrives while a state fetch is running is not lost', 
   assert.equal(p.count('work-copy'), 1, 'the second notice fetched the state again');
 });
 
-test('a change notice that arrives while a change is being saved fetches once more after it', async () => {
+test('a change notice that arrives while a change is being saved is fetched at once, and once more after it', async () => {
   const p = page(state(ticket()));
   await tick(); await tick();
   let answer;
   p.replies.push(new Promise(r => { answer = r; }));
   const saving = p.act('ticket.edit', {ticket:'t_x', note:'hi', if_revision:4});
-  await p.refresh();                                  // dropped before: a write was under way
-  p.replies.push(state(ticket({note:'hi', work:{folders:[{branch:'orch/t_x', base:'abc', sub:'', host:'m'}]}, revision:6}), {rev:'c'}));
+  const work = {folders:[{branch:'orch/t_x', base:'abc', sub:'', host:'m'}]};
+  await p.poll(state(ticket({work, revision:5}), {rev:'a2', workspace:'demo two'}));  // ORCH-5740: it was held until the answer came
+  assert.equal(p.workspace(), 'demo two', 'the page goes on while the change is saved');
+  p.replies.push(state(ticket({note:'hi', work, revision:6}), {rev:'c'}));
   answer(state(ticket({note:'hi', revision:5}), {rev:'b'}));
   await saving; await tick(); await tick();
   assert.equal(p.count('work-copy'), 1);
@@ -191,17 +194,17 @@ test('a working ticket: one header line, no old Watch live, Stop in the bar, the
   assert.match(read('app.js'), /newCls = 'btn outline sm'/);
 });
 
-// ORCH-2347 (report r-1127-0539-ws): a helper on hold for its own command read as two states ("On hold" and "Running
+// ORCH-2347 (report r-1127-0539-ws): a helper on hold for its own command read as two states ("Waiting" and "Running
 // a command"), and its pull request read "No checks yet" in Results but "Conflict" in References.
 test('ORCH-2347: a helper waiting on its command is one state, and a conflicting pull request reads the same twice', async () => {
   const pr = 'https://github.com/o/r/pull/2984';
   const tk = ticket({status:'active', key:'ORCH-56', refs:[{kind:'github-pr', url:pr, title:'Atomic writes', status:'conflict',
     view:{kind:'github-pr', title:'Atomic writes', status:'conflict', label:'GitHub', icon:'github', group:'References'}}],
     checklist:[{id:'c1', text:'Open the pull request', done:true, evidence:[{type:'pr', ref:pr, at:'2026-11-27T05:00:00Z'}]}]});
-  const hold = {state:'waiting', word:'On hold', detail:'Waiting for its own command · 34 min'};
+  const hold = {state:'waiting', word:'Waiting', detail:'Waiting for its own command · 34 min'};
   const p = page(state(tk, {runs:{t_x:{running:true, age_seconds:3120, helper:hold, claim:{agent:'claude', mode:'live'}}}}));
   await tick(); await tick();
-  assert.match(p.main.querySelector('[data-key="ticket-kicker"]').textContent, /^ORCH-56·On hold·/, 'the one state word');
+  assert.match(p.main.querySelector('[data-key="ticket-kicker"]').textContent, /^ORCH-56·Waiting·/, 'the one state word');
   assert.equal(p.main.querySelector('[data-key="ticket-sentence"]').textContent, 'Waiting for its own command · 34 min.', 'and what it is on hold for');
   assert.doesNotMatch(p.text(), /Running a command|In line/, 'no second state');
   assert.match(p.main.querySelector('.ref-state').textContent, /^Conflict$/, 'References');

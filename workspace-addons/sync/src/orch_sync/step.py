@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from orch import macheld, procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
-from . import cli, hiding, history, incoming, merge, paths, pause, records, repo, scan, stagecache
+from . import cli, hiding, history, incoming, merge, paths, pause, records, removals, repo, scan, stagecache
 from . import problems as storage
 
 MB = 1_000_000
@@ -81,7 +81,7 @@ STATE = "run/sync/state.json"
 
 def write(root, relative, data):
     p = repo.safe(root, relative)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    repo.make_folder(root, p.parent)
     try:
         mode = stat.S_IMODE(p.stat().st_mode)
     except FileNotFoundError:
@@ -234,6 +234,17 @@ def blobs(root, oids, size_of):
         chunk, used = ([o], size_of[o]) if o is not None else ([], 0)
 
 
+def _findings(root, path, oid_, data):
+    """pause.findings, with a blob the scan finds nothing at all in remembered: no later choice can change that. Such
+    a blob is read once, not twice (ORCH-6751: that was half of a pass)."""
+    if scan.scan_blob(path, data):
+        return pause.findings(root, path, data)
+    if len(_CLEAN) >= _CLEAN_MAX:
+        _CLEAN.clear()
+    _CLEAN[(path, oid_)] = True
+    return []
+
+
 def validate_tree(root, tree):
     seen, total, folders = {}, 0, {}
     rows = entries(root, tree)
@@ -244,7 +255,7 @@ def validate_tree(root, tree):
             raise repo.Refused("Tree contains a refused path or file mode")
         for i in range(1, len(path.split("/")) + 1):
             prefix = "/".join(path.split("/")[:i])
-            if seen.setdefault(prefix.casefold(), prefix) != prefix:
+            if seen.setdefault(incoming._fold(prefix), prefix) != prefix:  # as the other computer checks it
                 raise repo.Refused("Case-fold collision")
     size_of = sizes(root, [e[1] for e in rows.values()])
     for path, entry in rows.items():
@@ -265,14 +276,8 @@ def validate_tree(root, tree):
     docs = {}
     for oid_, data in blobs(root, by_oid, size_of):
         for path in by_oid[oid_]:
-            if (path, oid_) not in _CLEAN:
-                findings = pause.findings(root, path, data)
-                if findings:
-                    raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
-                if not scan.scan_blob(path, data):  # nothing at all: no later choice can change that
-                    if len(_CLEAN) >= _CLEAN_MAX:
-                        _CLEAN.clear()
-                    _CLEAN[(path, oid_)] = True
+            if (path, oid_) not in _CLEAN and (findings := _findings(root, path, oid_, data)):
+                raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
             if is_doc(path):
                 docs[path] = document(path, data)
                 if docs[path].get("general") is True:
@@ -281,29 +286,68 @@ def validate_tree(root, tree):
         if paths.ARTIFACT.fullmatch(path):
             owner = "/".join(path.split("/")[:2]) + ".json"
             if owner not in rows:
-                raise repo.Refused(f"Artifact has no ticket: {path}")
+                raise repo.Refused(f"File has no ticket: {path}")
             if docs[owner].get("general") is True:
                 raise repo.Refused("General ticket stays local")
     if total > repo.LARGEST_TREE or any(n > 200 or size > 200 * MB for n, size in folders.values()):
         raise repo.Refused("Too much to sync")
 
 
-def deletions(old, new, root=None, *, allowed=frozenset()):
-    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
-    they count for nothing here."""
-    gone = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
+_CORE_CLEAN = {}  # {(path, blob id): True}: the core's check found nothing in it (per process, as _CLEAN)
+NAMED = 20  # this many files of one pass are named in its pause; the next pass names the next ones
+
+
+def check_unsent(root, tree, url, state):
+    """ORCH-5832: what this pass would send and the remote does not have yet also goes through the core's own check.
+    Pauses with every file it finds something in. What is there already is not asked about again: it has left, so a
+    workspace that syncs since before this check goes on."""
+    same = state.get("remote_url") == url  # another address has nothing of this yet
+    sent = entries(root, oid(root, "refs/remotes/origin/orch-state")) if same else {}
+    there = {e[1] for e in sent.values()}
+    todo = {}
+    for path, e in entries(root, tree).items():
+        if e[1] not in there and (path, e[1]) not in _CORE_CLEAN:
+            todo.setdefault(e[1], []).append(path)
+    found = []
+    for oid_, data in blobs(root, todo, sizes(root, todo)):
+        for path in todo[oid_]:
+            if not scan.core_finds(path, data):  # nothing at all: also true for another address
+                if len(_CORE_CLEAN) >= _CLEAN_MAX:
+                    _CORE_CLEAN.clear()
+                _CORE_CLEAN[(path, oid_)] = True
+            elif (
+                path not in sent
+                or not paths.TICKET.fullmatch(path)
+                or scan.core_finds(path, data, blob(root, sent[path]))
+            ):
+                found.append(path)
+    if found:
+        found = sorted(found)[:NAMED]
+        raise pause.Pause(f"Not synced: {found[0]}: secret", found)
+
+
+def gone(old, new, root=None):
+    """The files of tickets that go from `old` to `new`."""
+    out = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
     if root is not None:
         # Fable A7 (incoming only): an artifact cut to less than half its size counts as removed too.
         size = lambda e: int(repo.git(root, "cat-file", "-s", e[1]).stdout)
-        gone += [
+        out += [
             p
             for p in old.keys() & new.keys()
             if paths.ARTIFACT.fullmatch(p) and old[p] != new[p] and size(new[p]) * 2 < size(old[p])
         ]
+    return out
+
+
+def deletions(old, new, root=None, *, allowed=frozenset(), before=()):
+    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
+    they count for nothing here. `before`: what other computers removed in the last day (removals.recent)."""
+    went = gone(old, new, root)
     if allowed:  # ORCH-3836: a person's Delete them covers exactly the copy it names
-        gone = [p for p in gone if f"{p}:{old[p][1]}" not in allowed]
-    if incoming.many_removed(gone, old, incoming=root is not None):
-        raise pause.Pause(f"Many files were removed ({len(gone)}). Apply?", gone)
+        went = [p for p in went if f"{p}:{old[p][1]}" not in allowed]
+    if removals.many(went, old, before, incoming=root is not None):
+        raise pause.Pause(removals.words(len(went), len({*before} - {*went})), went)
 
 
 STAT_CACHE = "run/sync/stage.index"  # the last pass's staging index: git's own lstat cache, never synced
@@ -327,7 +371,7 @@ def _read_tree_cached(root, head, index):
 def _save_stat_cache(root, index):
     try:
         target = repo.safe(root, STAT_CACHE)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, target.parent)
         part = target.with_name(target.name + ".part")
         shutil.copy2(index, part)
         os.replace(part, target)
@@ -350,37 +394,117 @@ def _add_all(root, index, paths_to_add):
         )
 
 
-def stage(root, head, index, state, now):
+def one_name_each(root, names, old):
+    """(names, left): two of a ticket's files whose names other systems read as one (Plan and plan, ü as one and as two
+    characters) cannot both be saved. The one saved before stays, else the first; `left` holds the others. On a disk
+    that itself reads them as one (macOS, Windows) it is one file in a new spelling: it goes on under the saved one."""
+    spelled = {}
+    files = {p: _folds(p) for p in names if paths.ARTIFACT.fullmatch(p) and paths.allowed(p)}
+    for prefixes in files.values():
+        for fold, prefix in prefixes:
+            spelled.setdefault(fold, set()).add(prefix)
+    if all(len(s) == 1 for s in spelled.values()):
+        return names, set()
+    names, left, taken = set(names), set(), {}
+    for path in sorted(files, key=lambda p: (p not in old, p)):
+        here = _file_id(root, path)
+        if here is None and path in old:
+            continue  # gone: its place is free
+        if all(taken.get(fold, prefix) == prefix for fold, prefix in files[path]):
+            taken.update(files[path])
+            continue
+        fold, prefix = next((f, p) for f, p in reversed(files[path]) if f in taken)
+        same = taken[fold] + path[len(prefix) :]
+        names.discard(path)
+        if here is not None and here == _file_id(root, same):
+            names.add(same)
+            taken.update(_folds(same))
+        else:
+            left.add(path)
+    return names, left
+
+
+def _folds(path):
+    """[(what other systems compare, as written)] of every folder of a path and the path itself."""
+    parts = path.split("/")
+    return [(incoming._fold(p), p) for p in ("/".join(parts[:i]) for i in range(1, len(parts) + 1))]
+
+
+def _file_id(root, path):
+    try:
+        info = repo.safe(root, path).lstat()
+    except (repo.Refused, OSError):
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _hold_unchecked(root, index, old, theirs):
+    """ORCH-6567: a new or changed file that cannot be checked for passwords waits by itself: it keeps the version
+    of the last copy (or none), everything else goes on. Returns the waiting paths. A file with a found password,
+    and one the other computer changed too (`theirs`), stays in: validate_tree pauses the pass as before."""
+    rows = entries(root, repo.git(root, "write-tree", index=index).stdout.decode().strip())
+    by_oid = {}
+    for path, entry in rows.items():
+        new = old.get(path) != entry and (path, entry[1]) not in _CLEAN
+        if new and paths.ARTIFACT.fullmatch(path) and path not in theirs:
+            by_oid.setdefault(entry[1], []).append(path)
+    held = []
+    for oid_, data in blobs(root, by_oid, sizes(root, by_oid)):
+        for path in by_oid[oid_]:
+            found = _findings(root, path, oid_, data)
+            if found and all(f.code == "cannot-check" for f in found):
+                held.append(path)
+    for path in held:
+        if path in old:
+            mode, obj = old[path]
+            repo.git(root, "update-index", "--add", "--cacheinfo", f"{mode},{obj},{path}", index=index)
+        else:
+            repo.git(root, "update-index", "--force-remove", "--", path, index=index)
+    return sorted(held)
+
+
+def stage(root, head, index, state, now, theirs=frozenset()):
     old = entries(root, head)
     repo.git(root, "read-tree", head or "--empty")
     _read_tree_cached(root, head, index)
     to_add, shown = [], {}
     names = set(old)
-    work = repo.safe(root, "")
-    for parent, dirs, files in os.walk(repo.safe(root, "tickets"), followlinks=False):
-        dirs[:] = [d for d in dirs if not (Path(parent) / d).is_symlink()]
-        names.update((Path(parent) / f).relative_to(work).as_posix() for f in files)
+    names.update(path for path, _ in repo.files_below(root, "tickets"))
     names.add("ticket-counter.json")
+    names, doubles = one_name_each(root, names, old)
     generals, preserved = set(), set()
-    odd = 0
     left = cli.read(root, "left-out")  # Leave it out (pause.leave_out): checked per path against its bytes
     unreadable_told = False
     mac_held = macheld.hashes(root)  # files from This Mac (None: the list cannot be read, hold them all)
     spent = set()  # allowed ticket deletions used in this pass (ORCH-3833)
-    for path in sorted(names):
-        if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
-            continue  # The index already contains HEAD's artifacts.
-        if not paths.allowed(path) or any(path.startswith(f"tickets/{tid}/") for tid in generals):
+    for path in sorted(names | doubles):
+        if any(path.startswith(f"tickets/{tid}/") for tid in spent):  # left deleted: its files go with it
             if path in old:
                 repo.git(root, "update-index", "--force-remove", "--", path, index=index)
-            elif (
-                paths.odd_name(path)
-                and odd < 50
-                and not any(path.startswith(f"tickets/{tid}/") for tid in generals)
+            try:
+                here = repo.safe(root, path).exists()
+            except repo.Refused:  # a link: it stays, as links do, and never stops the backup
+                here = True
+            if here:  # only here, or changed since the last backup: never lost
+                state["skipped"].append(f"{paths.shown(path)}: {paths.NO_TICKET}")
+            continue
+        if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
+            continue  # The index already contains HEAD's artifacts.
+        general = any(path.startswith(f"tickets/{tid}/") for tid in generals)
+        why = None
+        if path not in old and not general:
+            why = paths.SAME_NAME if path in doubles else paths.left_here(path)
+            if (
+                path.startswith("tickets/")
+                and "/".join(path.split("/")[:2]).removesuffix(".json") + ".json" not in names
             ):
-                # never silent: a file named "Grüße.pdf" would else be missing on the other computer unseen
-                odd += 1
-                state["skipped"].append(f"{path}: {paths.ODD_NAME}")
+                # a file left behind by a ticket: alone it would stop the whole backup (validate_tree)
+                why = paths.NO_TICKET if paths.allowed(path) else None
+        if why or general or path in doubles or not paths.allowed(path):
+            if path in old:
+                repo.git(root, "update-index", "--force-remove", "--", path, index=index)
+            elif why:  # never silent: the file would else be missing in the backup unseen
+                state["skipped"].append(f"{paths.shown(path)}: {why}")
             continue
         tid = path.split("/")[1].removesuffix(".json") if path.startswith("tickets/") else "key"
         with tickets.sync_apply(root, tid):
@@ -460,6 +584,7 @@ def stage(root, head, index, state, now):
     _add_all(root, index, to_add)
     for path, copy in shown.items():
         put(root, index, path, copy)
+    state["waiting"] = _hold_unchecked(root, index, old, theirs)
     # Purge only excluded folders whose ticket JSON was never tracked in HEAD.
     excluded = {
         p
@@ -490,7 +615,10 @@ def stage(root, head, index, state, now):
     deletions(
         {p: e for p, e in old.items() if p not in excluded and p not in moved},
         rows,
-        allowed=pause.deletable(root, prune=old),
+        allowed=pause.deletable(root, prune=old)
+        | {
+            f"{p}:{e[1]}" for p, e in old.items() if p.split("/")[0] == "tickets" and p.split("/")[1] in spent
+        },
     )
     validate_tree(root, tree)  # every byte, including unchanged staged blobs
     held = {Path(p).stem for p in entries(root, tree) if paths.TICKET.fullmatch(p)}
@@ -616,6 +744,39 @@ def reach_gate(root, counters, keys, decisions):
         raise pause.Pause(pause.JUMP, ["ticket-counter.json"])
 
 
+def _whole_tickets(root, index, ours, theirs, allowed, merges, now):
+    """A ticket one computer left deleted (its files went with it) and the other goes on with stays whole: git takes
+    each file by itself and would bring the ticket without its files, or a new file without its ticket (ORCH-6751).
+    ours, theirs: what each computer really has. A file its own computer removed stays removed."""
+
+    def now_there():
+        return entries(root, repo.git(root, "write-tree", index=index).stdout.decode().strip())
+
+    rows = now_there()
+    owner = lambda path: "/".join(path.split("/")[:2]) + ".json"
+    for path in sorted({owner(p) for p in rows if paths.ARTIFACT.fullmatch(p)} - rows.keys()):
+        if path in theirs:
+            doc = document(path, blob(root, theirs[path]))
+            merges[path] = {"base": {}, "local": {}, "remote": doc, "now": now}
+            data = merge_document(root, path, {}, {}, doc, now)
+            put(root, index, path, blob(root, theirs[path]) if data == doc else encoded(data))
+        elif path in ours:
+            put(root, index, path, blob(root, ours[path]))
+    rows = now_there()
+    for has, lacks in ((ours, theirs), (theirs, ours)):
+        for path, (mode, obj) in has.items():
+            ticket = owner(path)
+            if (
+                paths.ARTIFACT.fullmatch(path)
+                and path not in rows
+                and ticket in rows
+                and ticket in has
+                and ticket not in lacks
+                and f"{path}:{obj}" not in allowed
+            ):
+                repo.git(root, "update-index", "--add", "--cacheinfo", f"{mode},{obj},{path}", index=index)
+
+
 def merged_tree(root, head, remote, index, now, first=False):
     checked_remote = pause.checked_tree(root, remote, index)
     ancestor = repo.git(root, "merge-base", head, remote, allowed_codes=(0, 1)).stdout.decode().strip()
@@ -728,6 +889,8 @@ def merged_tree(root, head, remote, index, now, first=False):
             continue
         versions = conflicts.get(path, {1: base.get(path), 2: ours.get(path), 3: theirs[path]})
         b, a, t = [incoming.strict_load(blob(root, versions.get(n)) or b"{}") for n in (1, 2, 3)]
+        if path not in ours:
+            b = a = {}  # left deleted here and changed there: it comes back as the other computer has it
         if path == "ticket-counter.json":
             doc = merge.merge_counter(b, a, t)
         else:
@@ -762,10 +925,18 @@ def merged_tree(root, head, remote, index, now, first=False):
             data = data if doc == original else encoded(doc)
             document(path, data)
         put(root, index, path, data)
+    if base:  # without a common past nobody deleted anything
+        _whole_tickets(root, index, ours, entries(root, remote), pause.deletable(root), merges, now)
     renumber(root, index, now, merges, held={Path(p).stem for p in ours if paths.TICKET.fullmatch(p)})
     tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
     validate_tree(root, tree)
-    deletions(ours, entries(root, tree), root, allowed=pause.deletable(root))
+    deletions(
+        ours,
+        entries(root, tree),
+        root,
+        allowed=pause.deletable(root),
+        before=removals.recent(root, now, ours),
+    )
     return tree, merges
 
 
@@ -850,6 +1021,36 @@ def renumber(root, index, now, merges=None, *, held, live=False):
                 write(root, "ticket-counter.json", encoded(counter))
 
 
+def _note_arrived(root, path, current, data):
+    """ORCH-5833: the cards this file brings were not asked on this computer; the core keeps which ones."""
+    try:
+        from orch import arrived
+    except ImportError:  # an older orch: its cards have no such line
+        return
+    with contextlib.suppress(ValueError, RecursionError):
+        arrived.note(
+            root,
+            path.split("/")[1].removesuffix(".json"),
+            json.loads(current) if current else None,
+            json.loads(data),
+        )
+
+
+def _note_synced(root, current, data, remote):
+    """With the helper sandbox on, orch goes by its own note: a Done from another computer and a question that got a
+    new number are noted before the file has them (startnote.synced). A lock that is busy: the next pass tries again.
+    """
+    from orch import startnote
+
+    if not hasattr(startnote, "synced"):  # an older orch
+        return
+    try:
+        startnote.synced(root, json.loads(current) if current else None, json.loads(data), remote)
+    except (repo.CoreRefused, OSError):
+        if not startnote.unreadable(root):  # a damaged note: nothing counts until a person looks
+            raise Busy("the sandbox's note: busy") from None
+
+
 def apply(root, old, new, state, merges=None):
     before, after = entries(root, old), entries(root, new)
     changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
@@ -906,9 +1107,14 @@ def apply(root, old, new, state, merges=None):
             if data is not None and current not in (None, previous) and paths.TICKET.fullmatch(path):
                 data = hiding.restore(root, path, data, current)
             plan.append((path, p, current, data))
+        for path, _, current, data in plan:
+            if data is not None and paths.TICKET.fullmatch(path):
+                _note_synced(root, current, data, (merges or {}).get(path, {}).get("remote"))
         for path, p, current, data in plan:
             if (p.read_bytes() if p.is_file() else None) != current:
                 raise Busy(f"{path}: busy")  # a plain file writer slipped in since the check
+            if data is not None and paths.TICKET.fullmatch(path):
+                _note_arrived(root, path, current, data)
             try:
                 if data is None:
                     p.unlink(missing_ok=True)
@@ -921,6 +1127,11 @@ def apply(root, old, new, state, merges=None):
     repo.git(root, "update-index", "--refresh", allowed_codes=(0, 1))
 
 
+# Another pass runs: not a problem of this one. The words the core (orch.syncgate) refuses with, before this
+# add-on's own lock does (ORCH-6542); a test holds the core's lock and compares.
+BUSY = "orch is already syncing. Try again in a moment."
+
+
 @contextlib.contextmanager
 def step_lock(root):
     p = repo.safe(root, "run/sync/step.lock")
@@ -929,7 +1140,7 @@ def step_lock(root):
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
             if not _lock_stale(p):
-                raise repo.Refused("Sync is already running") from None
+                raise repo.Refused(BUSY) from None
             p.unlink(missing_ok=True)
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -1041,6 +1252,7 @@ def _run(root, reason, now, remote_allowed):
         started = oid(root, "HEAD")  # for the history line: what this pass changed
         for attempt in range(2):
             head, remote, offline = oid(root, "HEAD"), None, False
+            theirs = set()  # what the other computer changed since the common copy
             url = settings.get("remote")
             if network:
                 if not url:
@@ -1075,6 +1287,8 @@ def _run(root, reason, now, remote_allowed):
                             repo.git(root, "merge-base", head, remote, allowed_codes=(0, 1)) if head else None
                         )
                         base = (common.stdout.decode().strip() or None) if common else None
+                        before, after = entries(root, base), entries(root, remote)
+                        theirs = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
                         checked_ref = remote
                         if pause.choices(root, remote):
                             with tempfile.TemporaryDirectory(dir=repo.local_dir(root)) as folder:
@@ -1086,6 +1300,7 @@ def _run(root, reason, now, remote_allowed):
                             local=head,
                             gone=_renamed_away(root),
                             deletable=pause.deletable(root),
+                            before=removals.recent(root, now, entries(root, head)),
                         )
                         problems = [
                             p
@@ -1117,7 +1332,7 @@ def _run(root, reason, now, remote_allowed):
                             remote = result.commit
                         validate_tree(root, result.commit)
             scratch_root = repo.safe(root, "run/tmp-sync")
-            scratch_root.mkdir(parents=True, exist_ok=True)
+            repo.make_folder(root, scratch_root)
             with tempfile.TemporaryDirectory(dir=scratch_root) as scratch:
                 index = Path(scratch) / "index"
                 with syncgate.hold(root):
@@ -1132,9 +1347,12 @@ def _run(root, reason, now, remote_allowed):
                             if "merges" not in pending:
                                 raise Busy("Pending merge needs a fresh check: busy")
                             apply(root, head, pending["new"], state, pending["merges"])
+                            _count_removed(root, now, head, pending["new"])
                             head = pending["new"]
                         repo.safe(root, "run/sync/pending.json").unlink()
-                    tree = stage(root, head, index, state, now)
+                    tree = stage(root, head, index, state, now, theirs)
+                    if network:
+                        check_unsent(root, tree, url, state)
                     if not head or tree != oid(root, head + "^{tree}"):
                         new = commit(root, tree, [head], now)
                         repo.git(root, "update-ref", "refs/heads/orch-state", new, head or "0" * 40)
@@ -1178,6 +1396,7 @@ def _run(root, reason, now, remote_allowed):
                         )
                         with syncgate.hold(root):
                             apply(root, head, new, state, merges)
+                            _count_removed(root, now, head, new)
                         repo.safe(root, "run/sync/pending.json").unlink()
                         head = new
                 if not network:
@@ -1270,6 +1489,11 @@ def _idle(root, seen, previous, settings, network):
         except (ValueError, OSError):
             return None
     return head
+
+
+def _count_removed(root, now, head, new):
+    """ORCH-5834: what this pass took away here counts for a day."""
+    removals.note(root, now, entries(root, head), entries(root, new), pause.deletable(root))
 
 
 def _case_names(root, head, problems):

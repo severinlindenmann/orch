@@ -76,6 +76,11 @@ def test_stop_and_clean_rules_start_as_a_try_run():
         ({"limits": {"per_hour": 10}}, "at most 3 times an hour"),
         ({"watch": {"programs": "x", "started_by": "anyone"}}, "a person allows it wider"),
         ({"title": "<b>x</b>"}, "plain title"),
+        ({"when": {"metric": "count", "over": 1, "and": 5}}, "a second number"),
+        ({"when": {"metric": "count", "over": 1, "and": {"metric": "free_gb", "over": 1}}}, "measures one of"),
+        ({"when": {"metric": "count", "over": 1, "and": {"metric": "cpu_pct"}}}, "exactly one threshold"),
+        ({"when": {"metric": "count", "over": 1, "and": {"metric": "count", "over": 2}}}, "another number"),
+        ({"when": {"metric": "count", "over": 1, "and": {"metric": "cpu_pct", "over": 2, "for": "1m"}}}, "belong"),
         ({"computer": "relay"}, "computer or its disks"),  # a program rule on another computer (ORCH-3578)
         ({"computer": "Relay Server"}, '"this", "others"'),
     ],
@@ -189,6 +194,45 @@ def test_hysteresis_clears_only_under_the_clear_level():
 def test_missing_number_neither_fires_nor_clears():
     events, ep = _run(MEM, [95] * 6 + [None, None])
     assert events[-2:] == [None, None] and ep["firing"]
+
+
+LOAD = next(r for r in rules.builtins() if r["id"] == "b-load-busy")
+
+
+def _run2(seq):
+    ep, events = None, []
+    for i, (load, cpu) in enumerate(seq):
+        ev, ep = judge.step(LOAD, load, ep, i * 60.0, cpu)
+        events.append(ev)
+    return events
+
+
+def test_two_numbers_must_both_hold_the_whole_time():
+    assert set(_run2([(2.0, 45)] * 8)) == {None}
+    assert set(_run2([(0.9, 95)] * 8)) == {None}
+    assert _run2([(2.0, 95)] * 6)[-1] == "fire"
+    assert "fire" not in _run2([(2.0, 95)] * 4 + [(2.0, 45)] + [(2.0, 95)] * 5)  # a free minute starts the wait again
+
+
+def test_either_number_back_under_its_clear_level_ends_it():
+    busy = [(2.0, 95)] * 6
+    assert _run2([*busy, (2.0, 60), (2.0, 50)])[-2:] == ["still", "clear"]
+    assert _run2([*busy, (0.9, 95), (0.8, 95)])[-2:] == ["still", "clear"]
+
+
+def test_a_missing_second_number_neither_starts_nor_breaks_nor_keeps():
+    assert set(_run2([(2.0, None)] * 8)) == {None}
+    assert _run2([(2.0, 95)] * 3 + [(2.0, None)] + [(2.0, 95)] * 2)[-1] == "fire"
+    assert _run2([(2.0, 95)] * 6 + [(2.0, None), (0.4, None)])[-2:] == ["still", "clear"]
+    # the load calm while the second number is missing: the wait starts again
+    assert set(_run2([(2.0, 95)] * 3 + [(0.4, None)] + [(2.0, 95)] * 3)) == {None}
+
+
+def test_the_load_rule_says_both_numbers_it_watches():
+    line = rules.describe(LOAD)
+    assert line == "this computer: load_per_core over 1.0 and cpu_pct over 70 for 5m -> hold_starts"
+    over = {r["id"]: r for r in rules.builtins({"b-load-busy": {"when": {"over": 2}}})}["b-load-busy"]
+    assert over["when"]["over"] == 2 and over["when"]["and"]["over"] == 70  # a person's own line keeps the second
 
 
 def test_under_threshold_and_zero_for():

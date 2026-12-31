@@ -17,7 +17,7 @@ const GAP = sel => {
 module.exports = {
   name: 'Chats and terminals open at the newest line and stay there, unless the person scrolled up',
   covers: ['page:ticket', 'page:chat'],
-  async run({ page, ids, open, reload, must, orch, orchAsPerson, python, shot, addonOn, addonOff }) {
+  async run({ page, ids, open, reload, must, orch, orchAsPerson, python, act, shot, addonOn, addonOff }) {
     const fails = [];
     const fail = m => { fails.push(m); console.log('   - ' + m); };
     const sp = JSON.parse(orch('space', 'new', 'Photo archive', '--goal', 'Every photo found in a minute', '--json')).space;
@@ -45,8 +45,9 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       'retry: 600000\n\nevent: hello\ndata: {"typing_allowed":false,"page":"p1"}\n\nevent: screen\ndata: ' +
       JSON.stringify({ cols: 100, rows: 30, data: Buffer.from(screen).toString('base64') }) + '\n\n' }));
     await page.route(/\/api\/term\/(size|typing)$/, route => route.fulfill({ contentType: 'application/json', body: '{}' }));
+    // its last line moves with every message, as a helper's does: a chat where nothing moves is read once a minute only
     await page.route(/\/api\/sessions(\?.*)?$/, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(
-      { sessions: [{ id: tid, kind: '', status: 'working', word: 'Working', lines: [], started: true }] }) }));
+      { sessions: [{ id: tid, kind: '', status: 'working', word: 'Working', lines: [`line ${turns.length}`], started: true }] }) }));
     await page.route(/\/api\/state(\?.*)?$/, async route => {
       const res = await route.fetch();
       if (res.status() !== 200) return route.fulfill({ response: res });
@@ -101,6 +102,13 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
     addonOn('automation');
     orchAsPerson('automation', 'script', 'add', 'count-photos', '--', 'echo', 'photos counted');
     orchAsPerson('automation', 'repeat', role, 'monthly 1 03:00', '--script', 'count-photos');
+
+    // the helper's own chat on the Chat page (no ticket): one question, many answers
+    await open('#chat');
+    await page.locator('.chat-page [data-hc="new"]').first().click();
+    await page.locator('.chat-page textarea[data-thread]').fill('Which folders are left?');
+    await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
+    for (let i = 1; i <= 14; i++) orch('chat', 'reply', `Folder ${i} is still to sort, about two hundred photos in it.`);
 
     for (const [w, h] of [[1280, 800], [390, 844]]) {
       const at = s => `${s} (${w} wide)`;
@@ -167,10 +175,17 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       const jump = page.locator('#live-dock [data-jump-end]').filter({ visible: true });
       if (!await jump.count()) fail(at('live chat, scrolled up: no button to the end'));
       else {
-        await shot(`scrolled-up-${w}`, null, w > 720 ? [[1280, 800], [1920, 1080]] : [[w, h]]);
+        await shot(`scrolled-up-${w}`, null, [[w, h]]);
         await jump.first().click();
         await atEnd(CHAT, at('live chat, after the button to the end'));
         if (await jump.count()) fail(at('the button to the end stayed at the end'));
+        if (w > 720) {  // on a big window too
+          await page.setViewportSize({ width: 1920, height: 1080 });
+          await atEnd(CHAT, 'live chat, after the window grew to 1920');
+          await scrollUp(CHAT);
+          await shot('scrolled-up-1920', null, [[1920, 1080]]);
+          await page.setViewportSize({ width: w, height: h });
+        }
       }
       await page.evaluate(id => window.LiveLayer.close?.(id), tid);
 
@@ -198,7 +213,7 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
 
       // the Review panel's Chat (a phone's too: the log scrolls in itself)
       await open(`#review?card=core:q:${ids.lunch}:q1&ticket=${ids.lunch}&tab=chat`);
-      await atEnd('.review-panel-log', at('review panel chat, opened'));
+      await atEnd('.review-ticket [data-live-chat]', at('review panel chat, opened'));
 
       // a role's Chat
       await open(`#ticket/${role}`);
@@ -206,7 +221,7 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       await atEnd('[data-role-thread]', at('role chat, opened'));
 
       // the Chats page
-      const LOG = '.chat-page .chat-log';
+      const LOG = '.chat-page [data-live-chat]';
       await open(`#chat/${tid}`);
       await atEnd(LOG, at('Chats page, opened'));
       await page.setViewportSize({ width: w - 40, height: h - 250 });
@@ -217,6 +232,18 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       await open('#tickets');
       await open(`#chat/${tid}`);
       await atEnd(LOG, at('Chats page, back from another page'));
+
+      // the helper's own chat there
+      const OWN = '.chat-page .chat-log';
+      const own = await page.evaluate(() => (state.chat?.chats || []).find(c => c.title === 'Which folders are left?')?.id);
+      must(own, 'the helper chat is not in the list');
+      await open(`#chat/${own}`);
+      await atEnd(OWN, at('own chat, opened'));
+      await page.setViewportSize({ width: w - 40, height: h - 250 });
+      await atEnd(OWN, at('own chat, after a resize'));
+      await page.setViewportSize({ width: w, height: h });
+      await reload();
+      await atEnd(OWN, at('own chat, after a reload'));
     }
     await addonOff('automation');
     must(!fails.length, 'not at the newest line:\n  ' + fails.join('\n  '));

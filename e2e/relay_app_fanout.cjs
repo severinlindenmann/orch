@@ -4,7 +4,9 @@
 //   recovery codes. The browser signs in at /app with that relay account (ORCH-4140: no invitation links any more).
 //   see   <ticket title> <question words> <option>   sign in, open the ticket by a click, the question card shows
 //   allow <command title> <command id>               sign in, wait for ctl/click, Allow once on the command card,
-//                                                    then wait for ctl/confirm and for the label without "· from the relay"
+//                                                    then wait for ctl/confirm and for the label without "· sent"
+//   group <ticket title> <words to the person> <a member's file> <my words> <my file>   open the group under Chats, read both,
+//                                                    write back with a file; it stands there once
 // Prints one JSON line per step ({step, ...}); a failed step prints {fail} and exits 1.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -115,11 +117,40 @@ async function waitFile(name, ms) {
       let label = '';
       for (let i = 0; i < 90; i++) {
         label = (await settled.innerText().catch(() => '')).trim();
-        if (label && !label.includes('from the relay')) break;
+        if (label && !label.includes('· sent')) break;
         await p.waitForTimeout(1000);
       }
       await pictures('msg-j-browser-owner');
       say({ step: 'confirmed', label });
+    } else if (mode === 'group') {
+      // a group's own room (ORCH-6736): what the members wrote and shared, then a text and a file from here
+      const [title, words, file, mine, pick] = rest;
+      await waitFile('look', 180000);
+      await tab('chats');
+      await p.locator('[data-open-group]', { hasText: title }).first().click({ timeout: 20000 });
+      const room = p.locator('[role=log][aria-label^="Group "]'), line = (t) => room.locator('.msg-row', { hasText: t });
+      await line(words).waitFor({ timeout: 20000 });
+      await line(file).locator('[data-download]').waitFor({ timeout: 20000 });
+      const got = p.waitForEvent('download', { timeout: 20000 });
+      await line(file).locator('[data-download]').click();
+      const down = fs.readFileSync(await (await got).path(), 'utf8');
+      await pictures('msg-group-web');
+      say({ step: 'read', who: (await line(words).locator('.msg-from').innerText()).trim(), down });
+      await p.locator('[data-composer] [name=text]').fill(mine);
+      await p.locator('[data-composer] input[type=file]').setInputFiles(pick);
+      await p.locator('[data-composer] button[type=submit]').click();
+      await line(mine).waitFor({ timeout: 20000 });
+      say({ step: 'written' });
+      await waitFile('passed', 180000);
+      await p.waitForTimeout(3000); // the host's copy of my text is here now: still one bubble
+      say({ step: 'once', mine: await line(mine).count(), own: await room.locator('.msg-row.mine').count() });
+      await pictures('msg-group-web-mine');
+      // the ticket's chat: my text once there too
+      await tab('tickets');
+      await p.locator('[data-open-ticket]', { hasText: title }).first().click({ timeout: 20000 });
+      await p.locator('#b-thread .msg-row', { hasText: mine }).first().waitFor({ timeout: 20000 });
+      say({ step: 'ticket', mine: await p.locator('#b-thread .thread-line, #b-thread .sys-line').filter({ hasText: mine }).count() });
+      await pictures('msg-group-web-ticket');
     } else {
       throw new Error('unknown mode ' + mode);
     }

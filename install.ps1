@@ -18,6 +18,7 @@ $lockBase = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } elseif ($env:USERPROFIL
 $lockDir = Join-Path $lockBase "orch"
 $lockFile = Join-Path $lockDir "install.lock"
 $installLock = $null
+$uvRetries = $env:UV_HTTP_RETRIES  # as it was: this window stays the person's
 $lockEnd = (Get-Date).AddMinutes(10)
 $lockTold = $false
 while (-not $installLock) {
@@ -44,13 +45,45 @@ if (Test-Path -LiteralPath $finishMark -PathType Leaf) {
         throw "orch is still updating in the background (progress: $(Join-Path $finishHome 'finish.log')). Next: wait a few minutes for it to end, then run the install line again."
     }
 }
+# One download as text. A lost connection, 408, 429 and 5xx pass by themselves: it asks again after 2, 4, 8 ... 64
+# seconds and says so (ORCH-6496). Any other answer, such as 404, or a site this computer does not trust counts at once.
+function Get-Download([string]$url) {
+    for ($wait = 2; ; $wait *= 2) {
+        try { return [string](Invoke-RestMethod -Uri $url -ErrorAction Stop) }
+        catch {
+            $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+            $passes = $code -in @(0, 408, 429) -or $code -ge 500
+            if (-not $passes -or "$($_.Exception.Status)" -eq "TrustFailure" -or $wait -gt 64) { throw }
+            Write-Host "$(([Uri]$url).Host) does not answer right now ($($_.Exception.Message)). Trying again in $wait seconds ..."
+            Start-Sleep -Seconds $wait
+        }
+    }
+}
+# uv's own downloads (Python, orch, its packages): 7 tries again, about 2 minutes, not 3 in a few seconds.
+if (-not $uvRetries) { $env:UV_HTTP_RETRIES = "7" }
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host "Installing uv ..."
-    # A fresh Windows refuses scripts (execution policy Restricted); allow them for this one process only.
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
+    $uvStop = "Next: install uv yourself from https://docs.astral.sh/uv/getting-started/installation/, then run the install line again in a new PowerShell window."
+    $env:ORCH_UV_SETUP = [IO.Path]::GetTempFileName()
+    try { [IO.File]::WriteAllText($env:ORCH_UV_SETUP, (Get-Download "https://astral.sh/uv/install.ps1")) }
+    catch {
+        Remove-Item -LiteralPath $env:ORCH_UV_SETUP -Force -ErrorAction SilentlyContinue
+        throw "orch install stopped while setting up uv, the tool that installs orch (astral.sh: $($_.Exception.Message)). $uvStop"
+    }
+    # uv's installer downloads uv with one try per address. Only a failed download is tried again, never a 404.
+    for ($wait = 2; ; $wait *= 2) {
+        # A fresh Windows refuses scripts (execution policy Restricted); allow them for this one process only.
+        $said = powershell -NoProfile -ExecutionPolicy Bypass -Command 'iex ([IO.File]::ReadAllText($env:ORCH_UV_SETUP))' 2>&1 | ForEach-Object { Write-Host $_; "$_" } | Out-String
+        $uvExit = $LASTEXITCODE
+        if ($uvExit -eq 0 -or $wait -gt 64 -or $said -notmatch "failed to download" -or $said -match "\(404\)") { break }
+        Write-Host "uv could not be downloaded right now. Trying again in $wait seconds ..."
+        Start-Sleep -Seconds $wait
+    }
+    Remove-Item -LiteralPath $env:ORCH_UV_SETUP -Force -ErrorAction SilentlyContinue
+    $env:ORCH_UV_SETUP = $null
     # Name the step that stopped and one thing to try; uv's own messages stay above, its exit code stays in the text.
-    if ($LASTEXITCODE -ne 0) {
-        throw "orch install stopped while setting up uv, the tool that installs orch (exit code $LASTEXITCODE; its details are above). Next: install uv yourself from https://docs.astral.sh/uv/getting-started/installation/, then run the install line again in a new PowerShell window."
+    if ($uvExit -ne 0) {
+        throw "orch install stopped while setting up uv, the tool that installs orch (exit code $uvExit; its details are above). $uvStop"
     }
     $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
 }
@@ -101,7 +134,40 @@ $link = Get-Item -LiteralPath $pyLink -Force -ErrorAction SilentlyContinue
 if ($link -and $link.LinkType -and -not (Test-Path -LiteralPath (Join-Path $pyLink "python.exe"))) {
     [IO.Directory]::Delete($pyLink)
 }
-uv tool install --reinstall --refresh --python (Join-Path $pyHome.FullName "python.exe") $spec
+# orch's packages come at the versions orch was tested with, not the newest on PyPI (ORCH-5187). An older orch has no
+# such list, and an older uv can not read it: then uv picks the versions, and one line says so.
+$tested = $null
+$testedTmp = $null
+if (Test-Path $repo) {
+    $local = Join-Path (Join-Path $repo "workspace") "tested-versions.txt"
+    if (Test-Path -LiteralPath $local -PathType Leaf) { $tested = $local }
+} elseif ($r -like "https://github.com/*") {
+    $testedUrl = "https://raw.githubusercontent.com/" + $r.Substring("https://github.com/".Length) + "/$ref/workspace/tested-versions.txt"
+    $testedTmp = [IO.Path]::GetTempFileName()
+    try {
+        $list = Get-Download $testedUrl
+        # a sign-in page of a network answers too: only a real list counts
+        if (@($list -split "`r?`n" | Where-Object { $_ -notmatch '^(#.*|[a-z0-9._-]+==[A-Za-z0-9.+!]+)?$' }).Count) { throw "the answer is not the list" }
+        [IO.File]::WriteAllText($testedTmp, $list)
+        $tested = $testedTmp
+    } catch {
+        if (-not ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404)) {
+            Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue
+            throw "orch install stopped: the list of tested package versions could not be downloaded from raw.githubusercontent.com ($($_.Exception.Message)). Next: check the internet connection, then run the install line again."
+        }
+    }
+}
+if ($tested -and -not ((uv tool install --help 2>&1 | Out-String) -match "--build-constraints")) { $tested = $null }
+$hold = @()
+if ($tested) { $hold = @("--constraints", $tested, "--build-constraints", $tested) }
+else { Write-Host "Note: no list of tested package versions could be used, so uv picks the newest ones." }
+# Compiled now, not at the first start: a fresh PC compiled while the new dashboard built its first view (ORCH-6518).
+# uv gives compiling 60 seconds, then takes the whole install back: a slow computer gets ten minutes (ORCH-6621).
+$ownLimit = -not $env:UV_COMPILE_BYTECODE_TIMEOUT
+if ($ownLimit) { $env:UV_COMPILE_BYTECODE_TIMEOUT = "600" }
+uv tool install --reinstall --refresh --compile-bytecode @hold --python (Join-Path $pyHome.FullName "python.exe") $spec
+if ($ownLimit) { Remove-Item Env:UV_COMPILE_BYTECODE_TIMEOUT }  # this window stays as it was
+if ($testedTmp) { Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) {
     throw "orch install stopped while installing orch with uv (exit code $LASTEXITCODE; its details are above). Next: read uv's lines above for the reason, then run the install line again; if they say 'untrusted mount point' (os error 448), run it once in a PowerShell window on this computer's own screen instead of over SSH."
 }
@@ -228,5 +294,6 @@ if ($restoreFailed) {
     Write-Host "  $run init --recommended    the same, plus the dashboard (optional; asks first)"
 }
 } finally {
+    $env:UV_HTTP_RETRIES = $uvRetries
     $installLock.Dispose()
 }

@@ -74,22 +74,29 @@ HUMAN_REVIEW_REFUSAL = (
 )
 
 
+REVIEW_OFF_ELSEWHERE = (
+    "“I review the result” was turned off on another computer: the Auto Reviewer and Away mode leave this "
+    "ticket for you here until you turn it off here too."
+)
 KIND_DRAFT_REFUSAL = "This ticket is a draft or design: the Auto Reviewer and Away mode leave it for you."
 
 
-def refuse_auto(ticket: dict) -> None:
+def refuse_auto(ticket: dict, root: Path | None = None) -> None:
     """THE check for the Auto Reviewer and Away mode (ORCH-425/428) before they answer or accept anything on a
     ticket: refused for a ticket that carries a draft or is of kind draft (ORCH-645), and for one with
     Human review needed on (on by default; owner 18 Nov on ORCH-582). The plain Reviewer (`orch review
     tend`) and its second look do not ask this: they keep accepting small bug fixes whatever the switch
     says, and only drafts stop them."""
-    from orch import tickets
+    from orch import history, tickets
 
     refuse_ticket(ticket, person=False)
     if tickets.kind(ticket) == "draft":  # a draft or design ticket (ORCH-645): only the owner accepts it
         raise Refused(KIND_DRAFT_REFUSAL)
     if tickets.human_review(ticket):
         raise Refused(HUMAN_REVIEW_REFUSAL)
+    # ORCH-5835: the value itself may come from another computer (no root: only the ticket's own rules)
+    if root is not None and not history.review_off_here(root, ticket):
+        raise Refused(REVIEW_OFF_ELSEWHERE)
 
 
 def person_granted(root: Path, by: str | None) -> bool:
@@ -109,6 +116,20 @@ def person_granted(root: Path, by: str | None) -> bool:
     ):
         return False
     return got
+
+
+def person_here(root: Path, by: str | None, take: bool = True) -> bool:
+    """A person runs this command (ORCH-6261): at a terminal outside a helper run, or with the page's one-time
+    grant (`take`: this command takes one; it is used up, needed or not, so no child inherits it). A name in
+    --by alone is no proof."""
+    import os
+
+    from orch import renew, tickets
+
+    granted = person_granted(root, by) if take else False
+    if (by or "").startswith("agent:") or tickets.agent_tool():
+        return False
+    return granted or (tickets.attended() and not any(os.environ.get(k) for k in renew.RUN_MARKS))
 
 
 def waiting_rows(root: Path) -> list[dict]:

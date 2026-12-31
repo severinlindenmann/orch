@@ -243,6 +243,19 @@ def check_attachments(files) -> list[tuple[str, bytes]]:
     return out
 
 
+def _code() -> tuple[str | None, int | str | None]:
+    """(commit, release) of the installed orch as `orch --version` names them, None for what is not recorded.
+    No network. The reader checks out this commit, so the report's line numbers match (ORCH-6370)."""
+    try:
+        from orch import updateinfo
+
+        got = updateinfo.installed()
+        sha = got["sha"] or (None if got["release"] else updateinfo.origin_sha())
+        return sha, got["release"]
+    except Exception:  # noqa: BLE001 - a report is made also when this part of orch is what broke
+        return None, None
+
+
 def summary(
     ref: str,
     scope: dict,
@@ -259,8 +272,13 @@ def summary(
     more=None,
     attachments=(),
     about="problem",
+    code=(None, None),
 ) -> str:
     wish = about == "feature"
+    sha, release = code
+    installed = f"commit {sha}" if sha else "commit not recorded"
+    if release:
+        installed = f"release {release}, {installed}"
 
     def build(n_timeline: int, n_errors: int) -> str:
         out = [f"# {'Feature wish' if wish else 'Diagnostic report'} {ref}", ""]
@@ -281,6 +299,7 @@ def summary(
         out += [
             "## Scope and window",
             f"- scope: {sc}",
+            f"- orch code: {installed}",
             f"- window: {_iso(lo)} to {_iso(hi)} ({why_start})",
             "- content (ticket text, helper excerpts): "
             + ("included in content/" if content else "not included"),
@@ -329,7 +348,7 @@ def _content(root: Path, scope: dict, activity: list[dict], w: _Writer) -> None:
     ids = [scope["ticket"]] if scope.get("ticket") else []
     for tid in ids:
         with contextlib.suppress(Exception):
-            t = tickets._load_raw(root, tid)
+            t = tickets.load_raw(root, tid)
             w.put_json(f"content/ticket-{tid}.json", t)
     rows = []
     for e in activity[-500:]:
@@ -469,6 +488,7 @@ def make(
         raise Refused("Too many reports in the same minute.")
     w = _Writer(root, folder, hide)
     try:
+        code = _code()
         w.put(
             "SUMMARY.md",
             summary(
@@ -487,6 +507,7 @@ def make(
                 more,
                 [n for n, _ in added],
                 about if kind == "r" else "problem",
+                code,
             ),
         )
         for name, data in added:
@@ -540,6 +561,8 @@ def make(
                 "more": more,
                 "attachments": [{"name": n, "size": len(d)} for n, d in added],
                 "orch_version": __version__,
+                "commit": code[0],
+                "release": code[1],
                 "python": platform.python_version(),
                 "os": f"{platform.system()} {platform.release()}",
                 "tz_offset_s": time.localtime().tm_gmtoff,

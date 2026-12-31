@@ -17,9 +17,9 @@ module.exports = {
   name: 'Add-ons: start Factory, Focus needs no start, its Typing switch, the Plain terminal switch in People, a Lessons button, uninstall refused',
   covers: ['addon.start', 'typing.set', 'terminal-typing.set', 'addon.act', 'addon.uninstall'],
   async run({ page, open, reload, act, must, text, orchAsPerson, addonOn, until, addonOff, shot }) {
-    addonOn('factory');
-    addonOn('focus');
-    addonOn('lessons');
+    await addonOn('factory');
+    await addonOn('focus');
+    await addonOn('lessons');
     orchAsPerson('lessons', 'add', 'Check the oven is off before you leave');
     await open('#home');
     await until(s => ['factory', 'focus', 'lessons'].every(n => (s.addons || []).some(a => a.name === n)) && typeof s.settings?.typing_on === 'boolean',

@@ -67,6 +67,21 @@ const placeRow = (page, at, dy) => page.evaluate(([at, dy]) => {
   s.style.height = Math.max(0, s.offsetHeight + want - now) + 'px';
 }, [at, dy]);
 
+// Controls and lines of words of the page nearer than 6 px to the shown pill.
+const tooNear = page => page.evaluate(() => {
+  const r = document.querySelector('.more-below.more-page').getBoundingClientRect(), out = [];
+  const near = q => q.width && Math.min(q.right, r.right + 6) > Math.max(q.left, r.left - 6) && Math.min(q.bottom, r.bottom + 6) > Math.max(q.top, r.top - 6);
+  for (const b of document.querySelectorAll('#main :is(a,button,.segmented,.cmp-pane)')) if (near(b.getBoundingClientRect())) out.push(b.className);
+  const w = document.createTreeWalker(document.getElementById('main'), NodeFilter.SHOW_TEXT), range = document.createRange();
+  while (w.nextNode()) if (w.currentNode.data.trim()) { range.selectNodeContents(w.currentNode); if ([...range.getClientRects()].some(near)) out.push(w.currentNode.data.trim()); }
+  return out;
+});
+// The markup of widgets.js buildCompare and the dashboard's liveWallTile (a pinned plain terminal).
+const CASES = {
+  'a before-and-after card': '<div class="swipe-compare" data-view="both" style="position:relative;display:flex;height:124px"><div class="cmp-pane before"><span class="cmp-tag">Before</span></div><div class="cmp-pane after"><span class="cmp-tag">After</span></div><div class="segmented swipe-cmp-ctl" role="group" aria-label="Before and after"><button type="button" class="btn sm">Before</button><button type="button" class="btn sm">After</button><button type="button" class="btn sm" aria-pressed="true">Both</button></div></div>',
+  'a Live tile': '<article class="wall-tile" data-s="idle"><button type="button" class="wall-open"><span class="wall-th">Open</span><span class="wall-tt">Plain terminal</span><span class="wall-now">A shell in the workspace folder.</span></button><span class="wall-meta meta"><span>idle</span></span><span class="wall-foot"><span class="grow"></span><span class="wall-acts"><button type="button" class="btn icon sm" aria-label="Unpin">P</button><button type="button" class="btn icon sm" aria-label="More">M</button></span></span></article>',
+};
+
 let browser, server, base;
 test.before(async () => {
   server = serve(); await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -138,6 +153,34 @@ for (const s of SIZES) {
     await page.evaluate(() => { document.getElementById('spacer').style.height = '0px'; });
     await frames(page);
     assert.deepEqual(await pill(page), home, 'the pill is back at its place');
+  });
+
+  // ORCH-4885: at 390 px the pill lay flush on the Before / After / Both switch of a before-and-after card and on a Live
+  // tile's words. It keeps room around it (MB_ROOM in components.js), or stays away.
+  for (const [what, html] of Object.entries(CASES)) test(`${name}: the pill keeps clear of ${what}`, { timeout: 60000 }, async t => {
+    const page = await fresh(t);
+    await page.evaluate(() => { document.getElementById('spacer').style.height = '0px'; });
+    await frames(page);
+    const home = await pill(page);
+    assert.ok(home, 'the pill shows first');
+    await page.evaluate(html => {
+      const a = document.getElementById('actions');
+      a.previousElementSibling.remove(); a.className = ''; a.innerHTML = html;
+    }, html);
+    let shown = 0;
+    for (let dy = -160; dy <= 160; dy += 5) {
+      await placeRow(page, home, dy);
+      await frames(page);
+      if (!await pill(page)) continue;
+      shown++;
+      const near = await tooNear(page);
+      if (near.length) await shot(page, 'near');
+      assert.deepEqual(near, [], `${what} ${dy} px from the pill's place: nothing under or against the pill`);
+    }
+    await placeRow(page, home, 0);
+    await frames(page);
+    await shot(page, what.replace(/\W+/g, '-'));
+    assert.ok(shown > 0, 'the pill is not simply left out everywhere');
   });
 
   test(`${name}: a page that takes focus as a whole does not keep the pill away`, { timeout: 30000 }, async t => {

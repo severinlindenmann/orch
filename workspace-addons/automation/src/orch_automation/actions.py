@@ -38,7 +38,7 @@ class Bad(Exception):
 
 
 def _wake_up_used(root: Path, t: dict, result: str, by: str | None) -> None:
-    """Start now on a one-time wake-up (a ticket wait, no ext.automation) is the wake-up itself: it runs now, so
+    """Start now on a one-time wake-up (a ticket wait, no repeat) is the wake-up itself: it runs now, so
     clear the wait (the planned time must not start it again), mark the ticket active like the loop does, log it,
     and remember the start for the row and Recent starts. Same steps as Scheduler.tend for a reached wait."""
     w = t.get("waiting_on") or {}
@@ -71,6 +71,10 @@ def _run_now_helper(root: Path, t: dict, by: str | None, sched: dict) -> dict:
         from .loop import time_limit
 
         roles.begin(root, t["id"], limit=time_limit(t))
+    elif n and r.get("line"):
+        from .loop import time_limit
+
+        roles.wait_in_line(root, t["id"], n, time_limit(t))
     return r
 
 
@@ -121,9 +125,11 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         # window names; only a new repeat takes the default zone
         t = next((x for x in orchcli.tickets(root) if x["id"] == target), None)
         sched = ((t or {}).get("ext") or {}).get("automation") or {}
-        tz = repeat_zone(root, sched) if sched.get("recurring") is True and sched.get("cron") else None
-        try:
-            return {**repeat(root, target, value, False, by=by, tz=tz), "text": "Repeat saved."}
+        repeats = sched.get("recurring") is True and bool(sched.get("cron"))
+        tz = repeat_zone(root, sched) if repeats else None
+        try:  # the window sends only the plan: what a repeat runs (its scripts, a ticket for each run) stays
+            saved = repeat(root, target, value, False, by=by, tz=tz, plan_only=repeats)
+            return {**saved, "text": "Repeat saved."}
         except Refused as e:
             raise Bad(str(e)) from None
     t = next((x for x in orchcli.tickets(root) if x["id"] == target), None)
@@ -166,6 +172,9 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
             scripts.allow(root, name, value, by)
         except scripts.ScriptError as e:
             raise Bad(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, name)
         return {"ticket": target, "script": name, "allowed": True, "text": "Script allowed."}
     if verb == "limit":  # ORCH-827 Schedule: "Stops after N minutes" or no limit
         from .loop import TIME_LIMITS
@@ -194,7 +203,8 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         back = sched.get("when_changed") or sched.get("when_changed_off")
         if not back:
             raise Bad(
-                "There is nothing to check yet. A helper sets what to watch with orch automation repeat --when-changed."
+                "There is nothing to check yet. A helper sets what to watch with: "
+                f'orch automation repeat {t.get("key") or target} "<when>" --when-changed <folder>@<branch>'
             )
         ok = orchcli.set_ext(root, t, remove=("when_changed_off",), by=by, when_changed=back)
         return _saved(ok, target, "Quick check on: a run with nothing new is skipped and costs nothing.")
@@ -213,7 +223,9 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         if sched:  # a manual run counts as the last run (same writer as the schedule); re-read: the run bumped the revision
             fresh = next((x for x in orchcli.tickets(root) if x["id"] == target), t)
             record_last_run(root, fresh, datetime.now(UTC), by=by)
-        else:
+        if sched.get("recurring") is not True:
+            # a one-time wake-up, also on a ticket that keeps other automation data (a repeat turned off, a
+            # phone text's mark, an answered failure card): the Once table offers Start now for all of them
             _wake_up_used(root, t, r["result"], by)
         return {
             "ticket": target,

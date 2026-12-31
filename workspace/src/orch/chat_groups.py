@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import history, net, phone_view, tickets
+from orch import group_authors, history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -67,6 +67,7 @@ SEEN_EVERY = 10  # seconds between two `seen` reports of one group
 LOG_KEEP = 200
 ORIGINS_KEEP = 3000
 COPIES_KEEP = 300
+FILES_KEEP = 50  # shared files remembered per group: a member who joins later gets them too (the newest)
 PROCESSED_KEEP = 4000
 CHAT_GROUPS_VERSION = 2  # the chat groups contract version this orch speaks (chat-groups.md §6)
 CHAT_LINES_MAX = 200  # body.shared_chat: at most this many chat lines, newest kept
@@ -165,6 +166,22 @@ def targeted(m: dict) -> bool:
     return m.get("type") in ("delegate", "question") or "shared_ticket" in (m.get("body") or {})
 
 
+def host_note(m: dict) -> bool:
+    """The host's own quiet note for one member alone ("Finance is busy, try again in a minute", why a shared
+    file was refused): a text with update.kind note, said by the host itself, nothing passed on (no origin)
+    and no group news. It may come without group.seq and then changes no state (chat-groups.md, Order)."""
+    b = m.get("body") or {}
+    g = b.get("group") if isinstance(b.get("group"), dict) else {}
+    u = b.get("update")
+    return (
+        m.get("type") == "text"
+        and isinstance(u, dict)
+        and u.get("kind") == "note"
+        and b.get("by") == g.get("host")
+        and not any(k in b for k in ("origin", "group_event", "task", "own_seq", "to_person"))
+    )
+
+
 def quiet(m: dict) -> bool:
     """A copy to phones outside the push set (questions, approval_needed, closed, task done/failed,
     to_person)."""
@@ -222,7 +239,7 @@ def message_errors(m: dict, ctx: dict | None = None) -> list[str]:
             out.append("host message: group.id must be grp_ + the message's ticket (the host ticket)")
         if targeted(m) and "seq" in g:
             out.append("a targeted host message (delegate, question, shared_ticket) carries no group.seq")
-        if not targeted(m) and "seq" not in g:
+        if not targeted(m) and not host_note(m) and "seq" not in g:
             out.append("a group-wide host message needs group.seq")
         if m.get("type") == "question" and b.get("question_kind") != "info":
             out.append("a host question to a member must be question_kind info")
@@ -708,12 +725,31 @@ def _artifact_contained(path: Path, real: Path, root: Path) -> None:
         raise Refused(LINKED)
 
 
+def _read_unlinked(path: Path, root: Path, parts: tuple[str, ...]) -> bytes:
+    """A file of this workspace or of a ticket's copy (`parts` below the folder `root`), read by safefile: no
+    link is followed."""
+    from orch import safefile
+
+    low = [x.casefold() for x in parts]
+    try:
+        if len(low) >= 5 and low[:2] == [".orch", "tickets"] and low[3] == "artifacts":
+            data = safefile.read_ticket_file(Path(root), parts[2], "artifacts", "/".join(parts[4:]), FILE_MAX)
+        else:
+            data = safefile.open_file_ref(Path(root), "/".join(parts), FILE_MAX)
+    except safefile.TooLarge:
+        raise Refused("The file is bigger than 25 MB, so it was not shared. Share a smaller file.") from None
+    if data is None:
+        raise Refused(f"{path} can't be shared (not a plain file of this workspace).")
+    return data
+
+
 def read_shared(path: Path, root: Path, confined: bool) -> bytes:
     """The bytes of a file to share. An agent's share (confined) stays in this workspace and goes through
     safefile.open_file_ref: the RELATIVE parts are checked for secrets and hidden folders, then each folder is
     walked with no-follow from the root and the final file is checked (regular, one link). A person's click
     (not confined) may name any file: the real path is opened with O_NOFOLLOW and the open file must be a
-    regular file with one link that still is what the path names (same device and inode)."""
+    regular file with one link that still is what the path names (same device and inode). With the helper
+    sandbox on, no link is followed where a helper may have put one (safefile.helpers_place)."""
     from orch import safefile
 
     path = Path(path)
@@ -723,18 +759,12 @@ def read_shared(path: Path, root: Path, confined: bool) -> bytes:
         except ValueError:
             raise Refused("A file outside this workspace is only shared after a person's click.") from None
         _refuse_path(_path_rule(parts))
-        try:
-            data = safefile.open_file_ref(Path(root), "/".join(parts), FILE_MAX + 1)
-        except safefile.TooLarge:
-            raise Refused(
-                "The file is bigger than 25 MB, so it was not shared. Share a smaller file."
-            ) from None
-        if data is None:
-            raise Refused(f"{path} can't be shared (not a plain file of this workspace).")
-        return data
+        return _read_unlinked(path, root, parts)
     real = path.resolve()
     _artifact_contained(path, real, root)
     _refuse_path(path_rule(path, root, artifacts_ok=True))  # a person's click: ticket artifacts are open
+    if place := safefile.helpers_place(path, root):
+        return _read_unlinked(path, *place)
     try:
         fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError:
@@ -1467,6 +1497,20 @@ def _send(
         return None
 
 
+def _refuse_helper(root: Path, tid: str | None) -> None:
+    """ORCH-6261: a group is one more way out: nothing about a request that waits for the person goes into
+    it from a helper (relayask.refuse_helper_send)."""
+    from orch import relayask
+
+    relayask.refuse_helper_send(root, tid, None)
+
+
+def _why(errors: list[str]) -> str:
+    """The reason of the first refusal `_send` collected ("<to>: <reason>"), as its own sentence."""
+    why = errors[0].split(": ", 1)[-1].strip() if errors else ""
+    return why or "The relay did not take it. Try again."
+
+
 # ---- host: groups ----------------------------------------------------------------------------------------
 
 
@@ -1616,6 +1660,7 @@ def add_member(
             "from_seq": g["seq"] + 1,
             "added_by": added_by,
             "chat_due": True,  # cleared once the joining card went out (a crash before: sync sends it)
+            "files_due": True,  # the files shared before it came, right after the card (_send_files)
         }
         g["card"].get("sent", {}).pop(ws, None)  # added back: it gets the card again
         _event(
@@ -1631,6 +1676,7 @@ def add_member(
             added_by=added_by,
         )
         card = _send_card(root, g, ws, force=True, joined=True)
+        _send_files(root, g, ws)
         chat = bool(card and "shared_chat" in card.get("body", {}))
         out = {"group": g["id"], "ws": ws, "added": True, "card": bool(card), "chat": chat}
     _mirror_by_id(root, "grp_" + tid, by)
@@ -2052,7 +2098,7 @@ def retry_adds(root: Path) -> None:
             continue
         q = next((y for y in t.get("questions", []) if y.get("id") == qid), None)
         if q is None or q.get("answer") is not None:
-            if q is not None:
+            if q is not None and startnote.answer_here(root, tid, q):  # not one a helper wrote
                 add_from_answer(root, tid, q, str(x.get("by") or "agent:relay"))
             add_done(root, tid, qid)
         elif _now_epoch() - float(x.get("at") or 0) > ADD_PENDING_KEEP:
@@ -2161,7 +2207,9 @@ def chat_of_ticket(root: Path, tid: str, g: dict | None = None) -> dict:
             who, name = "member", _line(names[by] or "", 60)
         else:
             who, name = "helper", ""
-        text = phone_view.redact(h["text"].removeprefix("Group: "))[:CHAT_LINE_MAX]
+        # a file's place in this workspace's folder is nothing for another one: only its name
+        said = h["text"].removeprefix("Group: ").replace(f".orch/tickets/{tid}/artifacts/", "")
+        text = phone_view.redact(said)[:CHAT_LINE_MAX]
         line = {"who": who, "text": text}
         if name:
             line["name"] = name
@@ -2372,7 +2420,8 @@ def replay_pending(root: Path, g: dict) -> None:
                     k: spec[k]
                     for k in ("origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "only")
                 }
-                _publish_file(root, g, oid, **a, errors=[], snap=spec["snap"], view=spec.get("view"))
+                _publish_file(root, g, oid, **a, errors=[], snap=spec["snap"], view=spec.get("view"),
+                              echo_of=spec.get("echo_of"), author=spec.get("author"))  # fmt: skip
             else:
                 _publish(root, g, origin_id=oid, **{**spec, "exclude": tuple(spec.get("exclude") or ())})
         except Refused:
@@ -2391,12 +2440,14 @@ def say(
     """Host text into the group: the helper (`via` helper), or the person at this dashboard (`via`
     dashboard). `mentions`: names or ids picked from the @ list; only those helpers are asked, the others stay
     quiet (no one named: every helper stays quiet)."""
+    _refuse_helper(root, tid)
     if not text.strip():
         raise Refused("A group message needs text.")
     if (
         via == tickets.PERSON_VIA
     ):  # "by you" is the person at this dashboard: an agent can't write as the person
         tickets.require_human("Write into the group as yourself?", "writing as the person", by)
+    group_authors.no_secret(root, {"text": text}, "message")
     gid = ensure_group(root, tid, by)
     me = _me(root)
     origin = tickets.PERSON_VIA if via == tickets.PERSON_VIA else me
@@ -2425,7 +2476,7 @@ def say(
         if tool := tickets.agent_tool():  # an agent never posts as the person, whatever via says
             who = "agent:" + str(tool)
         else:
-            who = by if via != tickets.PERSON_VIA else "human:owner"
+            who = by if via != tickets.PERSON_VIA or by.startswith("human:") else "human:owner"
         item = None
         if me in named:  # the person named this workspace's own helper (a helper never names itself)
             item = _wake_host_helper(root, g, who, text)
@@ -2442,12 +2493,13 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
     """ "Question to <member>": an information question of the host ticket as an existing `question`
     message with
     body.question_kind info. Permission, approve/publish and sign/verdict questions are never sent (G10)."""
+    _refuse_helper(root, tid)
     from orch import relay
 
     t = tickets.load(root, tid)
     q = next((x for x in t.get("questions", []) if x["id"] == qid), None)
     if q is None:
-        raise Refused(f"Ticket {tid} has no question {qid}.")
+        raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
     if q.get("answer") is not None:
         raise Refused(f"{qid} is already answered.")
     if q.get("kind") is not None or _PERMISSION_WORDS.search(q["text"] + " " + " ".join(q["options"])):
@@ -2469,11 +2521,12 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
             "via": "helper",
             "question_kind": "info",
         }
-        msg = _send(root, ws, "question", body, tid, mid=mid)
+        errors: list[str] = []
+        msg = _send(root, ws, "question", body, tid, mid=mid, errors=errors)
     if msg is None:
-        raise Refused(
-            "The question could not be sent now. It is kept and goes out with the next relay command."
-        )
+        # None is a clear no (the relay's, or the check for secrets): nothing is kept, nothing goes out later.
+        # A relay that cannot be reached gives a message with sent False instead, and that one waits
+        raise Refused(f"The question was not sent. {_why(errors)}")
     asked = net.read_json(relay._asked_path(root), {})
     asked[mid] = {
         "ticket": tid,
@@ -2482,6 +2535,10 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
         "group": gid,
         "question_digest": tickets.question_digest(q),  # the question as it was sent
     }
+    if tickets.helper_tool():
+        # ORCH-5171: a helper handed the person's question on, the person did not choose this workspace for
+        # it: the member's answer is kept as a note and the question stays open for the person
+        asked[mid]["for_person"] = True
     net.write_json(relay._asked_path(root), asked, True)
     _history(root, tid, by, f"Asked {ws} (group): {q['text']}"[:2000])
     return msg
@@ -2495,6 +2552,7 @@ def delegate(
     text: str,
     checklist: list[str] | None = None,
     by: str = "agent:relay",
+    hops: int = 0,
 ) -> dict:
     """ "Task for <member>": the existing `delegate` + body.group. Records it as a delegate sent to that
     member
@@ -2522,6 +2580,8 @@ def delegate(
             }
             if checklist:
                 body["checklist"] = [_line(c, 200) for c in checklist[:20]]
+            if hops:
+                body["hops"] = hops
             if tok := relay._received_token(root, ws, "delegate", None):
                 body["allow_token"] = tok
             if g["seq"] >= SEQ_MAX:
@@ -2576,6 +2636,7 @@ def share_file(
     """Share one file with the group (members as `file` messages + a blob each, phones as a text with the
     file in
     the ticket_view attachments and body.shared_files). Images only after a person's click."""
+    _refuse_helper(root, tid)
     from orch import relay
 
     path = Path(path)
@@ -2589,6 +2650,7 @@ def share_file(
     mime = _checked(data, path.name, by_click, confirm)
     if by_click:
         tickets.require_human("Share this file with the group?", "sharing a file", by)
+    group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     gid = ensure_group(root, tid, by)
     name = relay.safe_name(phone_view.redact(path.name))[:120] or "file"
     ttl = _line(title or name, 120) or name
@@ -2622,7 +2684,12 @@ def _publish_file(
     errors: list,
     snap: dict | None = None,
     view: dict | None = None,
+    echo_of: str | None = None,
+    author: dict | None = None,
 ) -> None:
+    """One file to every member and the phones. `echo_of`: the phone text this file came with. `author`: the
+    envelope of the member whose file it is, handed on unchanged like a text's (ORCH-6736): without it every
+    other member refuses the file."""
     host = g["host"]
     prev = g["origins"].get(oid)
     # what can fail comes first; only then the number, the origin and the intent are written together
@@ -2633,7 +2700,7 @@ def _publish_file(
             raise Refused("This group has used up its message numbers.")
         at = tickets.now()
     snap = snap or {"gw": _wire(g), "recipients": list(_active(g))}
-    share = {"kind": "image" if mime.startswith("image/") else "file", "title": ttl, "mime": mime}
+    kind = "image" if mime.startswith("image/") else "file"
     if view is None and not only:
         view = phone_view.view_for(root, g["ticket"]) or {
             "title": g["title"],
@@ -2648,7 +2715,7 @@ def _publish_file(
         atts = [a for a in view.get("attachments", []) if a.get("blob_id") != blob_id]
         atts.insert(
             0,
-            {"kind": share["kind"], "title": ttl, "blob_id": blob_id, "name": name, "size": size, "at": at},
+            {"kind": kind, "title": ttl, "blob_id": blob_id, "name": name, "size": size, "at": at},
         )
         view["attachments"] = atts
         phone_view.fit(view)
@@ -2661,26 +2728,23 @@ def _publish_file(
         g.setdefault("pending", {})[oid] = {
             "kind": "file", "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
             "sha": sha, "mime": mime, "ttl": ttl, "only": only, "snap": snap, "view": view,
+            "echo_of": echo_of, "author": author,
         }  # fmt: skip
+        if not only:
+            f = {"oid": oid, "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
+                 "sha": sha, "ttl": ttl, "at": at, "seq": seq, "mime": mime, "author": author}  # fmt: skip
+            g["files"] = [*g.get("files", []), f][-FILES_KEEP:]
         _trim_origins(g)
         _persist(root)
-    by, via, _ = _by_via(origin_from, host)
+    by, via, phone = _by_via(origin_from, host)
+    who = {"by": by, "via": via, **({"phone": phone} if phone else {})}
     gw = {**snap["gw"], "seq": seq}
     for ws in snap["recipients"]:
         if ws == origin_from or (only and ws != only) or _gone(g, ws, {}):
             continue
-        body = {
-            "blob_id": blob_id,
-            "name": name,
-            "size": size,
-            "sha256": sha,
-            "text": ttl,
-            "group": gw,
-            "by": by,
-            "via": via,
-            "share": share,
-            "origin": {"id": oid, "from": origin_from, "at": at},
-        }
+        body = group_authors.file_body(
+            g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at, author
+        )
         _send(root, ws, "file", body, g["ticket"], fanout_id(host, oid, ws), at=at, errors=errors)
     if origin_from in snap["recipients"] and (not only or only == origin_from):
         _own_seq_stub(root, g, oid, origin_from, at, gw, ttl, errors)
@@ -2688,19 +2752,76 @@ def _publish_file(
         pb = {
             "text": ttl,
             "group": gw,
-            "by": by,
-            "via": via,
+            **who,
             "origin": {"id": oid, "from": origin_from, "at": at},
             "update": {"kind": "note"},
             "ticket_view": view,
             "shared_files": [blob_id],
         }
+        if echo_of:
+            pb["echo_of"] = echo_of
         if msg := _send(
             root, "phones", "text", pb, g["ticket"], fanout_id(host, oid, "phones"), at=at, errors=errors
         ):
             _remember_copy(g, msg["id"])
     if g.get("pending", {}).pop(oid, None) is not None:
         g["msgs"] += 1  # counted when the intent completes (also after a crash), never twice
+
+
+def _send_files(root: Path, g: dict, ws: str) -> None:
+    """A member who joined later gets the files shared before it came, once, with the number and time they
+    had: a number below its own start is shown and changes nothing (G12). The fan-out ids stay the same, so
+    a second try after a crash, or a file it already had, never shows twice."""
+    m = g["members"].get(ws) or {}
+    if not m.get("files_due") or m.get("chat_due"):
+        return  # nothing owed, or its card is still on the way: that comes first
+    stays = []
+    for f in g.get("files", []):
+        if f["origin_from"] == ws:
+            continue
+        if not group_authors.file_goes(g, f):
+            who = _line((g["members"].get(f["origin_from"]) or {}).get("name") or f["origin_from"], 60)
+            stays.append(f"{f['name']} ({who})")
+            continue
+        what = [f[k] for k in ("oid", "origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "at")]
+        body = group_authors.file_body(g, {**_wire(g), "seq": f["seq"]}, *what, f.get("author"))
+        _send(root, ws, "file", body, g["ticket"], fanout_id(g["host"], f["oid"], ws), at=f["at"])
+    if stays:
+        _send(root, ws, "text", group_authors.not_passed_on(_wire(g), stays), g["ticket"])
+    m.pop("files_due", None)
+
+
+def _tell_missed(root: Path, g: dict, oid: str, name: str, errors: list[str]) -> None:
+    """The group hears who did not get a file and why (`errors` of `_send`): never silently."""
+    who = [
+        _line(g["members"][ws].get("name") or ws, 60)
+        for ws in dict.fromkeys(e.split(": ", 1)[0] for e in errors)
+        if ws in g["members"]
+    ]
+    if who:
+        _tell(root, g, oid, f"{' and '.join(who)} did not get {name}: {_why(errors)}")
+
+
+def _tell(root: Path, g: dict, oid: str, text: str) -> None:
+    """One line of the host about the file `oid`, said once also when the file is tried again."""
+    nid = _file_oid(oid, "told")
+    if nid in g["origins"]:
+        return
+    with contextlib.suppress(Refused):
+        _publish(
+            root,
+            g,
+            text=text,
+            origin_id=nid,
+            origin_from=g["host"],
+            at=tickets.now(),
+            to_person=True,
+            errors=[],
+        )
+
+
+def _file_oid(mid: str, part: str) -> str:
+    return "m_" + hashlib.sha256(f"{mid}\n{part}".encode()).hexdigest()[:16]
 
 
 # ---- host: what members and phones send ----------------------------------------------------------------
@@ -2778,6 +2899,8 @@ def receive(root: Path, m: dict) -> dict | None:
             res = _host_receive(root, st, g, m)
         else:
             res = _member_receive(root, st, m)
+            if m.get("refused") and not res.get("dropped"):
+                group_authors.tell_refused(root, st, m)
         if res.get("pass"):
             st["processed"][_pkey(m)] = {"pass": True}
         elif res.get("handled") and not res.get("dropped"):
@@ -2880,7 +3003,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         origin_id=m["id"],
         origin_from=frm,
         at=m.get("created_at") or tickets.now(),
-        via=tickets.PERSON_VIA if b.get("via") == tickets.PERSON_VIA else "helper",
+        via=group_authors.passed_via(m),
         update=update,
         task=task,
         # the member's own envelope rides along unchanged: every other member checks the author's own
@@ -2982,10 +3105,18 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
         return _drop(st, m, "the relay stored something different from the file")
     g["bytes"] += len(raw)
     ttl = _line(b["share"].get("title") or name, 120) or name
+    missed: list = []
     _publish_file(
-        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, errors
-    )
-    _history(root, g["ticket"], _by_name(g, frm), f"Group file: {ttl}", chat=True, mid=m["id"])
+        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, missed,
+        author=m["envelope"] if isinstance(m.get("envelope"), dict) else None,
+    )  # fmt: skip
+    errors.extend(missed)
+    _tell_missed(root, g, m["id"], name, missed)
+    # the file is on the ticket too, and the line names where: the page shows it there to open (ORCH-6736)
+    saved, _ = relay._attach_request_file(root, g["ticket"], name, raw, _by_name(g, frm))
+    where = f".orch/tickets/{g['ticket']}/artifacts/{saved}" if saved else ""
+    line = where if where and ttl in (name, saved) else f"{ttl} ({where})" if where else ttl
+    _history(root, g["ticket"], _by_name(g, frm), f"Group file: {line}", chat=True, mid=m["id"])
     return {
         "handled": True,
         "auto": False,
@@ -3015,6 +3146,8 @@ def after_answer(root: Path, m: dict, ticket: str | None, qtext: str | None = No
             origin_from=m["from"],
             at=m.get("created_at") or tickets.now(),
             update={"kind": "note"},
+            # the member's own answer goes along, as with its texts and files
+            extra={"author": m["envelope"]} if isinstance(m.get("envelope"), dict) else None,
             errors=[],
         )
         _tick(g, m["from"], False)
@@ -3051,36 +3184,18 @@ def note_answer_kept(root: Path, asked: dict, m: dict) -> None:
         )
 
 
-def note_answer_refused(root: Path, asked: dict, m: dict, why: str) -> None:
-    """A member's answer to our question was refused. A real, current member within its rate limit, for a
-    still open question: one line in the ticket's history (once per question and sender). Anybody else (not a
-    member, closed group, over the rate limit, unknown question): the debug log only, never the ticket."""
-    from orch import diag
-
-    frm = str(m.get("from"))
-    short = clean_untrusted(why.removeprefix("not applied: "), 200)
-    with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
-        g = _load(root)["hosted"].get(asked.get("group"))
-        ok = g is not None and not g["closed"] and frm in _active(g)
-        if ok:  # the member rate limit comes before any ticket write
-            ok = _host_ctx(g)["host_state"]["last_minute"].get(frm, {}).get("msgs", 0) < RATE["msgs_per_min"]
-        q = next(
-            (x for x in tickets.load(root, asked["ticket"])["questions"] if x["id"] == asked["question_id"]),
-            None,
-        )
-        if not ok or q is None or q.get("answer") is not None:
-            diag.log("relay.group_answer_refused", "warn", root=root, frm=frm, why=short)
-            return
-        who = "agent:relay"
-        line = f"Answer from {_line(frm, 60)} to {_line(str(asked['question_id']), 20)} not applied: {short}"
+def note_answer_for_person(root: Path, asked: dict, m: dict) -> None:
+    """ORCH-5171: a member's answer to a question a helper handed on. One line in the ticket's history (once
+    per question and sender); the question stays open, since only the person answers their own question."""
+    with contextlib.suppress(Refused, OSError):
+        text = clean_untrusted(str(m["body"].get("answer", "")), 500)
+        who = f"agent:{_line(m['from'], 60)}"
+        head = f"Answer from {_line(m['from'], 60)} to {asked['question_id']} (a note, "
 
         def add(t):
-            q2 = next((x for x in t["questions"] if x["id"] == asked["question_id"]), None)
-            if q2 is None or q2.get("answer") is not None:  # answered meanwhile: nothing to say
+            if any(str(h.get("text", "")).startswith(head) for h in history.lines(root, t)):
                 return
-            if any(h.get("text") == line for h in history.lines(root, t)):  # once per question and sender
-                return
-            tickets.add_history(t, who, line, "relay")
+            tickets.add_history(t, who, f"{head}only the person answers this question): {text}", "relay")
 
         tickets.apply_op(root, asked["ticket"], add, by=who)
 
@@ -3114,32 +3229,103 @@ def on_allow(root: Path, m: dict) -> None:
                 return
 
 
-def phone_text(root: Path, tid: str, msg: dict) -> bool:
+KEY_HIDDEN = "A key or password in the message above was hidden from the group."
+
+
+def phone_text(root: Path, tid: str, msg: dict, final: bool = True) -> bool:
     """G8: a phone text on a host ticket joins the group only when reply_to names a group copy sent to phones.
-    Returns True when it was fanned out. Anything else stays a host-only note."""
+    Returns True when it was fanned out, its files too. Anything else stays a host-only note. Transient when
+    the relay did not take a file just now and it is not the `final` try: what went is not sent again."""
     if not (isinstance(msg.get("reply_to"), str) and str(msg.get("from", "")).startswith("ph_")):
         return False
     if not paired_phone(root, msg["from"]):
         return False  # origin.from (ph_) is only ever a phone paired to this workspace
+    body = msg.get("body") or {}
+    atts = body.get("attachments")
+    # a voice recording goes as its words, like before
+    atts = (
+        [a for a in atts if isinstance(a, dict) and a.get("kind") != "voice"]
+        if isinstance(atts, list)
+        else []
+    )
     with _state(root) as st:
         g = st["hosted"].get("grp_" + tid)
         if g is None or g["closed"]:
             return False
         if not phone_joins_group(msg, _host_ctx(g)):
             return False
-        text = clean_untrusted(str((msg.get("body") or {}).get("text", "")), TEXT_MAX)
-        if not text.strip():
+        text = clean_untrusted(str(body.get("text", "")), TEXT_MAX)
+        if not text.strip() and not atts:
             return False
-        _publish(
-            root,
-            g,
-            text=text,
-            origin_id=msg["id"],
-            origin_from=msg["from"],
-            at=msg.get("created_at") or tickets.now(),
-            errors=[],
-        )
+        if text.strip() and msg["id"] not in g["origins"]:
+            _publish(
+                root,
+                g,
+                text=text,
+                origin_id=msg["id"],
+                origin_from=msg["from"],
+                at=msg.get("created_at") or tickets.now(),
+                errors=[],
+            )
+        if phone_view.redact(text).count(phone_view.HIDDEN) > text.count(phone_view.HIDDEN):
+            _tell(root, g, msg["id"], KEY_HIDDEN)  # ORCH-6781: before, the writer saw the whole line as sent
+    for a in atts[:10]:
+        _phone_file(root, "grp_" + tid, msg, a, final)
     return True
+
+
+def _phone_file(root: Path, gid: str, msg: dict, att: dict, final: bool) -> None:
+    """One file of a phone text to every member: read from the ticket (already saved there), checked like a
+    member's file, uploaded as the host's own (a phone's upload is open to this workspace only). What can't
+    be passed on is said in the group with its reason."""
+    from orch import relay, safefile
+
+    oid, blob_id = _file_oid(msg["id"], str(att.get("blob_id"))), att.get("blob_id")
+    with _state(root) as st:
+        if oid in st["hosted"][gid]["origins"]:
+            return  # went before (`sync` finishes sends that a crash cut off)
+    try:
+        name = relay.safe_name(phone_view.redact(str(att.get("name") or "file")))[:120] or "file"
+    except Refused:
+        name = "file"
+    try:
+        saved = str(relay._v3_state(root).get("saved", {}).get(f"{msg['id']}:{blob_id}")).split("/")
+        raw = None
+        if len(saved) == 5 and saved[:2] == [".orch", "tickets"] and saved[3] == "files":
+            with contextlib.suppress(safefile.TooLarge):
+                raw = safefile.read_ticket_file(root, saved[2], "files", saved[4], FILE_MAX)
+        # a helper may write that folder: only the very bytes the phone sent go on, else fetched again
+        if raw is None or hashlib.sha256(raw).hexdigest() != str(att.get("sha256")).lower():
+            raw = relay._fetch_blob(root, blob_id, att.get("size"), att.get("sha256"))
+        if raw is None:
+            raise Refused("It could not be downloaded. Send it again.")
+        mime = check_file(raw, name, host_side=True)  # the person sent it here; secrets are still refused
+        try:
+            blob = relay._api(root, "POST", "/v1/blobs", raw, 300)[1]
+        except Refused as e:
+            raise (relay.Transient(str(e)) if relay._unreachable(e) else e) from None
+        sha = hashlib.sha256(raw).hexdigest()
+        if blob.get("sha256") != sha or blob.get("size") != len(raw):
+            raise relay.Transient("The relay stored something different from the file. Send it again.")
+        with _state(root) as st:
+            g = st["hosted"][gid]
+            if g["closed"] or oid in g["origins"]:
+                return
+            if g["bytes"] + len(raw) > GROUP_BYTES_MAX or g["msgs"] >= GROUP_MSGS_MAX:
+                raise Refused("This group has reached its limit for shared files.")
+            g["bytes"] += len(raw)
+            missed: list = []
+            _publish_file(
+                root, g, oid, msg["from"], blob["blob_id"], name, len(raw), sha, mime, name, None, missed,
+                echo_of=msg["id"],
+            )  # fmt: skip
+            _tell_missed(root, g, oid, name, missed)
+    except Refused as e:
+        if isinstance(e, relay.Transient) and not final:
+            raise
+        with _state(root) as st:
+            if not st["hosted"][gid]["closed"]:
+                _tell(root, st["hosted"][gid], oid, f"{name} did not go to the group: {_line(str(e), 300)}")
 
 
 def phone_team(root: Path, tid: str, msg: dict, by: str) -> dict | None:
@@ -3283,8 +3469,9 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if j["from_seq"] is None and seq is not None:
         j["from_seq"] = seq
     if seq is None:
-        # targeted (delegate, question, card) is fine; a group-wide message without seq changes no state
-        return _member_apply(st, j, m, me, late=not targeted(m))
+        # targeted (delegate, question, card) and the host's note for us alone are fine; a group-wide
+        # message without seq changes no state
+        return group_authors.apply_line(st, j, m, me, late=not (targeted(m) or host_note(m)))
     # group-wide: the stateful checks (closed, left, card) run in seq order (G12)
     if j.get("next_seq") is None:
         j["next_seq"] = (
@@ -3297,11 +3484,11 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if seq < nxt and seq in j.get("own_guess", []):  # rule 2 took this seq for ours: it came after all
         j["own_guess"] = [x for x in j["own_guess"] if x != seq]
         o = b.get("origin") if isinstance(b.get("origin"), dict) else {}
-        return _member_apply(st, j, m, me, late=True, guessed=o.get("from") != me)
+        return group_authors.apply_line(st, j, m, me, late=True, guessed=o.get("from") != me)
     if seq < nxt:  # late: shown, but it changes no state
-        return _member_apply(st, j, m, me, late=True)
+        return group_authors.apply_line(st, j, m, me, late=True)
     if seq - (nxt - 1) > SEQ_JUMP:  # a huge forward jump: one gap skip, no buffer and no per-seq expansion
-        res = _member_apply(st, j, m, me)
+        res = group_authors.apply_line(st, j, m, me)
         j["next_seq"] = seq + 1
         j["gap_skips"] = j.get("gap_skips", 0) + 1
         for k in [k for k in buf if int(k) <= seq]:
@@ -3323,7 +3510,7 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
             }
         buf[str(seq)] = entry  # the buffer is full: stop waiting, show the gap, go on from the oldest we hold
         return _skip_gap(st, j, me, current=m["id"])
-    res = _member_apply(st, j, m, me)
+    res = group_authors.apply_line(st, j, m, me)
     j["next_seq"] = seq + 1
     _drain(st, j, me)
     return res
@@ -3345,7 +3532,7 @@ def _drain(st: dict, j: dict, me: str) -> None:
     buf = j.setdefault("buf", {})
     while True:
         if str(j["next_seq"]) in buf:
-            _member_apply(st, j, buf.pop(str(j["next_seq"]))["m"], me)
+            group_authors.apply_line(st, j, buf.pop(str(j["next_seq"]))["m"], me)
         elif j["next_seq"] in j.get("own_seqs", []):
             # our own message: the host never sends it back, so there is nothing to wait for
             j["seq_max"] = max(j["seq_max"], j["next_seq"])
@@ -3433,7 +3620,7 @@ def _skip_gap(st: dict, j: dict, me: str, current: str | None = None) -> dict:
         "applied": None,
     }
     first = buf.pop(str(low))["m"]
-    r = _member_apply(st, j, first, me)
+    r = group_authors.apply_line(st, j, first, me)
     if first["id"] == current:
         res = r
     j["next_seq"] = low + 1
@@ -3569,11 +3756,12 @@ def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guess
     if typ == "delegate":
         j["tasks"].setdefault(m["id"], {"ticket": None, "status": None})
         return {"pass": True}  # the normal allow rules decide whether it becomes a ticket
+    upd = b.get("update") if isinstance(b.get("update"), dict) else {}
     waits = typ in ("question",) or (
         typ == "text"
         and not ev
         and not item.get("task")
-        and (b.get("update") or {}).get("kind") not in ("ack", "working", "note")
+        and upd.get("kind") not in ("ack", "working", "note")
     )
     if typ == "text":
         waits = waits and me in named  # @: only the named helper is asked; no one named = all stay quiet
@@ -3880,7 +4068,7 @@ def _status_of(root: Path, ticket: dict) -> str:
     if s == "review":  # not accepted by the member's own person yet: still working (contract 3.4)
         return "working"
     rec = runs.read(root, ticket["id"])
-    return "working" if rec and runs.state(rec) == "alive" else "queued"
+    return "working" if runs.snapshot(root, rec=rec).alive else "queued"
 
 
 def own_version() -> dict:
@@ -3925,6 +4113,7 @@ def sync(root: Path) -> None:
                 continue
             for ws in _active(g):
                 _send_card(root, g, ws)
+                _send_files(root, g, ws)
             _check_asks(root, st, g)
         for j in st["joined"].values():
             if j["left"]:
@@ -3934,19 +4123,27 @@ def sync(root: Path) -> None:
                 for t in tickets.list_all(root):
                     r = t.get("ext", {}).get("relay", {})
                     gt = r.get("group_task") if isinstance(r, dict) else None
-                    if isinstance(gt, dict) and gt.get("delegate") == did:
+                    if (
+                        isinstance(gt, dict)
+                        and gt.get("delegate") == did
+                        and startnote.from_here(root, t, j["host"], did)
+                    ):
                         tid = t["id"]
-                        status = _status_of(root, t)
+                        if TASK_RANK.get(rec.get("status"), 0) == 4:
+                            break  # the host heard the end already: no result file is read for it
+                        if t.get("status") == "done" and not startnote.accepted_here(root, t):
+                            break  # ORCH-6697: a helper wrote that into the file
+                        status, title = _status_of(root, t), startnote.shown_title(root, t)
                         if t.get("status") == "review":
                             # not accepted by the member's person yet: stay working, one generic note
                             if not j["tasks"][did].get("review_noted") and _report(
-                                root, st, j, did, "working", tid, t["title"],
+                                root, st, j, did, "working", tid, title,
                                 text=f"Ready for review in {_own_name(root, st)}", repeat=True,
                             ):  # fmt: skip
                                 j["tasks"][did]["review_noted"] = True
                         else:
                             _report(
-                                root, st, j, did, status, tid, t["title"],
+                                root, st, j, did, status, tid, title,
                                 text=(t.get("summary") if t.get("status") == "done" else None),
                             )  # fmt: skip
                         break
@@ -4025,11 +4222,13 @@ def say_member(
     list; only those helpers are asked."""
     if not text.strip():
         raise Refused("A group message needs text.")
+    group_authors.no_secret(root, {"text": text}, "message")
     me = _me(root)
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:
             raise Refused("That group is closed or not known here.")
+        _refuse_helper(root, None)  # their group's ticket id is not one of ours: this run's ticket counts
         named = resolve_mentions(mentions, [x for x in j["members"] if isinstance(x, dict)], writer=me)
         body = {"text": phone_view.redact(text)[:TEXT_MAX], "group": _wire_joined(j), "by": me, "via": via}
         if named:
@@ -4037,8 +4236,11 @@ def say_member(
         from orch import msgtrust
 
         # callers pass PERSON_VIA only after their own person check: marked as the person's words (ORCH-1202)
+        errors: list[str] = []
         with msgtrust.as_person(via == tickets.PERSON_VIA and tickets.agent_tool() is None):
-            msg = _send(root, host, "text", body, j.get("ticket"))
+            msg = _send(root, host, "text", body, j.get("ticket"), errors=errors)
+        if msg is None and errors:  # a clear no: the text is nowhere, so never "Written into the group"
+            raise Refused(f"Your text was not written into the group. {_why(errors)}")
         _own_sent(j, msg)
     return msg or {"sent": False}
 
@@ -4067,6 +4269,7 @@ def share_member(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
     mime = _checked(data, path.name, True, confirm)
+    group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:

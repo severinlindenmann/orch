@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import test_run_wrap
 
-from orch import adapters, cli, config, runs, runs_live, tickets
+from orch import adapters, cli, config, runs, runs_live, sandbox, startnote, tickets
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="detached wrapper tests use shell stubs")
 
@@ -67,7 +67,7 @@ def _prepare_soon(proj, tid, want, timeout=25.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         p = tickets.load(proj, tid).get("prepare") or {}
-        if p.get("state") == want and not runs.running(proj, tid):
+        if p.get("state") == want and not runs.snapshot(proj, tid).held:
             return p
         time.sleep(0.05)
     raise AssertionError(f"prepare did not reach {want}: {tickets.load(proj, tid).get('prepare')}")
@@ -185,6 +185,21 @@ def test_a_start_while_prepare_waits_in_line_makes_the_place_one_for_the_work(pr
     assert len(items) == 1 and "prepare" not in items[0] and items[0]["priority"] == "normal"
 
 
+@pytest.mark.parametrize("prepare", [True, False])
+def test_a_waiting_start_stays_noted_while_a_prepare_run_works(proj, run, helper, prepare):
+    """ORCH-6575: with the sandbox on anywhere here, a start that is not noted leaves the line."""
+    helper("nothing")
+    sandbox.set_value(proj, "sandbox.mode", "on", True, tid=_new(run, "Another one"))
+    tid = _new(run)
+    runs_live._queue_for_slot(proj, tid, "human:t", "Go", start={"mode": "oneshot"})
+    runs.start(proj, tid, "human:t", mode="oneshot", _prepare=prepare)
+    left = startnote._entry(proj, tid).get("line", [])
+    assert [i["text"] for i in left] == (["Go"] if prepare else [])
+    end = time.monotonic() + 25
+    while runs.snapshot(proj, tid).held and time.monotonic() < end:
+        time.sleep(0.05)
+
+
 def test_a_prepare_run_that_died_reads_not_prepared_yet(proj, run, helper):
     helper("tidy")
     tid = _new(run)
@@ -261,10 +276,10 @@ def test_a_start_while_prepare_runs_goes_on_into_the_work_in_the_same_run(proj, 
     tid = _new(run)
     real = runs._prepare_end
 
-    def slow_end(root, t, r, rc, by):  # the person presses Start just before the prepare run ends
+    def slow_end(root, t, r, rc, by, spent):  # the person presses Start just before the prepare run ends
         code, out, _ = run("run", "start", t, "--mode", "oneshot", "--by", "human:t", "--json")
         assert code == 2 and json.loads(out)["pending"] is True
-        real(root, t, r, rc, by)
+        real(root, t, r, rc, by, spent)
 
     monkeypatch.setattr(runs, "_prepare_end", slow_end)
     rec = runs.claim(proj, tid, "human:t", "fake", "oneshot", prepare=True)
@@ -279,14 +294,39 @@ def test_a_start_while_prepare_runs_goes_on_into_the_work_in_the_same_run(proj, 
     assert any(x.endswith("started") for x in _texts(proj, tid))
 
 
+@pytest.mark.parametrize("start_waits", [True, False])
+def test_a_finished_prepare_is_never_called_a_stop(proj, run, helper, monkeypatch, start_waits):
+    """ORCH-5711: the page's Start sets the ticket Working while Prepare still runs. Prepare then ended well
+    and the history said "The helper stopped before the work was finished. Continue goes on ..."."""
+    helper("tidy")
+    tid = _new(run)
+    real = runs._prepare_end
+
+    def end(root, t, r, rc, by, spent):
+        tickets.set_status(root, t, "active", "human:t")
+        if start_waits:
+            assert run("run", "start", t, "--mode", "oneshot", "--by", "human:t")[0] == 2
+        real(root, t, r, rc, by, spent)
+
+    monkeypatch.setattr(runs, "_prepare_end", end)
+    monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)  # only how this run ends
+    rec = runs.claim(proj, tid, "human:t", "fake", "oneshot", prepare=True)
+    p = runs.plan(proj, tid, mode="oneshot", agent="fake", prepare=True)
+    assert runs.wrap(proj, rec["run"], tid, "fake", p["argv"], stdin=p["stdin"]) == 0
+    assert tickets.load(proj, tid)["status"] == "ready"  # no helper is on it any more
+    assert tickets.STOPPED_TEXT not in _texts(proj, tid)
+    # a Start that waits in line begins by itself: only without one does the history ask for a press
+    assert (tickets.NOT_STARTED_TEXT in _texts(proj, tid)) is not start_waits
+
+
 def test_a_start_during_a_prepare_that_failed_stays_queued_for_a_normal_start(proj, run, helper, monkeypatch):
     helper("nothing")
     tid = _new(run)
     real = runs._prepare_end
 
-    def end(root, t, r, rc, by):
+    def end(root, t, r, rc, by, spent):
         assert run("run", "start", t, "--mode", "oneshot", "--by", "human:t")[0] == 2
-        real(root, t, r, rc, by)
+        real(root, t, r, rc, by, spent)
 
     monkeypatch.setattr(runs, "_prepare_end", end)
     rec = runs.claim(proj, tid, "human:t", "fake", "oneshot", prepare=True)

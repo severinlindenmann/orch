@@ -69,7 +69,7 @@ def test_repeat_window_offers_plain_choices_and_open_tickets():
     )
     assert "tickets().filter(t => only ? t.id === only : !['done', 'dropped'].includes(t.status))" in src
     assert "{addon:addonName || route().id, verb:'repeat', target, value:plan.phrase}" in src
-    assert "verb:'copy', target:ticket.value" in src
+    assert "verb:'run', target:ticket.value" in src
     assert "if (route().kind === 'addon') await loadAddon(route().id)" in src
 
 
@@ -82,7 +82,7 @@ def test_shared_links_are_optional_and_use_plain_actions():
         "catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }",
         "if (!link.copy) return;",
         "window.UI.copyText(link.link)",
-        "act('link.extend', {id:link.id, days:7})",
+        "act('link.extend', {id:link.id, days})",
         "act('link.stop', {id:link.id})",
         "'The link stops working.'",
         "'Stop sharing', send",
@@ -313,6 +313,59 @@ def test_settings_pull_requests_only_with_github_remote_or_addon(ws, monkeypatch
     assert data.load_settings(ws, "orch")["pull_requests"] is True
 
 
+def test_settings_merge_queue_only_with_the_addon_on_and_never_a_value_the_queue_ignores(ws, monkeypatch):
+    """ORCH-5019: the Merge queue card shows what the queue really uses; nothing while its add-on is off."""
+    from orch_dashboard import data
+
+    assert data.load_settings(ws, None)["merge_queue_choices"] is None
+    rows = [{"name": "pull-requests", "active": False}]
+    monkeypatch.setattr(data, "run_orch", lambda b, args, r: rows if args[:2] == ["addon", "list"] else None)
+    assert data.load_settings(ws, "orch")["merge_queue_choices"] is None
+    rows[0]["active"] = True
+    assert data.load_settings(ws, "orch")["merge_queue_choices"] == {
+        "max_group": 5,
+        "group_check": "github",
+        "bases": ["develop"],
+    }
+    cfg = ws / ".orch" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(
+        '[pull_requests]\nmax_group = 12\ngroup_check = "Local"\nbases = ["develop", "main", "next"]\n',
+        encoding="utf-8",
+    )
+    assert data.load_settings(ws, "orch")["merge_queue_choices"] == {
+        "max_group": 12,
+        "group_check": "local",
+        "bases": ["develop", "next"],
+    }
+    # outside the choices = the default, exactly as the add-on reads it (its settings.py)
+    cfg.write_text(
+        '[pull_requests]\nmax_group = 99\ngroup_check = "cloud"\nbases = "develop"\n', encoding="utf-8"
+    )
+    assert data.load_settings(ws, "orch")["merge_queue_choices"] == {
+        "max_group": 5,
+        "group_check": "github",
+        "bases": ["develop"],
+    }
+    cfg.write_text("[pull_requests\n", encoding="utf-8")  # a broken file: the defaults, no error
+    assert data.load_settings(ws, "orch")["merge_queue_choices"]["max_group"] == 5
+
+
+def test_the_merge_queue_and_usage_choices_become_the_addons_own_act_commands():
+    """ORCH-5019: the three clicks are the generic addon.act, the value always after `--`."""
+    from orch_dashboard import actions
+
+    for addon, verb, target in (
+        ("pull-requests", "group-size", "12"),
+        ("pull-requests", "group-check", "local"),
+        ("usage", "route", "start"),
+    ):
+        argv = actions.build_argv("addon.act", {"addon": addon, "verb": verb, "target": target})
+        assert argv[:3] == [addon, "act", verb] and argv[-2:] == ["--", target]
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("addon.act", {"addon": "pull-requests", "verb": "group-size", "target": "-5"})
+
+
 def test_settings_pending_carries_every_hashed_field_in_full(ws, monkeypatch):
     from orch_dashboard import data
 
@@ -334,6 +387,18 @@ def test_settings_pending_carries_every_hashed_field_in_full(ws, monkeypatch):
         ),
     )
     assert data.load_settings(ws, "orch")["git_private"]["pending"] == [row]
+
+
+def test_settings_agents_carry_their_install_page(ws, monkeypatch):
+    """ORCH-4899: the How to install link of a helper tool that is not found needs `install_url` on the page."""
+    from orch_dashboard import data
+
+    url = "https://tool.example/install"
+    row = {"name": "tool", "label": "Tool", "found": False, "status": "not found", "install_url": url}
+    monkeypatch.setattr(data, "run_orch", lambda b, a, r: [row] if a == ["agents", "--json"] else None)
+    assert [(a["name"], a["install_url"]) for a in data.load_settings(ws, "orch")["agents"]] == [
+        ("tool", url)
+    ]
 
 
 def test_settings_splits_installed_and_available(ws, monkeypatch):

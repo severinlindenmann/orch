@@ -129,6 +129,15 @@ def test_phone_and_helper_texts_are_in_the_day_file_and_history(proj, run, conn)
     assert len(chat.read_day(proj, today)["messages"]) == 2
 
 
+def test_a_phone_text_is_answered_on_the_model_of_its_chat(proj, run, conn, monkeypatch):
+    from orch import chatlist
+
+    monkeypatch.setattr(chat, "_takes_model", lambda root: True)
+    chatlist.keep_next_model(proj, "haiku")  # what an earlier message in another chat asked for
+    _general(proj, conn, run, "Kannst du pruefen?")
+    assert chatlist.next_model(proj) == "sonnet"  # its own chat is on auto: fast
+
+
 def test_own_dashboard_text_shows_in_chat_and_queues_human_input(proj, run, conn):
     code, out, _ = run("chat", "say", "Bitte den Bericht", "--json", "--by", "human:marco")
     assert code == 0 and json.loads(out)["sent"] is True
@@ -138,6 +147,7 @@ def test_own_dashboard_text_shows_in_chat_and_queues_human_input(proj, run, conn
     assert msgs[-1]["by"] == "you" and msgs[-1]["via"] == "dashboard"
     gid = tickets.general_id(proj)
     assert [i["text"] for i in runs.human_waiting(proj, gid)] == ["Bitte den Bericht"]  # starts the helper
+    assert runs.chat_poke_path(proj).exists()  # ORCH-6110: at once, not at the next automation pass
 
 
 def test_say_without_a_relay_stays_local(proj, run):
@@ -423,10 +433,10 @@ def test_day_files_are_private_and_a_bad_zone_is_said(proj, capsys):
 
 
 def test_chat_id_is_cheap_and_knows_paused(proj, run):
-    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": None, "paused": False}
+    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": None, "paused": False, "leads": []}
     gid = tickets.ensure_general(proj, "x")
     run("ext", "set", gid, "automation", '{"paused": true}', "--by", "human:t")
-    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": gid, "paused": True}
+    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": gid, "paused": True, "leads": []}
 
 
 def test_helper_allowlist_lets_the_useful_things_through(proj, run, new_ticket, monkeypatch):
@@ -923,6 +933,14 @@ def test_proposal_kept_and_clipped(proj):
     assert cards[0]["added_by"] == "person"
 
 
+def test_a_link_card_keeps_the_real_address_with_its_token(proj):
+    """ORCH-6743: the Chat shows the address as given; only what is no web address is left out."""
+    url = "https://pub.example.org/a/game/?token=demo-4f9c2b81e07d"
+    refs = [{"kind": "reference", "url": url}, {"kind": "reference", "url": "javascript:alert(1)"}]
+    (card,) = chat.clean_refs(proj, refs)
+    assert card["url"] == url and card["title"] == url
+
+
 def test_make_ticket_convo_across_days_idempotent(proj, monkeypatch):
     monkeypatch.setattr(chat, "day_key", lambda root, at=None: str(at)[:10] if at else "2026-11-09")
     monkeypatch.setattr(chat.tickets, "now", lambda: "2026-11-09T12:00:00Z")  # record() uses the real clock
@@ -950,7 +968,7 @@ def test_make_ticket_convo_across_days_idempotent(proj, monkeypatch):
         assert chat.read_day(proj, day)["messages"][0]["moved_to"]["id"] == t["id"]
     assert "moved_to" not in chat.read_day(proj, "2026-11-07")["messages"][0]
     assert chat.read_day(proj, "2026-11-09")["messages"][0]["refs"][0]["made"]["id"] == t["id"]
-    assert not runs.running(proj, t["id"])
+    assert not runs.snapshot(proj, t["id"]).held
     assert not runs.human_waiting(proj, t["id"])
 
 
@@ -1387,6 +1405,18 @@ def test_persistent_chat_write_failure_finishes_phone_intake(proj, run, conn, mo
     assert f"Chat message {pv3.GEN} could not be saved" in log and str(error) in log
 
 
+def test_a_text_from_the_phone_starts_the_helper_at_once_too(proj, run, conn):
+    """ORCH-6216: only a text from the dashboard poked the background service (ORCH-6110); one from the phone waited
+    for the next whole pass."""
+    _general(proj, conn, run, "Are you there?")
+    poke = runs.chat_poke_path(proj)
+    assert poke.exists()
+    poke.unlink()
+    conn.acked.clear()  # the relay replays it: taken already, no second start
+    run("relay", "inbox")
+    assert not poke.exists()
+
+
 def test_legacy_wakeup_is_absent_from_chat_and_phone(proj, run, conn):
     from orch import net, phone_view
 
@@ -1426,6 +1456,37 @@ def test_helper_reply_without_a_relay_is_kept_in_the_chat(proj, run, monkeypatch
     assert code == 0, (out, err)
     last = chat.read_day(proj, chat.day_key(proj))["messages"][-1]
     assert last["text"] == "Four." and last["via"] == "helper" and last["by"] != "you"
+
+
+def test_helper_reply_takes_every_option_its_prompt_names(proj, run, monkeypatch):
+    """ORCH-4839: the prompt asks for --follow and the card's --about, --done-when and --step; the helper's own
+    command check must let them through, and the saved answer carries them."""
+    gid = _helper(proj, monkeypatch)
+
+    def last():
+        return chat.read_day(proj, chat.day_key(proj))["messages"][-1]
+
+    code, out, err = run(
+        "chat", "reply", "Two wait.", "--ticket", gid, "--follow", "Which ones?", "--follow", "Since when?"
+    )
+    assert code == 0, (out, err)
+    assert last()["follow"] == ["Which ones?", "Since when?"]
+    code, out, err = run(
+        *("chat", "reply", "Ready. Shall I make this a ticket?", "--ticket", gid),
+        *("--ref", "proposal:Fix the form", "--about", "It sends to an old address."),
+        *("--done-when", "A test message arrives.", "--step", "Change the address", "--step", "Send a test"),
+    )
+    assert code == 0, (out, err)
+    card = next(r for r in last()["refs"] if r["kind"] == "proposal")
+    assert card["title"] == "Fix the form" and card["about"] == "It sends to an old address."
+    assert card["done_when"] == "A test message arrives."
+    assert card["steps"] == ["Change the address", "Send a test"]
+    # every option the prompt puts on `orch chat reply` is on the list
+    prompt = chat.helper_prompt(proj, tickets.load(proj, gid), [], "")
+    allowed = chat.HELPER_COMMANDS[("chat", "reply")][1]
+    for flag in ("--reply-to", "--ref", "--summary", "--follow", "--about", "--done-when", "--step"):
+        assert flag in prompt and flag[2:].replace("-", "_") in allowed, flag
+    assert run("chat", "reply", "x", "--ticket", gid, "--by", "human:marco")[0] == 2  # the rest stays refused
 
 
 def test_helper_reply_keeps_its_own_short_line_with_the_whole_text(proj, run, monkeypatch):

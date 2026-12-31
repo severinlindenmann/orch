@@ -164,9 +164,10 @@ def picture(raw: bytes, mode: str | None, frame: bytes) -> bytes | None:
             if mode == "pixelate":  # 14 x 7 flat tiles: a blur could still be read
                 im = im.resize((14, 7), Image.BOX).resize((w, h), Image.NEAREST)
             card.paste(im, (x, y))
-        top = Image.open(io.BytesIO(frame)).convert("RGBA")
-        if top.size != SIZE:
+        top = Image.open(io.BytesIO(frame), formats=("PNG",))  # the server draws a PNG, nothing else is read
+        if top.size != SIZE:  # before it is unpacked
             return None
+        top = top.convert("RGBA")
         card.paste(top, mask=top.getchannel("A"))
         for quality in (86, 76, 64, 50, 35):
             out = io.BytesIO()
