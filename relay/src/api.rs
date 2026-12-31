@@ -845,7 +845,7 @@ async fn post_message_v2(
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
 
-/// ORCH-6914: the news of a ticket whose newest line a member of its group wrote carry the workspace's signed
+/// ORCH-6914: the news of a ticket whose newest line a member of its group wrote carry the workspace's own checked
 /// names (writer, group). Only a ticket page's: the copy of a message holds its words, which are never news.
 fn name_the_news(news: &mut [Value], m: &Value, copy: Option<&Value>) {
     if m["kind"] == "state" {
