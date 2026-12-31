@@ -282,8 +282,9 @@ test('Drop answers the call’s question card with its digest, then reads the pa
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['answer', {ticket:'t_form0001', question:'q3', digest:'d'.repeat(64), answer:'Drop'}]]);
   assert.equal(reads, 1);
   assert.match(c.toasts[0][0], /Dropped/);
-  await c.whAnswer('m_a', 'Release');
-  assert.equal(c.acts[1][1].answer, 'Release');
+  const r = ctx(); r.whUi.data = sample();
+  await r.whAnswer('m_a', 'Release');
+  assert.equal(r.acts[0][1].answer, 'Release');
 });
 
 test('a card that is gone or already answered shows the words and reads the page again', async () => {
@@ -330,4 +331,17 @@ test('Turn off sends the op for that webhook and reads the page fresh', async ()
 
 test('full test: opening the page reads the lists now, a webhook made a moment ago is there', () => {
   assert.match(src, /addEventListener\?\.\('hashchange', \(\) => \{ if \(route\(\)\.kind === 'webhooks'\) webhooksLoad\(\); \}\)/);
+});
+
+test('ORCH-6731: after Drop or Release the card goes at once, also while the lists still hold the call', async () => {
+  for (const word of ['Drop', 'Release']) {
+    const c = ctx({fetch:async () => ({ok:true, json:async () => sample()})});
+    c.whUi.data = sample();
+    assert.equal(byClass(page(c), 'wh-held').length, 1);
+    await c.whAnswer('m_a', word);
+    assert.equal(byClass(page(c), 'wh-held').length, 0);
+    assert.equal(byAttr(page(c), 'data-wh-act').length, 0, 'no working button is left');
+    await c.whAnswer('m_a', word);  // a second press that was on its way
+    assert.equal(c.acts.length, 1);
+  }
 });

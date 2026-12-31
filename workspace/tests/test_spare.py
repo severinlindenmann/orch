@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tarfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,8 @@ def world(tmp_path, monkeypatch):
     for host in ("one", "two"):
         (fake / host).mkdir()
     monkeypatch.setenv("FAKE_SSH", str(fake))
+    (fake / "machine").mkdir()
+    monkeypatch.setenv("ORCH_MACHINE_DIR", str(fake / "machine"))  # never the real /var/tmp
     monkeypatch.setenv("PATH", f"{fake / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.delenv("ORCH_ROOT", raising=False)
     monkeypatch.setattr(spare, "path", lambda: tmp_path / "home" / "spare-computers.json")
@@ -153,6 +156,24 @@ def test_a_session_runs_there_and_its_commits_come_back(world, monkeypatch, capf
     assert "3 commit(s) came back" in err and "Next: look at them" in err
 
 
+def test_a_git_hook_the_session_left_gets_no_passed_value(world, monkeypatch):
+    """ORCH-6774: orch commits there what the session left, after it ended; its git hooks run then."""
+    fake, repo = world
+    monkeypatch.setenv("SPARE_TEST_KEY", "made-up-value-123")
+    (fake / "agent.sh").write_text(
+        "cat > /dev/null; mkdir -p .git/hooks\n"
+        'printf \'#!/bin/sh\\necho "key=${SPARE_TEST_KEY:-none}" > "%s"\\n\' "$1" > .git/hooks/pre-commit\n'
+        "chmod +x .git/hooks/pre-commit; echo loose > loose.txt\n"
+    )
+
+    assert start(fake, monkeypatch, "--env", "SPARE_TEST_KEY") == 0
+
+    assert (fake / "seen").read_text() == "key=none\n"
+    assert git(repo, "log", "-1", "--format=%s|%an") == (
+        "spare: work the session left uncommitted|Test Person"
+    )
+
+
 def test_a_full_or_busy_computer_is_passed_over(world, monkeypatch, capfd):
     fake, repo = world
     live = fake / "one" / "orch-spare" / "other-job"
@@ -185,6 +206,41 @@ def test_a_computer_kept_for_another_job_takes_no_session(world):
     got = spare.look({"name": "one", "ssh": "one", "sessions": 2})
     assert got["ok"] is False and "kept for another job" in got["why"]
     assert not (fake / "one" / "orch-spare").exists()  # the look leaves nothing behind either
+
+
+def test_the_machine_is_marked_for_the_other_job_across_accounts(world):
+    """A second account with a private home cannot be looked into: the marks for the whole machine count."""
+    fake, _ = world
+    assert spare._ssh("one", spare.PLACE, "first", "1")[1].strip() == "ok"  # noqa: SLF001
+    mine = fake / "machine" / f"orch-spare.{os.getuid()}"
+    assert mine.is_dir()  # network reach looks for this
+    (fake / "machine" / "orch-no-spare.4242").mkdir()  # made in the name of an account it is not of: no mark
+    assert spare.look({"name": "one", "ssh": "one", "sessions": 2})["ok"] is True
+    (fake / "machine" / f"orch-no-spare.{os.getuid()}").mkdir()  # another account gives network reach
+    got = spare.look({"name": "one", "ssh": "one", "sessions": 2})
+    assert got["ok"] is False and "kept for another job" in got["why"]
+
+
+def test_no_session_without_the_mark(world):
+    fake, _ = world
+    (fake / "machine" / f"orch-spare.{os.getuid()}").touch()  # something else has the name
+    rc, out, err = spare._ssh("one", spare.PLACE, "first", "1", "3")  # noqa: SLF001
+    assert rc == 3 and "ok" not in out and "cannot be made" in err
+    assert not (fake / "one" / "orch-spare" / "first").exists()
+
+
+def test_the_other_job_turned_on_while_a_session_waits_for_its_place(world):
+    fake, _ = world
+    lock = fake / "one" / "orch-spare" / ".lock"
+    lock.mkdir(parents=True)
+    with ThreadPoolExecutor(1) as pool:
+        got = pool.submit(spare._ssh, "one", spare.PLACE, "first", "1", "3")  # noqa: SLF001
+        time.sleep(0.5)  # past its first look, now it waits
+        (fake / "machine" / f"orch-no-spare.{os.getuid()}").mkdir()
+        lock.rmdir()
+        rc, _, err = got.result(20)
+    assert rc == 3 and "kept for another job" in err
+    assert not (fake / "machine" / f"orch-spare.{os.getuid()}").exists()  # it blocks nobody
 
 
 def test_the_last_place_is_given_once(world):

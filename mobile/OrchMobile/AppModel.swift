@@ -154,7 +154,12 @@ final class AppModel {
     private(set) var messagesNext: String?
     // The new message format (ORCH-2600, MessageV2.swift): items of `GET /v1/phone/items`, folded.
     /// Command cards, the Always list and read marks the workspaces sent; rebuilt from the items as they come.
-    private(set) var v2 = V2Fold() { didSet { contentRevision &+= 1 } }
+    private(set) var v2 = V2Fold() { didSet { contentRevision &+= 1; if groupLines.read(v2.notes) { rebuildGroups() } } }
+    /// The group lines among the feed's notes (ORCH-6756, GroupLines.swift).
+    @ObservationIgnored private var groupLines = GroupLines()
+    @ObservationIgnored private var textsMemo = InputMemo<TextSources, [PhoneMessage]> { GroupLines.merged($0.messages, $0.lines) }
+    /// Every text the chats and groups show, newest first: the older list and the group lines of the feed.
+    private var texts: [PhoneMessage] { textsMemo.value(TextSources(messages: messages, lines: groupLines.lines)) }
     /// Load on open (ORCH-3541, AppModel+Load.swift): per "<workspace>|<ticket>", a load on its way or one that failed.
     var ticketLoads: [String: TicketLoad] = [:]
     /// The search that also asks the computers (ORCH-5923, AppModel+Find.swift); nil = nothing asked.
@@ -583,7 +588,6 @@ final class AppModel {
     /// The v2 card lists as arrays, the same array while their dictionary is unchanged (the list key compares by storage).
     @ObservationIgnored private var v2Commands = InputMemo<[String: CommandCard], [CommandCard]> { Array($0.values) }
     @ObservationIgnored private var v2Requests = InputMemo<[String: RequestCard], [RequestCard]> { Array($0.values) }
-    @ObservationIgnored private var v2Notes = InputMemo<[String: V2Message], [V2Message]> { Array($0.values) }
 
     /// The time the prepared data is built for (tests set it).
     @ObservationIgnored var clock: () -> Date = { Date() }
@@ -649,7 +653,7 @@ final class AppModel {
     /// Everything the chat views draw from.
     var chatData: ChatData { cached(\.chatData) { buildChatData() } }
     private func buildChatData() -> ChatData {
-        ChatData(workspaces: workspaces, messages: messages, tickets: tickets.filter { !isSpaceChat($0.workspace, $0.ticket) },
+        ChatData(workspaces: workspaces, messages: texts, tickets: tickets.filter { !isSpaceChat($0.workspace, $0.ticket) },
                  questions: questionLog.values.sorted { $0.message.createdAt < $1.message.createdAt }.map { $0 }, answers: answers,
                  outbox: outbox.items.filter { $0.kind == .send && $0.text != nil }.map { QueuedText(id: $0.clientId, workspace: $0.workspace, ticket: $0.ticket, text: $0.text ?? "", at: $0.createdAt, phone: $0.phone) },
                  erased: archive.erased, old: (v2.old ?? [:]).filter { !spaceChats.contains($0.key) })
@@ -1100,8 +1104,12 @@ final class AppModel {
     private func rebuildGroups() {
         let sp = PerfSignpost.begin("AppModel.rebuildGroups"); defer { PerfSignpost.end(sp) }
         let names = Dictionary(workspaces.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
-        let snapshot = GroupStore.build(messages: messages, workspaces: names, ownPhoneId: credentials?.phoneId ?? "",
-                                        ownMessageIds: Set(messages.filter(\.fromPhone).map(\.id)), receivedAt: firstSeen, arrival: arrival)
+        let now = Date()
+        for m in groupLines.lines where firstSeen[m.id] == nil { firstSeen[m.id] = now }
+        var seen = firstSeen, order = arrival
+        GroupLines.place(groupLines.lines, after: arrivalCounter, seen: &seen, arrival: &order)
+        let snapshot = GroupStore.build(messages: texts, workspaces: names, ownPhoneId: credentials?.phoneId ?? "",
+                                        ownMessageIds: Set(messages.filter(\.fromPhone).map(\.id)), receivedAt: seen, arrival: order)
         #if DEBUG
         for drop in snapshot.dropped where !groups.dropped.contains(drop) {
             print("group drop \(drop.rule) \(drop.messageId)")
@@ -1583,12 +1591,10 @@ final class AppModel {
         return item
     }
 
+    /// Any line that says it is of a group, also one no group shows (held behind a gap, over a limit, or in a form this
+    /// app cannot read): an answer that names it goes to every member, so a plain send never does.
     func isGroupCopy(_ id: String) -> Bool {
-        groups.groups.contains { group in
-            group.messages.contains {
-                $0.id == id && $0.message.message.from == group.key.host && $0.message.message.to == "phones"
-            }
-        }
+        v2.notes[id]?.raw["body"]?["group"] != nil || texts.contains { $0.id == id && !$0.fromPhone && $0.message.body.group != nil }
     }
 
     /// Group sends explicitly opt into fan-out; plain sends strip group-copy quotes first.
@@ -1686,10 +1692,10 @@ final class AppModel {
     /// What the conversation builders read.
     var conversationInputs: ConversationInputs {
         cached(\.inputs) {
-            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers, ownReviews: ownReviews,
+            ConversationInputs(workspaces: workspaces, messages: texts, tickets: tickets, questions: chatData.questions, answers: answers, ownReviews: ownReviews,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
-                               notes: v2Notes.value(v2.notes), news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)
+                               notes: groupLines.plain, news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".

@@ -44,6 +44,8 @@
       t[slot] = { rev, listAt: s.ticket_view.files_total !== undefined ? s.at || m.created_at : (t[slot] || {}).listAt, view: slot === 'full' && t.full ? R.keepFiles(t.full.view, s.ticket_view) : s.ticket_view };
       if (s.ticket_view.run && rev >= (t.ranRev || 0)) { t.ran = s.ticket_view.run.id; t.ranRev = rev; } // a Stop of an earlier run is over (ORCH-5928)
       t.view = t.full ? (t.light && t.light.rev > t.full.rev ? R.ticketView(t.full.view, t.light.view) : t.full.view) : t.light.view;
+      const at = s.at || m.created_at;
+      if (!(Date.parse(t.at) > Date.parse(at))) t.at = at; // when the workspace last said how the ticket stands
       F.tview.set(k, t);
       return;
     }
@@ -112,6 +114,11 @@
       let t = tById(id);
       if (!t) { t = { id, ws, ticket: tid, key: m.ticket.key || '', title: (view && view.title) || m.ticket.key || 'Ticket', view, at: m.created_at, last: m.summary || '', v2: true }; D.tickets.push(t); }
       else if (t.v2) { if (view) { t.view = view; t.title = view.title || t.title; } if (!isDev(m.from) && m.summary && Date.parse(m.created_at) >= Date.parse(t.at || 0)) { t.at = m.created_at; t.last = isCard(m) && RANK[itemState(m.id).value] >= 2 ? stateLabel(itemState(m.id)) : m.summary; } }
+    }
+    // a ticket the old list brought also takes a newer snapshot from the feed (ORCH-6737: a stopped helper)
+    for (const t of D.tickets) {
+      const tv = F.tview.get(t.id);
+      if (!t.v2 && tv && Date.parse(tv.at) >= Date.parse(t.at || 0)) t.view = R.ticketView(t.view, tv.view);
     }
     D.tickets.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   }

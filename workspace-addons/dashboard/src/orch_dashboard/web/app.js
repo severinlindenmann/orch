@@ -1095,7 +1095,8 @@ function busyOff(busy) {
 // opts.id: the click id to send (a form keeps one for its retries, ORCH-580); opts.check false: no lost-answer check.
 async function act(op, args, opts = {}) {
   if (snapshot) return {ok:false, status:0, text:'This is a shared copy.'};
-  const busy = busyOn();
+  // opts.press false: the page shows the progress itself and the button stays usable (a chat's Send, ORCH-6737)
+  const busy = opts.press === false ? (pressed = null) : busyOn();
   // Prepare (Save without starting, ORCH-738) keeps the ticket in Backlog: it is never shown as Working at once
   const before = op === 'run.start' && !args.prepare ? ticketOf(args.ticket)?.status : null;
   let succeeded = false, queued = false, answered = false;

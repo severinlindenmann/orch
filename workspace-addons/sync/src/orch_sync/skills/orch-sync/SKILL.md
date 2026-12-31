@@ -31,11 +31,11 @@ metadata:
 - A password line, an address with a login or a Bearer token anywhere else in a ticket or in its files pauses sync before it leaves. Take it out of the ticket, or leave the file out (`orch needs`). What the other computer already has is not asked about again until it changes.
 - Files another computer removes are counted over a day. Above the limit (more than 5, or a fifth of the files) sync asks before it removes more here: Delete them or Keep mine (`orch needs`).
 - A merge, command or add-workspace card that came from the other computer says so on Review, on its ticket and in `orch review list`. The person can answer it as any other card.
-- A held add-on change waits for the person: `orch sync approve <ticket> <addon>` lets its value in. Never write the files in `.orch/run/sync/` yourself.
-- Use `orch sync approve <ticket> <addon> --ignore` to dismiss the held change. A changed value asks again.
+- A held add-on change waits for the person. `orch sync needs` says what it changes (ticket, setting, old and new value) and the command for exactly that: `orch sync approve <ticket> <addon> --value <code>`. When the change is another one by then, nothing is written and the command says the new one. A value that could be a password is not shown. Never write the files in `.orch/run/sync/` yourself.
+- Use `orch sync approve <ticket> <addon> --value <code> --ignore` to dismiss the held change. A changed value asks again.
 - "The histories of the two computers cannot be combined": this computer's files stay as they are, and a new commit from the other computer clears this pause by itself. Only if the person wants the other computer's copy now: `orch sync take-remote` (the same checks as every merge: ticket numbers and add-on changes are still decided here, files only this computer has stay).
 - "The other copy is empty or was made again": the address's copy was emptied or started over. This computer's files stay as they are, and a new commit there clears this pause by itself. Only if the person wants to send this computer's copy there: `orch sync send-mine` (the same checks as a first sync to an address).
-- Leave a missing ticket deleted (on every computer): `orch sync deleted <ticket>`. Acknowledge a restored ticket: `orch sync deleted <ticket> --keep`.
+- Leave a missing ticket deleted, with its files (another computer that shares the backup asks there): `orch sync deleted <ticket>`. Acknowledge a restored ticket: `orch sync deleted <ticket> --keep`.
 - Never write or edit anything in `.orch/run/sync/` (choices, ignored rows, checked files, allowed deletions, held changes, the state): sync keeps these itself.
 - Turn it on for this computer only: `orch sync set --mode local`. It prints what is copied, where and how often; tell the person.
 - Turn it off: `orch sync set --mode off` (the background sync ends by itself).

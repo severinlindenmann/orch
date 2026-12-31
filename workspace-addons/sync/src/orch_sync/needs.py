@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approval, cli, paths, pause, problems, safecopy
+from . import approval, cli, heldline, paths, pause, problems, safecopy
 
 
 def action(label, verb=None, target=None, *, review=None, op=None, later=False, view=None):
@@ -119,7 +119,7 @@ def _waiting_row(root, state, since):
         target = pause.group_key(root, named)  # the buttons mean exactly the bytes named now
     except (OSError, ValueError):
         return []  # a file moved just now: the next look shows it as it is
-    text = f"Not synced: {listed} could not be checked for passwords or keys. Everything else is saved."
+    text = f"Not backed up: {listed} could not be checked for passwords or keys. Everything else is saved."
     if more > 0:
         text += (
             f" {more} more {'file waits' if more == 1 else 'files wait'} after {'this' if one else 'these'}."
@@ -130,7 +130,7 @@ def _waiting_row(root, state, since):
         "include",
         target,
         review={
-            "title": f"Include {listed if one else f'these {len(named)} files'} in sync?",
+            "title": f"Include {listed if one else f'these {len(named)} files'} in the backup?",
             "body": ("It" if one else f"{listed}. They")
             + f" could not be checked for passwords or keys. Include {them} only if you know what is in {them}.",
             "done": "Included.",
@@ -141,7 +141,7 @@ def _waiting_row(root, state, since):
         "leave-out",
         target,
         review={
-            "title": f"Leave {listed if one else f'these {len(named)} files'} out of sync?",
+            "title": f"Leave {listed if one else f'these {len(named)} files'} out of the backup?",
             "body": "It stays on this computer only." if one else f"{listed} stay on this computer only.",
             "done": "Left out. It stays on this computer."
             if one
@@ -203,7 +203,7 @@ def row(
     command,
     options,
     ticket=None,
-    title="Sync needs you",
+    title="Backup needs you",
     tone="needs-you",
     actions=None,
 ):
@@ -236,7 +236,6 @@ def row(
 
 
 TID = re.compile(r"t_[a-z0-9]{6,16}")
-ADDON = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
 def _ticket_of(path):
@@ -306,7 +305,7 @@ def _deleted_group(root, items):
             items[0][1],
             f"orch sync deleted {shlex.quote(ids)} --keep",
             ["OK, all"],
-            title="Sync",
+            title="Backup",
             actions=[action("OK, all", "restored", ids)],
         )
     ]
@@ -336,7 +335,7 @@ def rows(root):
                 row(
                     "history",
                     "state",
-                    "Sync paused: the other copy of your tickets is empty or was made again. Your files stay as "
+                    "Backup paused: the other copy of your tickets is empty or was made again. Your files stay as "
                     "they are. Send your copy there, or wait for its next change.",
                     paused["since"],
                     "orch sync send-mine",
@@ -351,7 +350,7 @@ def rows(root):
                 row(
                     "history",
                     "state",
-                    "Sync paused: the histories of the two computers cannot be combined automatically. Your "
+                    "Backup paused: the histories of the two computers cannot be combined automatically. Your "
                     "files stay as they are. Take the other computer's copy (Done, ticket numbers and add-on "
                     "changes are still checked here; files only you have stay), or wait for its next change.",
                     paused["since"],
@@ -366,10 +365,10 @@ def rows(root):
                 row(
                     "paused",
                     "state",
-                    "Sync paused: the incoming files could not be accepted.",
+                    "Backup paused: the incoming files could not be accepted.",
                     paused["since"],
                     "orch sync status --json",
-                    ["Check address", "Stop sync"],
+                    ["Check address", "Stop Backup"],
                     actions=_quiet(),
                 )
             )
@@ -422,9 +421,9 @@ def rows(root):
             name, here, there = _sides(root, path) if not (secret or unread) else (None, "", "")
             name = name or Path(path).name
             text = (
-                f"Not synced: {Path(path).name} may contain a password or access key."
+                f"Not backed up: {Path(path).name} may contain a password or access key."
                 if secret
-                else f"Sync paused: “{name}” changed here and on another computer."
+                else f"Backup paused: “{name}” changed here and on another computer."
             )
             many = reason.startswith(pause.MANY) and paths.ARTIFACT.fullmatch(path)
             if many:
@@ -442,7 +441,7 @@ def rows(root):
                     "leave-out",
                     target,
                     review={
-                        "title": f"Leave {Path(path).name} out of sync?",
+                        "title": f"Leave {Path(path).name} out of the backup?",
                         "body": "It stays on this computer only.",
                         "done": "Left out. It stays on this computer.",
                     },
@@ -452,13 +451,13 @@ def rows(root):
                     view={"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]},
                 )
             if unread:
-                text = f"Not synced: {Path(path).name} could not be checked for passwords or keys."
+                text = f"Not backed up: {Path(path).name} could not be checked for passwords or keys."
                 include = action(
                     "Include it",
                     "include",
                     target,
                     review={
-                        "title": f"Include {Path(path).name} in sync?",
+                        "title": f"Include {Path(path).name} in the backup?",
                         "body": "It could not be checked for passwords or keys. Include it only if you know "
                         "what is in it.",
                         "done": "Included.",
@@ -504,9 +503,9 @@ def rows(root):
                             target,
                             review={
                                 "title": f"Delete {'these ' + str(n) + ' files' if n > 1 else 'this file'}?",
-                                "body": "They are removed on every computer that syncs."
+                                "body": "They are removed on every computer that shares this backup."
                                 if n > 1
-                                else "It is removed on every computer that syncs.",
+                                else "It is removed on every computer that shares this backup.",
                                 "done": "Deleted.",
                             },
                         ),
@@ -538,7 +537,7 @@ def rows(root):
                 row(
                     "paused",
                     "week",
-                    "Sync has been paused for 7 days.",
+                    "Backup has been paused for 7 days.",
                     paused["since"],
                     "orch sync needs --json",
                     ["Review files"],
@@ -563,50 +562,54 @@ def rows(root):
         )
     grouped, dates = {}, {}
     for _, block in approval.held(root):
-        grouped.setdefault(block["ticket"], []).append(block["addon"])
+        grouped.setdefault(block["ticket"], []).append(block)
         dates[block["ticket"]] = min(dates.get(block["ticket"], now), block.get("since", now))
     installed = approval.manifests()
-    for tid, names in grouped.items():
-        # LOW-7: an add-on name from the other computer is shown only when it is an installed add-on's
-        # (never free text from the peer in a person's row or an agent's --json)
-        shown = sorted(
-            {n if n in installed and ADDON.fullmatch(n) else "an add-on not installed here" for n in names}
-        )
-        first = min((n for n in names if n in installed and ADDON.fullmatch(n)), default=None)
+    for tid, blocks in grouped.items():
+        # one change at a time (ORCH-6688): the line says exactly what its buttons mean. LOW-7: text of the other
+        # computer (an unknown add-on's or setting's name, free text) is never in a person's row or --json
+        blocks.sort(key=lambda b: (not heldline.installed(b["addon"], installed), b["addon"]))
+        name, more = blocks[0]["addon"], len(blocks) - 1
+        text, code = heldline.look(root, tid, blocks[0], installed)
+        known = heldline.installed(name, installed)
+        if known:
+            text += " Allow?"
+        if more:
+            text += f" {more} more {'change waits' if more == 1 else 'changes wait'} after this."
+        target = f"{tid}:{name}:{code}"
+        said = heldline.label(name, installed)
         out.append(
             row(
                 "held",
                 tid,
-                f"A synced ticket wants {', '.join(shown)} to run something. Allow?",
+                text,
                 dates[tid],
-                f"orch sync approve {shlex.quote(tid)} {shlex.quote(first)}"
-                if first
-                else "orch sync needs --json",
-                ["Allow", "Ignore"] if first else None,
+                heldline.command(tid, name, code) if known else "orch sync needs --json",
+                ["Allow", "Ignore"] if known else None,
                 ticket=tid,
                 actions=[
                     action(
                         "Allow",
                         "allow",
-                        f"{tid}:{first}",
+                        target,
                         review={
-                            "title": f"Allow {first} to run something on this ticket?",
-                            "body": "The change from the other computer is used here.",
+                            "title": f"Allow this change of {said}?",
+                            "body": text,
                             "done": "Allowed.",
                         },
                     ),
                     action(
                         "Ignore",
                         "ignore",
-                        f"{tid}:{first}",
+                        target,
                         review={
-                            "title": f"Ignore this change of {first}?",
+                            "title": f"Ignore this change of {said}?",
                             "body": "It is not used here. A different change asks again.",
                             "done": "Ignored.",
                         },
                     ),
                 ]
-                if first
+                if known
                 else None,
             )
         )
@@ -624,7 +627,7 @@ def rows(root):
                 "orch sync status --json",
                 None,
                 ticket=_ticket_of(path),
-                title=Path(path).name or "Sync",
+                title=Path(path).name or "Backup",
                 tone="warn",
             )
         )
@@ -652,7 +655,8 @@ def rows(root):
                         tid,
                         review={
                             "title": "Leave this ticket deleted?",
-                            "body": "It is removed on every computer that syncs.",
+                            "body": "The ticket and its files are removed here. Another computer that shares "
+                            "this backup asks there first.",
                             "done": "Left deleted.",
                         },
                     ),
@@ -669,7 +673,7 @@ def rows(root):
                 datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "orch sync set --mode remote --remote <address>",
                 None,
-                title="Sync",
+                title="Backup",
                 tone="warn",
             )
         )
@@ -684,7 +688,7 @@ def rows(root):
                 change["at"],
                 "orch sync address undo|keep",
                 ["Undo", "Keep"],
-                title="Sync",
+                title="Backup",
                 actions=[
                     action(
                         "Undo",
@@ -692,8 +696,8 @@ def rows(root):
                         "remote",
                         review={
                             "title": f"Send to {old} again?",
-                            "body": f"Sync stops sending to {new} and sends to {old} again.",
-                            "done": f"Sync sends to {old} again.",
+                            "body": f"Backup stops sending to {new} and sends to {old} again.",
+                            "done": f"Backup sends to {old} again.",
                         },
                     ),
                     action("Keep", "keep-address", "remote"),
@@ -738,7 +742,7 @@ def rows(root):
                 datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "orch private move",
                 None,
-                title="Sync",
+                title="Backup",
                 actions=[
                     action(
                         "Move",

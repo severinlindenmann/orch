@@ -45,6 +45,7 @@ Only labels, numbers and times: never a key or login.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -58,6 +59,7 @@ CODE_ROLES = ("builder", "coder", "developer", "implementer", "fixer", "code")
 BUILD_ROLES = ("build", "release", "packager", "ci")
 _TOOL = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 HELD = "held.json"
+ASKING = "held-tickets.json"  # {ticket: {"kind", "asked"}}: what each held ticket's start asked (ORCH-6729)
 START_SECONDS = 10.0  # the whole answer's own time; the core waits 15 s and Python's start comes on top
 BEGAN_READ_SECONDS = 2.0  # the core waits 5 s for start-began, Python's own start included
 READ_SECONDS = 5.0  # one switcher read when the loop has no fresh look
@@ -982,6 +984,8 @@ def _switch_for(
     return f"Switched to {a['label']} for {word}."
 
 
+ADDON = "usage"  # the name in orch-addon.toml: the core's start holds carry it (startask.hold)
+WAITING_KEPT = 50  # tickets kept per wait
 ROUTES = ("start", "ask")  # who waits: a helper start (decide) or a skill's or subagent's ask (asking.ask)
 
 
@@ -1011,7 +1015,7 @@ def _shown(routes: dict, since: str) -> dict:
         "since": since,
         "why": first["why"],
         "until": first.get("until"),
-        "tickets": tickets[-50:],
+        "tickets": tickets[-WAITING_KEPT:],
         "routes": {k: routes[k] for k in ROUTES if k in routes},
     }
 
@@ -1053,7 +1057,10 @@ def _hold(
             tickets = [t for t in tickets if t != tid]  # ORCH-5370: its helper works, so it does not wait
         elif isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
-        routes[route] = {**entry, "tickets": tickets[-50:]}
+        if route == "start" and isinstance(tid, str) and not _starts_anyway(req):
+            path = computer.local_dir(root) / ASKING
+            switching._write(path, {**switching._read(path), tid: {"kind": kind, "asked": entry["asked"]}})
+        routes[route] = {**entry, "tickets": tickets[-WAITING_KEPT:]}
         data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))
         switching._write(_held_path(root), data)
         if first:  # one warning per kind of work, not one per ticket or per try
@@ -1113,6 +1120,42 @@ def settle(root: Path, at: datetime) -> None:
         for name, wait in (_routes(entry) or {"start": entry}).items():
             if _over(root, kind, name, wait, at):
                 _room_again(root, kind, at, name, seen=wait)
+    _lift_waits(root, at)
+
+
+def _lift_waits(root: Path, at: datetime) -> None:
+    """ORCH-6729: a ticket held until a full account's reset goes on as soon as its own start would find room.
+    Only the warning went before, and the ticket stood still until the day it named. Its place in line starts it;
+    the start asks again. Each ticket is asked about with its own tool and model: room for another ticket of the
+    same kind of work says nothing about this one. A hold from before the questions were kept goes on when no kind
+    of work lists it any more. The tickets are read first: a start writes its hold here before its ticket waits."""
+    from orch import startask
+
+    waits = [t for t, name, _ in startask.held(root, {ADDON}) if name == ADDON]
+    waits = [t for t in waits if (t.get("waiting_on") or {}).get("kind") == "time"]
+    path = computer.local_dir(root) / ASKING
+    asking = switching._read(path)
+    if asking and not waits:
+        with store._lock(root):  # nothing is held: forget old questions, but not one a start wrote just now
+            now = switching._read(path)
+            switching._write(path, {k: v for k, v in now.items() if asking.get(k) != v})
+    if not waits:
+        return
+    still = [(_routes(e) or {"start": e}).get("start") or {} for e in held(root).values()]
+    lists = [w.get("tickets") or [] for w in still]
+    cut = any(len(x) >= WAITING_KEPT for x in lists)  # a ticket missing in a cut list may still wait
+    room: dict[str, bool] = {}  # one look per question, however many tickets ask the same
+    for t in waits:
+        own = asking.get(t["id"])
+        if isinstance(own, dict) and own.get("kind") in store.KINDS and isinstance(own.get("asked"), dict):
+            key = json.dumps(own, sort_keys=True)
+            if key not in room:
+                room[key] = decide(root, own["asked"], at, probe=own["kind"])["go"]
+            go = room[key]
+        else:
+            go = not cut and not any(t["id"] in x for x in lists)
+        if go:
+            startask.lift(root, t["id"], ADDON, "an account has room again")
 
 
 def _over(root: Path, kind: str, name: str, wait: dict, at: datetime) -> bool:

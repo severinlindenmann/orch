@@ -1,3 +1,4 @@
+import base64
 import getpass
 import http.client
 import json
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_dashboard import actions
+from orch_dashboard import actions, server
 
 from . import webjs
 
@@ -1782,6 +1783,35 @@ def test_body_limit_comes_from_the_op_header(act_server):
     assert _post_raw(act_server, body)[0] == 200
 
 
+@pytest.mark.parametrize("target", [{"text": "Solar panel"}, {"item": "d1"}], ids=["new", "existing"])
+def test_a_space_task_takes_a_picture_over_http(act_server, act_orch, target):
+    """ORCH-6794: a pasted screenshot on a space task was refused with "That request could not be read."."""
+    picture = base64.b64encode(b"\x89PNG" + b"0" * 100_000).decode()
+    args = {"space": "s_abc123", **target, "files": [{"name": "wall.png", "data": picture}]}
+    status, body, _ = _post_raw(act_server, {"op": "space.todo", "args": args})
+    assert status == 200, body
+    assert any(a.startswith("--file=") and a.endswith("wall.png") for a in acts(act_orch)[-1])
+
+
+# every page file that turns a picked or pasted file into text, and the actions it sends it with
+FILE_SENDERS = {
+    "newticket.js": ("ticket.new", "ticket.attach"),
+    "spaces.js": ("space.todo", "ticket.attach"),
+    "inbox.js": ("inbox.drop",),
+    "settings-reach.js": ("reach.add", "reach.ok"),
+    "settings.js": ("link.upload",),
+    "report.js": (),  # Report a problem has its own address and limit (/api/diag/report)
+    "livescreen.js": (),  # the live screen, no file
+}
+
+
+def test_every_action_the_page_sends_files_with_takes_a_big_body():
+    web = Path(server.__file__).parent / "web" / "pages"
+    reads = {p.name for p in web.glob("*.js") if re.search(r"readAsDataURL|btoa\(", p.read_text("utf-8"))}
+    assert reads == set(FILE_SENDERS), "a page reads files: list its actions here and in server.BIG_OPS"
+    assert {op for ops in FILE_SENDERS.values() for op in ops} <= set(server.BIG_OPS)
+
+
 def test_lone_surrogate_and_early_refusals_are_plain_400s(act_server, act_orch):
     for args in (
         {"title": "T", "long_text": "a\ud800b"},
@@ -3373,3 +3403,19 @@ def test_ticket_new_space(value, want):
 def test_ticket_new_space_refuses_others(value):
     with pytest.raises(actions.BadRequest):
         actions._ticket_new({"title": "Fix the form", "space": value})
+
+
+def test_home_names_who_wrote_and_waits_to_be_matched(monkeypatch, tmp_path):
+    """ORCH-6737: a paired, untied device that wrote; not a tied one, a cut one or one that sent nothing."""
+    from orch_dashboard import data
+
+    def dev(n, **kw):
+        return {"id": n, "name": n, "kind": "browser", "paired": True, "person": None, "cut": False, **kw}
+
+    view = {
+        "state": "on",
+        "phones": [dev("new"), dev("tied", person="pr_1"), dev("cut", cut=True), dev("quiet")],
+        "refused": [{"device": d} for d in ("new", "tied", "cut")],
+    }
+    monkeypatch.setattr(data, "person_list", lambda root: view)
+    assert data.people_waiting(tmp_path) == [{"id": "new", "name": "new", "kind": "browser"}]

@@ -164,11 +164,18 @@ actor MockRelay: RelayAPI {
         if UserDefaults.standard.bool(forKey: "mockGroups") {
             for (id, name) in GroupMock.names where names[id] == nil { names[id] = name }
             #if DEBUG
-            received.append(contentsOf: GroupMock.messages(long: UserDefaults.standard.bool(forKey: "mockLongGroup")))
+            let long = UserDefaults.standard.bool(forKey: "mockLongGroup")
             #else
-            received.append(contentsOf: GroupMock.messages())
+            let long = false
             #endif
-            all.append(GroupMock.question(at: Self.now()))
+            // `-mockGroupFeed YES` (ORCH-6756): the group's lines come on the one feed, as from a workspace of today
+            if UserDefaults.standard.bool(forKey: "mockGroupFeed") {
+                feedOn = true
+                v2Log += GroupMock.feed(GroupMock.messages(long: long, feed: true))
+            } else {
+                received.append(contentsOf: GroupMock.messages(long: long))
+                all.append(GroupMock.question(at: Self.now()))
+            }
         }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockSpaces") { all += SpaceMock.questions; updateLog += SpaceMock.updates }

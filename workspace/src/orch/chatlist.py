@@ -236,7 +236,7 @@ def chats(root: Path, messages: list[dict] | None = None, by: str | None = None)
                 "first_at": msgs[0].get("at"),
                 "last_at": last.get("at"),
                 "count": len(msgs),
-                "preview": _clip(" ".join(str(last.get("text") or "").split()), 120),
+                "preview": " ".join(str(last.get("text") or "").split())[:120],
                 "unread": unread,
                 **_work(root, mm, msgs, by),
             }

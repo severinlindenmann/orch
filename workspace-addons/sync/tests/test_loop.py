@@ -409,7 +409,9 @@ def test_overlapping_now_callers_both_get_the_shared_pass(on, monkeypatch, capsy
     for c in callers:
         c.join(10)
     assert time.monotonic() - begin < 4
-    out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    # print writes the newline on its own, so two threads can give "{..}{..}" followed by two newlines
+    text = capsys.readouterr().out.replace("}{", "}\n{")
+    out = [json.loads(line) for line in text.splitlines() if line]
     assert codes == {"A": 2, "B": 2} and out == [{"last_error": "offline"}] * 2
     assert not (on / ".orch/run/sync/wake").exists() and not list((on / ".orch/run/sync/wakes").iterdir())
 

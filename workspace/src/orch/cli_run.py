@@ -24,6 +24,7 @@ from orch import (
     runwatch,
     services,
     session_history,
+    startnote,
     tend,
     term,
     ticketindex,
@@ -405,8 +406,10 @@ def _waiting_input(root: Path, tid: str) -> list[dict]:
     """The messages a person wrote that the agent has not read yet (what `run take-back` can remove)."""
     return [
         {"id": i["id"], "text": i["text"][:2000], "at": i.get("at")}
-        for i in runs.undelivered(root, tid)
-        if i.get("kind") == "message" and i.get("via") not in ("start", "slots")
+        for i in startnote.as_noted(root, tid, runs.undelivered(root, tid), unread=True)
+        if runs._human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
+        and i.get("kind") == "message"
+        and i.get("via") not in ("start", "slots")
     ][-20:]
 
 

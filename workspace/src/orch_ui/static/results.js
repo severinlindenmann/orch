@@ -7,7 +7,8 @@
      UI.result.kindOf('notes.md') -> 'md'      UI.result.TYPES -> [{id, word, icon}]
    item = {type?, name, meta?, size? (bytes), href? (open), download? (url), state?, ...the kind's own fields below}.
    A link with plain: true works only on another computer: its name and meta as words, nothing to click.
-   state: 'ready' (default), 'empty', 'loading', 'error', 'large' (too big: a partial preview when the item has one).
+   state: 'ready' (default), 'empty', 'loading', 'error', 'large' (too big: a partial preview when the item has one),
+          'gone' (the file is not there any more).
      UI.resultRow(item), UI.resultStrip(pictures, o), UI.activity(steps, o)       -> the same results inside a chat (below)
    Text only ever goes in with textContent; a web page only inside a frame with an empty sandbox. No fetching here:
    the page that uses a widget hands it the content. */
@@ -367,6 +368,7 @@
       return box;
     }
     if (state === 'empty') { box.append(el('p', 'meta', EMPTY[type])); return box; }
+    if (state === 'gone') { box.append(el('p', 'meta', 'This file is not there any more.')); return box; }
     if (state === 'error') {
       box.setAttribute('role', 'alert');
       box.append(el('p', '', type === 'pr' ? 'Its state could not be loaded.' : type === 'link' ? 'This link could not be checked.' : 'Can’t preview this file.'));

@@ -55,6 +55,10 @@
       STATES.forEach(st => row.append(UI.result(shape(it, st), {size: 'sm'})));
       host.append(row);
     });
+    // ORCH-6751: a file that was deleted since the list was read: nothing to open or download
+    const gone = document.createElement('div'); gone.className = 'result-grid';
+    gone.append(UI.result({type: 'md', name: 'Price check', meta: 'price-check.md', state: 'gone'}, {size: 'sm'}));
+    host.append(gone);
     // ORCH-2347: a pull request card says the reference's live state word; a conflict says when its checks start
     const pr = ITEMS.find(x => x.type === 'pr'), live = document.createElement('div'); live.className = 'result-grid';
     ['conflict', 'checks failed', 'ready to merge'].forEach(status => live.append(UI.result(Object.assign({}, pr, {status, checks: [], meta: 'Pull request · ' + status}), {size: 'sm'})));

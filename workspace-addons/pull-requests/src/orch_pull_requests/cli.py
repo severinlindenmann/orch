@@ -642,7 +642,7 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("--hours", type=float, help="only the last so many hours (default: everything written)")
     gt.add_argument("--json", action="store_true")
     rm = q.add_parser(
-        "remove", help="take a pull request out of the queue (one being checked ends its group)"
+        "remove", help="take a pull request out of the queue (one being checked cancels its whole group)"
     )
     rm.add_argument("url")
     q.add_parser(
@@ -811,8 +811,8 @@ def main(argv: list[str] | None = None) -> int:
                 if row.get("leave"):
                     print(
                         f"Noted: {args.url} is being checked with its group. The group ends within about a minute, "
-                        "it leaves the merge queue, and the others are checked again. If the group merges at this "
-                        "very moment, it is merged with it."
+                        "it leaves the merge queue, and the others are checked again from the start. If the group "
+                        "merges at this very moment, it is merged with it."
                     )
                     return 0
                 print(f"Taken out of the merge queue: {args.url}")

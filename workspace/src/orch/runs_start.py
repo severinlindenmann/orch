@@ -164,19 +164,21 @@ def plan(
             if ticket.get("general") is True:
                 from orch import chat
 
-                text = chat.helper_prompt(root, ticket, items, runs._items_text(items) if items else "")
+                text = chat.helper_prompt(
+                    root, ticket, items, runs._items_text(items, root, tid) if items else ""
+                )
             elif ticket.get("manager") is True:
                 from orch import manager
 
-                text = manager.prompt(root, ticket, runs._items_text(items) if items else "")
+                text = manager.prompt(root, ticket, runs._items_text(items, root, tid) if items else "")
             elif tickets.hidden_kind(ticket) == "empty":
                 from orch import sessions
 
-                text = sessions.empty_prompt(ticket, runs._items_text(items) if items else "")
+                text = sessions.empty_prompt(ticket, runs._items_text(items, root, tid) if items else "")
             elif tickets.hidden_kind(ticket) == tickets.SPACE_LEAD:
                 from orch import spacelead
 
-                text = spacelead.prompt(root, ticket, runs._items_text(items) if items else "")
+                text = spacelead.prompt(root, ticket, runs._items_text(items, root, tid) if items else "")
             elif prepare:
                 text = runs.prepare_prompt(ticket, items, root)
             else:
@@ -556,7 +558,7 @@ def start(
     if tickets.is_manager(root, tid):  # ORCH-4696: every way its chat starts is under the day's limit
         from orch import manager
 
-        manager.before_start(root, tid, agent)
+        manager.before_start(root, tid, by, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))

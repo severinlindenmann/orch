@@ -719,3 +719,10 @@ test('full test: while the relay is away the box is free once orch keeps the tex
   await second;
   assert.equal(vm.runInContext(`chatUi.sending.has('${WS}')`, c), false);
 });
+
+test('ORCH-6737: sending to a workspace does not keep the pressed Send button busy', async () => {
+  const c = context(), asked = [];
+  c.window.orchAct = async (op, args, opts) => { if (op === 'chat.send_ws') asked.push(opts?.press); return {ok:false}; };
+  await c.chatDmSend('one');
+  assert.deepEqual(asked, [false]);
+});

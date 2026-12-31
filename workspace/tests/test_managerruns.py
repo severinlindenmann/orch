@@ -227,7 +227,7 @@ def test_the_chat_starts_from_the_memory_page_never_from_its_old_conversation(pr
     assert "Leave the export alone." in manager.prompt(proj, tickets.load(proj, mid))
     seen = []
     monkeypatch.setattr(runs, "last_session", lambda *a, **k: seen.append(a) or None, raising=False)
-    manager.before_start(proj, mid)
+    manager.before_start(proj, mid, ME)
     assert managercost._read(proj)["helpers"][mid]["task"] == managercost.CHAT
 
 
@@ -235,9 +235,10 @@ def test_the_chat_takes_no_new_start_at_the_limit(proj, task):
     managercost.reserve(proj, "low", 5.0)
     mid = tickets.ensure_manager(proj, ME)
     with pytest.raises(Refused, match="limit of \\$5 for today is reached"):
-        runs.start(proj, mid, ME)
+        runs.start(proj, mid, "agent:automation")
+    manager.before_start(proj, mid, ME)  # a person's own Start always opens it (ORCH-6797)
     managercost.set_limit(proj, 0, ME)  # no limit: the person's own chat is as it was
-    manager.before_start(proj, mid)
+    manager.before_start(proj, mid, ME)
 
 
 def test_the_command_line_reads_and_writes_the_page(proj, task, run):

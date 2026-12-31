@@ -95,7 +95,7 @@ def test_keep_theirs_runs_plain_from_the_needs_row(machines, monkeypatch, capsys
         assert run(b)["paused"]["files"] == [TICKET]
     rows = needs.rows(b)
     row = rows[0]
-    assert row["text"] == "Sync paused: “Mine” changed here and on another computer."
+    assert row["text"] == "Backup paused: “Mine” changed here and on another computer."
     keep = {x["verb"]: x for x in row["actions"]}
     assert (
         keep["keep-mine"]["review"]["here"] == "Title: Mine"
@@ -344,4 +344,6 @@ def test_unknown_verbs_and_targets_are_refused(root, capsys):
 
     with pytest.raises(repo.Refused, match="not available"):
         act.act(root, dict(cli.DEFAULTS), SimpleNamespace(verb="fly", target="x"))
-    assert refused(root, capsys, "allow", "t_abc123") == "Say the ticket and the add-on: <ticket>:<add-on>"
+    assert refused(root, capsys, "allow", "t_abc123") == (
+        "Say the ticket, the add-on and the code of the change: <ticket>:<add-on>:<code>"
+    )
