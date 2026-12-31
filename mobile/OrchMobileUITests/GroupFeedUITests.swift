@@ -9,9 +9,13 @@ final class GroupFeedUITests: XCTestCase {
 
     @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
     @MainActor private func snap(_ app: XCUIApplication, _ name: String) throws {
-        guard let out = ProcessInfo.processInfo.environment["ORCH_DRAFT_SHOTS"], FileManager.default.fileExists(atPath: out) else { return }
         sleep(1)
-        try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out).appendingPathComponent("group-feed-\(name).png"))
+        let shot = app.screenshot()
+        let kept = XCTAttachment(screenshot: shot)   // in the result bundle too: a run of named tests writes no phone-shots
+        kept.name = "group-feed-\(name)"; kept.lifetime = .keepAlways
+        add(kept)
+        guard let out = ProcessInfo.processInfo.environment["ORCH_DRAFT_SHOTS"], FileManager.default.fileExists(atPath: out) else { return }
+        try shot.pngRepresentation.write(to: URL(fileURLWithPath: out).appendingPathComponent("group-feed-\(name).png"))
     }
     @MainActor private func openGroup(_ size: String?, _ name: String) throws -> XCUIApplication {
         let app = XCUIApplication()
@@ -71,7 +75,13 @@ final class GroupFeedUITests: XCTestCase {
         if size == nil {
             let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: once)
             XCTAssertEqual(XCTWaiter.wait(for: [onScreen], timeout: Self.slow), .completed, "the room opens at the open question")
+        } else {
+            // the question is read first, then one button under the other, so no word breaks
+            XCTAssertTrue(app.staticTexts["Bank: let Finance give tasks?"].firstMatch.isHittable, "the room opens at the question")
+            XCTAssertLessThanOrEqual(once.frame.maxY, app.buttons["Always"].frame.minY)
+            XCTAssertLessThanOrEqual(app.buttons["Always"].frame.maxY, app.buttons["No"].frame.minY)
         }
+        XCTAssertGreaterThanOrEqual(once.frame.height, 44, "the whole button takes a tap, not only its words")
         app.revealWhole(once); once.tap()
         XCTAssertTrue(app.staticTexts["You allowed Bank once"].firstMatch.waitForExistence(timeout: Self.slow))
         XCTAssertFalse(once.exists)
