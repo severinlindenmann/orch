@@ -491,6 +491,7 @@ phone + v1 workspace, group with both).
 | `text` + `update` result / failure / stopped / question | message result / update (`body.update` kept) |
 | `text` + `update` ack / working / note | message update (the Started receipt for a phone text stays an update with `reply_to`) |
 | `text` + `ticket_view` (full, light) | state ticket |
+| `text` + `group` (the host's copy of a group line, chat-groups.md) | message note / update; kept in `body`: `group`, `by`, `via`, `phone`, `origin`, `group_event`, `task`, `mentions`, `shared_files`, `echo_of`, and with a file its `ticket_view` (never a state then). Nothing else, never `author` (ORCH-6736) |
 | `text` + `taken_back` | state item taken_back / expired |
 | `text` + `proposal_result` | state item answered on the proposal (with `reason`), plus a message note "Ticket made: KEY" when made |
 | `text` + `review_result` | state item answered with `reason` |

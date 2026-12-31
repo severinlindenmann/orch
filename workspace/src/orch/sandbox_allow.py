@@ -16,9 +16,9 @@ An address opens and closes at once (sandbox_proxy asks `addresses`). Both end w
 from __future__ import annotations
 
 import contextlib
-import ipaddress
 import json
 import os
+import socket
 import sys
 import unicodedata
 from pathlib import Path
@@ -90,9 +90,9 @@ def address(text: str) -> str:
         raise Refused("Give the address alone, e.g. --address photos.example.com (with :port when not web).")
     host = v.partition(":")[0]
     own = host == "localhost" or host.endswith((".localhost", ".invalid"))
-    with contextlib.suppress(ValueError):
-        ipaddress.ip_address(host)
-        own = own or sandbox_proxy._own_address(host)
+    # 127.1, 2130706433 and 0x7f000001 are numbers to the computer too: judge where they lead (ORCH-6767)
+    with contextlib.suppress(OSError):
+        own = own or sandbox_proxy._own_address(socket.inet_ntoa(socket.inet_aton(host)))
     if own:
         raise Refused("That address is this computer itself. A ticket cannot be allowed to reach it.")
     return v
@@ -457,7 +457,9 @@ def view(root: Path, ticket: dict) -> dict | None:
                 continue
             state, why = _closed(root, it["what"])[:2] if it["kind"] == "folder" else ("ok", None)
             stopped.append({"question": q["id"], **it, "shown": _shown(it), "state": state, "note": why})
-        held = [{**r, "shown": _shown(r), "by": people.show(root, r["by"])} for r in allowed(root, tid)]
+        # ORCH-6781: with the sandbox off nothing is closed, so nothing is named as open
+        rows = allowed(root, tid) if sandbox.limiting(root, tid) else []
+        held = [{**r, "shown": _shown(r), "by": people.show(root, r["by"])} for r in rows]
     return {"stopped": stopped, "allowed": held} if stopped or held else None
 
 

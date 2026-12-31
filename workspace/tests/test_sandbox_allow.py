@@ -130,6 +130,21 @@ def test_places_no_ticket_may_open(proj, tid, home):
     assert not tickets.load(proj, tid)["questions"]
 
 
+@pytest.mark.parametrize(
+    "spelled",
+    # ORCH-6767: the computer reads all of these as itself: refused in the same words as 127.0.0.1
+    "127.1 127.0.1 2130706433 0x7f000001 0x7f.0.0.1 0177.0.0.1 127.1:8000 0 0xa9fea9fe".split(),
+)
+def test_every_spelling_of_this_computers_own_address_is_refused(spelled):
+    with pytest.raises(Refused, match="^That address is this computer itself"):
+        sandbox_allow.address(spelled)
+
+
+def test_another_computers_address_is_still_one_to_ask_for():
+    for a in ("8.8.8.8", "134744072", "1password.com", "0x.example.com", "photos.example.com:8443"):
+        assert sandbox_allow.address(a) == a
+
+
 def test_a_folder_that_is_gone_a_link_or_a_workspace_stays_closed(proj, tid, home):
     pics = home / "Pictures"
     (pics / "way").symlink_to(home / "Pictures" / "Shop photos")
@@ -173,6 +188,22 @@ def test_with_the_sandbox_off_there_is_nothing_to_ask(proj, tid):
     sandbox.set_value(proj, "sandbox.mode", "off", person=True)
     with pytest.raises(Refused, match="sandbox is off"):
         ask(proj, tid, host="photos.example.com")
+
+
+def test_what_is_allowed_shows_only_while_the_sandbox_is_on(proj, tid):
+    """ORCH-6781: with the sandbox off nothing is closed, so no list says what is open."""
+    q = ask(proj, tid, host="photos.example.com")
+    say(proj, tid, q)
+
+    def shown():
+        seen = sandbox_allow.view(proj, tickets.load(proj, tid))
+        return [r["what"] for r in (seen or {}).get("allowed", [])]
+
+    assert shown() == ["photos.example.com"]
+    sandbox.set_value(proj, "sandbox.mode", "off", person=True)
+    assert shown() == []
+    sandbox.set_value(proj, "sandbox.mode", "on", person=True)
+    assert shown() == ["photos.example.com"]
 
 
 def test_an_allowed_address_opens_and_closes_while_the_helper_works(proj, tid, monkeypatch):

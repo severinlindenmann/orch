@@ -444,6 +444,10 @@ class Proxy:
             asked = json.loads(rest[:size])
         except ValueError:
             raise _No(400, "That is not a question orch answers.") from None
+        if path.strip("/") == "ticket":  # the connection stays: it holds the ticket's lock
+            c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+            sandbox_door.hold(self.box, c, asked)
+            return
         said = json.dumps(sandbox_door.answer(self.box, path.strip("/"), asked)).encode()
         c.sendall(
             b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"

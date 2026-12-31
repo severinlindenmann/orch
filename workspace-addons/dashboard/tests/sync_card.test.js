@@ -404,6 +404,42 @@ test('private.move in a row: only from the sync add-on, always with the core’s
   assert.equal(all(c.noteRow(smuggled, null), n => String(n.attrs?.className || '').includes('need-acts')).length, 0, 'an op next to a verb is not a verb');
 });
 
+// ORCH-6688: Allow carries the code of the change its line shows; the add-on refuses it once that changed
+const HELD = code => ({id:'sync:held:t_abc123', source:'sync', kind:'sync:held', ticket:'t_abc123', title:'Sync needs you', tone:'needs-you', since:'2026-11-11T10:12:00Z',
+  text:'Close March books (CLOSE-12): another computer changed Pull requests: Merge when green from “Off” to “On”. Allow?',
+  actions:[{label:'Allow', verb:'allow', target:'t_abc123:pull-requests:' + code}, {label:'Ignore', verb:'ignore', target:'t_abc123:pull-requests:' + code}]});
+
+test('an Allow that is refused because the value changed: the reason stays, and the page reads the new line at once', async () => {
+  const {c, calls, toasts} = context({needs:[HELD('a1')]});
+  const reads = [], taken = [];
+  c.act = async (op, args) => { calls.push([op, {...args}]); return {ok:false, status:422, text:'This changed since you saw it. Nothing was used or ignored. Look at it and choose again.'}; };
+  c.fetch = async url => { reads.push(url); return {ok:true, json:async () => ({needs:[HELD('b2')]})}; };
+  c.accept = next => taken.push(next);
+  await click(all(c.noteRow(HELD('a1'), null), n => n.tag === 'button')[0]);
+  assert.deepEqual(calls, [['addon.act', {addon:'sync', verb:'allow', target:'t_abc123:pull-requests:a1'}]]);
+  assert.match(toasts.at(-1)[0], /Look at it and choose again/); assert.equal(toasts.at(-1)[1], 'error');
+  assert.deepEqual(reads, ['/api/state?fresh=1']);
+  assert.equal(taken[0].needs[0].id, 'sync:held:t_abc123');
+});
+
+test('a redraw keeps the button and updates what it answers: the click is for the line shown now', async () => {
+  const {c, calls} = context({needs:[HELD('a1')]});
+  const allow = row => all(row, n => n.tag === 'button')[0];
+  const kept = allow(c.noteRow(HELD('a1'), null)), fresh = allow(c.noteRow(HELD('b2'), null));
+  assert.equal(kept.dataset.key, fresh.dataset.key, 'the page matches the two and keeps the first');
+  Object.assign(kept.dataset, fresh.dataset);  // what the page's redraw does (app.js sync): attributes, never listeners
+  await click(kept);
+  assert.equal(calls[0][1].target, 't_abc123:pull-requests:b2');
+});
+
+test('an Allow that went through reads nothing extra', async () => {
+  const {c, toasts} = context({needs:[HELD('a1')]});
+  let reads = 0;
+  c.fetch = async () => { reads++; return {ok:true, json:async () => ({})}; };
+  await click(all(c.noteRow(HELD('a1'), null), n => n.tag === 'button')[0]);
+  assert.equal(reads, 0); assert.deepEqual(toasts.at(-1), ['Done.', 'ok']);
+});
+
 test('Not now waits a day; a row may not name any other core op; snapshots show no buttons', async () => {
   const {c, calls} = context({needs:ROWS});
   await click(all(c.noteRow(ROWS[1], null), n => n.tag === 'button')[1]);
@@ -782,6 +818,12 @@ test('ORCH-5508: with "On this computer only" and the encrypted copy both on, th
   // Backup settings: the copy's own card is right below the line, so the line only stops saying "only"
   const {c} = context();
   assert.equal(text(c.syncInfoLine({...BASE, mode:'local', remote:null, copy:ON_COPY}, false)), 'Backed up to this computer, last time 10:15.');
+});
+
+test('ORCH-6781: Off does not say that no copy is kept while the encrypted copy is on', () => {
+  const says = copy => { const {c, ui} = context(); ui.card = {...BASE, mode:'off', shown:'off', remote:null, copy}; return text(byKey(c.syncCard(ON), 'sync-where-says-off')); };
+  assert.equal(says(ON_COPY), 'Only the encrypted copy is kept.');
+  for (const copy of [OFF_COPY, undefined]) assert.equal(says(copy), 'No copy is kept.');
 });
 
 test('ORCH-5508: a failing encrypted copy shows its problem with Try again on the Backup page, with both on and with the copy alone', async () => {

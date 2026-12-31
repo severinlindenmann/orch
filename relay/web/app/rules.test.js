@@ -67,6 +67,14 @@ test('placeRows: state, needs, local link, pins and the summary line', () => {
   assert.strictEqual(h.summary, '2 things need you in 1 workspace.');
 });
 
+// ORCH-6781: a person without a workspace reads why, not that the web app is off
+test('noWorkspace: nothing given yet, or given and the web app is off there', () => {
+  assert.strictEqual(R.noWorkspace([]).title, 'No workspace yet');
+  assert.strictEqual(R.noWorkspace([]).text, 'Your relay admin gives you the workspaces you may open.');
+  // a workspace is given (also one hidden here), or the relay did not say: as before
+  for (const places of [[{ id: 'ws_a' }], [{ id: 'ws_a', hidden: true }], null, undefined]) assert.strictEqual(R.noWorkspace(places).title, 'No workspace is open for the web app yet');
+});
+
 // ORCH-4941: links in chat (linkParts)
 test('linkParts: only https becomes a link, without the sentence around it', () => {
   const links = (s) => R.linkParts(s).filter((p) => p.href).map((p) => p.href);
@@ -132,6 +140,25 @@ test('groupsOf: a file stands in the bubble of its words, a file without words i
   const items = [file(3, 'o1', 'b.pdf'), item(1, { text: 'Two bills', origin: { id: 'o1', from: 'ph_ben' } }), file(2, 'o1', 'a.pdf'), file(4, 'o4', 'alone.pdf')];
   const lines = R.groupsOf(items, { [host]: 'Alpha' }, ['ph_me'])[0].lines;
   assert.deepStrictEqual(lines.map((l) => [l.origin, l.text, l.files.map((f) => f.name)]), [['o1', 'Two bills', ['a.pdf', 'b.pdf']], ['o4', '', ['alone.pdf']]]);
+});
+
+// ORCH-6736: since the one feed a group's lines come as orch.msg/2 to `person`, and no group showed
+test('groupItems: the group from the one feed, its file, the reply to it, and next to lines of the old form', () => {
+  const host = 'ws_aaaaaaaaaa', bank = 'ws_bbbbbbbbbb', group = { id: 'grp_t_abc123', host, title: 'Launch', members: [{ ws: host, name: 'Alpha' }, { ws: bank, name: 'Bank' }] };
+  const row = (seq, m, body) => ({ schema: 'orch.msg/2', id: 'm' + seq, kind: 'message', subtype: 'note', from: host, to: 'person', ticket: { id: 't_abc123', owner: host }, created_at: '2026-12-30T10:0' + seq + ':00Z', ...m, ...(body ? { body: { group: { ...group, seq }, by: host, ...body } } : {}) });
+  const long = 'a'.repeat(300);
+  const rows = [
+    row(1, { summary: 'Hello', details: 'all of you' }, {}), row(2, { summary: 'a'.repeat(199) + '…', details: long }, { by: bank, origin: { id: 'o1', from: bank } }),
+    row(3, { summary: 'The offer' }, { by: bank, update: { kind: 'note' }, shared_files: ['b_1'], ticket_view: { attachments: [{ blob_id: 'b_1', name: 'offer.pdf', size: 9 }, { blob_id: 'b_2', name: 'private.pdf' }] } }),
+    row(4, { summary: 'No group' }), row(5, { kind: 'state', subtype: 'item' }, {}), row(6, { summary: 'from another workspace', from: bank }, {}),
+  ];
+  const [g, ...none] = R.groupsOf(R.groupItems(rows), { [host]: 'Alpha' }, ['ph_me']);
+  assert.strictEqual(none.length, 0);
+  assert.deepStrictEqual(g.lines.map((l) => [l.id, l.sender, l.text]), [['m1', 'host:' + host, 'Hello\nall of you'], ['m2', 'member:' + bank, long], ['m3', 'member:' + bank, 'The offer']]);
+  assert.deepStrictEqual(g.lines[2].files.map((f) => f.name), ['offer.pdf']);
+  assert.strictEqual(R.groupReplyTo(g), 'm3');
+  const old = { message: { id: 'm0', from: host, to: 'phones', ticket: 't_abc123', created_at: '2026-12-01T10:00:00Z', body: { text: 'Before', by: host, group: { ...group, seq: 0 + 1 } } } };
+  assert.strictEqual(R.groupsOf([old].concat(R.groupItems(rows)), { [host]: 'Alpha' }, ['ph_me'])[0].lines.length, 4);
 });
 
 // ORCH-5924: a tap on the name of a file that is still on the computer
