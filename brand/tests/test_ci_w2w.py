@@ -23,7 +23,7 @@ CHAT = ["MSG-CHAT", "MSG-CTX"]  # ORCH-5124: a chat between two workspaces stays
 # in a browser: ORCH-6422 the same chat through two dashboards; ORCH-5126 a result on the ticket that asked for it
 CLICK = ["MSG-CHAT-UI", "MSG-P"]
 # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872; MSG-O: ORCH-5607
-FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O"]
+FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O", "MSG-GROUP", "MSG-GROUP-WEB"]  # MSG-GROUP: ORCH-6736, WEB in a browser
 HARD = ["MSG-CLOCK", "MSG-NIGHT"]  # real-life trouble on the phone side (e2e/scenarios_hard.py), no browser
 
 
@@ -174,6 +174,16 @@ def test_every_flow_runs_in_exactly_one_part():
     registered = {m for p in (ROOT / "e2e").glob("scenarios_*.py")
                   for m in re.findall(r'scenario\("(MSG-[A-Z0-9-]+)"', p.read_text(encoding="utf-8"))}
     assert registered == set(ran) | elsewhere, registered ^ (set(ran) | elsewhere)
+
+
+def test_a_flow_in_a_browser_runs_in_the_part_that_installs_it():
+    """ORCH-6736: MSG-GROUP-WEB stood in part 1, which installs no browser, and died there while loading Playwright."""
+    job = _job(W2W, "flows")
+    part = re.search(r"playwright-chromium\n\s+if: matrix\.part == (\d)", job)
+    assert part
+    for flow in ("MSG-CHAT-UI", "MSG-GROUP-WEB"):
+        assert flow in _parts()[int(part.group(1)) - 1], flow
+        assert f"{flow} +SKIP" in job, flow  # a skipped browser flow turns the job red
 
 
 def test_no_two_scenarios_share_an_id():

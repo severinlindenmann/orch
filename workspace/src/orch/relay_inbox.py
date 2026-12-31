@@ -698,6 +698,10 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
             if v.code == "expired":
                 late.append(m)
+            if v.group_copy:  # its number in the group is used up: a line of ours says so in its place
+                notice = _group_refused(root, m, v.code)
+                if notice is not None and not _saved_here(root, notice):
+                    v = msgtrust.Verdict("notice", v.code, notice)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -1602,6 +1606,16 @@ def _group_step(root: Path, m: dict) -> dict | None:
             "applied": None,
         }
     return None if res is None or res.get("pass") else res
+
+
+def _group_refused(root: Path, m: dict, code: str) -> dict | None:
+    from orch import group_authors
+
+    try:
+        return group_authors.refused_notice(m, code)
+    except (Refused, KeyError, TypeError, ValueError, AttributeError) as e:  # never fails the pull
+        relay.log_send_failure(root, "the note that a group message was not taken", e)
+        return None
 
 
 def _group_denied(root: Path, mid: str) -> None:

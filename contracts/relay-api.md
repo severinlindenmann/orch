@@ -566,7 +566,8 @@ never named in a sent text is deleted after 24 h. Blob downloads carry `X-Conten
 set (not null), and `body` = `{client_id, general: true (only when sent true), text, attachments, voice, location, feedback}`
 (only the fields sent). Checks: at least one of `text`, `attachments`, `voice`, `location`, `feedback`; `general: true` and a
 `ticket` together → `422`; `feedback` needs `ticket`; `reply_to` must be a text in this phone's `/v1/phone/messages` view
-with that workspace, else `422`; every `blob_id` (attachments, `voice.blob_id`, a pin's `voice_blob_id`) must be a phone
+with that workspace, or a message that workspace sent to `person` and this phone has in its feed (a group's line,
+ORCH-6736; a relay from before answers `422` for those), else `422`; every `blob_id` (attachments, `voice.blob_id`, a pin's `voice_blob_id`) must be a phone
 upload of this phone (else `404 not_found`), and an attachment's `size` must equal the stored size (else `422`).
 
 | Request | Means |

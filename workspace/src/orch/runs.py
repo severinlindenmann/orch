@@ -731,9 +731,10 @@ def unread_for_finish(root: Path, tid: str) -> list[dict]:
 def human_sent(root: Path, tid: str) -> list[dict]:
     """The messages a person wrote to the ticket's helper, read or not, oldest first (the last 200 read ones
     are kept for dedupe): what the chat of a session shows as theirs after a reload. The same allowlist as
-    human_waiting; a run's start prompt, a slot request, an answer or an agent's line is never in it."""
+    human_waiting; a run's start prompt, a slot request, an answer or an agent's line
+    is never in it, nor (sandbox on) one orch did not take in: a helper may have written it (ORCH-6769)."""
     out = []
-    for i in _pending_read(root, tid):
+    for i in startnote.as_noted(root, tid, _pending_read(root, tid)):
         if i.get("via") in ("start", "slots") or i.get("kind") != "message":
             continue
         if _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone")) and i.get("human") in (

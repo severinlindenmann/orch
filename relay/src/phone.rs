@@ -1174,6 +1174,14 @@ async fn send(
                 params![r, reads.ids_json(), to, reads.since],
                 |r| r.get(0),
             )?;
+            // or a line it sent the person's devices on the one feed (`person`), where a group's lines go (ORCH-6736)
+            let ok = ok || (crate::feed::on_devices_of(&c, r, to)
+                && c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND type LIKE 'm2:message:%'
+                           AND from_addr=?2 AND to_addr='person' AND stored_at>=?3)",
+                    params![r, to, reads.since],
+                    |r| r.get(0),
+                )?);
             if !ok {
                 return Err(invalid(
                     "`reply_to` must be a text of your conversation with this workspace.",

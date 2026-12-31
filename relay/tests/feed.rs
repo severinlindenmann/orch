@@ -285,6 +285,48 @@ async fn a_device_reads_only_its_own_feed() {
     assert!(ids(&feed(&t, &mine, "").await).is_empty());
 }
 
+/// ORCH-6736: a group's lines go to `person`, and the reply to a group names one of them. Refused, nothing written in
+/// the web app or on the phone reached a group.
+#[tokio::test]
+async fn a_text_may_name_a_line_the_workspace_sent_to_the_person() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let fern = t.add_ws("Fernscout").await;
+    let mine = device(&t, &[&a, &fern], "phone", None).await;
+    let theirs = device(&t, &[&fern], "phone", None).await;
+    t.rules(json!([rule(&a, &fern, [true, false, false, false])]))
+        .await;
+    let line = note(&a, 1);
+    assert_eq!(post(&t, &a, &line).await.0, 201);
+    let mut between = note(&a, 2);
+    between["to"] = json!(fern.id); // a line between two workspaces is not the person's to name
+    assert_eq!(post(&t, &a, &between).await.0, 201);
+    let ask = request(&a);
+    assert_eq!(post(&t, &a, &ask).await.0, 201);
+    let say = |d: &Dev, to: &Ws, id: &Value, n: u8| {
+        let who = (d.id.clone(), d.token.clone());
+        let body = json!({"to": to.id, "client_id": format!("3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0{n}"),
+            "ticket": "t_abc123", "text": "On my way", "reply_to": id});
+        let t = &t;
+        async move { t.phone(&who, "POST", "/v1/phone/send", Some(body)).await }
+    };
+    let (s, sent) = say(&mine, &a, &line["id"], 1).await;
+    assert_eq!(s, 201, "{sent}");
+    let got = t.inbox(&a).await;
+    let m = got
+        .iter()
+        .find(|m| m["id"] == sent["id"])
+        .expect("in the inbox");
+    assert_eq!(m["reply_to"], line["id"]);
+    // not another workspace's line, not one between workspaces, not a question, not an unknown id
+    assert_eq!(say(&mine, &fern, &line["id"], 2).await.0, 422);
+    assert_eq!(say(&mine, &a, &between["id"], 3).await.0, 422);
+    assert_eq!(say(&mine, &a, &ask["id"], 4).await.0, 422);
+    assert_eq!(say(&mine, &a, &json!("m_aaaaaaaaaaaaaaaa"), 5).await.0, 422);
+    // a device without the workspace on its list may not write there at all
+    assert_eq!(say(&theirs, &a, &line["id"], 6).await.0, 403);
+}
+
 /// ORCH-5034: nothing is stored for an unlinked workspace (ORCH-2798), so a device's answer to its request is
 /// refused: not stored, not settled.
 #[tokio::test]
