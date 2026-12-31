@@ -82,6 +82,15 @@ def neutral_platform(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_restart(monkeypatch):
+    """A test machine that just started would be in its quiet time; tests say themselves when it restarted."""
+    from orch_services import store
+
+    monkeypatch.setattr(store, "boot_id", lambda: None)
+    monkeypatch.setattr(store, "boot_time", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def no_port_owner(monkeypatch):
     """Who listens on a port is read with lsof; tests say it themselves (the fake service's pid 4242 is no process)."""
     from orch_services import watch
