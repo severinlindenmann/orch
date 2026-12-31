@@ -220,12 +220,28 @@ def trusted(root: Path, tid: str, rec: dict | None) -> dict:
 
 
 def started(root: Path, tid: str, run: str | None) -> dict | None:
-    """{"at", "mode", ...} of this run as orch noted it when it began; None when orch noted no such run."""
+    """{"at", "mode", ...} of this run as orch noted it when it began; None when orch noted no such run, or
+    noted that it ended (`ended`)."""
     try:
         noted = _entry(root, tid).get("run")
     except Refused:
         return None
-    return noted if run and isinstance(noted, dict) and noted.get("run") == run else None
+    if not run or not isinstance(noted, dict) or noted.get("run") != run or noted.get("ended"):
+        return None
+    return noted
+
+
+def ended(root: Path, tid: str, run: str) -> None:
+    """This run ended or was stopped: a record a helper writes later never makes it one that a restart cut."""
+
+    def mark(old: dict) -> dict:
+        noted = old.get("run")
+        mine = isinstance(noted, dict) and noted.get("run") == run
+        return {"run": {**noted, "ended": True}} if mine else {}
+
+    if counts(root):
+        with contextlib.suppress(Refused, OSError):
+            _change(root, tid, mark)
 
 
 def pressed(root: Path, tid: str, run: str, by: str) -> None:

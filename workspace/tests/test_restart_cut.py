@@ -177,6 +177,17 @@ def test_in_the_sandbox_only_a_run_orch_noted_counts(proj, run, new_ticket, rest
     assert restartcut.find(proj, real) is None  # it began after the restart, whatever the file says
 
 
+def test_in_the_sandbox_a_run_that_ended_is_never_cut(proj, run, new_ticket, restarted, monkeypatch):
+    monkeypatch.setattr(startnote, "counts", lambda root: True)
+    tid = _cut(proj, run, new_ticket)
+    rec = runs.read(proj, tid)
+    startnote._change(proj, tid, run={"run": rec["run"], "at": time.time() - 600, "mode": "oneshot"})
+    assert restartcut.find(proj, tid)
+    runs.release(proj, tid, rec["run"])
+    runs._write(proj, rec)  # a helper puts the old record back
+    assert restartcut.find(proj, tid) is None
+
+
 def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):
     tid = _started(proj, run, new_ticket)
     runs._write(proj, {**runs.read(proj, tid), "stop_requested": _since(1)})

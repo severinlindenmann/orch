@@ -1343,6 +1343,8 @@ def release(
             from orch import restartcut
 
             restartcut.note(root, rec)
+        if not signalled or rec.get("stop_requested") or rec.get("closing"):
+            startnote.ended(root, tid, rec["run"])
         _end_locked(root, tid, rec, sessions=True, failed=failed)
     _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
     from orch import spacefolder, worktrees
