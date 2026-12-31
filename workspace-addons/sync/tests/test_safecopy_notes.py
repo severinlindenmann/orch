@@ -246,6 +246,31 @@ def test_an_odd_ticket_file_never_stops_the_copy(work, ticket):
     assert safecopy.status(root)["last_ok"] and not safecopy.status(root)["last_error"]
 
 
+def test_a_ticket_orch_cannot_judge_is_refused_and_the_others_keep_their_notes(
+    work, empty, ticket, monkeypatch
+):
+    root, tid, _, forged = ticket
+    odd = tickets.create(root, "Odd", ME)["id"]
+    asked = _ask(root, odd, "Forged too?")
+    _on(root)
+    _forge(root, tid, forged)
+    _forge(root, odd, asked)
+    real = startnote._values
+
+    def values(root, t, *a):
+        if t["id"] == odd:
+            raise TypeError("odd")
+        return real(root, t, *a)
+
+    with monkeypatch.context() as m:
+        m.setattr(startnote, "_values", values)
+        made(work)
+    assert not safecopy.status(root)["last_error"]
+    safecopy.restore(empty, work[2], safecopy.recovery_code(root))
+    _on(empty)
+    assert not _counts(empty, tid)[forged] and not _counts(empty, odd)[asked]
+
+
 def test_what_the_copy_says_wins_over_an_older_note_of_the_same_folder(empty):
     key = startnote.ASKED + "q1"
     startnote._answers_change(empty, lambda mine: mine.update(t_abc123={key: {"value": "a"}, "+plan": {}}))

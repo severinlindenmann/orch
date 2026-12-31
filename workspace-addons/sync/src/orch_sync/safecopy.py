@@ -667,8 +667,11 @@ def _copy(root, now, stop):
             try:
                 row, notes[path.stem] = startnote.for_copy(root, path.stem, b"".join(seen))
                 rows += [row] if row else []
-            except Exception:  # noqa: BLE001 - a helper writes this file: an odd one never stops the daily copy
+            except errors.Refused:
                 unread = True
+            except Exception:  # noqa: BLE001 - a helper made it so odd that orch can't say what it refused in it
+                left_out.append(rel)
+                continue
         files.append([rel, size, ids])
         marks[rel] = [mark, ids]
     try:
