@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -43,6 +44,10 @@ def test_it_ends_with_the_process_that_held_it():
         p.kill()
         p.wait()
         p.stdout.close()
+    # On Windows a venv's python.exe starts the real one: that one, the lock's holder, ends a moment after the kill.
+    end = time.monotonic() + 10
+    while runs_live.busy_words(own=True) is not None and time.monotonic() < end:
+        time.sleep(0.05)
     assert runs_live.busy_words(own=True) is None
 
 

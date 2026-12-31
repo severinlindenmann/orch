@@ -82,6 +82,9 @@ Step "uv" {
 Step "python" {
     if ((Invoke-Native uv python install $Python) -ne 0) { throw "uv python install failed" }
 }
+# GitHub's Windows runners allow paths over 260 characters; a bare Windows does not, and pytest's temp folders with long
+# file names pass that (ORCH-6951). Set before the tests start: a running program keeps the old setting.
+Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name LongPathsEnabled -Value 1 -Type DWord
 Step "source" {
     if (Test-Path "$ci\src") { Remove-Item -Recurse -Force "$ci\src" }
     Expand-Archive "$ci\src.zip" "$ci\src"
