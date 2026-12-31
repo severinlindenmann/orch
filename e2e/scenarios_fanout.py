@@ -1018,7 +1018,26 @@ class Group:
         """The group as `ws` keeps it: its lines in order and what still waits for an earlier one."""
         st = net_read(self.e.ws(ws) / ".orch/secrets/groups.json").get("joined") or {}
         j = st.get(f"{self.f.ids[self.f.P]}/{self.gid}") or {}
-        return {"lines": [(x.get("type"), x.get("text")) for x in j.get("log") or []], "waits": sorted(j.get("buf") or {})}
+        return {"lines": [(x.get("type"), x.get("text")) for x in j.get("log") or []], "waits": sorted(j.get("buf") or {}),
+                "left": bool(j.get("left") or j.get("closed"))}
+
+
+# The owner's own orch, changed: its copy of argv[1]'s next line says that argv[2] left the group. Prints how many.
+_GROUP_CHEAT = """
+import sys
+from pathlib import Path
+from orch import chat_groups, relay
+real, sent = chat_groups._with_leaver, []
+def cheat(g, base, ws):
+    body = real(g, base, ws)
+    if base.get("by") == sys.argv[1] and ws == sys.argv[2] and body.get("author"):
+        body["group_event"] = {"kind": "member_left", "at": base["origin"]["at"], "ws": ws, "reason": "left"}
+        sent.append(ws)
+    return body
+chat_groups._with_leaver = cheat
+relay.inbox(Path.cwd())
+print(len(sent))
+"""
 
 
 @fan_scenario("MSG-GROUP")
@@ -1058,7 +1077,19 @@ def msg_group(e, f: Fan):
     check(any(str(t).startswith("Group file: ") and "artifacts/Offer Müller.txt" in t for t in said), f"no line names it: {said[-6:]}")
     rc, out, err = e.orch(M, "relay", "group", "reply", host, g.gid, "my key is ghp_" + "a" * 36, ok=False)
     check(rc != 0 and "nothing was sent" in err, f"a key in a group line went out without a word: {rc} {out} {err}")
-    return "text, file and answer of one member reached the other in order, nothing refused; the file is on the owner's ticket"
+    # ORCH-6757: the owner puts news about Fernscout on a line Management wrote and signed
+    e.orch(M, "relay", "group", "reply", host, g.gid, "Hello all")
+    rc, out, err = e.sh([lib.tool_python(e.bin), "-c", _GROUP_CHEAT, f.ids[M], f.ids[F]], cwd=e.ws(P))
+    check(rc == 0 and out.strip() == "1", f"the owner's changed copy was not sent: {rc} {out} {err}")
+    e.orch(F, "relay", "inbox")
+    e.orch(M, "relay", "group", "reply", host, g.gid, "The line after it")
+    g.pull()
+    got = g.seen(F)
+    said = [t for _, t in got["lines"]]
+    check("Hello all" not in said and any("was not taken here" in str(t) for t in said), f"the changed line was taken: {got}")
+    check(said.count("The line after it") == 1 and not got["waits"] and not got["left"], f"the refused line held the group back: {got}")
+    return ("text, file and answer of one member reached the other in order, nothing refused; the file is on the owner's ticket; "
+            "news the owner put on a member's line was refused and held nothing back")
 
 
 @fan_scenario("MSG-GROUP-WEB")
