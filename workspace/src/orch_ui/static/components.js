@@ -125,6 +125,52 @@ UI.tableSep=(text,name)=>{const none=()=>({'\t':0,';':0,',':0}),lines=[];let lin
  for(let i=0;i<text.length&&lines.length<10;i++){const c=text[i];if(c==='"'){q=!q;used=true}else if(!q&&(c==='\n'||c==='\r')){if(used)lines.push(line);line=none();used=false}else{if(!q&&c in line)line[c]++;used=true}}
  if(used&&lines.length<10)lines.push(line);const first=lines[0]||none();if(/\.tsv$/i.test(name||'')&&first['\t'])return '\t';
  const same=sep=>lines.filter(l=>l[sep]===first[sep]).length;return Object.keys(first).filter(sep=>first[sep]).sort((a,b)=>same(b)-same(a)||first[b]-first[a])[0]||','};
+/* ORCH-6874: a chat or terminal box opens at its newest line and stays there: after it was hidden or drawn again, when it
+   or the window changes size, and when history, a picture or a font comes late. Only the person's own scrolling up stops
+   it; their place then stays, and a button at the box's foot (the phone app's "Jump to latest") goes back. The page never
+   writes this scrollTop. o.end() is the scrollTop that counts as the end when it is not the last pixel (null: leave the
+   box alone); o.away()/o.latest() for a box with a history of its own inside (the terminal); o.button false: a box around
+   another one that has the button. */
+const stayBoxes=new Set();let stayFrame=0,stayMoves=null,stayPress=null;
+const staySoon=()=>{if(!stayFrame&&typeof requestAnimationFrame==='function')stayFrame=requestAnimationFrame(()=>{stayFrame=0;for(const b of stayBoxes){if(b.isConnected)b._stay.put();else{b._stay.paint();stayBoxes.delete(b)}}})};
+if(typeof addEventListener==='function')for(const type of ['pointerup','pointercancel'])addEventListener(type,()=>{stayPress=null},{passive:true,capture:true});
+const STAY_KEYS=['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '];
+UI.stayAtEnd=(box,o={})=>{if(!box)return null;if(box._stay){stayBoxes.add(box);box._stay.put();return box._stay}
+const s={follow:true,past:false,top:0};  // past: they read on below o.end(), to the last pixel, and stay there
+let hand=0,wrap=null,seen=null;
+const most=()=>box.scrollHeight-box.clientHeight,end=()=>{const t=o.end?o.end():most();return t==null?null:s.past?most():Math.min(t,most())};
+const byHand=()=>stayPress===box||Date.now()-hand<700;
+const note=()=>{seen={size:box.scrollHeight+'/'+box.clientHeight,most:most(),top:box.scrollTop}};
+/* their own move up, however small: not the box getting shorter under them */
+const movedUp=()=>!!seen&&box.scrollTop<seen.top-1&&byHand()&&!(most()<seen.most&&box.scrollTop>=most()-1);
+const leave=()=>{s.follow=s.past=false;hand=Date.now();s.top=box.scrollTop};
+const paint=()=>{let show=box.isConnected&&box.clientHeight>0&&o.button!==false;
+if(show&&!o.away?.()){const t=s.follow?null:end();show=t!=null&&box.scrollTop<t-8}
+if(!show){if(wrap?.isConnected){if(wrap.contains(document.activeElement)&&box.isConnected){if(!box.hasAttribute('tabindex'))box.tabIndex=-1;box.focus({preventScroll:true})}wrap.remove()}return}
+if(!wrap){wrap=document.createElement('div');wrap.className='jump-end';const b=document.createElement('button');b.type='button';b.className='btn icon';b.dataset.jumpEnd='';b.setAttribute('aria-label','Jump to latest');b.title='Jump to latest';if(window.icon)b.innerHTML=window.icon('chevron-down',20);else b.textContent='\u2193';b.addEventListener('click',()=>latest());wrap.append(b)}
+if(box.nextSibling!==wrap){box.after(wrap);const gap=parseFloat(getComputedStyle(box.parentNode).rowGap)||0;wrap.style.marginTop=(-gap)+'px'}};
+const put=()=>{if(box.isConnected&&box.clientHeight){if(s.follow&&movedUp())leave();
+if(s.follow){const t=end();if(t!=null&&Math.abs(box.scrollTop-t)>=1)box.scrollTop=t}else if(!box.scrollTop&&s.top)box.scrollTop=s.top;note()}paint()};
+const latest=()=>{s.follow=true;s.past=false;hand=0;note();o.latest?.();put()};
+/* a scroll is the person's: their wheel, finger, key or pointer on the box just before it, or a move inside an unchanged
+   box (find in page, a "show me" button). A box that changed its size, or was put back at its top, is not. */
+box.addEventListener('scroll',()=>{const t=end(),top=box.scrollTop;if(t==null)return;
+if(movedUp())leave();
+else if(top>=t-8){if(top<=t+8||!byHand())s.follow=true;else if(top>=most()-8)s.follow=s.past=true;else s.follow=false}
+else if(byHand()){s.follow=s.past=false;hand=Date.now()}
+else if(s.follow){if(seen&&seen.size===box.scrollHeight+'/'+box.clientHeight&&top>0&&top<seen.top-1)s.follow=s.past=false;else{put();return}}
+else if(!top&&s.top){put();return}
+s.top=top;note();paint()},{passive:true});
+for(const type of ['wheel','touchstart','touchmove'])box.addEventListener(type,()=>{hand=Date.now()},{passive:true,capture:true});
+/* a key that scrolls; in a text field it moves the cursor (Shift with a page key turns a terminal's history) */
+box.addEventListener('keydown',e=>{if(STAY_KEYS.includes(e.key)&&(e.shiftKey&&/^(Page|Home|End)/.test(e.key)||!e.target.closest?.('input,textarea,select,[contenteditable]')))hand=Date.now()},{passive:true,capture:true});
+/* pressed: its scroll bar, or text being selected; around another box only its own scroll bar */
+box.addEventListener('pointerdown',e=>{if(o.button!==false||e.target===box)stayPress=box},{passive:true});
+const watched=new WeakSet(),ro=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(box.isConnected){stayBoxes.add(box);box._stay.put()}}):null;
+const watch=()=>{if(!ro)return;for(const n of [box,...box.children])if(!watched.has(n)){watched.add(n);ro.observe(n)}};
+if(!stayMoves&&typeof MutationObserver==='function'&&document.documentElement){stayMoves=new MutationObserver(staySoon);stayMoves.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class']})}
+box._stay={put:()=>{watch();put()},latest,paint,byHand,get following(){return s.follow}};
+stayBoxes.add(box);box._stay.put();return box._stay};
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
 document.addEventListener('DOMContentLoaded',()=>{init();fitSoon();tabRowsSoon();document.fonts?.ready?.then(tabRowsSoon);new MutationObserver(fitSoon).observe(document.body,{attributes:true});new MutationObserver(()=>{init();fitSoon();tabRowsSoon()}).observe(document.body,{childList:true,subtree:true})});
 })();

@@ -1113,7 +1113,6 @@ function liveChatFill(box) {
     }
   } else box.liveHeldDone = false;
   box.liveHeldAt = 0;
-  const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   box.dataset.sig = '1';
   box.liveChatSigs = sigs;
   // what the person opened (the steps of an answer, a step's output) stays open when the rows or the pane are drawn
@@ -1143,7 +1142,6 @@ function liveChatFill(box) {
   if (opened.size) setTimeout(() => { for (const d of box.querySelectorAll('details[data-key]')) if (opened.has(d.dataset.key) && !d.open) d.open = true; }, 0);
   if (typeof resultsFillAll === 'function') resultsFillAll(box);
   liveHereSync(box, id);
-  if (end) liveChatToEnd(box);
   liveChatFollow(box);
 }
 // ORCH-5303: Run here opens a session, so the panel is drawn again with a new chat box, and a new box starts at its end:
@@ -1164,7 +1162,8 @@ function liveHereTop(box) {
   if (!say) return Infinity;
   return Math.max(0, box.scrollTop + say.getBoundingClientRect().top - box.getBoundingClientRect().top - (parseFloat(getComputedStyle(say).scrollMarginTop) || 0));
 }
-function liveChatToEnd(box) { box.scrollTop = Math.min(box.scrollHeight, liveHereTop(box)); }
+// where a chat ends: as far down as the line above the terminal stays in view (the scrollTop UI.stayAtEnd holds)
+function liveChatEndAt(box) { return Math.min(box.scrollHeight - box.clientHeight, liveHereTop(box)); }
 // ORCH-3977: text the person selected in this chat (to copy it): a redraw then waits, see liveChatFill
 const LIVE_CHAT_HOLD = 30000;
 function liveChatSelecting(box) {
@@ -1186,41 +1185,23 @@ function liveChatLater(box) {
     }
   });
 }
-// The newest message stays whole (ORCH-1361, draft D). While the chat is at its end it stays there when its size
-// changes (the message box grows with files, the question card comes or goes, the layer is resized). When the pane is
-// too short for the chat and the message box together, its body scrolls too: it follows its own end, so the message
-// box that stays at the bottom never covers the last message. Scrolling up by hand stops the following.
-const liveChatAtEnd = el => el.scrollHeight - el.scrollTop - el.clientHeight < 8;
-function liveChatEnd(box) {
-  const f = box.liveFollow, pb = box.closest('.live-pb');
-  if (!f || box.hidden) return;
-  if (f.chat) liveChatToEnd(box);
-  if (!f.pane || !pb || pb.scrollHeight <= pb.clientHeight) return;
-  // ORCH-3274: what waits for you is pinned above the message box, at the end: the pane follows its end; a stack taller
-  // than the pane starts with its newest ask, whole
-  const ask = pb.querySelector(':scope > [data-live-ask]:not([hidden])');
-  const top = ask ? pb.scrollTop + ask.getBoundingClientRect().top - pb.getBoundingClientRect().top - parseFloat(getComputedStyle(pb).paddingTop || 0) : 0;
-  pb.scrollTop = ask && ask.offsetHeight > pb.clientHeight ? top : pb.scrollHeight;
+// The newest message stays whole (ORCH-1361, draft D) and the chat stays at its end (ORCH-6874, the kit's
+// UI.stayAtEnd: only the person's own scrolling up stops it). When the pane is too short for the chat and the message
+// box together, its body scrolls too and follows its own end, so the message box never covers the last message.
+// ORCH-3274: what waits for you is pinned above the message box; a stack taller than the pane starts with its newest
+// ask, whole.
+function liveChatPaneEnd(pb) {
+  const max = pb.scrollHeight - pb.clientHeight, ask = pb.querySelector(':scope > [data-live-ask]:not([hidden])');
+  if (max <= 0 || !ask || ask.offsetHeight <= pb.clientHeight) return max;
+  return Math.min(max, pb.scrollTop + ask.getBoundingClientRect().top - pb.getBoundingClientRect().top - parseFloat(getComputedStyle(pb).paddingTop || 0));
 }
 function liveChatFollow(box) {
-  const pb = box.closest('.live-pb');
-  if (!box.liveFollow) {
-    box.liveFollow = {chat:liveChatAtEnd(box), pane:true};
-    box.addEventListener('scroll', () => { box.liveFollow.chat = liveChatAtEnd(box); }, {passive:true});
-    liveHereHand(box);
-    if (pb) {
-      // only the person's own scrolling (wheel, touch, keys) stops it: a focus or a click that scrolls the body does not
-      let byHand = 0;
-      for (const type of ['wheel', 'touchmove', 'keydown']) pb.addEventListener(type, () => { byHand = Date.now(); }, {passive:true});
-      pb.addEventListener('pointerdown', e => { if (e.target === pb) byHand = Date.now(); }, {passive:true});  // its scrollbar
-      pb.addEventListener('scroll', () => { if (box.isConnected && Date.now() - byHand < 1000) box.liveFollow.pane = liveChatAtEnd(pb); }, {passive:true});
-    }
-    if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => { if (box.isConnected) liveChatEnd(box); else ro.disconnect(); });
-      for (const el of [box, ...(pb ? [pb, ...pb.children] : [])]) ro.observe(el);
-    }
-  }
-  liveChatEnd(box);
+  const UI = typeof window === 'object' ? window.UI : null, pb = box.closest('.live-pb');
+  if (!UI?.stayAtEnd) return;
+  if (!box.liveHereWatch) { box.liveHereWatch = true; liveHereHand(box); }
+  // ORCH-5303: after Run here the chat's end is as far down as the line above the terminal stays in view
+  UI.stayAtEnd(box, {end:() => liveChatEndAt(box), latest:() => pb?._stay?.latest()});
+  if (pb) UI.stayAtEnd(pb, {end:() => liveChatPaneEnd(pb), button:false});
 }
 // Shows the chosen view in a pane's body: the chat, or the last lines (the terminal's place until it comes).
 function liveViewApply(body) {

@@ -1197,11 +1197,10 @@ function liveLayerFill() {
     if (!text) now.hidden = true;  // a sign-in in front: no line about the terminal (ORCH-865)
     const lines = live && Array.isArray(live.lines) ? live.lines.join('\n') : '';
     if (pre.textContent !== lines) {
-      const end = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;  // following the end: keep following it
       pre.textContent = lines;
-      if (end) pre.scrollTop = pre.scrollHeight;
     }
     pre.hidden = !lines;
+    window.UI?.stayAtEnd?.(pre);  // ORCH-6874: the last lines show at their newest
     if (typeof liveViewApply === 'function') liveViewApply(body);
     if (typeof liveTermApply === 'function') liveTermApply(body, live);  // the real screen (pages/liveterm.js)
   }
