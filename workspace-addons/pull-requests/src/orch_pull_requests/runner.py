@@ -130,6 +130,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from orch.ghmerge import changed_paths, files_cut, owner_change
@@ -167,6 +168,8 @@ BLOCK_RETRY_SECS = 3600  # a blocked queue tries one group again after this (ORC
 RED_KEEP_SECS = 6 * 3600  # two red groups further apart than this are not two in a row (ORCH-4929)
 FIX_FIRST = "a fix added with --first runs first; checked again after it"
 LONE_EVERY = 3  # a pull request that runs alone takes at most one round in this many while groups wait
+REPO_WAIT_SECS = 30 * 60  # another repository's pull requests wait this long at most for a round (ORCH-6843)
+REPO_AGAIN_SECS = 5 * 60  # nothing of it could be taken in its round: it is due again after this
 LONE_TURN = "runs alone: waits for its turn (at most one round in three), the groups behind it go on"
 CLICK_TURN = "a person said Merge: it runs alone, right after the group that is checked now"
 BY = "agent:merge-queue"
@@ -350,6 +353,8 @@ class Runner:
         # rounds since a lone pull request's group was opened (due at the start); a lone one that left before
         # that used no turn (ORCH-5215)
         self._since_lone = LONE_EVERY - 1
+        self._repo_tried: dict[str, float] = {}  # repository -> when a round last looked at it (ORCH-6843)
+        self._said_late: str | None = None  # the line about a waiting repository, said once
         self._rest: list[list[dict]] = []  # the parts of a red group that run after the ones run now
         self._resume: list[list[list[dict]]] = []  # what a stopped runner left of a split (recover)
         self._said_none: str | None = None  # the last "No group ..." line (say_no_group)
@@ -745,7 +750,18 @@ class Runner:
         rows = self.held_back(
             [r for r in mine if not r.get("card_head") and float(r.get("not_before") or 0) <= now]
         )
+        if follow is not None:  # its group is being checked right now
+            self._repo_tried[follow.repo] = now
+        late = self.repo_overdue(rows)
         if follow is not None:
+            # stacking on would keep it out for good; a fix or a Merge click of this repository still goes on top
+            urgent = any(r["repo"] == follow.repo and (self.is_fix(r) or r.get("clicked")) for r in rows)
+            if late is not None and late != follow.repo and not urgent:
+                line = f"No group on top of {follow.url}: {late} has waited for its turn."
+                if line != self._said_late:
+                    self._said_late = line
+                    self.log(line)
+                return []
             rows = [r for r in rows if r["repo"] == follow.repo]
         if not rows:
             return [] if mine else None
@@ -763,10 +779,13 @@ class Runner:
         # before a fix in the file, and the fix's own repository and base are the ones that count
         # then what a person said Merge on (ORCH-6107), also past ordinary ones that came back to the front
         rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2)
+        if late is not None:  # its turn: after fixes and Merge clicks, ahead of the rest
+            rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2 if r["repo"] == late else 3)
         release = any(self.is_release_fix(r) for r in rows)  # a fix for a release: first, and alone
         if release:
             rows = sorted(rows, key=lambda r: not self.is_release_fix(r))
         repo, base, batch, unseen, answered = rows[0]["repo"], None, [], [], False
+        self._repo_tried[repo] = now  # also when nothing of it can be taken: the others are not held up
         held = None  # a lone pull request whose turn has not come (ORCH-1377)
         guess = str(rows[0].get("base") or "")  # the base seen at add time; checked again below
         red = self.red_base(repo, guess)
@@ -860,9 +879,28 @@ class Runner:
         for r, line in unseen:  # no answer from GitHub at all: an outage, which uses up no tries
             self.retry([r], line, count=answered)
         got = store.claim(self.root, batch)
+        if not got and follow is None:  # still waiting (its checks run, GitHub silent): soon due again
+            self._repo_tried[repo] = now - REPO_WAIT_SECS + REPO_AGAIN_SECS
         if got and self.is_fix(got[0]):
             self._fix_alone = False
         return got
+
+    def repo_overdue(self, rows: list[dict]) -> str | None:
+        """The repository that has had no round for REPO_WAIT_SECS while its pull requests waited, the longest
+        first; None when none has, or only one repository waits. A round takes one repository, and groups are
+        stacked only on their own, so a busy one would otherwise keep the others out (ORCH-6843)."""
+        since: dict[str, float] = {}
+        for r in rows:
+            try:
+                added = datetime.fromisoformat(str(r.get("added")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            since[r["repo"]] = min(added, since.get(r["repo"], added))
+        if len({r["repo"] for r in rows}) < 2:
+            return None
+        since = {repo: max(t, self._repo_tried.get(repo, t)) for repo, t in since.items()}
+        late = [(t, repo) for repo, t in since.items() if self.clock() - t >= REPO_WAIT_SECS]
+        return min(late)[1] if late else None
 
     def github_only(self, r: dict, v: dict, paths) -> bool:
         """Can only GitHub check this pull request (group_check = local)? It changes one of those paths, or the
