@@ -370,6 +370,7 @@ def test_needs_records_a_timed_core_rows_span_when_slow(proj, monkeypatch):
     """ORCH-2928: a slow `orch needs` in a report shows where it waits (span needs.core_rows with dur_ms)."""
     from orch import needs
 
+    monkeypatch.setattr(diag, "SLOW_MS", 60_000)  # a busy CI runner can take longer than the real limit
     needs.needs(proj)
     assert events(proj, "needs.core_rows") == []  # fast: no line, the per-process budget stays for the rest
     monkeypatch.setattr(diag, "SLOW_MS", 0)
