@@ -133,6 +133,39 @@ module.exports = {
     await by('pick-more-' + id).click();
     await by('pick-opt-way.second-look').waitFor({ timeout: 15000 });
     await shot('more-options', by('pick-find-' + id));
+    // every option's words stand inside its own box and no box lies on another: two columns and the phone, also with
+    // long texts and larger text (ORCH-6859: the list's max height squeezed the rows to the smallest button height)
+    const spilled = () => page.evaluate(() => {
+      // as many options as a workspace with its own skills has, so the list is taller than its max height
+      const list = document.querySelector('.chosen-opts');
+      while (list.children.length < 24) list.append(list.firstElementChild.cloneNode(true));
+      const all = [...document.querySelectorAll('.chosen-opt')].map(b => ({ b, r: b.getBoundingClientRect() }));
+      return all.filter(({ b, r }) => [...b.children].some(c => c.getBoundingClientRect().bottom > r.bottom + 1)
+        || all.some(o => o.b !== b && o.r.left < r.right - 1 && r.left < o.r.right - 1 && o.r.top < r.bottom - 1 && r.top < o.r.bottom - 1))
+        .map(({ b }) => b.querySelector('strong').textContent);
+    });
+    const fits = async when => { const bad = await spilled(); must(!bad.length, `${when}: words run out of the option boxes: ${bad.join(', ')}`); };
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await fits(`${width} px`);
+    }
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '150%';
+      for (const b of document.querySelectorAll('.chosen-opt')) {
+        b.style.fontSize = '1.5em';
+        b.querySelector('.meta').textContent = 'Shared only after your yes. Anyone who has the link can open it and pass it on, until you turn it off again.';
+      }
+    });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await fits(`${width} px, long and large text`);
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.setViewportSize(size);
+    await reload();
+    await phase('waiting');
+    await by('pick-more-' + id).click();
+    await by('pick-opt-way.second-look').waitFor({ timeout: 15000 });
     await by('pick-find-' + id).fill('second');
     await act('ticket.choices', () => by('pick-opt-way.second-look').click());
     await until(s => (s.tickets || []).some(t => t.id === id && t.choices.on.some(c => c.id === 'way.second-look' && !c.off)), 'the added option on the ticket');
