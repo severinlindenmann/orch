@@ -5,11 +5,13 @@ other workspaces are fake peers: what they send is put into the relay inbox, wha
 from `rel.sent` and checked against the contract (schemas + rules) every time."""
 
 import hashlib
+import io
 import json
 import os
 import re
 import sys
 import unicodedata
+import zipfile
 
 import pytest
 from conftest import CONTRACTS
@@ -604,6 +606,15 @@ PNG = bytes.fromhex(
 )
 
 
+def sheet_bytes(cell="Lamp, 42 CHF"):
+    """A small Excel file as a program writes it: a zip, so its bytes are not text."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("xl/sharedStrings.xml", f"<sst><si><t>{cell}</t></si></sst>")
+    return out.getvalue()
+
+
 def with_file(rel, m, name, data, blob="b_phonefile0000001", kind="file"):
     rel.blobs[blob] = data
     m["body"].setdefault("attachments", []).append(
@@ -652,6 +663,19 @@ def test_every_member_gets_the_file_of_a_phone_text(proj, run, rel, grp):
     assert not [x for x in gout(rel) if x["body"].get("origin")]
 
 
+def test_the_ticket_page_says_which_member_wrote_a_line(proj, run, rel, grp, monkeypatch):
+    """ORCH-6914: only to a relay that takes it (an older one refuses the page)."""
+    from orch import onesend
+
+    host, gid, d = grp
+    inbox(run, rel, group_msg(HOME, gid, host, MEMBERS, {"text": "We bring four lamps"}))
+    tickets.apply_op(proj, host, lambda t: tickets.add_history(t, "agent:Home", "Not from the group", "cli", chat=True), by="agent:Home")  # fmt: skip # noqa: E501
+    says = lambda: [x.get("member") for x in phone_view.view_for(proj, host)["history_tail"] if x.get("chat")]  # noqa: E731
+    assert not any(says())
+    monkeypatch.setattr(onesend, "serves", lambda root, what=onesend.FANOUT: what == onesend.PUSH_GROUP)
+    assert says()[-2:] == [{"ws": HOME, "name": "Home"}, None]
+
+
 def test_a_file_without_words_reaches_the_group(proj, run, rel, grp):
     host, gid, d = grp
     copy = group_copy(run, rel, host)
@@ -670,7 +694,7 @@ def test_a_private_note_keeps_its_file_private(proj, run, rel, grp):
 @pytest.mark.parametrize(
     "name,data,why",
     [
-        ("plan.zip", b"PK\x03\x04" + bytes(200), "Only PDFs, pictures and text files"),
+        ("keys.xlsx", sheet_bytes("ghp_" + "a1B2c3D4e5" * 4), "looks like it holds a password"),
         ("notes.txt", b"password = supersecretvalue\n", "looks like it holds a password"),
         ("film.txt", b"a" * 2000, "bigger than 25 MB"),
     ],
@@ -1096,8 +1120,9 @@ def test_share_a_pdf_with_members_and_phones(proj, run, rel, host):
 @pytest.mark.parametrize(
     "name,data,line",
     [
-        ("notes.exe", b"MZ\x90\x00\x03\x00\x00\x00", "Only PDFs, pictures and text files"),
-        ("data.bin", b"\x00\x01\x02\x03" * 100, "Only PDFs, pictures and text files"),
+        ("prices.xlsx", sheet_bytes("ghp_" + "a1B2c3D4e5" * 4), "in a file inside it"),
+        ("photo.gif", b"GIF89a" + bytes(40), "A person has to click to share a picture"),
+        ("photo.tiff", b"II*\0" + bytes(40), "A person has to click to share a picture"),
         ("note.txt", b"my password: hunter2hunter2\n", "looks like it holds a password"),
         ("note2.txt", b"key ghp_" + b"a" * 30, "looks like it holds a password"),
         (
@@ -1117,6 +1142,51 @@ def test_refused_files(proj, run, rel, host, name, data, line):
     code, _, err = run("relay", "group", "share", host, str(f))
     assert code != 0 and line in err
     assert not sent(rel, type="file") and not rel.blobs
+
+
+def test_an_excel_file_goes_to_the_group_as_to_one_workspace(proj, run, rel, host):
+    """ORCH-6914: a group takes the kinds of file a single workspace takes."""
+    run("relay", "group", "add", host, HOME)
+    f = proj / "Price list.xlsx"
+    f.write_bytes(sheet_bytes())
+    rel.sent.clear()
+    assert run("relay", "group", "share", host, str(f))[0] == 0
+    fm = sent(rel, to=HOME, type="file")[0]["body"]
+    assert fm["share"]["kind"] == "file" and fm["share"]["mime"] == cg.OTHER_FILE
+    assert rel.blobs[fm["blob_id"]] == f.read_bytes()
+    pm = sent(rel, to="phones")[0]["body"]
+    assert fm["blob_id"] in {a["blob_id"] for a in pm["ticket_view"]["attachments"] if a["kind"] == "file"}
+    all_contract_clean(rel)
+
+
+def test_a_locked_office_or_zip_file_cannot_be_checked():
+    office = b"\xd0\xcf\x11\xe0" + bytes(40) + "EncryptedPackage".encode("utf-16-le")
+    locked = bytearray(sheet_bytes())
+    at = locked.index(b"PK\x01\x02") + 8  # the flags of the first entry in the list at the end
+    locked[at] |= 1
+    for data in (office, bytes(locked), b"PK\x03\x04" + bytes(200)):
+        with pytest.raises(cg.Unchecked):
+            cg.check_file(data, "prices.xlsx")
+        assert cg.check_file(data, "prices.xlsx", allow_unchecked=True) == cg.OTHER_FILE
+
+
+def test_another_workspace_never_hears_whether_it_guessed_a_saved_key(proj, monkeypatch):
+    """What the check of a member's file says goes back to it: no comparison with the keys saved here."""
+    from orch import secretscan
+
+    seen = []
+    monkeypatch.setattr(secretscan, "refuse_if_secret", lambda data, what, root, **k: seen.append(root))
+    cg.check_file(sheet_bytes(), "a.xlsx", host_side=True)
+    cg.check_file(sheet_bytes(), "a.xlsx", root=proj)
+    assert seen == [None, proj]
+
+
+def test_a_phones_excel_file_reaches_every_member(proj, run, rel, grp):
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    inbox(run, rel, with_file(rel, phone_text("The prices", copy, host), "prices.xlsx", sheet_bytes()))
+    assert [x["body"]["name"] for x in sent(rel, type="file")] == ["prices.xlsx"] * 2
+    all_contract_clean(rel)
 
 
 def test_secret_folder_and_symlink_are_refused(proj, run, rel, host):
@@ -1706,6 +1776,83 @@ def test_member_file_is_fetched_checked_and_reshared(proj, run, rel, grp):
         ),
     )
     assert "password" in out[0]["note"] and not sent(rel, to=BANK) and not sent(rel, to="phones")
+
+
+def member_file(rel, gid, host, name, data, blob="b_memberfile000003"):
+    rel.blobs[blob] = data
+    body = {
+        "blob_id": blob,
+        "name": name,
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "share": {"kind": "file", "title": name, "mime": cg.OTHER_FILE},
+    }
+    return group_msg(HOME, gid, host, MEMBERS, body, typ="file", id=mid(name))
+
+
+def zip_of(entries):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries:
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def test_a_tiny_file_that_unpacks_to_a_huge_one_is_refused_unread(proj, run, rel, grp, monkeypatch):
+    """ORCH-6914, security review: 256 MB in a tiny zip took about 20 minutes to scan."""
+    from orch import group_files, secretscan
+
+    host, gid, d = grp
+    bomb = zip_of([("xl/sheet1.xml", bytes(group_files.UNPACK_MAX + 1))])
+    assert len(bomb) < 100_000
+    read = []
+    real = secretscan._scan_bytes
+    monkeypatch.setattr(secretscan, "_scan_bytes", lambda b, *a, **k: read.append(len(b)) or real(b, *a, **k))
+    out = inbox(run, rel, member_file(rel, gid, host, "prices.xlsx", bomb))
+    assert "too big for orch to check" in out[0]["note"] and "password" not in out[0]["note"]
+    assert max(read) <= len(bomb)  # nothing of what is packed inside was scanned
+    assert not sent(rel, to=BANK) and "too big" in sent(rel, to=HOME)[0]["body"]["text"]
+
+
+def test_very_many_empty_files_in_a_zip_count_too(monkeypatch):
+    from orch import group_files
+
+    monkeypatch.setattr(group_files, "UNPACK_MAX", 40_000)
+    cg.check_file(zip_of([(f"{i}", b"") for i in range(5)]), "a.zip", host_side=True)
+    with pytest.raises(cg.Refused, match="too big"):
+        cg.check_file(zip_of([(f"{i}", b"") for i in range(20)]), "a.zip", host_side=True)
+
+
+def test_a_members_file_is_read_before_the_group_is_locked(proj, run, rel, grp, monkeypatch):
+    host, gid, d = grp
+    held = []
+    real = cg.check_file
+    lock = proj / ".orch" / "groups.lock"
+    monkeypatch.setattr(cg, "check_file", lambda *a, **k: held.append(lock.exists()) or real(*a, **k))
+    inbox(run, rel, member_file(rel, gid, host, "prices.xlsx", sheet_bytes()))
+    assert held == [False] and sent(rel, to=BANK, type="file")
+
+
+def test_a_file_the_group_would_drop_is_not_even_fetched(proj, run, rel, grp, monkeypatch):
+    from orch import group_files
+
+    host, gid, d = grp
+    monkeypatch.setattr(relay, "_fetch_blob", lambda *a, **k: pytest.fail("fetched"))
+    m = member_file(rel, gid, host, "prices.xlsx", sheet_bytes())
+    assert group_files.look(proj, {**m, "from": "ws_" + "9" * 12}) is None  # not a member
+
+
+def test_a_group_that_changed_during_the_check_takes_the_file_next_time(proj, run, rel, grp, monkeypatch):
+    from orch import group_files
+
+    host, gid, d = grp
+    m = member_file(rel, gid, host, "prices.xlsx", sheet_bytes())
+    with monkeypatch.context() as mp:
+        mp.setattr(group_files, "look", lambda root, m: None)
+        with pytest.raises(relay.Transient):
+            cg.receive(proj, m)
+    assert not sent(rel, to=BANK, type="file")
+    assert cg.receive(proj, m)["handled"] and sent(rel, to=BANK, type="file")
 
 
 # ---- 8. nothing a group says is an order -------------------------------------------------------------------

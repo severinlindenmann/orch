@@ -587,7 +587,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
   const sender = mine ? 'You' : clean(g ? m.name || (member.name ? member.name + ' helper' : 'Helper') : CHAT_HELPER);
   // Rows (option A): picture, name and time once; the next message by the same writer within five minutes joins it.
   const near = previous && Math.abs((Date.parse(m.at) || 0) - (Date.parse(previous.at) || 0)) < CHAT_GROUP_MS;
-  const grouped = previous && !previous.group_event && previous.by === m.by && near;
+  const grouped = previous && !previous.group_event && previous.by === m.by && (!g || previous.name === m.name) && near;
   const delivered = mine && index === lastMine && g?.delivered?.text ? chatState('', g.delivered.text) : null;
   return h('article', {className:'thread-line chat-message' + (mine ? ' chat-out' : '') + (grouped ? ' cont chat-grouped' : ''), 'data-key':key, 'data-message-id':m.id, tabindex:'-1'},
     mine ? chatAvatar('You') : chatAvatar(member, true),

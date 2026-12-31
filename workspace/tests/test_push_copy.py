@@ -8,9 +8,10 @@ import pytest
 
 from orch import msgsig, msgtrust, onesend, relay, signkey
 
-CASES = json.loads(
+VECTORS = json.loads(
     (Path(__file__).parents[2] / "contracts" / "vectors" / "push-copy-v1.json").read_text(encoding="utf-8")
-)["cases"]
+)
+CASES, GROUPS = VECTORS["cases"], VECTORS["groups"]
 SEED = bytes([7]) * 32
 
 
@@ -68,3 +69,24 @@ def test_words_changed_beside_the_signature_are_never_signed(tmp_path, key):
     other = sealed(tmp_path, {**CASES[0]["message"], "summary": "Other words"})
     forged["envelope"] = {**forged["envelope"], "signed": other["envelope"]["signed"]}
     assert msgtrust.push_copy(tmp_path, forged) is None
+
+
+@pytest.mark.parametrize("case", GROUPS, ids=[c["name"] for c in GROUPS])
+def test_a_groups_line_names_its_writer_only_to_a_relay_that_takes_it(tmp_path, key, monkeypatch, case):
+    """ORCH-6914: names alone; an older relay gets the copy it knows, byte for byte in its fields."""
+    raw = json.dumps(sealed(tmp_path, case["message"])).encode("utf-8")
+    for served, want in (("push_copy push_group", case["copy"]), ("push_copy", case["older"])):
+        monkeypatch.setattr(onesend, "serves", lambda root, what=onesend.FANOUT, s=served: what in s.split())
+        env = json.loads(relay._with_push_copy(tmp_path, raw)).get("push_envelope")
+        assert (json.loads(msgsig.read_envelope(env).signed) if env else None) == want
+    if case["message"]["kind"] == "state":
+        assert "lamps" not in json.dumps(case["copy"])
+
+
+def test_a_page_whose_newest_line_is_the_persons_or_our_helpers_names_nobody(tmp_path, key):
+    page = json.loads(json.dumps(GROUPS[-1]["message"]))
+    lines = page["state"]["ticket_view"]["history_tail"]
+    lines.append({**lines[0], "id": "m_line000000000003"})
+    assert msgtrust.push_copy(tmp_path, sealed(tmp_path, page), True) is None
+    del lines[-1], lines[-1]["member"]
+    assert msgtrust.push_copy(tmp_path, sealed(tmp_path, page), True) is None

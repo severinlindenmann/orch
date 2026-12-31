@@ -2901,7 +2901,9 @@ def build(root: Path, ticket: dict, atts: list[dict], h=None, extra: dict | None
     agent, running = _agent(root, ticket, h)
     if h is None:
         return _closed_view(ticket, running, done, total)
-    hist = []
+    from orch import group_authors
+
+    hist, named = [], group_authors.member_marker(root, ticket)
     for entry in _tail(history.lines(root, ticket)):  # an unproven synced author is the sync role here
         if internal_wakeup(entry) or _ADMIN_NOTE.match(str(entry.get("text", ""))):
             continue
@@ -2914,7 +2916,7 @@ def build(root: Path, ticket: dict, atts: list[dict], h=None, extra: dict | None
         if not _TIME.fullmatch(at):
             continue
         who, role = _who(entry.get("by", ""), h)
-        hist.append(_chat_fields(entry, {"at": at, "who": who, "role": role, "text": text}, h))
+        hist.append(named(_chat_fields(entry, {"at": at, "who": who, "role": role, "text": text}, h), entry))
     view: dict = {
         "title": _clip(ticket.get("title", ""), 200, h) or "Ticket",
         "status": _status(ticket),
