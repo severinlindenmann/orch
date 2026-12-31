@@ -87,8 +87,7 @@ test('item 2: a new repeat for a ticket that already repeats warns and Save says
   assert.match(dlg, /repeatTicketName\(t\) \+ \(!only && repeatOf\(t\.id\) \? ' · already repeats' : ''\)/, 'the picker marks tickets that repeat');
   assert.match(dlg, /'This ticket already repeats ' \+ savedRepeatWords\(old\.cron\)/);
   assert.match(dlg, /save\.textContent = old \? 'Replace repeat' : 'Save repeat'/);
-  assert.match(dlg, /ticket\.onchange = refreshReplace/);
-  assert.ok(dlg.indexOf('refreshReplace();') > 0, 'checked once when the window opens (the first ticket may repeat)');
+  assert.match(dlg, /ticket\.onchange = \(\) => \{ refreshReplace\(\); refreshSummary\(\); \}/);
 });
 
 test('item 7: Delete asks first in the window and only the second click sends it', () => {
@@ -152,4 +151,41 @@ test('ORCH-1861: the zone sits beside the time field and Save still sends only t
   assert.match(dlg, /'aria-describedby':'repeat-zone'/);
   assert.match(dlg, /save\.textContent = old \? 'Replace repeat' : 'Save repeat';\s*showZone\(\);/, 'choosing another ticket names its zone');
   assert.doesNotMatch(dlg, /verb:'repeat'[^}]*tz/, 'saving sends no zone: the add-on keeps the repeat\'s own (ORCH-1969)');
+});
+
+// ---- ORCH-6918: the window opened with a ticket that repeats already, and its main button replaced that plan ----
+function openRepeat(only = null, list = [{id:'t_a', key:'S-1', title:'Day note', status:'open', ext:{auto:{recurring:true, cron:'0 8 * * 1'}}}, {id:'t_b', key:'S-2', title:'Report', status:'open'}]) {
+  const c = load(), made = {}, sent = [];
+  const node = (tag, attrs = {}, ...kids) => { const n = {tag, attrs, dataset:{}, hidden:!!attrs.hidden, options:[], value:attrs.value ?? '', kids:kids.flat(Infinity).filter(Boolean),
+    append(...k) { for (const x of k) { if (x?.opt) { n.options.push(x); if (n.options.length === 1) n.value = x.value; } else n.kids.push(x); } },
+    prepend(...k) { for (const x of k) if (x?.opt) n.options.unshift(x); else n.kids.unshift(x); }, replaceChildren() {}, setAttribute() {}, focus() {}};
+    if (attrs.id) made[attrs.id] = n; return n; };
+  Object.assign(c, {h:node, tickets:() => list, addonViews:{auto:{view:{zones:{}}}}, Option:function (text, value) { return {opt:true, text, value}; },
+    button:(t, cls, run) => { const b = node('button'); b.textContent = t; b.run = run; made[t] = b; return b; },
+    dialog:t => { made.title = t; return {d:node('dialog'), actions:node('div')}; }, act:async (op, args) => { sent.push(args); return {ok:true}; }, stateNote:() => (made.empty = node('div'))});
+  vm.runInContext('repeatSend = async (d, args) => { act("x", args); }; window.orch.open = () => {};', c);
+  c.repeatsDialog(only, 'auto');
+  return {made, sent, pick:v => { made['repeat-ticket'].value = v; made['repeat-ticket'].onchange(); }};
+}
+test('ORCH-6918: New repeat opens with no ticket chosen; Save waits for one', async () => {
+  const {made, sent, pick} = openRepeat();
+  const save = made['Save repeat'], ticket = made['repeat-ticket'];
+  assert.equal(made.title, 'New repeat');
+  assert.deepEqual([ticket.value, ticket.options[0].text, ticket.options.length], ['', 'Choose a ticket', 3]);
+  assert.deepEqual([save.disabled, save.textContent, made['Start now'].disabled], [true, 'Save repeat', true]);
+  await save.run(); await made['Start now'].run();
+  assert.equal(sent.length, 0);
+  pick('t_b');
+  assert.deepEqual([save.disabled, save.textContent], [false, 'Save repeat']);
+  pick('t_a');
+  assert.deepEqual([save.disabled, save.textContent], [false, 'Replace repeat'], 'a chosen ticket that repeats still says so');
+  pick('');
+  assert.equal(save.disabled, true);
+});
+test('ORCH-6918: from a ticket its own repeat is there at once; with no open ticket the window says so', () => {
+  const own = openRepeat('t_a');
+  assert.deepEqual([own.made.title, own.made['repeat-ticket'].value, own.made['Save repeat'].disabled], ['Edit repeat', 't_a', false]);
+  const none = openRepeat(null, []);
+  assert.ok(none.made.empty);
+  assert.deepEqual([none.made['repeat-ticket'].options.length, none.made['Save repeat'].disabled], [0, true]);
 });

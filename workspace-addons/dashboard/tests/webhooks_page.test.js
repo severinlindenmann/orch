@@ -345,3 +345,34 @@ test('ORCH-6731: after Drop or Release the card goes at once, also while the lis
     assert.equal(c.acts.length, 1);
   }
 });
+
+test('ORCH-6918: the open page looks every few seconds; a webhook made a moment ago comes in marked New', async () => {
+  let now = sample(), look, every, draws = 0, reads = 0, where = 'webhooks', stopped = 0;
+  const c = ctx({setInterval:(f, ms) => { look = f; every = ms; return 7; }, clearInterval:() => { stopped++; }, render() { draws++; },
+    route:() => ({kind:where}), fetch:async () => { reads++; return {ok:true, json:async () => now}; }});
+  c.whUi.data = sample();
+  page(c); page(c);
+  assert.ok(every <= 5000, 'every few seconds');
+  const settle = async () => { look(); for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  now = {...JSON.parse(JSON.stringify(c.whUi.data)), at:ago(1)};
+  await settle();
+  assert.deepEqual([reads, draws], [1, 0], 'nothing new: the page is not drawn again');
+  now = {...now, incoming:[...now.incoming, {id:'wh_shopeeee55', kind:'every', state:'active', created_at:ago(0), ticket:'t_shop0001', ticket_key:'ORCH-5000', ticket_title:'Orders from the shop'}]};
+  await settle();
+  assert.deepEqual([reads, draws], [2, 1]);
+  const shop = byClass(page(c), 'wh-item').find(s => s.attrs['aria-label'] === 'Orders from the shop');
+  assert.match(text(shop), /Coming in · made just now/);
+  assert.equal(text(byClass(shop, 'badge')[0]), 'New');
+  c.document.hidden = true; await settle();
+  assert.equal(reads, 2, 'a page nobody sees asks nothing');
+  c.document.hidden = false; where = 'home'; await settle();
+  assert.deepEqual([reads, stopped], [2, 1], 'another page: the looking ends');
+});
+
+test('ORCH-6918: a webhook made some minutes ago, or called already, is Active', () => {
+  for (const w of [{created_at:ago(6)}, {created_at:ago(1), last_call_at:ago(0)}]) {
+    const c = ctx();
+    c.whUi.data = {...sample(), held:[], calls:[], incoming:[{id:'wh_shopeeee55', kind:'every', state:'active', ticket:'t_shop0001', ticket_title:'Shop', ...w}], outgoing:[]};
+    assert.equal(text(byClass(page(c), 'badge')[0]), 'Active');
+  }
+});

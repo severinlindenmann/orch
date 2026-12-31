@@ -84,3 +84,19 @@ test('a swap offered before a change is not kept until a new check offers it aga
   await asked[2].answer(doc([mac, other], true));
   assert.ok(!page().includes('can be reached as an address'));
 });
+
+test('ORCH-6918: a short name on the list is said at its field and nothing is sent', async () => {
+  const {c, asked, sent, page} = load(); page(); await asked[0].answer(doc([mac]));
+  let send, fields;
+  c.spareForm = (title, f, lead, label, run) => { fields = f; send = run; };
+  c.spareAdd();
+  const [[, name, , wrong], [, host]] = fields;
+  Object.assign(name, {value:' spare-mac ', focus() {}}); host.value = 'other';
+  assert.equal((await send()).ok, false);
+  assert.equal(sent.length, 0);
+  assert.equal(wrong.hidden, false);
+  assert.equal(wrong.textContent, 'spare-mac is on the list already. Pick another name or remove it first.');
+  name.value = 'second';
+  await send();
+  assert.deepEqual(sent, [['spare.add', {name:'second', ssh:'other', sessions:2}]]);
+});
