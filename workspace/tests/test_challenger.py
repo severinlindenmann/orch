@@ -5,14 +5,16 @@ script."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from test_pictures import _art, menu
 
-from orch import brake, challenger, tickets
+from orch import brake, challenger, runs, tickets
 
 AGENT = "agent:claude"
 PR = "https://github.com/acme/app/pull/4474"
@@ -309,3 +311,41 @@ def test_an_open_pick_shows_no_draft(proj, run, new_ticket):
     tid = _ticket(proj, run, new_ticket, "Pick a menu", "One is picked")
     _pick_card(proj, tid, None)
     assert challenger.picked_drafts(proj, tickets.load(proj, tid)) == []
+
+
+def test_by_hand_a_ticket_not_in_review_is_refused_before_the_paid_call(proj, run, new_ticket, monkeypatch):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    paid = []
+
+    def call(root, ticket):
+        paid.append(ticket["id"])
+        return {"at": "x", "state": "not checked", "why": "test", "line": "Not checked: test"}
+
+    monkeypatch.setattr(challenger, "challenge", call)
+    code, out, err = run("review", "challenge", tid)
+    assert code == 2 and paid == []
+    assert "not in Review" in (out + err) and "--dry-run" in (out + err)
+    assert run("review", "challenge", tid, "--dry-run")[0] == 0 and paid == [tid]  # only looks: any status
+
+
+def test_a_start_removes_old_cooldown_files_and_keeps_the_fresh_ones(proj, run, new_ticket, monkeypatch):
+    real = challenger.subprocess.Popen
+    monkeypatch.setattr(
+        challenger.subprocess,
+        "Popen",
+        lambda argv, *a, **k: None if "orch.challenger" in argv else real(argv, *a, **k),
+    )
+    assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    folder = runs.run_dir(proj)
+    folder.mkdir(parents=True, exist_ok=True)
+    old, fresh, other = (folder / n for n in ("challenger.t_old.lock", "challenger.t_new.lock", "own.lock"))
+    for f in (old, fresh, other):
+        f.write_text("1")
+    past = time.time() - challenger.LOCK_S - 60
+    os.utime(old, (past, past))
+    os.utime(other, (past, past))
+    assert challenger.start(proj, tid) is True
+    assert not old.exists() and fresh.exists() and other.exists()
+    assert (folder / f"challenger.{tid}.lock").exists()

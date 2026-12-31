@@ -316,3 +316,30 @@ def test_a_part_past_the_cards_twelve_is_checked_too(proj, run, new_ticket):
     with pytest.raises(tickets.Refused) as e:
         _finish(proj, tid)
     assert "Part number 13" in str(e.value)
+
+
+def test_a_written_note_needs_no_rendered_view_and_the_word_report_makes_no_data_work(proj, run, new_ticket):
+    """31 Dec count over 1,230 tickets: every yellow hint on documents (33 of 33) was a plain .md note, and
+    the data hints (18) came from words like "report" on tickets with no data file."""
+    tid = _ticket(proj, run, new_ticket, "Find why the backup stopped")
+    folder = tickets.artifacts_dir(proj, tid)
+    (folder / "diagnosis.md").write_text("# Cause\nThe disk was full.\n")
+    _done(run, tid, "--file", str(folder / "diagnosis.md"))
+    res = proofcheck.check(proj, tickets.load(proj, tid))
+    assert res["kind"] == "research" and res["unsure"] == [] and res["shown"] == res["total"] == 1
+
+    tid = _ticket(proj, run, new_ticket, "Answer the disk report from the office")
+    _done(run, tid, "--note", "answered")
+    assert proofcheck.check(proj, tickets.load(proj, tid))["kind"] == "other"
+
+    # still asked for: a real export with no file, and a designed document with only a note beside it
+    tid = _ticket(proj, run, new_ticket, "Export the customers as csv")
+    _done(run, tid, "--note", "exported")
+    res = proofcheck.check(proj, tickets.load(proj, tid))
+    assert res["kind"] == "data" and proofcheck.PROOFS["file"] in res["unsure"]
+    tid = _ticket(proj, run, new_ticket, "Slides for the Friday meeting")
+    folder = tickets.artifacts_dir(proj, tid)
+    (folder / "outline.md").write_text("# Outline\n")
+    _done(run, tid, "--file", str(folder / "outline.md"))
+    res = proofcheck.check(proj, tickets.load(proj, tid))
+    assert res["kind"] == "document" and proofcheck.PROOFS["preview"] in res["unsure"]
