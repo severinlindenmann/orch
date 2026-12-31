@@ -83,6 +83,20 @@ module.exports = {
     await reload();
     must((await chat.innerText()).includes('Thanks, Kitchen. I send it on Friday.'), 'your message is gone after a reload');
 
+    // a second person of this workspace writes too: their name on their line, You on yours, never "Owner" (ORCH-6737)
+    orchAsPerson('relay', 'group', 'say', tid, 'I bring the samples.', '--dashboard', '--by', 'human:lea');
+    await until(s => (s.tickets || []).some(t => t.id === tid && (t.history || []).some(e => /I bring the samples/.test(e.text || ''))), "the second person's line");
+    await reload();
+    const byOf = async words => {
+      const row = chat.locator('.live-chat-msg', { hasText: words }).first();
+      await row.waitFor({ timeout: 20000 });
+      return row.locator('.meta').first().innerText();
+    };
+    const mineBy = await byOf('Thanks, Kitchen. I send it on Friday.'), leaBy = await byOf('I bring the samples.');
+    must(/^You\b/.test(mineBy), 'your own line in the group does not say You: ' + mineBy);
+    must(/^Lea\b/.test(leaBy), "the second person's line does not name them: " + leaBy);
+    await shot('two-people', chat);
+
     // chat info: added by you, then Remove after one question
     const infoText = await info.innerText();
     must(/in this chat/.test(infoText) && /Kitchen helper/.test(infoText) && /added by you/.test(infoText), 'chat info does not say Kitchen was added by you:\n' + infoText);

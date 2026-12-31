@@ -1755,6 +1755,29 @@ def test_an_agent_never_posts_group_talk_as_the_person(proj, run, rel, grp, monk
     assert all(tickets.CHAT_LINE_ID_RE.fullmatch(e["id"]) for e in line)
 
 
+def test_group_talk_of_two_people_keeps_each_writer_here_and_no_name_leaves(proj, run, rel, grp):
+    """ORCH-6737: every line of the own workspace was "Owner", also those of a second person."""
+    host, gid, d = grp
+    rel.sent.clear()
+    for who, text in (("human:annasturm", "From the first one"), ("human:leaberger", "From the second one")):
+        code, _, err = run("relay", "group", "say", host, text, "--dashboard", "--to", WS, "--by", who)
+        assert code == 0, err
+    lines = [e for e in tickets.load(proj, host)["history"] if e["chat_message"] is True]
+    assert [(e["by"], e["text"]) for e in lines[-2:]] == [
+        ("human:annasturm", "Group: From the first one"),
+        ("human:leaberger", "Group: From the second one"),
+    ]
+    assert [i["by"] for i in runs._pending_read(proj, host)] == ["human:annasturm", "human:leaberger"]
+    # the other workspaces hear that a person wrote, never which one
+    out = [m for m in gout(rel) if m["type"] == "text"]
+    assert {m["to"] for m in out} >= {HOME, BANK}
+    assert all(m["body"]["origin"]["from"] == "dashboard" for m in out if m["to"] in (HOME, BANK))
+    wire = json.dumps(out).lower()
+    assert "annasturm" not in wire and "leaberger" not in wire
+    shared = cg.chat_of_ticket(proj, host)["lines"][-2:]
+    assert [(x["who"], "name" in x) for x in shared] == [("person", False)] * 2
+
+
 # ---- member side -------------------------------------------------------------------------------------------
 
 FIN = "ws_fin0000001"
