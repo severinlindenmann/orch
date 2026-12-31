@@ -324,6 +324,8 @@ def test_cli_new_list_close(proj, run, monkeypatch):
 
 def _live(proj, tid, monkeypatch, agent="claude"):
     rec = runs.claim(proj, tid, "human:t", agent, "live", pid=os.getpid())
+    rec["live"], rec["up"] = {"state": "idle", "since": tickets.now()}, True  # the tool is up
+    runs._write(proj, rec)
     sent = []
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: t == tid)
     monkeypatch.setattr(runs_live, "tmux", lambda root, *a, **k: sent.append(a))

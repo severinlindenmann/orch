@@ -26,7 +26,18 @@ import os
 import time
 from pathlib import Path
 
-from orch import adapters, manager, runs, runs_live, runtoken, sandbox, sessionmode, termserver, tickets
+from orch import (
+    adapters,
+    manager,
+    runs,
+    runs_live,
+    runtoken,
+    sandbox,
+    sessionmode,
+    stopstep,
+    termserver,
+    tickets,
+)
 from orch.errors import Refused
 
 KINDS = ("empty", "chat", "terminal", "manager")
@@ -442,9 +453,9 @@ def interrupt(root: Path, kind: str, number: int | None = None) -> dict:
         )
     number = number or 1
     tid = _id(root, kind, number)
-    done = bool(tid and runs.snapshot(root, tid).held and runs_live.interrupt(root, tid))
+    done = stopstep.stop(root, tid) if tid and runs.snapshot(root, tid).held else None
     gone = {"kind": kind, "number": number, "title": _title(kind, number)}
-    return {**(one(root, kind, number) or gone), "interrupted": done}
+    return {**(one(root, kind, number) or gone), "interrupted": bool(done), "ended": done == "ended"}
 
 
 # ---------------------------------------------------------------- binding to a ticket (ORCH-3976)

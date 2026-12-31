@@ -93,11 +93,14 @@ def ensure(root: Path, sid: str, by: str) -> str:
 
 
 def state(root: Path, sp: dict) -> dict:
-    """{id, running, agent, model, waiting} of the space's lead: id None before it was first needed; waiting:
+    """{id, running, working, agent, model, waiting} of the space's lead: id None before it was first needed;
+    working: it does something right now (a live one stays on between two messages, ORCH-6911); waiting:
     report lines it has not read yet (queued while it is stopped)."""
     tid = lead_id(root, sp["id"])
     if tid is None:
-        return {"id": None, "running": False, "agent": None, "model": None, "waiting": 0}
+        return {"id": None, "running": False, "working": False, "agent": None, "model": None, "waiting": 0}
+    from orch import chat
+
     on = runs.snapshot(root, tid).held
     model = None
     try:
@@ -107,6 +110,7 @@ def state(root: Path, sp: dict) -> dict:
     return {
         "id": tid,
         "running": on,
+        "working": on and chat._helper_busy(root, tid),
         "agent": (runs.read(root, tid) or {}).get("agent") if on else None,
         "model": model,
         "waiting": sum(1 for i in runs.undelivered(root, tid) if i.get("kind") == "event"),
