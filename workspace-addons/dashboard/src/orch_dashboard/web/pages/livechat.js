@@ -1099,6 +1099,7 @@ function liveChatFill(box) {
     r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : '',
     r.w === 'r' && typeof window === 'object' && typeof window.liveReportSig === 'function' ? window.liveReportSig(r) : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
+  const fresh = !box.dataset.sig;  // a new box: the pane was drawn again, or the chat opens
   if (was && was.join('\u0002') === sig && box.dataset.sig) { liveHereSync(box, id); return; }
   // new rows at the end only: they are added, so a focused link or a selection in the older rows stays
   const added = !!was && was.length > 1 && sigs.length > was.length && was.every((x, i) => x === sigs[i]);
@@ -1127,15 +1128,16 @@ function liveChatFill(box) {
       if (d.open) opened.add(k); else opened.delete(k);
     }, true);
   }
+  const place = fresh ? liveChatPlaces.get(id) : liveChatPlace(box);
   const lastSame = was && was.length === sigs.length && sigs.length > 1 && was.slice(0, -1).every((x, i) => x === sigs[i]);
-  if (added) for (const r of rows.slice(was.length - 1)) box.append(liveChatRow(r, id));
+  if (added) for (const r of rows.slice(was.length - 1)) box.append(liveChatRowNamed(r, id));
   // only the newest row changed (the helper is at work: one more step): that row alone is drawn again
-  else if (lastSame && box.lastElementChild && rows.length) box.lastElementChild.replaceWith(liveChatRow(rows[rows.length - 1], id));
+  else if (lastSame && box.lastElementChild && rows.length) box.lastElementChild.replaceWith(liveChatRowNamed(rows[rows.length - 1], id));
   else {
     box.textContent = '';
     if (src && !box.closest?.('[data-one-chat]')) box.append(liveChatSrc(id));  // a ticket's chat on a page is the ticket's (ORCH-4701)
     if (!rows.length) box.append(h('p', {className:'meta live-chat-empty'}, 'No messages yet. Steps the helper finishes and its questions show here.'));
-    else for (const r of rows) box.append(liveChatRow(r, id));
+    else for (const r of rows) box.append(liveChatRowNamed(r, id));
   }
   for (const d of box.querySelectorAll('details[data-key]')) if (opened.has(d.dataset.key) && !d.open) d.open = true;
   // a step inside an answer opened again: its timeline is built on the toggle, so its own steps open after it
@@ -1143,7 +1145,47 @@ function liveChatFill(box) {
   if (typeof resultsFillAll === 'function') resultsFillAll(box);
   liveHereSync(box, id);
   liveChatFollow(box);
+  if (place) liveChatPlaceBack(box, place);
 }
+// ORCH-6874: a person who scrolled up keeps the row they read where it is, also when older rows come in above it (the
+// history loads after the ticket's own lines) or the whole pane is drawn again (a status change): the rows from the top
+// of what they see on, and how far each is from the top of the box. null: nobody scrolled up.
+const liveChatPlaces = new Map();  // ticket id -> its chat's place, only while its pane is drawn again
+function liveChatRowNamed(r, id) {
+  const el = liveChatRow(r, id);
+  if (el && r.w !== 'day') el.liveRow = [r.w, r.at, String(r.text || '').slice(0, 80)].join('\u0001');
+  return el;
+}
+// each named row and where it starts in the chat; by layout, so a pane that is moving (motion.js) measures the same
+function liveChatRowsAt(box) {
+  const zero = box.firstElementChild?.offsetTop || 0;
+  return [...box.children].filter(el => el.liveRow).map(el => ({row:el.liveRow, at:el.offsetTop - zero, end:el.offsetTop - zero + el.offsetHeight}));
+}
+function liveChatPlace(box) {
+  const pb = box.closest?.('.live-pb');
+  if (!box._stay || !box.clientHeight) return null;
+  box._stay.put();  // a turn of the wheel a moment ago counts already
+  const up = !box._stay.following, pane = pb?._stay && !pb._stay.following ? pb.scrollTop : null, top = box.scrollTop;
+  return up || pane != null ? {up, top, pane, rows:liveChatRowsAt(box).filter(r => r.end > top).map(r => ({row:r.row, y:r.at - top}))} : null;
+}
+function liveChatPlaceBack(box, place) {
+  if (!box._stay || !box.clientHeight) return;
+  if (place.up) {
+    const now = new Map(liveChatRowsAt(box).map(r => [r.row, r.at])), hit = place.rows.find(r => now.has(r.row));
+    box._stay.hold(hit ? now.get(hit.row) - hit.y : place.top);
+  }
+  if (place.pane != null) box.closest('.live-pb')?._stay?.hold(place.pane);
+}
+// Before whole panes in `host` are drawn again; liveChatPlacesDone once the new ones are filled. A chat that shows a
+// command of Run here goes to it by itself (liveHereAt).
+function liveChatPlacesKeep(host) {
+  liveChatPlaces.clear();
+  for (const box of host.querySelectorAll('[data-live-chat]')) {
+    const id = box.dataset.liveChat, place = liveHereAt.has(id) ? null : liveChatPlace(box);
+    if (place) liveChatPlaces.set(id, place);
+  }
+}
+function liveChatPlacesDone() { liveChatPlaces.clear(); }
 // ORCH-5303: Run here opens a session, so the panel is drawn again with a new chat box, and a new box starts at its end:
 // the plain line above the terminal went out of view when messages follow the command. After Run here a chat goes to its
 // end only as far as that line stays in view, while the command waits or runs, or until the person scrolls by hand.

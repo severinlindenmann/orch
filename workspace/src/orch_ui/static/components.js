@@ -137,10 +137,10 @@ if(typeof addEventListener==='function')for(const type of ['pointerup','pointerc
 const STAY_KEYS=['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '];
 UI.stayAtEnd=(box,o={})=>{if(!box)return null;if(box._stay){stayBoxes.add(box);box._stay.put();return box._stay}
 const s={follow:true,past:false,top:0};  // past: they read on below o.end(), to the last pixel, and stay there
-let hand=0,wrap=null,seen=null;
+let hand=0,wrap=null,seen=null,lost=false;  // lost: hidden or taken out of the page since the last look, which puts a box back at its top
 const most=()=>box.scrollHeight-box.clientHeight,end=()=>{const t=o.end?o.end():most();return t==null?null:s.past?most():Math.min(t,most())};
 const byHand=()=>stayPress===box||Date.now()-hand<700;
-const note=()=>{seen={size:box.scrollHeight+'/'+box.clientHeight,most:most(),top:box.scrollTop}};
+const note=()=>{lost=false;seen={size:box.scrollHeight+'/'+box.clientHeight,most:most(),top:box.scrollTop}};
 /* their own move up, however small: not the box getting shorter under them */
 const movedUp=()=>!!seen&&box.scrollTop<seen.top-1&&byHand()&&!(most()<seen.most&&box.scrollTop>=most()-1);
 const leave=()=>{s.follow=s.past=false;hand=Date.now();s.top=box.scrollTop};
@@ -149,17 +149,18 @@ if(show&&!o.away?.()){const t=s.follow?null:end();show=t!=null&&box.scrollTop<t-
 if(!show){if(wrap?.isConnected){if(wrap.contains(document.activeElement)&&box.isConnected){if(!box.hasAttribute('tabindex'))box.tabIndex=-1;box.focus({preventScroll:true})}wrap.remove()}return}
 if(!wrap){wrap=document.createElement('div');wrap.className='jump-end';const b=document.createElement('button');b.type='button';b.className='btn icon';b.dataset.jumpEnd='';b.setAttribute('aria-label','Jump to latest');b.title='Jump to latest';if(window.icon)b.innerHTML=window.icon('chevron-down',20);else b.textContent='\u2193';b.addEventListener('click',()=>latest());wrap.append(b)}
 if(box.nextSibling!==wrap){box.after(wrap);const gap=parseFloat(getComputedStyle(box.parentNode).rowGap)||0;wrap.style.marginTop=(-gap)+'px'}};
-const put=()=>{if(box.isConnected&&box.clientHeight){if(s.follow&&movedUp())leave();
-if(s.follow){const t=end();if(t!=null&&Math.abs(box.scrollTop-t)>=1)box.scrollTop=t}else if(!box.scrollTop&&s.top)box.scrollTop=s.top;note()}paint()};
+const put=()=>{if(!box.isConnected||!box.clientHeight)lost=true;else{if(s.follow&&movedUp())leave();
+if(s.follow){const t=end();if(t!=null&&Math.abs(box.scrollTop-t)>=1)box.scrollTop=t}else if(lost&&!box.scrollTop&&s.top)box.scrollTop=s.top;note()}paint()};
 const latest=()=>{s.follow=true;s.past=false;hand=0;note();o.latest?.();put()};
 /* a scroll is the person's: their wheel, finger, key or pointer on the box just before it, or a move inside an unchanged
-   box (find in page, a "show me" button). A box that changed its size, or was put back at its top, is not. */
+   box (find in page, a "show me" button), its very top too. A box that changed its size, or was put back at its top
+   because it was hidden or drawn again (lost), is not. */
 box.addEventListener('scroll',()=>{const t=end(),top=box.scrollTop;if(t==null)return;
 if(movedUp())leave();
 else if(top>=t-8){if(top<=t+8||!byHand())s.follow=true;else if(top>=most()-8)s.follow=s.past=true;else s.follow=false}
 else if(byHand()){s.follow=s.past=false;hand=Date.now()}
-else if(s.follow){if(seen&&seen.size===box.scrollHeight+'/'+box.clientHeight&&top>0&&top<seen.top-1)s.follow=s.past=false;else{put();return}}
-else if(!top&&s.top){put();return}
+else if(s.follow){if(!lost&&seen&&seen.size===box.scrollHeight+'/'+box.clientHeight&&top<seen.top-1)s.follow=s.past=false;else{put();return}}
+else if(lost&&!top&&s.top){put();return}
 s.top=top;note();paint()},{passive:true});
 for(const type of ['wheel','touchstart','touchmove'])box.addEventListener(type,()=>{hand=Date.now()},{passive:true,capture:true});
 /* a key that scrolls; in a text field it moves the cursor (Shift with a page key turns a terminal's history) */
@@ -168,8 +169,12 @@ box.addEventListener('keydown',e=>{if(STAY_KEYS.includes(e.key)&&(e.shiftKey&&/^
 box.addEventListener('pointerdown',e=>{if(o.button!==false||e.target===box)stayPress=box},{passive:true});
 const watched=new WeakSet(),ro=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(box.isConnected){stayBoxes.add(box);box._stay.put()}}):null;
 const watch=()=>{if(!ro)return;for(const n of [box,...box.children])if(!watched.has(n)){watched.add(n);ro.observe(n)}};
-if(!stayMoves&&typeof MutationObserver==='function'&&document.documentElement){stayMoves=new MutationObserver(staySoon);stayMoves.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class']})}
-box._stay={put:()=>{watch();put()},latest,paint,byHand,get following(){return s.follow}};
+if(!stayMoves&&typeof MutationObserver==='function'&&document.documentElement){stayMoves=new MutationObserver(list=>{for(const b of stayBoxes)b._stay.moved(list);staySoon()});stayMoves.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class']})}
+/* the page took this box, or one around it, out or in, or hid or showed it: its place may be gone with no scroll of the person's */
+const moved=list=>{if(!lost)lost=list.some(m=>m.type==='attributes'?m.target.contains(box):m.type==='childList'&&[...m.removedNodes,...m.addedNodes].some(n=>n.contains(box)))};
+/* the page wrote the box anew under a person reading further up: their place, where it is now */
+const hold=t=>{s.follow=s.past=false;box.scrollTop=t;s.top=box.scrollTop;note();paint()};
+box._stay={moved,hold,put:()=>{watch();put()},latest,paint,byHand,get following(){return s.follow}};
 stayBoxes.add(box);box._stay.put();return box._stay};
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
 document.addEventListener('DOMContentLoaded',()=>{init();fitSoon();tabRowsSoon();document.fonts?.ready?.then(tabRowsSoon);new MutationObserver(fitSoon).observe(document.body,{attributes:true});new MutationObserver(()=>{init();fitSoon();tabRowsSoon()}).observe(document.body,{childList:true,subtree:true})});

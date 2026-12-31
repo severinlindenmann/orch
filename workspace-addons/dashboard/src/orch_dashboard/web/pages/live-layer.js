@@ -1349,6 +1349,7 @@ function liveLayerPaint() {
     const shelfFocus = shelves.some(el => el.contains(document.activeElement)) ? document.activeElement : null;
     // motion (draft D): where each pane and the panel were, so they can move from there (pages/live-layer.js liveLayerMove)
     const was = liveLayerMotionBefore(host, where);
+    if (typeof liveChatPlacesKeep === 'function') liveChatPlacesKeep(host);  // who scrolled up in a chat keeps their place (ORCH-6874)
     host.replaceChildren(...[liveLayerTree(s, where)].filter(Boolean), ...(keepBar ? [keepBar] : []));
     liveShelfKeep(shelves, host);
     if (typeof mountOneChat === 'function') mountOneChat(host);
@@ -1380,6 +1381,7 @@ function liveLayerPaint() {
   liveLayerPad();
   if (typeof mountOneChat === 'function') mountOneChat(host);
   liveLayerFill();
+  if (typeof liveChatPlacesDone === 'function') liveChatPlacesDone();
   if (typeof resultsFillAll === 'function') resultsFillAll(host);  // the Results shelf of each pane
   window.liveStartMount?.();  // the Start choice of a pane with no helper (pages/live-start.js)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse();  // the helper's browser, small and live (ORCH-1494)

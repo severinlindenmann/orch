@@ -17,7 +17,7 @@ const GAP = sel => {
 module.exports = {
   name: 'Chats and terminals open at the newest line and stay there, unless the person scrolled up',
   covers: ['page:ticket', 'page:chat'],
-  async run({ page, ids, open, reload, must, orch, orchAsPerson, python, act, shot, addonOn, addonOff }, sizes = [[1280, 800]]) {
+  async run({ page, ids, open, reload, must, orch, orchAsPerson, python, act, shot, addonOn, addonOff }, sizes = [[1280, 800]], only = '') {
     const fails = [];
     const fail = m => { fails.push(m); console.log('   - ' + m); };
     const sp = JSON.parse(orch('space', 'new', 'Photo archive', '--goal', 'Every photo found in a minute', '--json')).space;
@@ -91,6 +91,87 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       await page.mouse.wheel(0, -600);
       await page.waitForTimeout(400);
     };
+
+    // the reader's place (f-keep-place.cjs): the first message they see whole, and how far it is from the top of the chat
+    const reading = () => page.evaluate(s => {
+      const b = document.querySelector(s), y = b.getBoundingClientRect().top;
+      for (const p of b.querySelectorAll('.live-chat-msg p')) {
+        const m = /^(Line|Folder) \d+/.exec(p.textContent), r = p.getBoundingClientRect();
+        if (m && r.top >= y) return { line: m[0], y: Math.round(r.top - y), top: Math.round(b.scrollTop) };
+      }
+      return null;
+    }, CHAT);
+    const stays = async (was, what) => {
+      const now = await page.evaluate(([s, line]) => {
+        const b = document.querySelector(s), p = [...b.querySelectorAll('.live-chat-msg p')].find(x => new RegExp('^' + line + '\\b').test(x.textContent));
+        return p ? { line, y: Math.round(p.getBoundingClientRect().top - b.getBoundingClientRect().top), top: Math.round(b.scrollTop) } : null;
+      }, [CHAT, was?.line || 'none']);
+      if (!was || !now || Math.abs(now.y - was.y) > 4) fail(`${what}: the place did not stay ${JSON.stringify([was, now])}`);
+    };
+    const keepPlace = async () => {
+      slow = 0;
+      await open('#home');
+      await openPane();
+      await page.getByText(`Line ${turns.length - 1}:`).first().waitFor({ state: 'attached', timeout: 20000 });
+      await page.keyboard.press('Shift');
+      await page.waitForTimeout(600);
+      await scrollUp(CHAT);
+      const before = await reading();
+      say(1);
+      await page.getByText(`Line ${turns.length - 1}:`).first().waitFor({ state: 'attached', timeout: 20000 });
+      await page.waitForTimeout(500);
+      await stays(before, 'a new message came');
+      // the very top counts as a place too, by wheel or by anything else that scrolls there (find in page)
+      const atTop = async what => {
+        await page.waitForTimeout(500);
+        const g = await page.evaluate(GAP, CHAT);
+        if (!g || g.top > 4) fail(`live chat, scrolled to its very top ${what}: pulled away` + ` ${JSON.stringify(g)}`);
+      };
+      await page.locator(CHAT).filter({ visible: true }).first().hover();
+      await page.mouse.wheel(0, -20000);
+      await atTop('from further up');
+      say(1);
+      await page.getByText(`Line ${turns.length - 1}:`).first().waitFor({ state: 'attached', timeout: 20000 });
+      await atTop('and a new message came');
+      await page.evaluate(s => document.querySelector(s)._stay.latest(), CHAT);
+      await atEnd(CHAT, 'live chat, back at the end from its top');
+      await page.evaluate(s => { document.querySelector(s).scrollTop = 0; }, CHAT);
+      await atTop('from the end');
+      // the whole panel drawn again (a status change) under somebody reading further up: the same line stays there
+      await page.evaluate(s => document.querySelector(s)._stay.latest(), CHAT);
+      await scrollUp(CHAT);
+      const was = await reading();
+      await page.evaluate(s => { document.querySelector(s).ctOld = true; liveLayerPainted = ''; liveLayerPaint(); }, CHAT);
+      await page.waitForTimeout(1000);
+      must(await page.evaluate(s => !document.querySelector(s).ctOld, CHAT), 'the panel was not drawn again');
+      await stays(was, 'the panel drawn again');
+
+      // scrolled up right after opening, while the long history is still on its way: what they read stays where it is
+      for (const turn of [-300, -20000]) {
+        slow = 4000;
+        await reload();
+        await page.waitForFunction(() => window.LiveLayer && document.getElementById('live-dock'), null, { timeout: 20000 });
+        await page.keyboard.press('Shift');
+        await page.waitForTimeout(600);
+        await openPane();
+        await page.waitForFunction(s => { const b = document.querySelector(s); return b && b.scrollHeight - b.clientHeight > 300; }, CHAT, { timeout: 3000 }).catch(() => {});
+        await page.locator(CHAT).filter({ visible: true }).first().hover();
+        await page.mouse.wheel(0, turn);
+        await page.waitForTimeout(400);
+        must(!await page.getByText('Line 0:').count(), 'the history was there before the person scrolled');
+        const was = await reading();
+        await page.getByText(`Line ${turns.length - 1}:`).first().waitFor({ state: 'attached', timeout: 20000 });
+        await page.waitForTimeout(700);
+        await stays(was, `turned ${turn} while the history loads`);
+        await page.evaluate(id => window.LiveLayer.close?.(id), tid);
+      }
+    };
+
+    if (only === 'place') {
+      for (const [width, height] of sizes) { await page.setViewportSize({ width, height }); await keepPlace(); }
+      must(!fails.length, 'the reader lost their place:\n  ' + fails.join('\n  '));
+      return;
+    }
 
     // the seeded lunch ticket has a question waiting, so it is Review's card: a long chat on it for the panel
     for (let i = 1; i <= 14; i++) orch('chat', 'reply', '--ticket', ids.lunch, `Place ${i} is open on Friday and takes a table of eight.`);
@@ -166,12 +247,11 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       await page.keyboard.press('Shift');
       await page.waitForTimeout(600);
       await scrollUp(CHAT);
-      const was = await page.evaluate(GAP, CHAT);
+      const was = await reading();
       say(1);
       await page.getByText(`Line ${turns.length - 1}:`).first().waitFor({ state: 'attached', timeout: 20000 });
       await page.waitForTimeout(500);
-      const now = await page.evaluate(GAP, CHAT);
-      if (!now || Math.abs(now.top - was.top) > 4) fail(at('live chat, scrolled up: the place did not stay') + ` ${JSON.stringify([was, now])}`);
+      await stays(was, at('live chat, scrolled up'));
       // a slow turn, a few pixels at a time while the page changes, gets away from the end too
       await page.evaluate(s => { const b = document.querySelector(s); b._stay.latest(); window.ctBusy = setInterval(() => b.classList.toggle('ct-busy'), 30); }, CHAT);
       await page.locator(CHAT).filter({ visible: true }).first().hover();
