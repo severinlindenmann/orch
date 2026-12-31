@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import config, runs, runs_live, tickets
+from orch import config, history, people, runs, runs_live, tickets
 
 AUTO = runs_live.AUTOMATION_BY
 PHONE = "ph_abcdefghij"
@@ -207,3 +207,10 @@ def test_a_managed_start_is_still_checked_when_it_takes_an_extra_place(proj, run
     with runs_live.auto_place(proj, tid, runs_live.MANAGER_BY, lambda why: None, phone=True):
         pass
     assert seen == [runs_live.MANAGER_BY]
+
+
+@pytest.mark.parametrize("module,check", [(history, "answer_proven"), (people, "answer_still_ok")])
+def test_an_answer_orch_cannot_stand_behind_does_not_count(proj, run, monkeypatch, module, check):
+    tid = _answered(proj, run, "phone")
+    monkeypatch.setattr(module, check, lambda *a, **k: False)
+    assert not runs.phone_waiting(proj, tid)

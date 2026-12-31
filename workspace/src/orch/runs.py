@@ -720,6 +720,11 @@ def phone_waiting(root: Path, tid: str) -> bool:
             at = q.get("answered_at")
             person = str(q.get("answered_by") or "").startswith("human:")
             if person and q.get("via") == "phone" and q.get("answer") is not None and fresh(at):
+                # given here (not only synced in), and that person and phone may still start work
+                if not history.answer_proven(root, t, q) or not people.answer_still_ok(
+                    root, tid, q.get("id"), q["answered_by"], "start", via="phone"
+                ):
+                    continue
                 # a helper that was there at or after the answer has had it
                 if all(r.get("ended") and _ts(r["ended"]) < _ts(at) for r in worked):
                     return True
