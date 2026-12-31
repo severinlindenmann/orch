@@ -159,7 +159,7 @@ def test_a_release_pull_request_with_os_code_still_runs_windows():
 
 
 def test_the_cli_smoke_stays_on_every_pull_request_that_touches_the_cli():
-    # R3.4: the Windows + macOS CLI smoke is not moved to the queue
+    # R3.4: the Windows CLI smoke is not moved to the queue (the macOS half runs after the merge, ORCH-6806)
     smoke_if = ci_line(r"^  cli-smoke:\n(?:    #.*\n)*    needs: .*\n(?:    #.*\n)*    if: (.+)$")
     ctx = place("copilot/x", "develop", light=True, queue=False, files=OS_FILE) | {"needs.changes.outputs.smoke": "true"}
     assert gh_eval(smoke_if, ctx)

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 from orch import statefile
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
+from orch.plainargs import PlainParser
 
 from . import problems, repo, said
 from .settings import DEFAULTS, minutes
@@ -201,6 +202,11 @@ def _copy(root, args):
             text += f" {plain(old)} is here as {plain(new)}: this computer reads its name as that of another file."
         if r["starter_removed"]:
             text += " The unused starter task made way for them."
+        if r["no_notes"]:
+            text += (
+                " This copy does not say which answers orch refused. Read the restored answers before you turn the "
+                "helper sandbox on: a helper may have written one."
+            )
         return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
     result = safecopy.status(root)
     return result, copy_line(result)
@@ -738,7 +744,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="orch sync")
+    ap = PlainParser(prog="orch sync")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("set", "status", "now", "look-again", "start", "stop", "needs", "run", "view"):

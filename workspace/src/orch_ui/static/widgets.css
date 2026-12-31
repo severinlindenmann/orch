@@ -4168,6 +4168,10 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
   .mrow>.mrow-title{grid-area:title;align-self:end}
   .mrow>.mrow-line{grid-area:line;display:flex;align-items:center;gap:var(--s1);min-width:0;align-self:start;font-size:var(--fs-meta);line-height:16px}
   .mrow-line>.mrow-end{order:-1;flex:none;font-size:var(--fs-meta)}
+  /* a row with a tag ("Anyone with the link") takes a second line, so the words after the tag (an app's state) are never cut away */
+  .mrow-line:has(.mrow-sub .chip){flex-wrap:wrap}
+  .mrow-line>.mrow-sub:has(.chip){flex-basis:100%;white-space:normal;overflow-wrap:anywhere}
+  .mrow-line:has(.mrow-sub .chip)>.mrow-end::after{content:none}
   .mrow-line>.mrow-end:not(:empty)::after{content:"\00b7";color:var(--text-faint)}
   .mrow>.mrow-pin,.mrow>.mrow-pin-none{grid-area:pin;width:44px;height:44px;opacity:1}
   .mrow>.mrow-acts{grid-area:acts}
@@ -4208,6 +4212,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-ticket h3{margin:0;font-size:var(--fs-body);font-weight:500}
 .mon-ticket h3 a{display:inline-block;max-width:100%;padding-block:var(--s1);vertical-align:top}
 .mon-ticket p{margin:0}
+.mon-ticket>.btn{align-self:start}
 .mon-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);grid-column:1 / -1}
 .mon-feed{display:grid}
 .mon-feed .list-row{align-items:flex-start;gap:var(--s3)}
@@ -5861,11 +5866,18 @@ p.queue-sep{padding-top:var(--s2)}
 .chosen.out .chosen-say{color:var(--text-muted);text-decoration:line-through}
 .chosen.out>svg{color:var(--text-faint)}
 .chosen-more{display:grid;gap:var(--s2);padding-top:var(--s2);border-top:1px solid var(--border)}
-.chosen-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--s9) * 3.4),1fr));gap:var(--s2);max-height:calc(var(--s9) * 6);overflow:auto;padding:var(--space-0)}
-.chosen-opt{display:grid;align-content:start;gap:var(--space-0);min-height:var(--touch);padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--r2);background:var(--bg);color:var(--text);font:inherit;text-align:left;cursor:pointer}
-.chosen-opt:hover{border-color:var(--border-strong);background:var(--surface-2)}
+.chosen-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--s9) * 4),1fr));grid-auto-rows:max-content;gap:var(--s2);max-height:calc(var(--s9) * 6);overflow:auto;padding:var(--space-0)}
+.chosen-opt{display:grid;grid-template-columns:var(--s6) minmax(0,1fr) var(--s5);align-content:start;align-items:start;gap:var(--s3);min-height:var(--touch);padding:var(--s3);border:1px solid transparent;border-radius:var(--r2);background:var(--surface-2);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.chosen-opt:hover{background:var(--surface-3)}
 .chosen-opt[aria-pressed=true]{border-color:var(--brand);background:var(--brand-soft)}
-.chosen-opt strong{font-weight:500}
+.chosen-opt strong{font-weight:600}
+.opt-ic{display:grid;place-items:center;width:var(--s6);height:var(--s6);border-radius:var(--r1);background:var(--surface-3);color:var(--text-muted)}
+.opt-ic>svg{width:var(--s4);height:var(--s4)}
+.opt-words{display:grid;gap:var(--s1);overflow-wrap:anywhere}
+.opt-mark{display:grid;place-items:center;width:var(--s5);height:var(--s5);border-radius:50%;background:var(--brand);color:var(--bg);visibility:hidden}
+.opt-mark>svg{width:var(--s4);height:var(--s4)}
+.chosen-opt[aria-pressed=true] .opt-ic{color:var(--brand)}
+.chosen-opt[aria-pressed=true] .opt-mark{visibility:visible}
 @media(max-width:999px){.setup-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:720px){
   .setup{padding-bottom:calc(var(--s9) * 2.5)}

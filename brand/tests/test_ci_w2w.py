@@ -113,7 +113,7 @@ def test_a_change_of_the_command_lines_words_runs_the_flows():
         assert (ROOT / f).is_file(), f"{f} moved: name its new place in the filter w2w"
         assert any(r.match(f) for r in hit), f
         assert light.github_only([f]) == [f], f
-    # one command's own file does not: that would be two jobs more for about every tenth merge
+    # one command's own file does not: that would be three jobs more for about every tenth merge
     for f in ("workspace/src/orch/cli_shot.py", "workspace/src/orch/cli_job.py"):
         assert not any(r.match(f) for r in hit), f
 
@@ -152,13 +152,13 @@ def test_the_workflow_is_one_read_only_matrix_with_no_secrets_and_no_phone_walk(
     assert env in job
     # the story run reads this cache: the settings are part of its key
     assert env in _job((WF / "e2e-story.yml").read_text(encoding="utf-8"), "story")
-    # two parts read the cache, only the first writes it
+    # three parts read the cache, only the first writes it
     assert "save-if: ${{ github.ref == 'refs/heads/develop' && matrix.part == 1 }}" in job
 
 
 def _parts() -> list[list[str]]:
     found = re.findall(r"^          - part: (\d+)\n            flows: (\S+)$", _job(W2W, "flows"), re.MULTILINE)
-    assert [n for n, _ in found] == ["1", "2"], found
+    assert [n for n, _ in found] == ["1", "2", "3"], found
     return [flows.split(",") for _, flows in found]
 
 

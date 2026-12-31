@@ -18,7 +18,7 @@ one list. They stay on this computer, except lessons about orch itself (`--targe
 
 ## Recipes
 
-**Add a lesson**: A lesson is one plain line of at most 200 characters, with no < or >.
+**Add a lesson**: A lesson is one plain line of at most 200 characters; < and > are saved as ‹ and ›.
 
     orch lessons add "Run the web tests with npm run test:web; plain npm test skips them." --ticket <id>
 

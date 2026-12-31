@@ -104,6 +104,7 @@ def checks() -> dict[tuple[str, str], tuple]:
         ),
         ("workspace", "protected_machines"): _parsed(config._parse_protected, f"{names} of machine names"),
         ("workspace", "ios_builds"): _one_of(*config.IOS_BUILDS),
+        ("workspace", "helpers_priority"): _one_of(*config.HELPERS_PRIORITY),
         ("workspace", "icon"): (lambda v: v in look.ICON_IDS, "an icon orch has"),
         ("workspace", "color"): (lambda v: v in look.COLOR_IDS, "a colour orch has"),
         ("workspace", "live_idle_minutes"): _whole(1),

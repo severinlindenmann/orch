@@ -286,6 +286,14 @@ def test_the_copy_limit_follows_helpers_working_at_once_until_a_person_sets_it(r
     assert config.copies_max(repo) == 2
 
 
+def test_a_set_copy_limit_can_go_back_to_automatic(repo):
+    config.set_auto_max(repo, "7")
+    config.set_copies_max(repo, "2")
+    assert config.copies_max_set(repo) and config.copies_max(repo) == 2
+    assert config.set_copies_max(repo, "auto") is None
+    assert not config.copies_max_set(repo) and config.copies_max(repo) == 7
+
+
 def test_settings_validate_and_live_per_machine_not_in_the_workspace(repo):
     with pytest.raises(Refused):
         config.set_copies_mode(repo, "sometimes")

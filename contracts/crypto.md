@@ -65,6 +65,16 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   own phones (`whole_links`, ORCH-3593). A ticket chat message may carry such an app link with its token: the
   scan lets exactly that token through, only in a link to that app on this workspace's publish server (the
   same `mask_own_links`); the ticket file keeps the link as `?token=…`. Any other secret is still refused.
+- A shared link opens wherever the person reads it (ORCH-6867, owner 31 Dec: convenience before security). Every
+  answer of the signed-in dashboard goes through one door that puts keys and view tokens back (`server._whole`; an
+  add-on's page and a problem report keep links cut), and so does every item to `person` (`onesend.wire`), also the
+  words and "What matters" lines of a question and the text of a ticket's page. The key of a link ANOTHER workspace
+  shared is kept when a ticket is saved, in `.orch/secrets/files/seen-links.json`, and goes back only onto that same
+  address. A key goes back after a blank, an opening or Markdown mark, a word with a colon, or as a Markdown link's
+  address, never inside another address. What a page sends back to be saved (the settings, a
+  button's `args`) stays cut, and ask-when.md, workspace-rules.md and the lessons drop keys when written. A helper that writes a link whose key is missing or cut is refused
+  (`linkkeys.refuse_cut`); a person never is. Unchanged: the ticket file, git, logs, other workspaces, groups and
+  subscribers never hold a key.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
 - Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). The sender may encrypt piece by piece (the blob is the same); the browser decrypts in one go, tried up to 500 MB.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.
@@ -190,9 +200,14 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
 - `parts/<first 2>/<name>`: at most 8 MiB of one file. `name` = HMAC-SHA256(names key, plain bytes), hex: the same
   content is stored once.
 - `days/<YYYY-MM-DDTHHMMSSZ>.orchcopy`: zlib of the JSON `{"schema": "orch.sync-copy/1", "made_at", "workspace",
-  "synced", "files": [[path in .orch, size, [part names]], ...]}`, written last. The newest 14 stay; parts no day needs are removed.
+  "synced", "files": [[path in .orch, size, [part names]], ...], "notes"}`, written last. The newest 14 stay; parts no day needs are removed.
 - `synced`: sync was on once in this workspace, so it may hold another computer's history lines; a restore then shows them
   as unverified, as before (history.md). Missing counts as true.
+- `notes` (ORCH-6791): of orch's own notes in its home folder only what holds something back:
+  `{"answers": {ticket: {key: note}}, "merges": [pull requests], "held": [pull requests]}` (`orch.startnote`,
+  `_holds_back`). A restore writes them down before the first ticket is in place and drops any other kind of note, so a
+  copy can never say that an answer counts. `null`: they could not be read, the restore says so. Missing (an older
+  copy): it restores as before.
 - A restore needs a workspace with no tickets; the unused starter task of `orch init` does not count and makes way. It then
   says what is not in the copy and must be set again (settings, logins and keys, a new encrypted copy) and, for a
   `synced` copy, that unproven history lines stay "not verified here".

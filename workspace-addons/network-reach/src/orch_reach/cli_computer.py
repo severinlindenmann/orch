@@ -9,12 +9,13 @@ import platform
 import sys
 
 from orch.errors import Refused
+from orch.plainargs import PlainParser
 
 from . import computer
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = PlainParser(
         prog="orch-reach",
         description="Network reach on this computer: which addresses commands of one connected workspace may reach. "
         "Off until you switch it on.",

@@ -528,6 +528,14 @@ def record(root: Path, tid: str, res: dict) -> dict:
 # ---------------------------------------------------------------- the process
 
 
+def _sweep(folder: Path) -> None:
+    """Cooldown files older than the cooldown go: else one stays for every ticket that went to Review."""
+    for f in folder.glob("challenger.*.lock"):
+        with contextlib.suppress(OSError):
+            if time.time() - f.stat().st_mtime >= LOCK_S:
+                f.unlink()
+
+
 def start(root: Path, tid: str) -> bool:
     """At the move to Review: the call in its own process, when the person turned watch mode on."""
     if mode(root) == "off":
@@ -541,6 +549,7 @@ def start(root: Path, tid: str) -> bool:
         return False
     log = runs.run_dir(root) / "challenger.log"
     log.parent.mkdir(parents=True, exist_ok=True)
+    _sweep(log.parent)
     lock = runs.run_dir(root) / f"challenger.{tid}.lock"
     try:
         if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S:

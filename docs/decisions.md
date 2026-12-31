@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-31 (ORCH-6806, owner on q1: "Only after the merge"): **the macOS CLI smoke runs after the merge only**, no
+  longer on pull requests into develop. The Windows half stays on them. This replaces the macOS part of the
+  2026-11-15 line on the CLI smoke; a pull request into main keeps both.
 - 2026-12-28 (ORCH-5235, owner picked look A on q1): **computers in a customer's network show on the same page as the
   spare computers, now Settings > Computers.** Nothing of it shows before network reach is on and a customer was added.
 - 2026-12-27 (ORCH-6405, owner picked words A on q1): **a Merge click approves a change only when its card said so.**
@@ -752,3 +755,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-30 (ORCH-6770, manager): **a Merge click never throws away a merge queue group that is being checked.** When both
   change the same files, the queue takes the click and merges that pull request right after the group; the ticket says
   so. Any other click merges at once, as before. What is merged was still checked together.
+- 2026-12-31 (ORCH-6863, asked by Management, owner's answers on the ticket): **slow a heavy program down before
+  stopping it, and let a workspace's helpers give way.** Monitor's `lower` uses the macOS background band, the only
+  priority a normal user can give back from outside; Linux and Windows keep tell, suggest and stop. The undo never
+  follows the rule's own number. `workspace.helpers_priority = low` (off by default, only a person) starts helper runs
+  through the macOS utility clamp or Linux nice 10, never the band (ORCH-3615). One switch, not three levels.

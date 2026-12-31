@@ -236,7 +236,12 @@ def helpers(status: dict[str, Any], cid: str) -> dict[str, Any]:
                 },
             ],
         }
-        if g.get("can_stop"):
+        if g.get("slowed"):
+            row["note"] = "Slowed down"
+            row["action"] = {"label": "Full speed again", "verb": "raise", "target": g["slowed"]}
+        elif g.get("can_lower"):
+            row["action"] = {"label": "Slow down", "verb": "lower", "target": g["can_lower"]}
+        elif g.get("can_stop"):
             row["action"] = {"label": w.stop_label(g, short=True), "verb": "stop", "target": g["id"]}
         rows.append(row)
     others = next((o for o in status.get("others") or [] if o.get("computer") == cid), None)
@@ -422,6 +427,8 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
 
 PRESSURE = {"normal": "low", "warn": "medium", "critical": "high"}
 DO_WORDS = {
+    "lower": "Slowed down",
+    "raise": "Full speed again",
     "stop": "Stopped",
     "clean": "Removed",
     "hold_starts": "New helper starts wait",
@@ -449,7 +456,9 @@ def _action_text(a: dict, titles: dict) -> str:
     what = DO_WORDS.get(a.get("do"), str(a.get("do") or "Acted").capitalize())
     names = ", ".join(a.get("names") or [])
     n = a.get("stopped") or a.get("count")
-    if a.get("do") == "stop" and (names or n):
+    if a.get("do") in ("lower", "raise") and names:
+        what += f": {names}"
+    elif a.get("do") == "stop" and (names or n):
         what = f"Stopped {n or ''} {names}".replace("  ", " ").strip()
         if a.get("memory_gb"):
             what += f", {w.gb(a['memory_gb'])} memory"
@@ -481,6 +490,8 @@ def from_api(
         for a in status.get("alerts") or []
         if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")
     }
+    lowers = {a.get("ticket"): a.get("proposal") for a in status.get("alerts") or [] if a.get("verb") == "lower"}
+    slowed = {g.get("ticket") for g in status.get("lowered") or []}
     holding = status.get("holding") or []
     held = {h.get("target") for h in holding}
     comps = []
@@ -567,6 +578,8 @@ def from_api(
                 "since": g.get("since"),
                 "run_done": bool(g.get("ended")),
                 "can_stop": bool(top and proposal),
+                "can_lower": lowers.get(g.get("ticket")),
+                "slowed": g.get("ticket") if g.get("ticket") in slowed else None,
                 "stop": top,
             }
         )

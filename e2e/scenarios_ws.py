@@ -384,6 +384,9 @@ def _wait(fn, secs: float, step: float = 1.0):
     return wait_for(fn, secs, step)
 
 
+BUSY_SECS = 120  # how long A4 waits for one thing to happen on a busy computer
+
+
 @scenario("A4")
 def a4(e):
     """orch wait --until: the automation starts the (fake) agent at that time; history entry; waiting_on cleared."""
@@ -399,10 +402,12 @@ def a4(e):
     check(rc == 0, f"automation start: {err or out}")
     try:
         check(_sched(e, ws, "status")[0] == 0, "automation not running")
-        started = _wait(lambda: "start" in log.read_text(), 40)
-        check(started, "agent was not started within 40 s")
-        _wait(lambda: "end" in log.read_text(), 15)
-        _wait(lambda: not tload(ws, t).get("waiting_on"), 40)  # the automation reaps the finished run a moment later
+        # Long limits: a wait ends as soon as it is true, and this scenario is about what happens, not how fast. On a
+        # Mac with a load of about 90 (16 cores) the fake agent's 3 s took 58 s, on plain develop too (ORCH-6800).
+        started = _wait(lambda: "start" in log.read_text(), BUSY_SECS)
+        check(started, f"agent was not started within {BUSY_SECS} s")
+        _wait(lambda: "end" in log.read_text(), BUSY_SECS)
+        _wait(lambda: not tload(ws, t).get("waiting_on"), BUSY_SECS)  # the automation reaps the finished run a moment later
         d = tload(ws, t)
         check(not d.get("waiting_on"), f"waiting_on not cleared: {d.get('waiting_on')}")
         check(any("Automation started a helper" in h["text"] for h in d["history"]), "no automation history entry")

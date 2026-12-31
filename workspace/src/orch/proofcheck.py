@@ -67,7 +67,10 @@ RESEARCH_WORDS = re.compile(
 )
 OPS_WORDS = re.compile(r"\b(servers?|deploy\w*|dns|firewall|backups?|vps|tls|ssl)\b", re.I)
 SPEED_WORDS = re.compile(r"\b(speed|faster|slow|latency|performance)\b", re.I)
-DOC_EXT = (".pdf", ".pptx", ".key", ".docx", ".odt", ".odp", ".md", ".html", ".htm")
+# work asked for as data; "report", "data" or "table" alone are in too many notes (count, 31 Dec 2026)
+DATA_ASKED = re.compile(r"\b(datasets?|exports?|imports?|csv|spreadsheets?)\b", re.I)
+DOC_EXT = (".pdf", ".pptx", ".key", ".docx", ".odt", ".odp", ".html", ".htm")
+NOTE_EXT = (".md",)  # a written note: orch shows it rendered on the ticket, so it needs no picture of it
 LINK = re.compile(r"https?://\S+")
 
 
@@ -137,12 +140,14 @@ def kind_of_work(root: Path, ticket: dict, prs: list[str], pics: dict) -> str:
         return "data"
     if RESEARCH_WORDS.search(words):
         return "research"
-    if autoreview.DATA_WORDS.search(words):
+    if DATA_ASKED.search(words):
         return "data"
     if OPS_WORDS.search(words):
         return "ops"
     if SPEED_WORDS.search(words):
         return "speed"
+    if any(f.endswith(NOTE_EXT) for f in files):  # last: a note beside other work never hides what it needs
+        return "research"
     return "other"
 
 

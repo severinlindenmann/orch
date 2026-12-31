@@ -42,8 +42,8 @@ const file = (i, extra = {}) => ({
 const app = (name, pinned) => ({
   title: name, subtitle: 'Running · Python app', meta: ['Kept'], tag: 'app', icon: 'globe',
   actions: [
-    {label: 'Copy link', action: {op: 'app.copy', args: {name}}},
     {label: 'Open', action: {op: 'app.open', args: {name}}},
+    {label: 'Copy link', action: {op: 'app.copy', args: {name}}},
     {label: pinned ? 'Unpin' : 'Pin', action: {op: pinned ? 'app.unpin' : 'app.pin', args: {name}}},
   ],
 });
@@ -69,8 +69,9 @@ test('a menu row: pin button, one visible action, the rest behind "…"', () => 
   assert.equal(pin.attrs['aria-pressed'], 'true');
   assert.equal(pin.attrs['aria-label'], 'Pin travel-budget', 'one name; aria-pressed carries the state');
   const visible = pinned.cls('mrow-acts')[0].kids.filter(k => k.tagName === 'BUTTON');
-  assert.deepEqual(visible.map(b => b.dataset.native || b.className.includes('mrow-more') && 'more'), ['app-copy', 'more']);
+  assert.deepEqual(visible.map(b => b.dataset.native || b.className.includes('mrow-more') && 'more'), ['app-open', 'more']);
   const f = rows(sections(draw())[1])[0];
+  assert.deepEqual(f.cls('mrow-main').map(b => [b.dataset.native, words(b)]), [['link-open', 'Open']], 'a file row opens its link, Copy link is in the menu');
   assert.equal(f.cls('mrow-pin')[0].dataset.native, 'link-pin');
   assert.equal(f.cls('mrow-pin')[0].dataset.linkId, 'f_0abc');
   assert.ok(!f.all().some(n => n.dataset.native === 'link-stop'), 'Stop sharing is never on the row');
@@ -242,4 +243,11 @@ test('each list says which one it is, so a refresh without the list above it kee
   const keys = lists => draw(lists).cls('blk-menu').map(s => s.dataset.key);
   assert.deepEqual(keys([list('Pinned', [file(1)]), list('Shared', [file(2)])]), ['mlist:Pinned', 'mlist:Shared']);
   assert.deepEqual(keys([list('Shared', [file(2)])]), ['mlist:Shared']);
+});
+
+// ORCH-6741: on a phone the tag "Anyone with the link" left no room, and an app's Running / Stopped was cut away
+test('at phone width a row with a tag wraps its quiet line instead of cutting it', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(css, /\.mrow-line:has\(\.mrow-sub \.chip\)\{flex-wrap:wrap\}/);
+  assert.match(css, /\.mrow-line>\.mrow-sub:has\(\.chip\)\{flex-basis:100%;white-space:normal/);
 });

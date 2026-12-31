@@ -64,6 +64,8 @@ const runEnv = dir => ({ HOME: dir, USERPROFILE: dir, ORCH_HOME: path.join(dir, 
   // the stand-in programs of server.py (agent tools, gh) first, for every orch the run starts, not only the server
   PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, LANG: 'en_US.UTF-8', ORCH_REPO: REPO, ORCH_NO_TOOL_CHECK: '1',
   ORCH_NO_LOAD_HOLD: '1',   // a busy computer must not make the demo's Start wait in line (run.start 422)
+  // network reach's mark for the whole computer (else /var/tmp): one left there stops orch from using it as a spare one
+  ORCH_MACHINE_DIR: path.join(dir, 'machine'),
   UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(os.homedir(), '.cache', 'uv') });
 const envArgs = env => ['-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`)];
 
@@ -111,6 +113,7 @@ async function serve() {
   const root = path.join(os.userInfo().homedir, '.orch-test');
   fs.mkdirSync(root, { recursive: true });
   const dir = fs.mkdtempSync(path.join(root, 'clickthrough-'));
+  fs.mkdirSync(path.join(dir, 'machine'));
   const port = await freePort();
   const env = runEnv(dir);
   const child = spawn('env', [...envArgs(env), ...UV_RUN, 'python', path.join(__dirname, 'server.py'), dir, String(port)],

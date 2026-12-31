@@ -166,6 +166,13 @@ blocking_in_home() {
   return 0
 }
 
+left_in() { # left_in <folder> <find tests...>: what is left below the folder, for note_left. Names without the folder
+  # (the line names it already) and sorted, so the cut at 300 characters keeps them and the same things read the same
+  local d=$1 p; shift
+  find -P "$d" -mindepth 1 "$@" -print0 2>/dev/null | LC_ALL=C sort -z |
+    while IFS= read -r -d '' p; do printf '%s ' "${p#"$d"/}"; done | tr '\n' ' ' | cut -c1-300
+}
+
 note_left() { # note_left <where> <list>: log what macOS keeps, only when it changed since the last round
   local f; f="$B/left.$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
   [ "$(cat "$f" 2>/dev/null)" = "$2" ] && return 0
@@ -180,7 +187,7 @@ fresh_home() {
   as_user /bin/bash -p -c "$CLEAN_AS_USER" clean "$H"
   local stop; stop=$(blocking_in_home | head -3 | tr '\n' ' ')
   [ -z "$stop" ] || { log "the runner user's home is not safe to use: $stop"; return 1; }
-  note_left "$H" "$(find -P "$H" -mindepth 1 -maxdepth 2 ! -path "$H/Library" ! -path "$H/Library/Developer" -print0 2>/dev/null | tr '\0\n' '  ' | cut -c1-300)"
+  note_left "$H" "$(left_in "$H" -maxdepth 2 ! -path "$H/Library" ! -path "$H/Library/Developer")"
   # the job's HOME: made anew by root (a rename or removal never follows a link)
   gone "$R" || return 1
   # modes first, then owner from the bottom up while the parent still is root's; -h never follows a link
@@ -219,7 +226,7 @@ fresh() {
         [ -d "$d" ] || continue
         as_user /bin/bash -p -c "$EMPTY_AS_USER" empty "$d"
         # best effort: macOS's services (trustd, CoreSimulator, xcrun) keep or make files here again at once
-        note_left "$d" "$(find -P "$d" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | tr '\0\n' '  ' | cut -c1-300)" ;;
+        note_left "$d" "$(left_in "$d" -maxdepth 1)" ;;
     esac
   done
   # its files in the shared temp folders and in /Users/Shared; the apps and data in its Simulators

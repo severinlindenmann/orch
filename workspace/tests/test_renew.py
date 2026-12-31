@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, health, keystore, renew, runs, tickets
+from orch import adapters, health, keystore, procs, renew, runs, tickets
 from orch.errors import Refused
 
 HIDDEN = "other-text-the-tool-prints-that-must-not-be-kept"
@@ -122,6 +122,29 @@ def test_worker_passes_the_link_and_the_code_and_keeps_nothing_else(proj, fake):
     kept = _all_text(proj)
     assert HIDDEN not in kept and "the-code" not in kept and "Paste" not in kept
     assert not (renew._dir(proj, "claude") / "code").exists()
+
+
+def test_the_sign_in_starts_a_tool_outside_the_path(proj, fake, monkeypatch):
+    """ORCH-6851: the check names a tool in ~/.local/bin also when the PATH does not have that folder, so its
+    Sign in button must not answer "is not installed on this computer"."""
+    bindir = Path.home() / ".local" / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    spec = renew.spec(proj, "claude")
+    (bindir / "my-login").symlink_to(spec["binary"])
+    monkeypatch.setattr(
+        renew, "spec", lambda root, name: {**spec, "binary": "my-login", "argv": ["my-login"]}
+    )
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    started = []
+    monkeypatch.setattr(procs, "background_start", lambda *a, **kw: started.append(a) or True)
+    renew.start(proj, "claude")
+    assert started
+    t = threading.Thread(target=_work, args=(proj,), daemon=True)
+    t.start()
+    assert _wait(proj, {"link", "failed"})["state"] == "link"
+    renew.code(proj, "claude", "the-code#from-page")
+    _wait(proj, {"done"})
+    t.join(5)
 
 
 def test_close_ends_the_tool(proj, fake, monkeypatch):

@@ -29,17 +29,21 @@ def add_parsers(sub, common) -> None:
     # hidden from help until the owner has chosen the words (ORCH-43); the dashboard and phone use it
     p = sub.add_parser("logins", parents=[common], help=argparse.SUPPRESS)
     acts = p.add_subparsers(dest="logins_action")
-    r = acts.add_parser("renew", parents=[common], help=argparse.SUPPRESS)  # ORCH-46: the tool's own sign-in
+    r = acts.add_parser(
+        "renew", parents=[common], help="sign in again to one tool"
+    )  # ORCH-46: the tool's own sign-in
     r.add_argument("name")
     how = r.add_mutually_exclusive_group()
     how.add_argument("--code", metavar="-", help=argparse.SUPPRESS)  # '-' = the code on stdin (never argv)
     how.add_argument("--status", action="store_true", help=argparse.SUPPRESS)
     how.add_argument("--cancel", action="store_true", help=argparse.SUPPRESS)
     how.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)  # the background worker
-    k = acts.add_parser("replace", parents=[common], help=argparse.SUPPRESS)  # a key: new value on stdin
+    k = acts.add_parser(
+        "replace", parents=[common], help="give a key its new value (read from stdin)"
+    )  # a key: new value on stdin
     k.add_argument("name")
     # ORCH-48: a workspace's own check for any other tool, one entry (health.add_recipe)
-    a = acts.add_parser("add", parents=[common], help=argparse.SUPPRESS)
+    a = acts.add_parser("add", parents=[common], help="check the sign-in of one more tool")
     a.add_argument("name")
     a.add_argument("--command", required=True, dest="check_command", help=argparse.SUPPRESS)
     a.add_argument("--label", help=argparse.SUPPRESS)
@@ -49,7 +53,7 @@ def add_parsers(sub, common) -> None:
     a.add_argument("--key", help=argparse.SUPPRESS)
     a.add_argument("--how", help=argparse.SUPPRESS)
     a.add_argument("--sign-in", dest="sign_in", help=argparse.SUPPRESS)  # the terminal command (ORCH-218)
-    d = acts.add_parser("remove", parents=[common], help=argparse.SUPPRESS)
+    d = acts.add_parser("remove", parents=[common], help="stop checking a tool's sign-in")
     d.add_argument("name")
     # ORCH-529: the background run checks only what is due (each check keeps its own interval)
     p.add_argument("--due-only", action="store_true", dest="due_only", help=argparse.SUPPRESS)

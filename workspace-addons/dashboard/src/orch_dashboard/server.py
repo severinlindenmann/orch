@@ -51,6 +51,8 @@ from .data import (
     load_services,
     load_state,
     patch_settings,
+    whole_answer,
+    whole_links,
 )
 from .events import Revisions
 from .parts import Waiting
@@ -949,6 +951,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         seen: what the tag is taken over instead, when the answer also holds values that move by themselves."""
         import gzip
 
+        body = self._whole(body)
         tag = content_tag(body if seen is None else seen)
         packed = (
             gzip.compress(body, compresslevel=5)
@@ -968,7 +971,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = packed
         return self._send(200, body, "application/json", hdr)
 
+    def _whole(self, body: bytes) -> bytes:
+        """An answer of the dashboard's own with whole publish links (ORCH-6867), so no page can forget it. Not for
+        an add-on's page, and a problem report shows what would be shared: both keep links cut."""
+        if getattr(self, "_frame", None) or self.path.startswith("/api/diag"):
+            return body
+        return whole_answer(self.root, body)
+
     def _send(self, code, body: bytes, ctype: str, extra: dict | None = None, csp: str | None = None):
+        # with its own csp it is a file or an add-on's answer: sent as it is
+        if ctype == "application/json" and csp is None and "Content-Encoding" not in (extra or {}):
+            body = self._whole(body)
         self._answer_log(code)
         act = getattr(self, "_act", None)
         if act is not None:
@@ -2064,6 +2077,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from .actions import actor_name, computer_user
 
             body = ticketpages.answer(self.root, parse_qs(query), actor_name(self.root), computer_user())
+            body = self._whole(body)
             hdr = {}
             if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
                 import gzip
@@ -2212,7 +2226,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # read per row (about 26 on an open) queued behind the browser's six connections, and the list's reopen
             # waited 0.4-1.5 s for them on GitHub's runners
             ids = (parse_qs(query).get("ids") or [""])[0].split(",")
-            got = sessionlist.listings(self.root, self.orch_bin, ids)
+            untouched = self.server.state_cache.idle()
+            got = sessionlist.listings(self.root, self.orch_bin, ids, untouched)
             return self._send_json_tagged(json.dumps({"lists": got}).encode())
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
@@ -2637,7 +2652,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         owner, person = self._activity_viewer()
 
         def view(answer: dict) -> dict:
-            return activity.for_viewer(answer, owner, person)
+            return whole_links(self.root, activity.for_viewer(answer, owner, person))
 
         if not follow:
             answer = activity.read(self.orch_bin, self.root, since, ticket)

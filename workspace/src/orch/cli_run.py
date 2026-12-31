@@ -318,6 +318,7 @@ def _wrap_cmd(root: Path, rest: list[str]) -> None:
     from orch import normalprio
 
     normalprio.lift_self()
+    normalprio.step_back(root)  # ORCH-6863: helpers_priority = low; the agent and all it starts inherit it
     if "--" not in rest:
         raise Refused("orch run _wrap is internal.")
     i = rest.index("--")
@@ -968,7 +969,14 @@ def dispatch(args, root: Path) -> bool:
         if args.mode != "oneshot":
             raise Refused("Only --mode oneshot is available here.")
         p = runs.plan(
-            root, tid, fresh=args.fresh, mode=args.mode, allow=args.allow, prompt=prompt, agent=args.agent
+            root,
+            tid,
+            fresh=args.fresh,
+            mode=args.mode,
+            allow=args.allow,
+            prompt=prompt,
+            agent=args.agent,
+            tell=False,
         )
         p = {k: v for k, v in p.items() if k not in ("stdin", "item_ids")}
         _out(args, p, "\n".join(p["argv"]))

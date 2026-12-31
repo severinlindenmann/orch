@@ -6,7 +6,7 @@ import time
 import pytest
 from diag_fixtures import claim_dead, reset_diag, stuck, tree_hash
 
-from orch import diag, diag_collect, diag_query, runs, tickets
+from orch import config, diag, diag_collect, diag_query, runs, tickets, worktrees
 from orch.errors import Refused
 
 
@@ -140,3 +140,23 @@ def test_cli_inspect_and_query_json(proj, run):
     assert code == 0 and "items" in json.loads(out)
     code, out, err = run("diag", "inspect", "--ticket", "nonsense", "--json")
     assert code == 2
+
+
+def test_copies_collector_shows_the_limit_who_set_it_and_what_holds_places(proj, tmp_path):
+    tid = stuck(proj)
+    folder = tmp_path / "copy"
+    folder.mkdir()
+    reg = {tid: {"paths": [{"path": str(folder), "branch": "orch/x", "base": "main", "sub": ""}]}}
+    worktrees._save_registry(proj, reg)
+    tickets.set_status(proj, tid, "review", "human:test")
+
+    d = diag_collect.collect(proj, "copies")["data"]
+    assert d["limit"] == config.copies_max(proj) and d["number_set"] is False
+    assert d["places_taken"] == 0 and d["held"] == {"review": 1}
+    assert d["tickets"] == [{"id": tid, "status": "review", "takes_place": False, "folders": 1}]
+
+    config.set_copies_max(proj, "2")
+    d = diag_collect.collect(proj, "copies")["data"]
+    assert d["limit"] == 2 and d["number_set"] is True and d["places_taken"] == 1
+    assert d["tickets"][0]["takes_place"] is True
+    assert str(folder) not in json.dumps(d)  # no folder names

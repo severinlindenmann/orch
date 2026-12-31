@@ -132,7 +132,9 @@ function chosenMore(t, s) {
   const body = !chosenAll ? h('p', {className:'meta', role:'status'}, 'Loading the options…')
     : chosenAll.error ? h('p', {className:'meta', role:'alert'}, 'The options could not be read. ', ticketButton('Try again', 'outline sm', () => { chosenAsked = false; chosenLoad(); render(); }, {'data-key':'pick-again'}))
     : rows.length ? h('div', {className:'chosen-opts', role:'group', 'aria-label':'Options'}, rows.map(o => {
-      const b = h('button', {type:'button', className:'chosen-opt', 'aria-pressed':String(on.has(o.id)), 'data-key':'pick-opt-' + o.id}, h('strong', {}, clean(o.name)), h('span', {className:'meta'}, clean(o.say)), o.yes ? h('span', {className:'meta'}, clean(o.yes)) : null);
+      const b = h('button', {type:'button', className:'chosen-opt', 'aria-pressed':String(on.has(o.id)), 'data-key':'pick-opt-' + o.id}, h('span', {className:'opt-ic', 'aria-hidden':'true'}, chosenIcon(o.id)),
+        h('span', {className:'opt-words'}, h('strong', {}, clean(o.name)), h('span', {className:'meta'}, clean(o.say)), o.yes ? h('span', {className:'meta'}, clean(o.yes)) : null),
+        h('span', {className:'opt-mark', 'aria-hidden':'true'}, iconEl('check')));
       b.onclick = () => chosenSet(t, o.id, on.has(o.id));
       return b;
     })) : h('p', {className:'meta'}, 'Nothing here fits that word. Write it in your words instead: your helper reads them.');

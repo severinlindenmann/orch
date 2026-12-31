@@ -72,7 +72,7 @@ Words only, no AI call; nothing here asks, waits for or refuses the person.
 - **orch**: reported once per lesson (`sent` = the report, on the lesson) through `orch report problem` without ticket content, only where reports already go
   (the relay is connected, or `diag.report_tickets` is on). When sharing fails, the lesson keeps the saved report
   (`report`) and a later lesson shares that same one; a deleted report is not made again, an edit drops it. With the next lesson, repeated refusals are reported too
-  (contracts/diag.md, `refusals`). The secret check runs first; it does not know names, so the skill says to leave them out.
+  (contracts/diag.md, `refusals`); such a report whose sending fails is kept and sent with a later lesson, not made again. The secret check runs first; it does not know names, so the skill says to leave them out.
 - **Asked for a lesson**: after a person's send-back with words (7 days) or the same refusal twice on a ticket, the next
   run's text asks for one, once each, and only if it would help on another ticket.
 - **Leaves**: fitted none of 300 different tickets since it was last added, edited, reviewed, learned again or brought
@@ -80,7 +80,7 @@ Words only, no AI call; nothing here asks, waits for or refuses the person.
 - **Starter lessons**: an empty list with no log gets `starter.json` (at most 10, `by: agent:orch`, `starter: yes`) at the
   first ticket. Deleted ones do not come back.
 - `archive/<id>.md`: the lesson with `archived`, `archived_by`, `archived_why`. `log.jsonl`: one JSON line per event
-  (`k`: fit, again, asked, sent, refusal, merged), only added to; about 2 MB, then one older file. Counts come from it.
+  (`k`: fit, again, asked, sent, refusal, unsent, merged), only added to; about 2 MB, then one older file. Counts come from it.
 
 ## The AGENTS block
 - The static block (`skills/orch-lessons/AGENTS-block.md`, heading plus at most 3 lines) tells a helper when to write a

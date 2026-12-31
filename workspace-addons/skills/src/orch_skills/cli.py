@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import bin as skill_bin
 from . import changes, checkup, model
 from . import checkup_core as cc
@@ -613,7 +615,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="orch skills")
+    ap = PlainParser(prog="orch skills")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
 

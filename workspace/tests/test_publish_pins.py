@@ -179,7 +179,7 @@ def test_rows_keep_every_fact_and_action_and_stop_sharing_is_in_the_menu_last(pr
     assert [d["label"] for d in f["detail"]] == ["Note", "Shared", "End"]
     running = next(r for r in rows if r["title"] == "app-1")
     stopped = next(r for r in rows if r["title"] == "app-0")
-    assert ops(running) == ["app.copy", "app.open", "app.settings", "app.pin"]
+    assert ops(running) == ["app.open", "app.copy", "app.settings", "app.pin"]
     assert "app.open" not in ops(stopped)
     assert stopped["chips"][0] == {
         "label": "Anyone with the link",

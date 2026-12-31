@@ -1331,7 +1331,9 @@ const OrchBlocks = (() => {
     for (const m of metas) end.append(el('span', 'meta', m));
     line.append(sub, end); li.append(line);
     const box = el('span', 'mrow-acts');
-    const vis = first ? rowButton(first, 'mrow-main') : null;
+    let vis = first ? rowButton(first, 'mrow-main') : null;
+    // The row's button opens the link; Copy link is in the menu (ORCH-6888)
+    if (vis) { vis = openFirst(vis)[0]; if (/-open$/.test(String(vis.dataset.native))) vis.className = 'btn outline sm mrow-main'; }
     if (vis) { vis.dataset.fkey = keyOf(vis, 'main'); box.append(vis); }
     const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';

@@ -69,16 +69,16 @@ one of the owner's spare Macs; with none on it runs nothing (exit 75) and GitHub
 
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
 develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenarios) when it touches `workspace/`,
-`workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
+`workspace-addons/`, `e2e/` or `install.sh`, and the Windows CLI smoke when it touches `workspace/`,
 `workspace-addons/`, the installers or `e2e/ci/`; plus, by path, contracts (seconds), the phone smoke set (the phone
 build is not in queue groups, owner 20 Nov) and the dashboard pictures (its review card reads them from the pull
 request's own run). A pull request that touches the relay path also runs the workspace-to-workspace flows MSG-A to
-MSG-G (ORCH-2552, `e2e-w2w.yml`: two jobs at once, `MSG flows (1/2)` and `(2/2)`, each with three test workspaces on a local relay with a scripted helper), and so does
+MSG-G (ORCH-2552, `e2e-w2w.yml`: three jobs at once, `MSG flows (1/3)` to `(3/3)`, each with three test workspaces on a local relay with a scripted helper), and so does
 its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
 add-on's code, the relay contracts, the flows themselves, and the four files that word what every command says
-(`cli.py`, `nextstep.py`, `refusals.py`, `errors.py`: the flows read those lines, ORCH-6650). Each flow runs in exactly one of the two jobs
-(split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
+(`cli.py`, `nextstep.py`, `refusals.py`, `errors.py`: the flows read those lines, ORCH-6650). Each flow runs in exactly one of the three jobs
+(split by measured time, ORCH-6347 and ORCH-6504; `brand/tests/test_ci_w2w.py` holds the three lists). The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. These test servers are built
 without link-time optimisation (ORCH-6504; `e2e-story.yml` reads the same cache and sets the same). The phone walk in the iOS
 Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
@@ -193,9 +193,9 @@ always run (a manual run has none of them). A skipped check is green for the fin
 | workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³; the test files its change can break ⁵ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows | required (R3.4) | required, always | | | required |
-| CLI smoke, macOS (ORCH-6591) | required (R3.4) | | runs, also when proven | | required |
+| CLI smoke, macOS (ORCH-6591, ORCH-6806) | | | runs, also when proven | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
-| workspace-to-workspace flows MSG-A to MSG-G, and the Chat through two dashboards, on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
+| workspace-to-workspace flows MSG-A to MSG-G, and the Chat through two dashboards, on a local relay (`e2e-w2w` workflow, three jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
@@ -221,13 +221,13 @@ in the queue. A run that was only cancelled (nothing failed, and GitHub's note s
 not red: no ticket and no second try. A release's test runs are then dropped and the next pass takes the newest
 green develop; the same commit cancelled twice waits for develop to move (ORCH-6436).
 
-**The macOS CLI smoke runs after the merge, not in queue groups (ORCH-6591).** On 28 Dec groups waited 22 to 46 minutes
-for one of GitHub's five Macs, for a check of two minutes. A pull request that touches the command line still runs it
-on its own branch. A group runs the Windows half only, and the final check counts just the jobs a run has, so no
-group waits for the Mac. Every push to develop runs the macOS half, also when a green group proved the commit. A red
+**The macOS CLI smoke runs after the merge, not before it (ORCH-6591, ORCH-6806).** On 28 Dec groups waited 22 to 46
+minutes for one of GitHub's five Macs, for a check of two minutes; on 30 Dec 21 of 73 pull request pushes waited over
+15 minutes, the longest 52. Queue groups and pull requests into develop run the Windows half only, and the final check
+counts just the jobs a run has, so none of them waits for the Mac. A pull request into main runs both. Every push to develop runs the macOS half, also when a green group proved the commit. A red
 one there opens the release keeper's red-develop ticket, and no release is cut from that commit; nor from one whose
-Mac check still waits for a machine. What only shows when two pull requests come together is therefore seen after the
-merge, not before it.
+Mac check still waits for a machine. A fault that shows only on a Mac is therefore seen after the merge, not before
+it.
 
 The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
 of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
@@ -401,6 +401,13 @@ pending status "host full, try later", gets no re-run, and the dispatcher picks 
 (`WINVM_HOST_FULL_PAUSE`) before it runs the commit again. A shutdown inside Windows also looks like 77, so the
 fourth 77 on one commit (`WINVM_HOST_FULL_MAX`) counts as failed, and a real failure whose re-run finds the host
 full stays a failure.
+Getting the clone ready has time limits too (ORCH-6848: a setup that hung held the only clone slot without end):
+each create, start or remove gets 30 minutes (`WINVM_CLONE_MAX`), copy and setup together 3 hours
+(`WINVM_SETUP_MAX`), `winvm ls` 60 seconds. Past a limit the clone is removed and `run.sh` ends with exit 78
+"host busy, try later", counted like 77. The steps after that have them too (ORCH-6899): stopping stuck tests and
+pulling the results 30 minutes each, the smoke 1 hour (`WINVM_SMOKE_MAX`), the standard-user install 2 hours
+(`WINVM_STANDARD_USER_MAX`), and a wait for the tests that does not come back after 15 minutes
+(`WINVM_WAIT_CALL_MAX`) is tried again like a dropped connection.
 The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Windows run.
 **Switch back:** delete the variable or set it to `github`. GitHub runs the Windows parts again on the next push,
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
@@ -548,7 +555,7 @@ Actions > Runners.
 ## Linux jobs on the orch edge test server (ORCH-1126)
 
 The clock tests (fake wall clock; quarantined from 27 Nov to 4 Dec: ORCH-2363, ORCH-2427), relay, publish, the short
-e2e set and the Services add-on with its real Linux run can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 8 GB) instead of GitHub's machines.
+e2e set and the Services add-on with its real Linux run can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 4 GB) instead of GitHub's machines.
 Never on a production server. There the jobs use uv's own Python builds (`UV_PYTHON_PREFERENCE=only-managed`), and
 the clock tests keep real file times as on GitHub (`NO_FAKE_STAT=1`: libfaketime would shift the file times a
 program reads but not the ones it sets).
@@ -620,9 +627,16 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   minutes. With it off, three runs right after the switch still had a stall of some minutes each (10-12 minutes per
   shard); shorter ones can still happen, cause not proven. **Capacity at GitHub speed: ONE workspace shard at a
   time** (4 workers, 4.0 minutes); two at once are about 10 % slower than GitHub, three at once 25-45 % slower.
-  Never turn a runner off to get there: the queue setting above picks orch edge only when EVERY runner is online and free.
-- **Several runners, a develop push only when all are idle**: orch edge runs 3 runners side by side (each one job at
-  a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
+  These times are from the 8 GB machine; since 31 Dec 2026 it has 4 GB and one runner (below).
+- **One runner since 31 Dec 2026** (ORCH-6860): orch edge was shrunk from 8 to 4 GB, which does not hold three. Its
+  runner gets about 1.3 GB, its job services 1 GB and each job 2 test workers. The relay and publish builds do not
+  fit (one rustc takes 1.6 GB): do not set `EDGE_RUNNER` to `orch-edge`, `orch-edge-long` or `orch-edge-manual`
+  there. `orch-edge-queue` builds no Rust; its jobs have not been measured at 4 GB. That setting needs EVERY
+  signed-up runner online, so remove the two switched-off runners under Settings > Actions > Runners first (GitHub
+  also drops them by itself after 14 days offline). Before raising the count again, delete their folders
+  `/usr/local/orch-edge-runner/creds-2` and `creds-3`, so `register` adds them again.
+- **Several runners, a develop push only when all are idle**: a bigger machine can run several runners side by side
+  (each one job at a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
   one busy runner means an earlier run is still there and the push goes to GitHub's machines, which run its jobs
   side by side (manager 22 Nov: with one runner a develop run took 40+ minutes). `EDGE_RUNNER_WHEN_BUSY=wait`
   queues it instead. The nightly run, manual runs and release pull requests always wait for orch edge. Two pushes
@@ -638,7 +652,8 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   `/dev/shm` (and every other file of `orch-ci` anywhere). Each job gets a throwaway home with its own download caches, Rust included
   (`.github/actions/edge-job-home`; on disk, Debian keeps `/tmp` in memory), test workers and build jobs = cores /
   (runners + 1), 2 to 4; the runners share one memory pool (`orch-edge-runners.slice`): the machine's memory minus
-  1.5 GB and minus 1 GB for the user services of the one Services job per run (about 5.3 GB with 8 GB), each
+  1.5 GB and minus 1 GB for the user services of the one Services job per run (1.5 GB for a single runner on a
+  machine of 6 GB or more; about 5.3 GB for three runners with 8 GB), each
   runner at most 5 GB of it, so one heavy job (the relay build) can use most of it while the others run light
   tests, and the test copies of relay, publish and hub keep running. An even split (1.8 GB each) killed rustc.
   Nothing a job changes or leaves reaches the next job. No owner secrets on orch edge.
@@ -664,6 +679,7 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
 Set up (done; `sudo bash scripts/edge-runner/setup.sh` again is safe): packages (faketime, build tools, tmux,
 Chromium's libraries, nftables), the users, the runner copy, its hooks, the clean bash, the network rule and the loops.
 Another number of runners: `sudo ORCH_RUNNER_COUNT=<1-9> bash setup.sh` (kept for later runs), then register.
+The 4 GB orch edge takes `ORCH_RUNNER_COUNT=1`; a first install there needs it, the default is 3.
 Register (manager, with the owner's login; the token is used once and never stored). First make sure Settings >
 Actions > General > "Fork pull request workflows from outside collaborators" is the strictest choice (the same
 setting `scripts/mac-runner/setup.sh` checks in its step 5; the manager's command on ticket ORCH-1126 checks it and

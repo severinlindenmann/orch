@@ -7,6 +7,7 @@ Waiting for an answered one), and goes on by itself once the sign-in works.
 import json
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -293,6 +294,30 @@ def test_doctor_sees_the_sign_in_state_after_init(proj, run, monkeypatch, tmp_pa
     monkeypatch.setattr(health, "check", lambda root, **kw: asked.append(kw))
     run("doctor")
     assert asked == []  # a login saved as working is not asked again
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_doctor_sees_a_signed_out_tool_outside_the_path(proj, run, monkeypatch):
+    """ORCH-6851: init finds a helper tool in ~/.local/bin also when the PATH does not have that folder, and
+    said "not signed in yet"; doctor looked only in the PATH and said nothing, "This workspace is ready"."""
+    bindir = Path.home() / ".local" / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    (bindir / "codex-part").write_text("#!/bin/sh\nexit 1\n")  # as node beside codex: needs the folder too
+    (bindir / "codex").write_text(
+        '#!/bin/sh\nif [ "$1" = login ]; then codex-part; [ $? = 1 ] && exit 1; exit 0; fi\n'
+        "echo codex-cli 0.163.0\n"
+    )
+    for f in bindir.iterdir():
+        f.chmod(f.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    code, out, err = run("init", "--yes")
+    assert code == 0 and "Codex (not signed in yet: " in out, (out, err)
+    assert "Codex is not signed in yet" in run("doctor")[1]
+    out = run("doctor", "workspace")[1]
+    assert "Codex is not signed in. Automatic work waits." in out and "This workspace is ready" not in out
+    assert "Codex" in run("logins")[1]
 
 
 # ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)

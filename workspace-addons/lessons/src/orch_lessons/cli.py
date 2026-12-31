@@ -10,6 +10,8 @@ import re
 import sys
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import flow, store
 from .store import Refused
 
@@ -99,6 +101,7 @@ def run(args) -> int:
         cmd = args.verb
         args.id, args.text = args.target, args.value
     if cmd == "add":
+        _secrets(root, args.text)  # as typed too: a stored key holding < or > no longer matches once swapped
         _secrets(root, store.clean_text(args.text))
         target = flow.clean_target(root, args.target)
         row, added, data = store.add_loaded(
@@ -115,6 +118,7 @@ def run(args) -> int:
             )
         return _emit(args, {"lesson": row, "added": added, "next": nxt}, nxt)
     if cmd == "edit":
+        _secrets(root, args.text or "")
         text = store.clean_text(args.text or "")
         _secrets(root, text)
         row = store.edit(root, args.id, text, _actor(args.by))
@@ -179,12 +183,14 @@ def run(args) -> int:
 
 
 # ORCH-3557: the limit the refusal names, shown before it is hit (the skill says the same; a test keeps them in step)
-LIMIT_LINE = f"A lesson is one plain line of at most {store.MAX_TEXT} characters, with no < or >."
+LIMIT_LINE = (
+    f"A lesson is one plain line of at most {store.MAX_TEXT} characters; < and > are saved as ‹ and ›."
+)
 LIMITS = f"Limits:\n  - {LIMIT_LINE}"
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="orch lessons")
+    ap = PlainParser(prog="orch lessons")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
 
