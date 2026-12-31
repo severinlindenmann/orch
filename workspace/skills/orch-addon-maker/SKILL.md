@@ -63,7 +63,7 @@ How they stand, on the view itself: `"layout"`: `one` (default), `two` (equal co
 - A button: the verb must be in `ACTS`, the target is the item's own `id`. Anything that changes something gets a `confirm`. The answer's `"next"` is the one sentence the person reads.
 - A colour always comes with a word (`state`, `text`). What is wrong comes first; in a short list the failed ones first.
 - A chart has one number per label in each of its 1 to 3 series. A level's `value` stays within 0 and `max`.
-- Home card and ticket panel: `stat`, `list`, `chart`, `chips`, `table`, `headline`, `meter` and `board`, without buttons; tables, levels and boards show five rows.
+- Home card and ticket panel: `stat`, `list`, `chart`, `chips`, `table`, `headline`, `meter` and `board`, without buttons; tables, levels and boards show five rows. Nothing to show for a reason (a service does not answer)? Refuse in plain words (exit 2, `{"error": ...}`): the card or panel shows that sentence.
 
 The templates show sample data: replace `read()` and set `SAMPLE = False`.
 
