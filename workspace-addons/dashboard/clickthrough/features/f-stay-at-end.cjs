@@ -1,6 +1,6 @@
 // Every chat and terminal opens at its newest line and stays there (ORCH-6874): the live pane's Chat and Terminal, the
 // ticket page's Conversation, the Chats page's ticket chat and a role's chat, each with a long history that comes late,
-// at 1280 and at 390 wide, after another tab, a resize, a redraw of the pane and a reload. Only a person who scrolled up
+// at 1280 wide (at a phone's width: f-stay-at-end-phone.cjs), after another tab, a resize, a redraw of the pane and a reload. Only a person who scrolled up
 // keeps their place, and gets a button back to the end.
 const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
@@ -17,7 +17,7 @@ const GAP = sel => {
 module.exports = {
   name: 'Chats and terminals open at the newest line and stay there, unless the person scrolled up',
   covers: ['page:ticket', 'page:chat'],
-  async run({ page, ids, open, reload, must, orch, orchAsPerson, python, act, shot, addonOn, addonOff }) {
+  async run({ page, ids, open, reload, must, orch, orchAsPerson, python, act, shot, addonOn, addonOff }, sizes = [[1280, 800]]) {
     const fails = [];
     const fail = m => { fails.push(m); console.log('   - ' + m); };
     const sp = JSON.parse(orch('space', 'new', 'Photo archive', '--goal', 'Every photo found in a minute', '--json')).space;
@@ -110,7 +110,7 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
     await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
     for (let i = 1; i <= 14; i++) orch('chat', 'reply', `Folder ${i} is still to sort, about two hundred photos in it.`);
 
-    for (const [w, h] of [[1280, 800], [390, 844]]) {
+    for (const [w, h] of sizes) {
       const at = s => `${s} (${w} wide)`;
       await page.setViewportSize({ width: w, height: h });
       slow = 1200;
