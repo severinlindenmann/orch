@@ -165,11 +165,11 @@ fi
 # Memory, worked out before anything is stopped (a refused count must leave the runners as they are): the machine
 # minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
 # services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
-# for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
+# for one runner, 1 GB for several or on a machine under 6 GB (orch edge has 4 GB: one runner, ORCH-6860), counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
 # the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
 # it while the others run light tests. An even split (1.8 GB each with 3) killed rustc (ORCH-1126 measured run).
 MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
-if [ "$N" = 1 ]; then USER_MB=1536; else USER_MB=1024; fi
+if [ "$N" = 1 ] && [ "$MEM_MB" -ge 6144 ]; then USER_MB=1536; else USER_MB=1024; fi
 POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
 [ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
 RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
