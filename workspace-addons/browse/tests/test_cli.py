@@ -271,8 +271,11 @@ class _Tty(io.StringIO):
 def _fake_download(monkeypatch):
     ran = []
     monkeypatch.setattr(
-        cli.subprocess, "run", lambda *a, **k: ran.append(a) or types.SimpleNamespace(returncode=0, stdout="")
+        cli.subprocess, "run", lambda *a, **k: ran.append(a) or types.SimpleNamespace(returncode=0)
     )
+    monkeypatch.setattr(
+        cli, "_blocked", lambda: None
+    )  # GitHub's Ubuntu blocks the sandbox: it would be asked
     return ran
 
 

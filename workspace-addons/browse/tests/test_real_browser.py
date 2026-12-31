@@ -91,6 +91,7 @@ def test_setup_also_downloads_the_full_browser_when_the_computer_has_none(
         cli.subprocess, "run", lambda argv, **_k: ran.append(argv) or types.SimpleNamespace(returncode=0)
     )
     monkeypatch.setattr(cli, "_real_missing", lambda: missing)
+    monkeypatch.setattr(cli, "_blocked", lambda: None)
     assert cli.main(["setup"]) == 0
     assert len(ran) == downloads and (not missing or ran[1][-2:] == ["--no-shell", "chromium"])
 
