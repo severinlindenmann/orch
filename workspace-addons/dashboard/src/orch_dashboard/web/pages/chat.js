@@ -33,7 +33,8 @@ function chatHostedGroup(g) {
   const nameOf = ws => clean(members.find(m => m.ws === ws)?.name);
   const talk = array(ticket?.history).filter(e => e && typeof e.text === 'string' && e.in_chat === true).map((e, i) => {
     const mine = String(e.by || '').startsWith('human:'), who = name(e.by);
-    return {id:'h-' + i + '-' + (e.at || ''), at:e.at, by:mine ? 'you' : who, name:mine ? 'You' : /helper$/.test(who) ? who : who + ' helper', text:e.text};
+    return {id:'h-' + i + '-' + (e.at || ''), at:e.at, by:mine ? 'you' : who, name:mine ? 'You' : /helper$/.test(who) ? who : who + ' helper', text:e.text,
+      file:/^Group file: /.test(e.text) ? {ticket, entry:e, group:g} : null};
   });
   const tasks = chatObjects(g.tasks).filter(t => t.delegate).map(t => ({id:'task-' + t.delegate, text:'', by:host?.ws || 'host', name:clean(host?.name) + ' helper', task:{...t, name:nameOf(t.ws) || 'Workspace'}}));
   const messages = [...talk, ...tasks], last = talk[talk.length - 1], times = chatTimes([...chatObjects(g.members).map(m => m.joined_at), ...talk.map(m => m.at)]);
@@ -589,6 +590,8 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
   // Rows (option A): picture, name and time once; the next message by the same writer within five minutes joins it.
   const near = previous && Math.abs((Date.parse(m.at) || 0) - (Date.parse(previous.at) || 0)) < CHAT_GROUP_MS;
   const grouped = previous && !previous.group_event && previous.by === m.by && (!g || previous.name === m.name) && near;
+  // ORCH-6929: a shared file in a group with tasks is drawn as in the ticket chat (pages/ticketchat.js)
+  const media = m.file && typeof tcMedia === 'function' ? tcMedia(m.file.ticket, m.file.entry, tcWho(m.file.entry, m.file.group)) : null, text = media ? media.text : m.text;
   const delivered = mine && index === lastMine && g?.delivered?.text ? chatState('', g.delivered.text) : null;
   return h('article', {className:'thread-line chat-message' + (mine ? ' chat-out' : '') + (grouped ? ' cont chat-grouped' : ''), 'data-key':key, 'data-message-id':m.id, tabindex:'-1'},
     mine ? chatAvatar('You') : chatAvatar(member, true),
@@ -596,7 +599,8 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       grouped ? null : h('div', {className:'thread-line-head'}, sender, g && member.ws && !mine ? chatText('span', 'chat-ws-label', member.name + ' workspace') : null,
         chatText('span', 'meta' + (m.via === 'phone' ? ' chat-from-phone' : ''), [chatWhen(m.at, true), m.via === 'phone' ? 'from your phone' : '', m.to_everyone ? 'to everyone' : ''].filter(Boolean).join(' · '))),
       m.question_to ? chatText('small', 'chat-question', 'Question to ' + clean(m.question_to)) : null,
-      m.text ? chatBody(m.text, {helper:!mine, summary:m.summary, who:sender, when:chatWhen(m.at, true), key}) : null, chatRefs(m.refs, key, m.id, readOnly),
+      text ? chatBody(text, {helper:!mine, summary:m.summary, who:sender, when:chatWhen(m.at, true), key}) : null, chatRefs(m.refs, key, m.id, readOnly),
+      media?.items.length ? window.UI.msgMedia(media.items, {scope:true}) : null,
       chatFileCards(m.files, key),
       !g && !mine && !readOnly ? chatAnswerTools(m, {key, index}) : null,
       !g && m.sorted ? chatSorted(m, snapshot) : null,

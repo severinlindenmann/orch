@@ -2217,6 +2217,8 @@ def chat_of_ticket(root: Path, tid: str, g: dict | None = None) -> dict:
     for h in history.lines(root, t):
         if not (isinstance(h, dict) and h.get("chat_message") is True and isinstance(h.get("text"), str)):
             continue
+        if group_files.is_own(g, h.get("id")):
+            continue  # who joins later gets the file itself
         by = str(h.get("by") or "")
         if history.is_person_line(h):
             who, name = "person", ""
@@ -2683,6 +2685,8 @@ def share_file(
         g["bytes"] += len(data)
         oid = relay.new_id()
         _publish_file(root, g, oid, g["host"], blob["blob_id"], name, len(data), sha, mime, ttl, to, errors)
+    if not to:  # like a member's file: a line in this workspace's own chat, to open there (ORCH-6929)
+        group_files.own_line(root, g, oid, path, data, by, by_click)
     return {"group": gid, "blob_id": blob["blob_id"], "errors": errors}
 
 

@@ -152,6 +152,17 @@ function tcPhoneWords(x) {
   return x.text || '';
 }
 const TC_ADDED = /(^|\n\n)I added (?:a file|\d+ files) to this ticket: ([^\n]+?)\.( The voice note came without written words\.)? Read (?:it|them) (?:first|and carry on)\.$/;
+// ORCH-6929: a file this workspace shared with the chat's workspaces (core's line "Group file: <name>", or "<title>
+// (<name>)"): the file alone, with its title when it has one. A member's line names the file with its folder.
+function tcSharedFile(t, e, who) {
+  const said = !who.member && (who.mine || who.helper) ? /^Group file: ([^\n]+)$/.exec(String(e.text || ''))?.[1] : null;
+  if (!said || said.includes('.orch/')) return null;
+  const list = tcFileList(t), known = tcKnown(list, 'artifacts') || [];
+  const titled = known.some(f => f.name === said) ? null
+    : known.filter(f => said.endsWith(' (' + f.name + ')')).sort((a, b) => b.name.length - a.name.length)[0];
+  const file = titled ? titled.name : said;
+  return {text:titled ? said.slice(0, -(titled.name.length + 3)) : '', items:[tcSafeName(file) ? tcMediaItem(t, 'artifacts', file, list) : {name:file, picture:false, src:'', href:''}]};
+}
 // {text, items} for one chat line, or null when it names no file: the text without the file lines it replaces.
 // The ticket's file list is read only for a line that may name a file.
 function tcMedia(t, e, who) {
@@ -165,6 +176,8 @@ function tcMedia(t, e, who) {
     const words = [p.text, ...p.parts.filter(x => !['photo', 'file', 'sound'].includes(x.type)).map(tcPhoneWords)].filter(Boolean);
     return {text:words.join('\n'), items};
   }
+  const shared = tcSharedFile(t, e, who);
+  if (shared) return shared;
   if (who.mine) {  // the dashboard's own line naming the files it added (ticket.js ticketTalkText)
     const m = TC_ADDED.exec(text);
     if (!m) return null;
