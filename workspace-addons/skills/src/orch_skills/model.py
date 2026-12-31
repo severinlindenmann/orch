@@ -164,6 +164,8 @@ def _file_fix(where: str, what: str) -> str:
         return "Your admin shared it: ask them to fix it, or remove it from here."
     if where == "workspace":
         return EDIT_FIX + f"{what}, " + OFF_HERE
+    if where == "space":
+        return f"In its file in the space's folder, {what}, " + OFF_HERE
     return f"In its file on this computer, {what}, " + OFF_HERE
 
 
@@ -470,7 +472,42 @@ def skills(
         items.append(item)
     for it in items:
         it.pop("_folder", None)
-    return items
+    return items + _space_skills(root, keys or set(), idle or set())
+
+
+def _space_skills(root: Path, keys: set[str], idle: set[str]) -> list[dict]:
+    """The skills in the folders of the open spaces (issue 7511): only that space's helpers get them. Their
+    switch is kept on the space."""
+    try:
+        from orch import spacefolder, spaces
+    except ImportError:  # an older orch: no space folders
+        return []
+    out = []
+    for sp in spaces.list_all(root, include_finished=False):
+        for s in spacefolder.skills(root, sp):
+            head = _header(s["path"].parent)
+            meta = head.get("metadata") if isinstance(head.get("metadata"), dict) else {}
+            item = {
+                "id": item_id("skill", "space", f"{sp['id']}.{s['name']}"),
+                "kind": "skill",
+                "name": s["name"],
+                "where": "space",
+                "from": f"Space: {sp['name']}",
+                "space": sp["id"],
+                "file": s["path"].relative_to(root).as_posix(),
+                "description": (head.get("description") or "").strip(),
+                "fields": {k: v for k, v in meta.items() if isinstance(v, str)},
+                "words": len((head.get("description") or "").split()),
+                "on": s["on"] and not s["clash"],
+                "switch": "space",
+                "tools": {},
+            }
+            if s["clash"]:
+                item["locked"] = "The workspace has a skill of this name, and that one is used"
+            looks = _skill_looks(root, head, meta, keys, "space", idle) if item["on"] else []
+            item["problems"], item["looks"] = [x["detail"] for x in looks], looks
+            out.append(item)
+    return out
 
 
 # ---- instructions -------------------------------------------------------------------------------------------
@@ -1087,6 +1124,7 @@ NOT_EDITABLE = {
     "orch": "Comes with orch; orch keeps it up to date",
     "admin": "Shared by your admin; ask them to change it",
     "mine": "Editing your computer's own files comes in a later version",
+    "space": "It is a file in the space's folder; change it there",
 }
 
 
@@ -1140,6 +1178,10 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
     tl = _tools(root)
     if it["kind"] == "skill" and it["switch"] == "linked":
         changed = switches.set_linked(root, it["name"], on)
+    elif it["kind"] == "skill" and it["switch"] == "space":
+        from orch import spacefolder
+
+        changed = spacefolder.set_skill(root, it["space"], it["name"], on, who or "you")
     elif it["kind"] == "skill" and it["switch"] == "setting":
         from orch import ownskills
 
