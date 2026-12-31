@@ -29,7 +29,10 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   when it fails again or is stopped), `owner` (`{pid, port, own}`: whether that process listens on its port, true,
   false or null when the computer cannot tell; list and the page reuse it while the last pass is recent and the pid
   and port still match). `code` = the installed orch code at the last start or look, `again` = tries left to start it
-  after an update and `renew` = it still runs the old code (ORCH-4727). Fields are merged on every write
+  after an update and `renew` = it still runs the old code (ORCH-4727). `boot` = which start of
+  the computer it was last started or looked at in, `restarted` = the tries left are for a restart of the computer;
+  in `watch`: `boot` (`{id, at}`: the quiet time runs from `at`) and `alive_at` (last check that saw it alive)
+  (ORCH-6868). Fields are merged on every write
   (new file + rename). Never log text: names and counts only.
 
 ## Platform entries (never sudo, never `User=`, never a system-wide folder; home = `Path.home()`)
@@ -166,6 +169,11 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   failing and nothing is asked; its health reads `Waiting for sign-in: Windows runs a service only while you are
   signed in at this computer`, `start`, `restart` and `add --start` say the same. One without `auto` is then stopped
   until it is started through orch (ORCH-6669).
+- After a restart of the computer (macOS and Linux, ORCH-6868) the first round starts each service that ran before it
+  and does not run yet, also one without `auto`; a failed start is tried again in the next rounds, 5 tries in all.
+  Never one the person stopped, one that was down before the restart, one that finished, an adopted one, or one whose
+  folder is missing. For 10 minutes from the first check after the restart no failure is counted and nothing is asked;
+  counts from before it are dropped. The health in the row is shown as always.
 - Healthy 10 minutes in a row (alive, answering, not started again) clears failing and takes an open question back
   (`orch ask <ticket> --take-back qN "<name> runs fine again for 10 minutes."`).
 

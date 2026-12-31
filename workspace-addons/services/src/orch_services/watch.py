@@ -8,6 +8,8 @@ Per service the pass
   (launchd `runs`, systemd `NRestarts`); 3 of them = failing;
 - raises ONE question (`orch ask`) on the ticket that made the service (or a ticket the add-on keeps for it), never a
   second one while it is open, and takes it back after 10 healthy minutes;
+- counts nothing and asks nothing in the first 10 minutes after the computer started (ORCH-6868): programs come up
+  one after another then, and one that needs another one fails a few times first;
 - acts once on the answer: Restart or Stop; Look into it changes nothing and only notes it on the ticket.
 
 The numbers live in `.orch/addons/services/state/<id>.json` under `watch` (atomic write). Questions and state files
@@ -427,7 +429,7 @@ def _watch(state: dict) -> dict:
 
 
 # what a check pass decides itself, never a start through orch
-PASS_KEYS = ("checked_at", "question", "ask_refused", "owner", "holder")
+PASS_KEYS = ("checked_at", "question", "ask_refused", "owner", "holder", "boot", "alive_at")
 
 
 def _gen(state: dict) -> int:
@@ -481,12 +483,34 @@ def affected_text(depends: list[str]) -> str:
     return f"Affected: {t if len(t) <= AFFECTED_CHARS else t[: AFFECTED_CHARS - 1] + '…'}."
 
 
-def _stamp_age(stamp: object) -> float | None:
+def _stamp(stamp: object) -> float | None:
     try:
-        t = datetime.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+        return datetime.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
     except ValueError:
         return None
-    return clock() - t
+
+
+def _stamp_age(stamp: object) -> float | None:
+    t = _stamp(stamp)
+    return None if t is None else clock() - t
+
+
+def _just_booted(w: dict, now: float) -> bool:
+    """The first WINDOW after the computer started. For a service watched before the restart it runs from the first
+    check after it: the person may sign in, and orch start, long after the computer did. What was counted before
+    the restart is over; only a question that is still open stays until the service runs fine again."""
+    boot = store.boot_id()
+    if boot is None:
+        return False
+    seen = w.get("boot") if isinstance(w.get("boot"), dict) else {}
+    if seen.get("id") != boot:
+        known = bool(seen.get("id"))
+        w["boot"] = {"id": boot, "at": now if known else store.boot_time() or 0}
+        if known:
+            w.update(events=[], healthy_since=None)
+            w["failing"] = bool(w["failing"] and w["question"] and w["question"].get("open"))
+    at = w["boot"].get("at")
+    return isinstance(at, (int, float)) and 0 <= now - at < WINDOW
 
 
 def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
@@ -868,6 +892,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     w = _watch(state)
     base = {"gen": _gen(state)}  # a start, stop or restart through orch after this read wins over this copy
     w["checked_at"] = _iso(now)  # the page tells a fresh check from data that is out of date
+    booted = _just_booted(w, now)
     did = _act_on_answer(root, drv, rec, spec, w, base)
 
     st = drv.status(spec)
@@ -891,6 +916,8 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         w["owner"] = {"pid": st.pid, "port": rec.get("port"), "own": seen["own"]}
     w.pop("holder", None)
     alive = bool(st and st.running)
+    if alive:
+        w["alive_at"] = now  # after a restart of the computer: it ran until then (afterupdate.py)
     if rec.get("port") and wanted and not down and not ended and (seen.get("own") is False or not alive):
         # ORCH-5305: its port is another program's (it cannot start, or the other one answers): name it
         held = port_holder(rec["port"])
@@ -944,7 +971,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     if not h["ok"] and not h.get("starting") and not ended:  # a clean end is not a failure
         new = max(new, 1)  # one stop seen twice (not alive now, and started again) is still one failure
     w["runs"] = runs
-    w["events"] = (events + [now] * new)[-MAX_EVENTS:]
+    w["events"] = (events + [now] * (0 if booted else new))[-MAX_EVENTS:]
 
     if not new and h["ok"]:  # healthy = alive, answering and not started again; Starting… is not healthy yet
         w["healthy_since"] = w.get("healthy_since") or now
@@ -966,7 +993,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         # asked before the other program took the port: Restart cannot help now, so ask again
         _take_back(root, w, f"{rec['name']}: {taken_text(held)}, so Restart cannot help.")
         w["question"] = None
-    if w["failing"] and w["question"] is None and not _ask_paused(w, now):
+    if w["failing"] and w["question"] is None and not booted and not _ask_paused(w, now):
         try:
             asked = _ask(root, rec, w, now)
             did = did or asked

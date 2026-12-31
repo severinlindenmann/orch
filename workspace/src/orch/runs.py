@@ -1120,6 +1120,9 @@ def claim(
             _write(root, rec)
         startnote.ran(root, tid, rec["run"], rec)
         runs_live.note_ran(root, tid)
+        from orch import restartcut
+
+        restartcut.forget(root, tid)
     if cur:
         _say_ended(root, tid, cur)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
@@ -1323,10 +1326,12 @@ def release(
     keep_if_pending: bool = False,
     failed: bool = False,
     stopped: bool = False,
+    signalled: bool = False,
 ) -> dict:
     """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more).
     `failed`: the run ended with an error; its record on the ticket says so (tickets.run_ended). `stopped`:
-    it was ended from outside, not by itself."""
+    it was ended from outside, not by itself. `signalled`: a signal ended it, as when the computer shuts down:
+    noted, so it goes on after a restart (restartcut, ORCH-6868)."""
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
@@ -1334,6 +1339,10 @@ def release(
         waiting = bool(undelivered(root, tid))
         if keep_if_pending and waiting:
             return {"released": False, "pending": True}
+        if signalled:
+            from orch import restartcut
+
+            restartcut.note(root, rec)
         _end_locked(root, tid, rec, sessions=True, failed=failed)
     _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
     from orch import spacefolder, worktrees

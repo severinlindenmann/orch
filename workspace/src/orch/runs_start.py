@@ -1372,7 +1372,7 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
     if current.get("guard") is not None:  # wait out a check under way before the claim goes
         current["guard"].acquire(timeout=30)  # longer than the worst check: lock wait 10 s + tmux 5 x 3 s
     with contextlib.suppress(Exception):
-        runs.release(root, tid, run)
+        runs.release(root, tid, run, signalled=True)
 
 
 STDIN_NOTICE = "Reading additional input from stdin"  # a tool's notice when stdin is not a terminal
@@ -1750,7 +1750,9 @@ def _wrap(
             and not rec.get("prepare") and not crashed and sandbox.may_go_on(root, tid)
             and not (rc == 127 and out.startswith(runs.NOT_STARTED))
         )  # fmt: skip
-        if runs.release(root, tid, run, keep_if_pending=drain, failed=why is not None)["released"]:
+        killed = rc < 0 or rc in crashstop.SIGNAL_CODES
+        over = runs.release(root, tid, run, keep_if_pending=drain, failed=why is not None, signalled=killed)
+        if over["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, keystart.end_line(credit, key["turns"]), f"agent:{name}")
@@ -2003,8 +2005,9 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
             elif rc > 0 and rc not in crashstop.SIGNAL_CODES and tend.limit_of(root, now) is None:
                 crashstop.note(root, tid, now.get("started_at"), f"agent:{name}")
     again = bool(now and now["run"] == run and now.get("restart") and now.get("live_retry"))
+    killed = rc < 0 or rc in crashstop.SIGNAL_CODES
     runs.release(
-        root, tid, run, failed=failed
+        root, tid, run, failed=failed, signalled=killed
     )  # input still waiting stays in the pending file for the next start
     # no agent reads what waits now: Ready, the input stays queued (the automation host may start the next)
     runs.settle(root, tid, f"agent:{name}", say=said is None, ignore_input=True)

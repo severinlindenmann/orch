@@ -366,10 +366,14 @@ def _nothing_left(t: dict) -> bool:
     )
 
 
-def why_not(root: Path, t: dict, queued: set[str] | None = None, *, came: bool = False) -> str | None:
+def why_not(
+    root: Path, t: dict, queued: set[str] | None = None, *, came: bool = False, cut: bool = False
+) -> str | None:
     """Why orch may not start this ticket by itself (plain words), or None when it may. The one rule for every
     start orch makes on its own: the dispatcher's picks and an inbox item (ORCH-3061, inbox_place).
-    came: something came in for the ticket, which is work on a standing one too."""
+    came: something came in for the ticket, which is work on a standing one too.
+    cut: a restart of the computer cut its helper (restartcut): that run goes on, also on a repeat, on a
+    standing ticket and on one with a person as its owner."""
     tid = t.get("id")
     if not isinstance(tid, str):
         return "it is not a ticket"
@@ -379,11 +383,11 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None, *, came: bool =
         return IN_LINE
     if t.get("waiting_on") or _open_question(t):
         return "it waits for an answer"
-    if _scheduled(t):
+    if not cut and _scheduled(t):
         return "it runs on its own schedule"
-    if not came and _nothing_left(t):
+    if not (came or cut) and _nothing_left(t):
         return KEPT_OPEN
-    if _person_owner(t):
+    if not cut and _person_owner(t):
         return "a person holds it"
     if _held_by_person(root, tid):
         return "a person stopped its helper"

@@ -1,0 +1,155 @@
+"""ORCH-6868: a helper run that a restart of the computer cut goes on by itself, also on a repeat and on a ticket
+whose tasks were not written yet; never twice for one run, never one a person stopped."""
+
+import json
+import os
+import time
+
+import pytest
+from test_gone_helper import _age, _dead_pid, _plant, _since, _started
+
+from orch import boot, dispatcher, restartcut, runs, runs_live, runs_start, tend, tickets
+
+
+@pytest.fixture
+def started(monkeypatch):
+    calls = []
+
+    def fake(root, tid, by, **kw):
+        calls.append((tid, kw))
+        return {"run": "r_auto00001", "mode": "oneshot", "resumed": False, "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake)
+    return calls
+
+
+@pytest.fixture
+def restarted(monkeypatch):
+    """The computer started 5 minutes ago (the planted runs began 10 minutes ago)."""
+    monkeypatch.setattr(boot, "boot_time", lambda: int(time.time()) - 300)
+
+
+def _cut(proj, run, new_ticket, tasks=2, **rec):
+    tid = _started(proj, run, new_ticket, pid=_dead_pid(), tasks=tasks)
+    runs._write(proj, {**runs.read(proj, tid), "host": runs.host(), **rec})
+    _age(proj, tid, 120)
+    return tid
+
+
+def _passes(proj, tid):
+    """The pass that makes it To do, then the one that continues it."""
+    tend.wakes(proj)
+    assert tickets.load(proj, tid)["status"] == "ready"
+    _age(proj, tid, 120)
+    return tend.wakes(proj)["actions"]
+
+
+def _waiting(proj, tid):
+    return [i["text"] for i in runs.undelivered(proj, tid)]
+
+
+def test_a_cut_run_goes_on_and_is_told_to_look_first(proj, run, new_ticket, started, restarted):
+    tid = _cut(proj, run, new_ticket)
+    (row,) = _passes(proj, tid)
+    assert row["action"] == "continue" and row["text"].startswith(
+        "Started again after the computer restarted"
+    )
+    assert started == [(tid, {"mode": "oneshot"})]
+    (text,) = _waiting(proj, tid)
+    assert "The computer restarted" in text and "a second time" in text
+    _age(proj, tid, 120)
+    state = tend.read_state(proj)
+    assert tend.restart_cut(proj, tickets.load(proj, tid), state, time.time()) is None  # once per run
+
+
+def test_a_run_killed_without_a_restart_follows_the_old_rule(proj, run, new_ticket, started):
+    tid = _cut(proj, run, new_ticket)
+    (row,) = _passes(proj, tid)
+    assert row["text"].startswith("Continued it once by itself") and _waiting(proj, tid) == []
+
+
+def test_a_ticket_without_tasks_and_a_repeat_go_on_too(proj, run, new_ticket, started, restarted):
+    early = _cut(proj, run, new_ticket, tasks=0)
+    _passes(proj, early)
+    repeat = _cut(proj, run, new_ticket)
+    _plant(proj, repeat, ext={"automation": {"recurring": True, "cron": "0 6 * * 1"}}, owner="Dana")
+    _age(proj, repeat, 120)
+    _passes(proj, repeat)
+    assert [tid for tid, _ in started] == [early, repeat]
+    # without a restart neither would
+    assert dispatcher.why_not(proj, tickets.load(proj, repeat), set()) is not None
+
+
+def test_an_earlier_continue_does_not_use_it_up(proj, run, new_ticket, started, restarted):
+    tid = _cut(proj, run, new_ticket)
+    tend._write_state(proj, {f"gone:{tid}": {"done": 0, "at": _since(900)}})
+    _passes(proj, tid)
+    assert [t for t, _ in started] == [tid]
+
+
+def test_a_second_cut_soon_after_is_left_unless_a_task_was_finished(proj, run, new_ticket, restarted):
+    tid = _cut(proj, run, new_ticket)
+    t, now = tickets.load(proj, tid), time.time()
+    before = {f"cut:{tid}": {"run": "r_before", "done": 0, "at": _since(3600)}}
+    assert tend.restart_cut(proj, t, before, now) is None
+    week = {f"cut:{tid}": {"run": "r_before", "done": 0, "at": _since(7 * 86400)}}
+    assert tend.restart_cut(proj, t, week, now)["run"] == "r_test1234"
+    t["checklist"][0]["done"] = True
+    assert tend.restart_cut(proj, t, before, now)["run"] == "r_test1234"
+
+
+def test_not_after_a_persons_stop_a_question_or_a_day(proj, run, new_ticket, started, restarted):
+    stopped = _cut(proj, run, new_ticket, stop_requested=_since(400))
+    runs_live._write_held(proj, stopped, [], stopped=True)
+    asked = _cut(proj, run, new_ticket)
+    _plant(proj, asked, questions=[{"id": "q1", "text": "Which?", "options": ["a", "b"], "answer": None}])
+    _age(proj, asked, 120)
+    old = _cut(proj, run, new_ticket, started_at=_since(90000), renewed_at=_since(90000))
+    assert restartcut.find(proj, old) is None
+    after = _cut(proj, run, new_ticket, started_at=_since(60), renewed_at=_since(60))
+    assert restartcut.find(proj, after) is None  # it began after the restart
+    tend.wakes(proj)
+    for tid in (stopped, asked):
+        _age(proj, tid, 120)
+    tend.wakes(proj)
+    assert not {stopped, asked} & {t for t, _ in started}
+
+
+def test_an_orderly_shutdown_leaves_a_note(proj, run, new_ticket, started, monkeypatch):
+    """The computer ends every program with a signal: the wrapper gives the claim back and no record is left."""
+    tid = _started(proj, run, new_ticket, tasks=0)
+    runs_start.term_release(proj, tid, "r_test1234", {})
+    monkeypatch.setattr(runs, "_terminating", False)
+    assert runs.read(proj, tid) is None
+    note = restartcut._path(proj, tid)
+    assert json.loads(note.read_text())["run"] == "r_test1234"
+    assert restartcut.find(proj, tid) is None  # the computer has not started again since
+    monkeypatch.setattr(boot, "boot_time", lambda: int(time.time()) + 60)
+    later = time.time() + 120
+    assert restartcut.find(proj, tid, later)["run"] == "r_test1234"
+    tend.wakes(proj, now=later)
+    tend.wakes(proj, now=later + 120)
+    assert [t for t, _ in started] == [tid]
+    runs.claim(proj, tid, "human:tester", "generic", "oneshot", pid=os.getpid())
+    assert not note.exists()  # a new run began
+
+
+def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):
+    tid = _started(proj, run, new_ticket)
+    runs._write(proj, {**runs.read(proj, tid), "stop_requested": _since(1)})
+    runs.release(proj, tid, "r_test1234", signalled=True)
+    assert not restartcut._path(proj, tid).exists()
+    other = _started(proj, run, new_ticket)
+    runs.release(proj, other, "r_test1234")
+    assert not restartcut._path(proj, other).exists()
+
+
+def test_the_real_boot_values_can_be_read():
+    import importlib
+    import sys
+
+    real = importlib.reload(boot)
+    if sys.platform == "win32":
+        assert real.boot_id() is None and real.boot_time() is None
+    elif sys.platform == "darwin" or os.path.exists("/proc/stat"):
+        assert real.boot_id() == real.boot_id() and 0 < real.boot_time() <= time.time() + 5

@@ -40,6 +40,7 @@ import tempfile
 from pathlib import Path
 
 from orch import addons, config, procs, relay, services, ticketindex, tickets, ticketsearch
+from orch.boot import boot_time
 from orch.errors import Refused
 
 V = 1
@@ -210,29 +211,6 @@ def switch(wid: str, on: bool) -> dict:
     except Refused:
         return _err("busy", id=wid)
     return {"v": V, "ok": True, "id": wid, "start_with_mac": on}
-
-
-def boot_time() -> int | None:
-    """When this computer last started (seconds), or None when it cannot be told."""
-    try:
-        if sys.platform == "darwin":
-            out = subprocess.run(
-                ["/usr/sbin/sysctl", "-n", "kern.boottime"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-                stdin=subprocess.DEVNULL,
-            ).stdout
-            m = re.search(r"sec = (\d+)", out)
-            return int(m.group(1)) if m else None
-        if sys.platform.startswith("linux"):
-            for line in Path("/proc/stat").read_text(encoding="ascii").splitlines():
-                if line.startswith("btime "):
-                    return int(line.split()[1])
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    return None
 
 
 def at_login() -> dict:
