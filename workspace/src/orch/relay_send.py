@@ -495,7 +495,10 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                 from orch import msgtrust
 
                 # waited past its hour (ORCH-3711): signed again, else the receiver drops it as expired
-                queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                try:
+                    queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                except FileNotFoundError:
+                    continue  # ORCH-6818: another command sent or removed it since it was read
                 if (fresh := msgtrust.reseal_expiring(root, msg, queued_ms=queued)) is not None:
                     raw = json.dumps(fresh).encode("utf-8")
                     _replace_outbox(p, raw)

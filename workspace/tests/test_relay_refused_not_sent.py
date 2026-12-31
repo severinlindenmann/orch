@@ -219,3 +219,29 @@ def test_a_send_while_a_refused_line_is_taken_out_keeps_its_line(tmp_path, monke
     relay_view.not_sent(tmp_path, "m_refused", "no")
     other[0].join(10)
     assert [e["id"] for e in relay_view._sent(tmp_path)] == ["m_other"]
+
+
+def test_a_waiting_message_another_send_removes_meanwhile_does_not_stop_the_send(paired, rel, monkeypatch):
+    """ORCH-6818: the flush had read a waiting message, another command sent and removed it, and the send of
+    the new one crashed with FileNotFoundError."""
+    root = paired
+    real_post, real_scan = relay._post_message, relay.scan_outgoing
+
+    def down(r, raw):
+        e = Refused("x")
+        e.status = 503
+        raise e
+
+    monkeypatch.setattr(relay, "_post_message", down)
+    older = relay.send_text(root, PEER, "older")
+    monkeypatch.setattr(relay, "_post_message", real_post)
+
+    def gone_meanwhile(r, data, *args):
+        real_scan(r, data, *args)
+        if older["id"] in str(data):  # only once the flush has read the older one
+            (root / ".orch" / "outbox" / f"{older['id']}.json").unlink(missing_ok=True)
+
+    monkeypatch.setattr(relay, "scan_outgoing", gone_meanwhile)
+    newer = relay.send_text(root, PEER, "newer")
+    assert newer["sent"] is True and relay.outbox_list(root) == []
+    assert [m["body"]["text"] for m in rel.sent] == ["newer"]
