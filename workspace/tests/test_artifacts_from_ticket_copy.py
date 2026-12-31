@@ -1,8 +1,9 @@
 """ORCH-3547 (Pilatus report r-1209-0806): a helper in its ticket copy wrote its files to the relative path
 `orch ticket artifacts-dir` printed, so they landed in the copy's own .orch folder and never reached the
-ticket; a --draft card then showed only the path. artifacts-dir now prints the real ticket's full folder
-outside the workspace root, and a card reads a file from the ticket's own copy (and keeps it on the ticket). A
---draft whose title is a file path shows that file (ORCH-3545, test_ask_path_title.py)."""
+ticket; a --draft card then showed only the path. artifacts-dir now always prints the real ticket's full
+folder (ORCH-6862: also at the workspace root), and a card reads a file from the ticket's own copy (and
+keeps it on the ticket). A --draft whose title is a file path shows that file (ORCH-3545,
+test_ask_path_title.py)."""
 
 from __future__ import annotations
 
@@ -33,23 +34,24 @@ def read(proj, tid):
 
 
 def test_artifacts_dir_in_a_ticket_copy_is_the_real_tickets_full_folder(proj, run, tid, copy, monkeypatch):
-    assert run("ticket", "artifacts-dir", tid)[1].strip() == f".orch/tickets/{tid}/artifacts"  # at the root
+    at_root = run("ticket", "artifacts-dir", tid)[1].strip()  # asked at the root, used from the copy later
+    assert Path(at_root) == (proj / ".orch" / "tickets" / tid / "artifacts").resolve()
     monkeypatch.setenv("ORCH_ROOT", str(proj.resolve()))
     monkeypatch.chdir(copy)
     code, out, err = run("ticket", "artifacts-dir", tid)
     assert code == 0, err
     shown = Path(out.strip())
-    assert shown.is_absolute() and shown == (proj / ".orch" / "tickets" / tid / "artifacts").resolve()
+    assert str(shown) == at_root
     (shown / "offer.md").write_text("# Offer\n\nThree lines.\n", encoding="utf-8")  # as a helper would
     assert [r["name"] for r in json.loads(run("ticket", "artifacts", tid, "--json")[1])] == ["offer.md"]
     assert json.loads(run("ticket", "artifacts-dir", tid, "--json")[1])["path"] == str(shown)
-    monkeypatch.chdir(proj / ".orch")  # a sub-folder of the workspace: the short path would not resolve
+    monkeypatch.chdir(proj / ".orch")  # a sub-folder of the workspace
     assert Path(run("ticket", "artifacts-dir", tid)[1].strip()).is_absolute()
 
 
 @pytest.mark.parametrize("where", ["copy-artifacts", "copy-file"])
 def test_a_card_shows_a_draft_from_the_tickets_own_copy(proj, run, tid, copy, monkeypatch, where):
-    if where == "copy-artifacts":  # the relative path the old artifacts-dir printed, written from the copy
+    if where == "copy-artifacts":  # a short path written from the copy (what artifacts-dir once printed)
         rel = f".orch/tickets/{tid}/artifacts/offer.md"
     else:
         rel = "drafts/offer.md"
