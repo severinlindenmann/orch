@@ -75,8 +75,8 @@ Priority order: **task-based → evidence-based → context-based**. The shipped
   side holds a linked copy and never silently overwrites it.
 - **R3.4 Tests:** every PR touching F1 or F2 runs a deterministic e2e with a scripted fake agent. Before each release a
   smoke run uses real agents (Claude + one other) on macOS and Windows.
-  A Windows + macOS CLI smoke runs in CI on every PR that touches `workspace/` or `workspace-addons/`; the full suite
-  runs nightly on Windows, macOS and Linux.
+  A CLI smoke runs in CI on Windows on every PR that touches `workspace/` or `workspace-addons/`, and on macOS after
+  every merge into develop and before a release; the full suite runs nightly on Windows, macOS and Linux.
 
 ## 4. Simplicity: the lesson of orch-core
 
