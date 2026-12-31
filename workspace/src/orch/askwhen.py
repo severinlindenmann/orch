@@ -137,7 +137,9 @@ def _write(p: Path, data: str | bytes) -> None:
 
 def save(root: Path, lines: list[str]) -> bool:
     """Write the list; the file's other text stays where it was. False when nothing changed (no write)."""
-    new = clean(lines)
+    from orch import linkkeys
+
+    new = [linkkeys.for_file(root, ln) for ln in clean(lines)]  # the page shows links whole (ORCH-6867)
     now = read(root)
     if now["lines"] == new and (now["own"] or new == list(DEFAULT)):
         return False

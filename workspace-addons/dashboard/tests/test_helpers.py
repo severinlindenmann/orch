@@ -652,6 +652,13 @@ def test_question_preview_is_one_short_line_of_the_open_question():
     assert call("questionPreview", {}) == ""
     long = call("questionPreview", {"questions": [{"answer": None, "text": "w" * 200}]})
     assert len(long) == 90 and long.endswith("\u2026")
+    # ORCH-6867: never half a link, which opens nowhere
+    link = "https://pub.example/f/f_mine0001#k=" + "K" * 43
+    cut = call(
+        "questionPreview",
+        {"questions": [{"answer": None, "text": "Does this page fit? " + link + " or not"}]},
+    )
+    assert cut == "Does this page fit?\u2026"
 
 
 @node

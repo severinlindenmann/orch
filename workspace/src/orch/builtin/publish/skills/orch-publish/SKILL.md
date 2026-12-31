@@ -141,8 +141,8 @@ for apps without auth. In apps with auth use relative links (`style.css`, not `/
 
 Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. Always write the whole
 link as printed, also in a question, a note and your reply to the person: never shorten it and never write
-`#k=…` yourself (a cut link does not open). orch keeps the key out of the ticket file by itself and puts it back
-where the person reads the ticket on this computer. Never send the key to another workspace.
+`#k=…` yourself (a cut link does not open; orch refuses it, and `orch publish list` prints the whole one). orch
+keeps the key out of the ticket file by itself and puts it back where the person reads it: dashboard and own phones. Never send the key to another workspace.
 {{#apps}}
 
 An app link with `?token=` is the exception: `orch ref add`, step evidence, notes and summaries refuse

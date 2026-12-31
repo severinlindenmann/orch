@@ -214,7 +214,7 @@ def _message(
 
     out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
     if out is not msg:
-        relay.scan_outgoing(root, _for_scan(root, out, to))
+        relay.scan_outgoing(root, _for_scan(root, out, out.get("to")))
         sealed = onesend.signed(root, out)
     else:
         sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
