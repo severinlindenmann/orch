@@ -385,7 +385,7 @@ class Browser:
             self.stop()
             raise
         self.stop()
-        raise NoBrowser(self._why(log))
+        raise NoBrowser(self._why(log, program))
 
     def _try_start(self, program: str, proxy_port: int, log: Path) -> bool:
         port = free_port()
@@ -416,16 +416,17 @@ class Browser:
         return False
 
     @staticmethod
-    def _why(log: Path) -> str:
+    def _why(log: Path, program: str = "") -> str:
         try:
             text = log.read_text(encoding="utf-8", errors="replace")
         except OSError:
             text = ""
         if "No usable sandbox" in text:
+            from orch import chromium_sandbox
+
             return (
-                "This Linux does not let the downloaded browser protect itself (its sandbox is blocked). A person "
-                "turns on locked mode, which works here (orch browse locked on), or installs the system's own "
-                "Chromium package (not the snap)."
+                f"{chromium_sandbox.message(program).rstrip()}\nWithout admin rights, locked mode works here: "
+                "orch browse locked on."
             )
         return f"The browser did not start. Its log: {log}"
 

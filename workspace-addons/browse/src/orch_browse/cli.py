@@ -721,7 +721,19 @@ def _setup(rest: list[str]) -> tuple[int, str]:
 
 def _setup_row() -> dict:
     """This add-on's row in `orch doctor workspace` (ORCH-4729). Read only."""
+    from . import realbrowser
+
     ok = _downloaded()
+    if ok and realbrowser.supported():
+        try:
+            from orch import chromium_sandbox
+
+            why = chromium_sandbox.blocked(realbrowser.find_browser())
+        except (ImportError, realbrowser.NoBrowser):
+            why = None  # the full browser is not there: the download check is the row
+        if why:
+            fact = "Its program is downloaded, but this Linux blocks its sandbox, so it cannot start."
+            return {"ok": False, "fact": fact, "next": why}
     fact = "Its program is downloaded." if ok else "Its program is not downloaded yet."
     return {"ok": ok, "fact": fact, "next": None if ok else "Run: orch browse setup"}
 

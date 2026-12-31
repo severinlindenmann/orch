@@ -211,6 +211,21 @@ def test_a_browser_that_closes_at_once_says_so_and_what_to_do(tmp_path, monkeypa
     assert "()" not in str(e.value) and str(dead) in str(e.value) and "install Google Chrome" in str(e.value)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the browser")
+@pytest.mark.parametrize("link", [False, True])
+def test_a_blocked_sandbox_is_named_not_only_a_closed_browser(tmp_path, monkeypatch, link):
+    dead = tmp_path / "chrome"
+    dead.write_text("#!/bin/sh\necho 'FATAL: No usable sandbox! Ubuntu 23.10+' >&2\nexit 1\n")
+    dead.chmod(0o755)
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: str(dead))
+    url, pages = ("http://h/#launch=tok", [("home", "home")]) if link else ("http://h/", None)
+    with pytest.raises(Refused) as e:
+        cli_shot.shoot(url, [390], tmp_path, "n", None, 1, pages=pages)
+    said = str(e.value)
+    assert "sandbox" in said and "closed by itself" not in said and "Google Chrome" not in said
+    assert "tok" not in said
+
+
 def test_a_run_signed_in_by_a_link_tries_again_in_the_same_browser(tmp_path, monkeypatch):
     # The sign-in cookie lives in this browser; a fresh one may not have it (a killed browser never saved it).
     pipes = _hanging_browser(monkeypatch, 0)
