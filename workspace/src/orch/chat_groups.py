@@ -2996,6 +2996,8 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         if "title" in update:
             update["title"] = _line(update["title"], TITLE_MAX)
         update = update if update.get("kind") else None
+    # "written by the person" goes on only when the member signed it so: every receiver refuses the copy otherwise
+    by_person = b.get("via") == tickets.PERSON_VIA and (m.get("signed") or {}).get("origin") == "person"
     _publish(
         root,
         g,
@@ -3003,7 +3005,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         origin_id=m["id"],
         origin_from=frm,
         at=m.get("created_at") or tickets.now(),
-        via=tickets.PERSON_VIA if b.get("via") == tickets.PERSON_VIA else "helper",
+        via=tickets.PERSON_VIA if by_person else "helper",
         update=update,
         task=task,
         # the member's own envelope rides along unchanged: every other member checks the author's own

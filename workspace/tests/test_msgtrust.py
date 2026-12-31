@@ -1389,6 +1389,36 @@ def test_a_later_member_gets_a_members_file_only_with_its_own_signature(three, r
     assert ".orch/tickets" not in json.dumps([x["body"] for x in rel.sent if x["to"] == late])
 
 
+@pytest.mark.parametrize(("origin", "shown"), [("helper", "helper"), ("person", "dashboard")])
+def test_the_host_passes_the_persons_mark_on_only_when_the_member_signed_it(proj, run, rel, person, origin, shown):
+    """A mark the member did not sign would make every receiver refuse the copy, and blame the host."""
+    from orch import tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        _dir_entry(PEER, SEED_PEER, "Home"),
+        _dir_entry(OTHER, SEED_OTHER, "Bank"),
+    ]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    signkey.ensure(proj)
+    tid = tickets.create(proj, "Pay car tax 2027", "human:test")["id"]
+    run("relay", "delegate", "Home", "Find the letter", "--text", "x", "--ticket", tid, "--group")
+    run("relay", "group", "add", tid, OTHER)
+    accept(proj, PEER)
+    members = [{"ws": w, "name": n} for w, n in ((WS, "Pilatus"), (PEER, "Home"), (OTHER, "Bank"))]
+    body = {
+        "group": {"id": "grp_" + tid, "host": WS, "title": "Pay car tax 2027", "members": members},
+        "by": PEER,
+        "via": "dashboard",
+        "text": "Found it",
+    }
+    rel.sent.clear()
+    inbox(run)
+    rel.inbox.append(signed_msg(SEED_PEER, frm=PEER, to=WS, body=body, ticket=tid, origin=origin))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER]
+    assert copy["body"]["via"] == shown
+
+
 def test_after_a_lost_list_old_actions_are_refused(ws, person, homes):
     """A workspace that handled messages before and lost its list (reinstall, restore): an allow or start made
     before the new list cannot be played again. A brand-new workspace has no such floor."""
