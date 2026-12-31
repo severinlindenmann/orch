@@ -82,7 +82,7 @@ WH.ticketLink=h=>'<a href="'+TICKET+'" title="'+esc(h.key+' · '+h.title)+'"><sp
 WH.stateBadge=it=>{
  if(it.dir==='out'){const n=WH.fails(it);return it.state==='failing'?'<span class="badge failed">Failing · '+n+' in a row</span>':it.state==='paused'?'<span class="badge paused">Paused</span>':'<span class="badge done">Delivering</span>'}
  const w=WH.heldOf(it.id).length;if(w)return '<span class="badge needs">'+w+' waiting for you</span>';
- return it.state==='used'?'<span class="badge paused">Used once</span>':it.state==='off'?'<span class="badge paused">Turned off</span>':'<span class="badge done">Active</span>'};
+ return it.state==='used'?'<span class="badge paused">Used once</span>':it.state==='off'?'<span class="badge paused">Turned off</span>':'<span class="badge done">'+(it.fresh?'New':'Active')+'</span>'};
 WH.checkBadge=c=>c.dir==='out'?(c.ok?'<span class="badge done">Delivered</span>':'<span class="badge failed">Not delivered</span>')
  :c.check==='safe'?'<span class="badge done">Safe</span>':c.check==='suspicious'?'<span class="badge needs">Suspicious</span>'
  :c.check==='failed'?'<span class="badge paused">Check could not run</span>':c.check==='quota'?'<span class="badge paused">Today’s checks are used up</span>':'<span class="badge dashed">Not checked</span>';

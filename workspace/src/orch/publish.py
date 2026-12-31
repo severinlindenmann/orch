@@ -1159,8 +1159,10 @@ def preview_off(root: Path, ident: str) -> dict:
 
 
 def extend(root: Path, ident: str, days: int) -> dict:
-    """PATCH /v1/files/<id> {days}. The link stays the same; an expired file is never revived."""
+    """PATCH /v1/files/<id> {days}. The link stays the same; an expired file is never revived. The server
+    never makes a link end sooner: `changed` is False when it ended later than that already (ORCH-6918)."""
     _file_id(ident)
+    before = _ledger(root)["files"].get(ident, {}).get("expires_at")
     try:
         res = _api(root, "PATCH", f"/v1/files/{ident}", {"days": days})
     except Refused as e:
@@ -1168,9 +1170,23 @@ def extend(root: Path, ident: str, days: int) -> dict:
             raise Refused("This link has expired.") from None
         raise
     res["name"] = net.read_json(_names_path(root), {}).get(ident)
-    if res.get("expires_at"):
-        _remember(root, ident, expires_at=res["expires_at"])
+    ends = res.get("expires_at")
+    res["changed"] = bool(ends) and ends != before and not _ends_after(ends, days)
+    if ends:
+        _remember(root, ident, expires_at=ends)
     return res
+
+
+def _ends_after(ends: str, days: int) -> bool:
+    """Does it end later than `days` from now? An hour is left for two clocks that differ. For a link that
+    this computer's record does not know (or knows with an old date)."""
+    from datetime import UTC, datetime, timedelta
+
+    try:
+        at = datetime.fromisoformat(ends.replace("Z", "+00:00"))
+        return at > datetime.now(UTC) + timedelta(days=days, hours=1)
+    except (ValueError, TypeError):
+        return False
 
 
 def _all_files(root: Path, timeout: float = 120, retry: bool = True) -> list:
