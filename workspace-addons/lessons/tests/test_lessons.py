@@ -5,7 +5,7 @@ from pathlib import Path
 
 from conftest import CONTRACTS, jrun, validator
 
-from orch_lessons import store
+from orch_lessons import store, view
 
 LIST = CONTRACTS / "addons" / "lessons" / "list.schema.json"
 VIEW = CONTRACTS / "addon-view.schema.json"
@@ -66,7 +66,6 @@ def test_text_rules(cli):
         ("", "Say what"),
         ("a\nb", "one plain line"),
         ("x" * 201, "200"),
-        ("Run pytest <file>", "< and >"),
     ):
         code, out = jrun(cli, "add", bad)
         assert code == 2 and word in out["error"]
@@ -74,6 +73,37 @@ def test_text_rules(cli):
     assert code == 2 and "doesn't exist" in out["error"]
     code, out = jrun(cli, "add", "ok", "--by", "someone else")
     assert code == 2
+
+
+def test_angle_signs_are_saved_as_look_alikes(cli, ws, monkeypatch):
+    """ORCH-6861: helpers write placeholders and arrows; the page takes no < or >, so they are swapped, not refused."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "dashboard" / "src"))
+    from orch_dashboard.views import check_view
+
+    text = "Run orch ticket show <id> -> read it; keep >= 2 and <= 5, a<b>c"
+    code, a = jrun(cli, "add", text)
+    assert code == 0
+    assert a["lesson"]["text"] == "Run orch ticket show ‹id› → read it; keep ≥ 2 and ≤ 5, a‹b›c"
+    code, again = jrun(cli, "add", text)
+    assert code == 0 and not again["added"]
+    code, b = jrun(cli, "edit", a["lesson"]["id"], "Set <dir>=x when a <= b -> c > d")
+    assert code == 0 and b["lesson"]["text"] == "Set ‹dir›=x when a ≤ b → c › d"
+    shown = view.build(ws)
+    assert check_view(shown) is not None and "‹dir›" in shown["blocks"][0]["items"][0]["title"]
+
+
+def test_the_length_limit_counts_the_saved_text(cli):
+    code, _ = jrun(cli, "add", "a" + "->" * 101)  # 203 typed, 102 saved
+    assert code == 0
+
+
+def test_a_stored_key_with_angle_signs_is_still_refused(cli, stored_keys):
+    stored_keys["shop"] = "zq81<plain>looking->value-4471"
+    code, out = jrun(cli, "add", "Use zq81<plain>looking->value-4471 for the shop.")
+    assert code == 2 and "stored keys" in out["error"]
+    _, a = jrun(cli, "add", "fine")
+    code, out = jrun(cli, "edit", a["lesson"]["id"], "Use zq81<plain>looking->value-4471 now.")
+    assert code == 2 and "stored keys" in out["error"]
 
 
 def test_secret_is_refused_and_named(cli, ws):
@@ -344,7 +374,7 @@ def test_view_notices_unreadable_and_hidden(cli, ws):
 
 def test_a_refused_lesson_prints_the_command_that_works(cli, ws):
     """ORCH-4719: on its own line, for the command line only; the text people see stays plain."""
-    for text in ("x" * 201, "a <b> c"):
+    for text in ("x" * 201, "x" * 300):
         code, out = jrun(cli, "add", text)
         assert code == 2 and out["hint"].startswith("orch lessons add ") and "orch" not in out["error"]
         code, out = jrun(cli, *shlex.split(out["hint"])[2:])
