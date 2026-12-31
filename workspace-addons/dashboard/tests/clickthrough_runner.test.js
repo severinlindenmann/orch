@@ -475,6 +475,11 @@ test('the demo workspace never holds a start back because the computer is busy (
   assert.equal(runEnv(path.join('x', 'y')).ORCH_NO_LOAD_HOLD, '1');
 });
 
+test('the played customer computer marks the throw-away home, never this computer as kept for another job (ORCH-5363)', () => {
+  const dir = path.join('x', 'y');
+  assert.equal(runEnv(dir).ORCH_MACHINE_DIR, path.join(dir, 'machine'));
+});
+
 test('a start that may be refused is forgiven once, and only for that reason (ORCH-4802)', async () => {
   const REFUSED = 'Failed to load resource: the server responded with a status of 422 (Unprocessable Content)';
   const page = fakePage(), rec = recorder(page, BASE);
