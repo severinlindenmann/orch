@@ -94,6 +94,21 @@ struct GroupLines {
 /// Both parts of the texts the app shows: the older list and the group lines of the feed (AppModel.texts).
 struct TextSources: Equatable { var messages: [PhoneMessage]; var lines: [PhoneMessage] }
 
+extension RequestCard {
+    /// A member's allow question for a task of a group, as it comes on the feed (ORCH-6785), in the form
+    /// `GroupStore.approvalCard` checks: the same rule as for one of the older list. nil = no such question, or its
+    /// workspace does not name the group.
+    var groupQuestion: Question? {
+        guard forPerson, message.ticketOwner == owner, let body = message.raw["body"], body["allow_question"] == .bool(true),
+              let host = body["group_ref"]?["host"]?.string, let group = body["group_ref"]?["id"]?.string else { return nil }
+        let asked = QuestionBody(questionId: body["question_id"]?.string ?? "", title: nil, text: GroupLines.text(summary: message.summary, details: message.details),
+                                 options: options.map(\.label), recommended: nil, scope: body["scope"]?.string, allowQuestion: true,
+                                 groupRef: GroupRef(host: host, id: group))
+        return Question(message: QuestionMessage(schema: V2.schema, id: id, from: owner, to: message.to, type: "question", createdAt: message.createdAt,
+                                                 ticket: message.ticketId, body: asked, key: message.ticketKey), workspaceName: message.workspaceName ?? "Workspace")
+    }
+}
+
 extension V2Message {
     /// A group line this app cannot read as one (a newer form): who wrote it, so it never shows as the host's own words.
     /// "you" for the person's own, a workspace id for another member, nil when the host wrote it or it is no group line.

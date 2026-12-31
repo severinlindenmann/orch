@@ -1859,6 +1859,8 @@ def kind_group_feed():
         if "v1" in c:
             _expect(f"group-feed v1 {c['name']}", _msgs(vm, c["v1"]), [])
             _expect(f"group-feed id {c['name']}", (c["item"]["id"], c["item"]["to"]), (c["v1"]["id"], "person"))
+    for c in _vec("group-feed-v1.json")["questions"]:  # ORCH-6785; which of them get buttons: test_onesend.py and the phone
+        _expect(f"group-feed question {c['name']}", _msgs(v2, c["item"]) + _msgs(vm, c["v1"]), [])
 
 
 def kind_phone_find():

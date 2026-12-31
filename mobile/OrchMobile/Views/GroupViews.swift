@@ -175,7 +175,7 @@ extension AppModel {
                   $0.kind == "approval_needed" && $0.delegate == delegate
               })?.questionMessage,
               !answeredElsewhere.contains(questionId) else { return nil }
-        return answers[questionId] ?? pendingAnswers[questionId] ?? queuedAnswers[questionId]
+        return answers[questionId] ?? pendingAnswers[questionId] ?? queuedAnswers[questionId] ?? ownFeedAnswer(questionId)
     }
 
     /// Resolve again at send time: every text opts in using the newest host copy.

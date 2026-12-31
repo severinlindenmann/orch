@@ -429,6 +429,28 @@ extension AppModel {
             #endif
         }
     }
+    // MARK: a member's allow question on its group's card (ORCH-6785)
+
+    /// The questions this group's cards ask for, from the feed and the older list. One of the feed counts only where this
+    /// phone can answer there; else the card says where to answer.
+    func groupQuestions(_ group: PhoneGroup) -> [Question] {
+        let asked = Set(group.messages.compactMap { $0.event?.questionMessage })
+        let feed = phoneId != nil && signsWrites ? asked.compactMap { v2.requests[$0]?.groupQuestion } : []
+        return feed + questions.filter { q in asked.contains(q.id) && !feed.contains { $0.id == q.id } }
+    }
+    /// Questions that need no answer from this phone any more: answered here or anywhere, on their way, or closed.
+    var groupQuestionsDone: Set<String> {
+        Set(answers.keys).union(pendingAnswers.keys).union(queuedAnswers.keys).union(v2Chosen.keys).union(v2Pending.keys).union(v2Accepted.keys)
+            .union(v2.requests.values.filter { !$0.isOpen }.map(\.id))
+    }
+    /// The word this phone answered a feed question with, once the relay took it; nil when its workspace counts another
+    /// answer or did not take this one.
+    func ownFeedAnswer(_ id: String) -> String? {
+        guard let card = v2.requests[id], let option = v2Accepted[id],
+              RequestAnswerRules.receipt(pending: false, accepted: true, failed: false, state: card.state) != nil else { return nil }
+        return card.options.first { $0.id == option }?.label
+    }
+
     /// The option this phone chose, by the id it is kept under (own words and Discard are no options of the request).
     func requestOption(_ card: RequestCard, id: String) -> RequestCard.Option? {
         switch id {
