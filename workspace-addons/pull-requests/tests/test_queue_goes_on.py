@@ -69,7 +69,9 @@ def test_a_running_group_holds_its_branches(ws, lost):
     make(ws, lost).run()
     assert sorted(h["branch"] for h in seen) == ["fix/1", "fix/2"]
     assert {h["repo"] for h in seen} == {"acme/app"}
-    assert url(1) in next(h["why"] for h in seen if h["branch"] == "fix/1")
+    why = next(h["why"] for h in seen if h["branch"] == "fix/1")
+    assert url(1) in why
+    assert "Do not take it out to add work: in a running group that cancels the whole group" in why
     assert store.held_branches(ws) == []  # merged: a push is welcome again
 
 
