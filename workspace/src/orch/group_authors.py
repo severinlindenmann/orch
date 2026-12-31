@@ -2,8 +2,9 @@
 
 The host hands on a member's text, file and answer with the member's own envelope, unchanged; every other
 member checks it (msgtrust). Here: the file message with that envelope, which file may still be handed to
-a member who joins later, what a member keeps and says about a copy it did not take, and the stop for a
-key in what is written into a group. The numbering, the state and the sends stay in chat_groups."""
+a member who joins later, what a member keeps and says about a copy it did not take, what the host notes
+about a member's answer it did not apply, and the stop for a key in what is written into a group. The
+numbering, the state and the sends stay in chat_groups."""
 
 from __future__ import annotations
 
@@ -11,8 +12,9 @@ import contextlib
 from datetime import datetime
 from pathlib import Path
 
-from orch import msgsig, msgtrust, phone_view, relay
+from orch import history, msgsig, msgtrust, phone_view, relay, tickets
 from orch.errors import LockBusy, Refused
+from orch.text import clean_untrusted
 
 REFUSED_TOLD_S = 3600  # the group hears at most once an hour that something of one member is not taken here
 
@@ -230,3 +232,41 @@ def tell_refused(root: Path, st: dict, m: dict) -> None:
         "update": {"kind": "note"},
     }
     chat_groups._own_sent(j, chat_groups._send(root, j["host"], "text", body, j.get("ticket")))
+
+
+def note_answer_refused(root: Path, asked: dict, m: dict, why: str) -> None:
+    """A member's answer to our question was refused. A real, current member within its rate limit, for a
+    still open question: one line in the ticket's history (once per question and sender). Anybody else (not a
+    member, closed group, over the rate limit, unknown question): the debug log only, never the ticket."""
+    from orch import chat_groups, diag
+
+    frm = str(m.get("from"))
+    short = clean_untrusted(why.removeprefix("not applied: "), 200)
+    with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
+        g = chat_groups._load(root)["hosted"].get(asked.get("group"))
+        ok = g is not None and not g["closed"] and frm in chat_groups._active(g)
+        if ok:  # the member rate limit comes before any ticket write
+            ok = (
+                chat_groups._host_ctx(g)["host_state"]["last_minute"].get(frm, {}).get("msgs", 0)
+                < chat_groups.RATE["msgs_per_min"]
+            )
+        q = next(
+            (x for x in tickets.load(root, asked["ticket"])["questions"] if x["id"] == asked["question_id"]),
+            None,
+        )
+        if not ok or q is None or q.get("answer") is not None:
+            diag.log("relay.group_answer_refused", "warn", root=root, frm=frm, why=short)
+            return
+        who = "agent:relay"
+        qid = chat_groups._line(str(asked["question_id"]), 20)
+        line = f"Answer from {chat_groups._line(frm, 60)} to {qid} not applied: {short}"
+
+        def add(t):
+            q2 = next((x for x in t["questions"] if x["id"] == asked["question_id"]), None)
+            if q2 is None or q2.get("answer") is not None:  # answered meanwhile: nothing to say
+                return
+            if any(h.get("text") == line for h in history.lines(root, t)):  # once per question and sender
+                return
+            tickets.add_history(t, who, line, "relay")
+
+        tickets.apply_op(root, asked["ticket"], add, by=who)
