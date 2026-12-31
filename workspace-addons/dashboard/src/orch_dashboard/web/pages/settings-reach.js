@@ -1,6 +1,7 @@
 'use strict';
 // ORCH-5235 (the owner's pick A): Settings > Computers, "In a customer's network", under the spare computers. Shown only
-// while the network-reach add-on is on AND a customer was added (R1.1); before that nothing here names it. Data: GET
+// while the network-reach add-on is on (R1.1); before the first customer it is one empty card with its one step (ORCH-6705,
+// the owner's pick A). Data: GET
 // /api/reach (`orch network-reach status`, the owner's session only); every click is one reach.* op, the add-on's own
 // command. The state of the switch is what the customer's computer told; only that computer decides.
 // Mockup: workspace-addons/dashboard/mockup/settings/settings-spare.html.
@@ -196,11 +197,25 @@ function reachCheck(name) {
     async () => { const r = await reachSend('reach.check', {code:code.value.trim()}, 'Both codes match.'); return {ok:true, was:r.ok}; });
 }
 
+// Before the first customer. The way to the customer's computer is the relay: without one, connecting it is the step.
+function reachFirst() {
+  const relay = array(state?.settings?.addons).some(a => a && a.name === 'relay' && a.active === true && a.detail?.connected === true);
+  const step = relay ? button('Add customer computer', 'outline sm', reachAdd)
+    : h('a', {className:'btn outline sm', href:'#settings/phone', 'data-key':'reach-relay'}, 'Open Relay settings');
+  if (relay) { step.dataset.key = 'reach-add'; step.disabled = settingsBusy.has('reach'); }
+  return h('div', {className:'card'}, h('div', {className:'empty-state', 'data-key':'reach-none'}, settingsText('strong', {}, 'No customer computer yet'),
+    settingsText('p', {}, 'A helper can then use a tool that only answers inside a customer’s network. ' + (relay ? 'You need the customer’s written ok.' : 'Connect the relay first.')), step));
+}
 function settingsReach() {
   if (!reachOn()) return null;
   reachLoad();
   const d = reachUi.data, list = array(d?.customers);
-  if (!list.length) return null;  // no customer (or not known yet): this page does not name it
+  if (!list.length) {
+    // not known yet, or not the owner: nothing. A list that was not read is never "none yet".
+    if (d ? d.owner_only : !reachUi.failed) return null;
+    return h('div', {className:'stack', 'data-key':'reach-list'}, h('h3', {className:'set-sub'}, 'In a customer’s network'),
+      d ? reachFirst() : h('div', {className:'card'}, settingsLoadFailed('reach', 'The customer computers could not be loaded.', () => { reachLoad(true); render(); }, reachUi.loading)));
+  }
   const add = button('Add customer computer', 'outline sm', reachAdd);
   add.dataset.key = 'reach-add';
   add.disabled = settingsBusy.has('reach');
