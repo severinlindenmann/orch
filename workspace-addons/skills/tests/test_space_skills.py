@@ -1,8 +1,8 @@
 """Issue 7511: a space's skills are on the Skills page under the space's name, with their switch."""
 
-from orch_skills import model
-
 from orch import spacefolder, spaces
+
+from orch_skills import model
 
 
 def _space(root, name):
