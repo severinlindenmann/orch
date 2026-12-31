@@ -2245,6 +2245,7 @@ from orch.runs_start import (  # noqa: E402, F401
     set_process_fields,
     start,
     start_prepare,
+    space_access,
     store_access,
     switch_next_turn,
     term_release,

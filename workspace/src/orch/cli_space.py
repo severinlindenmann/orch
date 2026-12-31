@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import history, nextstep, spacelead, spaces, tickets
+from orch import history, nextstep, spacefolder, spacelead, spaces, tickets
 from orch.errors import Refused
 
 _STAGE_HELP = "now, next, later or idea"
@@ -86,6 +86,10 @@ def add_parsers(sub, common) -> None:
     q.add_argument("space", help="its name or id")
     q.add_argument("text")
     q.add_argument("--add", action="store_true", help="add to the notes instead of replacing them")
+    q = ps.add_parser(
+        "folder", parents=[common], help="the space's own folder for rules, skills and docs (made if missing)"
+    )
+    q.add_argument("space", help="its name or id")
     q = ps.add_parser("finish", parents=[common], help="finish a space (open tickets stay on the list)")
     q.add_argument("space", help="its name or id")
     q = ps.add_parser("reopen", parents=[common], help="open a finished space again")
@@ -188,6 +192,8 @@ def _show_text(v: dict) -> str:
         out.append(f"Goal: {v['goal']}")
     if v.get("ends"):
         out.append(f"Ends: {v['ends']}")
+    if v.get("folder"):
+        out.append(f"Folder: {v['folder']} (its rules, skills and docs)")
     if v.get("notes"):
         first = v["notes"].strip().splitlines()[0]
         out.append(f"Notes: {first[:120]}{' ...' if len(v['notes'].strip()) > len(first[:120]) else ''}")
@@ -231,8 +237,26 @@ def dispatch(args, root: Path) -> bool:
         _out(args, {"ok": True, "space": sp}, f"Made the space {_head(sp)}")
         return True
     if cmd == "show":
-        v = spaces.view(root, spaces.resolve(root, args.space))
-        _out(args, v, _show_text(v))
+        sp = spaces.resolve(root, args.space)
+        v = spaces.view(root, sp)
+        folder = spacefolder.path_of(root, sp)
+        text = _show_text(v)
+        if folder is not None:
+            v["folder_path"] = str(folder)
+            v["skills"] = [{**s, "path": str(s["path"])} for s in spacefolder.skills(root, sp)]
+            on = [s["name"] for s in v["skills"] if s["on"] and not s["clash"]]
+            text += f"\nIts rules: {folder / 'AGENTS.md'}; docs: {folder / 'docs'}"
+            text += f"; skills: {', '.join(on) or 'none'}"
+        _out(args, v, text)
+        return True
+    if cmd == "folder":
+        sp, folder = spacefolder.make(root, args.space, by)
+        _out(
+            args,
+            {"ok": True, "space": sp, "folder": str(folder)},
+            f"The folder of {sp['name']}: {folder}\nIts rules go in AGENTS.md, a skill in "
+            "skills/<name>/SKILL.md, what stays true in docs/.",
+        )
         return True
     if cmd == "edit":
         sp = spaces.edit(root, args.space, by, name=args.name, goal=args.goal, ends=args.ends, icon=args.icon)
