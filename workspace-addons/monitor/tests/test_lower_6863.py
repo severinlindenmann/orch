@@ -351,6 +351,42 @@ def test_orch_takes_the_add_on_with_its_documentation_page():
     assert addons.parse_manifest(Path(lower.__file__).with_name("orch-addon.toml"))["name"] == "monitor"
 
 
+def test_the_page_says_it_in_plain_words():
+    from orch_monitor import charts, words
+
+    w, when = {"programs": "node"}, {"metric": "cpu_pct", "over": 600, "for": "1m"}
+    say = lambda watch, when, then: words.rule_sentence({"watch": watch, "when": when, "then": then})
+    first = "When node programs use over 600 % of a processor core for 1 minute, Monitor "
+    assert say(w, when, {"do": "lower"}) == first + "slows them down."
+    assert say(w, when, {"do": "suggest", "offer": "lower"}) == first + "suggests slowing them down."
+    assert say(w, when, {"do": "suggest"}) == first + "suggests stopping them."
+    b = next(r for r in rules.BUILTIN if r["id"] == "b-load-lower")
+    assert words.rule_sentence(b).endswith("Monitor suggests slowing the busiest helper programs down.")
+    titles = {"r_a": "Films"}
+    a = {"rule": "r_a", "do": "lower", "names": ["node"], "target": "programs:r_a"}
+    assert charts.action_line(a, titles) == "Films: Slowed down: node."
+    assert (
+        charts.action_line({"rule": "r_a", "do": "raise", "names": ["node"]}, titles)
+        == "Films: Full speed again: node."
+    )
+
+
+def test_an_open_offer_stands_on_top_of_the_page_until_it_is_taken():
+    from orch_monitor import words
+
+    comp = {"id": "this", "cpu": {"busy": 99}, "memory": {"pressure": "low"}, "disks": [], "up": True}
+    g = {"computer": "this", "ticket": "PIL-6", "can_lower": "s_1"}
+    s = words.sentence({"groups": [g]}, comp)
+    assert s["say"] == "The programs of PIL-6 use a lot of the processor."
+    assert [(a["label"], a["verb"], a["target"]) for a in s["actions"]] == [("Slow down", "lower", "s_1")]
+    assert words.sentence({"groups": [{**g, "slowed": "t_1"}]}, comp)["actions"] == []
+    held = words.sentence({"groups": [g], "hold": {"on": True, "why": "processor"}}, comp)  # really overloaded
+    assert held["say"] == "New helpers wait to start: the processor is overloaded."
+    assert held["more"].startswith("The programs of PIL-6 use a lot of it.") and held["actions"][0]["verb"] == "lower"
+    short = words.sentence({"groups": [g], "hold": {"on": True, "why": "memory"}}, comp)
+    assert short["actions"] == []  # slowing down frees no memory
+
+
 def test_a_wider_rule_puts_its_card_and_a_rule_elsewhere_offers_nothing_here(env, capsys):
     from orch_monitor import trycard, words
 

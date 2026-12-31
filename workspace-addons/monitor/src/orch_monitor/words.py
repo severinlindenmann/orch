@@ -176,6 +176,7 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
     hold = status.get("hold") or {}
     groups = [g for g in status.get("groups") or [] if g.get("computer") == cid]
     stoppable = sorted((g for g in groups if g.get("can_stop")), key=lambda g: -float(g.get("memory_gb") or 0))
+    slow = next((g for g in groups if g.get("can_lower") and not g.get("slowed")), None)
     disk = main_disk(computer)
     d_tone = disk_tone(disk) if disk else CALM
     m_tone = memory_tone(computer.get("memory") or {})
@@ -204,6 +205,8 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
         say, tone = "Memory is under pressure.", FULL
     elif d_tone == NEAR:
         say, tone = f"The disk is getting full: {gb(disk.get('free_gb'))} free.", NEAR
+    elif slow:
+        say, tone = f"The programs of {slow.get('ticket')} use a lot of the processor.", NEAR
     elif m_tone == NEAR or cpu_tone((computer.get("cpu") or {}).get("busy")) != CALM:
         say, tone = f"{computer.get('name') or 'The computer'} is busy, but nothing needs you.", NEAR
     elif missing_numbers(computer) and not (cid == "this" and missing_numbers(computer) == "processor number"):
@@ -213,7 +216,13 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
     else:
         say, tone = "All fine: nothing needs you.", CALM
 
-    if tone != CALM and stoppable and (m_tone != CALM or hold.get("why") == "memory"):
+    held = hold.get("why") if hold.get("on") and cid == "this" else None
+    if slow and (held == "processor" or say.startswith("The programs of ")):
+        if held:
+            more.append(f"The programs of {slow.get('ticket')} use a lot of it.")
+        more.append("Slowed down, they go on running and other programs go first.")
+        actions.append({"label": "Slow down", "verb": "lower", "target": slow["can_lower"], "primary": True})
+    if tone != CALM and stoppable and not actions and (m_tone != CALM or hold.get("why") == "memory"):
         g = stoppable[0]
         stop = g.get("stop") or {}
         n = int(stop.get("count") or 0)
@@ -224,7 +233,6 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
         days = days_word(disk.get("full_in_days"))
         bit = f"The disk is full {days} at this pace" if days else f"The disk has {gb(disk.get('free_gb'))} free"
         more.append(bit + (f"; {gb(can_go)} of finished helper folders can go." if can_go else "."))
-    held = hold.get("why") if hold.get("on") and cid == "this" else None
     # removing folders frees disk only: offered when the disk is what hurts, never for a busy processor or memory
     if can_go and (d_tone != CALM or held == "disk"):
         actions.append({"label": f"See what can go ({gb(can_go)})", "show": "can-go", "primary": not actions})
@@ -574,6 +582,10 @@ def rule_sentence(rule: dict[str, Any]) -> str:
         act = "Monitor stops them"
         if keep:
             act = f"Monitor stops the {first} until {keep} are left" if first else f"Monitor stops all but {keep}"
+    elif do == "lower":
+        act = "Monitor slows them down"
+    elif do == "suggest" and then.get("offer") == "lower":
+        act = f"Monitor suggests slowing {'them' if kind == 'programs' else 'the busiest helper programs'} down"
     elif do == "clean":
         entry = then.get("entry")
         # "them" only when the rule removes what it watches; else say what goes
