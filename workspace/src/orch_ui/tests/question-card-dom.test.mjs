@@ -237,7 +237,7 @@ test('facts: a title, label and value rows, the rest behind one click, the main 
 });
 
 // ORCH-6592: words typed as an own answer were gone after a reload and after another page
-function mountOwn(drafts, send = async () => ({status: 200}), more = {}) {
+function mountOwn(drafts, send = async () => ({status: 200}), more = {}, plain = true) {
   const w = {};
   globalThis.window = w;
   delete require.cache[require.resolve('../static/question-card-state.js')];
@@ -248,7 +248,7 @@ function mountOwn(drafts, send = async () => ({status: 200}), more = {}) {
   const storage = {getItem: () => null, setItem() {}, removeItem() {}}, later = [];
   const clock = {setTimeout: f => later.push(f), clearTimeout: id => { later[id - 1] = null; }, now: () => 0};
   const question = {ticket: 't_1', id: 'q1', title: 'Which colour?', text: '', options: [{text: 'Blue'}, {text: 'Red'}], ...more};
-  const mounted = w.QuestionCard.mount(host, question, {plain: true, storage, drafts, clock, send});
+  const mounted = w.QuestionCard.mount(host, question, {plain, storage, drafts, clock, send});
   const one = tag => host.all(n => n.tag === tag).at(-1);
   const type = text => { const box = one('textarea'); box.value = text; box.listeners.input.forEach(f => f({})); };
   const submit = () => one('form').listeners.submit[0]({preventDefault() {}});
@@ -288,4 +288,45 @@ test('words refused as a password are not kept, and a tile card keeps none', asy
   tiles.type('Take it later');
   assert.equal(tab.m.size, 0);
   assert.equal(tiles.one('form').hidden, true);
+});
+
+// ORCH-6916: Send back at a Factory stop went at once; the helper had to guess what was wrong
+for (const plain of [true, false]) {
+  test('a choice with a field opens it first; empty sends the choice, words go behind its prefix' + (plain ? ' (ticket page)' : ''), async () => {
+    const sent = [], ask = {label: 'What should change? You can leave it empty.', prefix: 'Send back: '};
+    const mount = () => {
+      const card = mountOwn(tabStore(), async a => { sent.push(a); return {status: 200}; }, {options: [{text: 'Ship it'}, {text: 'Send back', ask}]}, plain);
+      const back = () => card.host.all(n => n.tag === 'button' && n.children.some(c => c.textContent === 'Send back' || c.children.some(x => x.textContent === 'Send back')))[0];
+      const form = () => card.host.all(n => n.tag === 'form' && n.id.includes('-ask'))[0];
+      return {...card, back, form, send: () => form().listeners.submit[0]({preventDefault() {}}), phase: () => card.mounted.state.getState().phase};
+    };
+    let card = mount();
+    assert.equal(card.form().hidden, true);
+    card.back().click();
+    assert.equal(card.form().hidden, false);
+    assert.equal(card.back().attrs['aria-expanded'], 'true');
+    assert.notEqual(card.phase(), 'pending', 'the first press sends nothing');
+    assert.equal(card.form().children[0].textContent, ask.label);
+    card.send(); await card.fire();
+    assert.deepEqual(sent, ['Send back']);
+    card = mount();
+    card.back().click();
+    const input = card.form().children[1];
+    input.value = ' ship it '; input.listeners.input[0]();
+    card.send(); card.press('Undo');
+    assert.equal(card.form().children[1].value, ' ship it ', 'Undo brings the words back');
+    assert.equal(card.form().hidden, false);
+    card.send(); await card.fire();
+    assert.deepEqual(sent, ['Send back', 'Send back: ship it']);
+  });
+}
+
+test('facts with a warning: the Needs you line, the question, what cannot be undone, then the rows (ORCH-6916)', () => {
+  const facts = {warn: 'This cannot be undone.', asks: true, rows: [['Undo', ['Call the printer']]]};
+  const card = mountOwn(tabStore(), undefined, {title: 'Send it?', facts}, false);
+  const words = card.host.children[0].children.map(n => n.textContent || n.tag);
+  assert.deepEqual(words.slice(0, 4), ['div', 'Send it?', 'This cannot be undone.', 'dl']);
+  assert.ok(card.host.all(n => n.textContent === 'Needs you').length);
+  const none = mountOwn(tabStore(), undefined, {title: 'Send it?', facts: {rows: []}}, false);
+  assert.equal(none.host.all(n => n.tag === 'dl').length, 0);
 });

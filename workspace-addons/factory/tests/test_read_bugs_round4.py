@@ -62,6 +62,14 @@ def test_own_words_at_a_stop_reach_the_helper(ws, run):
     assert step["step"] == "work" and step["comments"] == ["Make the button green"]
 
 
+def test_what_should_change_reaches_the_helper_and_never_counts_as_a_yes(ws, run):
+    """ORCH-6916: the card's field sends "Send back: <words>"; the helper reads the words only."""
+    order, stop = waiting_stop(ws, run)
+    core(ws, "answer", order, stop, "Send back: continue", "--by", "human:anna")
+    step = run("next", order)
+    assert step["step"] == "work" and step["comments"] == ["continue"]
+
+
 def test_own_words_on_start_reach_the_helper_and_start_nothing(ws, run):
     order = run("idea", "Booking page")["order"]
     q = run("propose", order, "--file", "-", data=run_proposal())["question"]
