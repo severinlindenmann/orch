@@ -2778,7 +2778,8 @@ async function appAction(control) {
     return;
   }
   if (control.dataset.native === 'app-open') {
-    if (app.link) window.open(app.link, '_blank', 'noopener,noreferrer');
+    if (!app.link) { window.orch.toast('This app has no link saved on this computer.', 'error'); return; }
+    window.open(app.link, '_blank', 'noopener,noreferrer');
     return;
   }
   appSettings(app);
@@ -3174,7 +3175,7 @@ async function sharedLinkAction(control) {
     return;
   }
   if (control.dataset.native === 'link-open') {
-    if (!link.link) return;
+    if (!link.link) { window.orch.toast('This file has no link saved on this computer.', 'error'); return; }
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }

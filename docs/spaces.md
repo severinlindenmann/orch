@@ -13,7 +13,10 @@ In the dashboard, open **Spaces**.
 2. In **Work**, type in **Add a task and press Enter** and choose where it lands (Now, Next, Later or Ideas). This
    makes a to-do, a one-line item that is not a ticket yet. A pasted screenshot goes with it.
 3. On the **Files** or **Links** tab, open **Space notes** and write who it is for, what matters, what to avoid.
-   Every helper in the space reads them first.
+   A helper on a ticket of the space, and the space's lead, get the name, goal and notes in their start text. A
+   conversation that goes on hears of them again when they change or the ticket moves. The notes are background and
+   never give a permission. The whole part is at most about 2,000 characters; the helper reads longer notes with
+   `orch space show <space> --json`.
 4. Add rows to **Run now** and press **Start** (the button shows how many, for example **Start 3**). Each to-do
    becomes a ticket and gets its own helper. You can set one to run after another. Rows over the limit wait for a
    free helper. A file that cannot go on the new ticket stays in the space, on a to-do named

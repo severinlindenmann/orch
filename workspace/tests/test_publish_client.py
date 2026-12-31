@@ -1167,7 +1167,7 @@ def test_view_counts_apps_and_gives_them_open(proj, run, pub, monkeypatch):
     opened = {"label": "Open", "action": {"op": "app.open", "args": {"name": "tracker"}}}
     pin = {"label": "Pin", "action": {"op": "app.pin", "args": {"name": "tracker"}}}
     tracker, old, napper = apps["items"]["tracker"], apps["items"]["old"], apps["items"]["napper"]
-    assert tracker["actions"] == [copy, opened, settings, pin]
+    assert tracker["actions"] == [opened, copy, settings, pin]
     assert tracker["meta"] == ["Kept"]
     assert tracker["chips"] == [{"label": "Anyone with the link", "tone": "warn"}]
     assert tracker["subtitle"].startswith("Running \u00b7 Docker app \u00b7 Published ")
@@ -1244,8 +1244,8 @@ def test_publish_view_with_a_running_app_passes_the_view_check(tmp_path, monkeyp
     assert checked is not None
     (app_row,) = rows(checked, "app")
     assert [a["action"]["op"] for a in app_row["actions"]] == [
-        "app.copy",
         "app.open",
+        "app.copy",
         "app.settings",
         "app.pin",
     ]

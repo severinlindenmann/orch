@@ -78,3 +78,75 @@ def test_the_wrapper_lifts_itself_before_it_reads_its_secret_environment(monkeyp
     with pytest.raises(Refused):  # an unknown run is refused after the lift
         cli_run._wrap_cmd(tmp_path, ["r_aaaaaaaaaaaa", "--ticket", "t_abcdef", "--agent", "claude", "--"])
     assert order == ["lift"]
+
+
+# ---- ORCH-6863: a workspace whose helpers give way to other programs
+
+
+@pytest.fixture
+def low_ws(tmp_path, monkeypatch):
+    from orch import config
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "config.toml").write_text("[workspace]\n", encoding="utf-8")
+    monkeypatch.delenv(normalprio.ENV_BACK, raising=False)
+    assert config.helpers_priority(tmp_path) == "normal"
+    config.set_helpers_priority(tmp_path, "low")
+    assert config.helpers_priority(tmp_path) == "low"
+    return tmp_path
+
+
+def test_a_helper_of_a_low_workspace_runs_again_through_the_clamp_once(low_ws, monkeypatch):
+    seen = []
+    normalprio.step_back(low_ws, execve=lambda *a: seen.append(a), platform="darwin")
+    ((path, cmd, env),) = seen
+    assert path == cmd[0] == normalprio.TASKPOLICY and cmd[1:4] == ["-c", "utility", sys.executable]
+    assert cmd[4:] == sys.orig_argv[1:] and env[normalprio.ENV_BACK] == "1"
+    monkeypatch.setenv(normalprio.ENV_BACK, "1")  # the second start: go on, and do not pass the mark on
+    normalprio.step_back(low_ws, execve=lambda *a: seen.append(a), platform="darwin")
+    assert len(seen) == 1 and normalprio.ENV_BACK not in os.environ
+
+
+def test_a_normal_workspace_and_a_failed_clamp_change_nothing(low_ws):
+    from orch import config
+
+    def boom(*a):
+        raise OSError("no taskpolicy")
+
+    normalprio.step_back(low_ws, execve=boom, platform="darwin")  # goes on at normal priority
+    config.set_helpers_priority(low_ws, "normal")
+    normalprio.step_back(low_ws, execve=lambda *a: pytest.fail("clamped"), platform="darwin")
+
+
+def test_linux_uses_nice(low_ws, monkeypatch):
+    seen = []
+    monkeypatch.setattr(normalprio.hostslots, "lower_priority", seen.append)
+    normalprio.step_back(low_ws, execve=lambda *a: None, platform="linux")
+    assert seen == ([10] if hasattr(os, "nice") else [])
+
+
+def test_only_a_person_changes_it(low_ws):
+    from orch import settingrules
+
+    for v in ("normal", "low"):
+        with pytest.raises(Refused, match="Only a person"):
+            settingrules.guard(low_ws, "workspace.helpers_priority", v, "agent:claude")
+    settingrules.guard(low_ws, "workspace.helpers_priority", "normal", "human:me")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
+def test_the_real_clamp_and_its_children(low_ws):
+    """The whole way in a process of its own: clamped (20), and a program it starts too."""
+    import subprocess
+
+    code = (
+        "import os,subprocess;from pathlib import Path;from orch import normalprio as n;"
+        "n.step_back(Path(os.environ['WS']));"
+        "print(n.priority(os.getpid()), subprocess.run(['/bin/sh','-c','ps -o pri= -p $$'],"
+        "capture_output=True,text=True).stdout.strip(), 'ORCH_PRIORITY_LOWERED' in os.environ)"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+    r = subprocess.run(
+        [sys.executable, "-c", code], env={**env, "WS": str(low_ws)}, capture_output=True, text=True
+    )
+    assert r.stdout.split() == ["20", "20", "False"], r.stderr

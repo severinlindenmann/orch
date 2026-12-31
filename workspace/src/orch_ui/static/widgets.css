@@ -4212,6 +4212,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-ticket h3{margin:0;font-size:var(--fs-body);font-weight:500}
 .mon-ticket h3 a{display:inline-block;max-width:100%;padding-block:var(--s1);vertical-align:top}
 .mon-ticket p{margin:0}
+.mon-ticket>.btn{align-self:start}
 .mon-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);grid-column:1 / -1}
 .mon-feed{display:grid}
 .mon-feed .list-row{align-items:flex-start;gap:var(--s3)}

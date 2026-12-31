@@ -55,6 +55,7 @@ def plan(
     hooks_file: str | None = None,
     model_hint: str | None = None,
     prepare: bool = False,
+    tell: bool = True,
 ) -> dict:
     """Resume or fresh, decided here once: resume only when the adapter can, this ticket has a session for
     this agent on this machine, and --fresh is not set. prepare: a prepare-only run (always fresh, the small
@@ -195,6 +196,10 @@ def plan(
         argv = adapters.render(name, "fresh", mode, v, root)
         if argv is None:
             raise runs.Refused(f"'{name}' cannot run in {mode} mode here.")
+    if tell and prompt is None:  # tell=False: the text is only shown (`orch run argv`)
+        from orch import spacebrief
+
+        spacebrief.remember(root, ticket, name, sid if resumed else new_session)
     argv = store_access(argv, name, root, runs.workdir_for(root, runs.read(root, tid), tid), tid)
     # ORCH-4405: the workspace's MCP server list (workspace + admin) goes to whichever tool runs
     from orch import mcplist

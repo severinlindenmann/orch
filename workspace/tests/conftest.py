@@ -755,7 +755,9 @@ def stray_tmux(under: str) -> list[str]:
     Windows has neither tmux nor /bin/ps: nothing can be left behind there."""
     if sys.platform == "win32" or not os.path.exists("/bin/ps"):
         return []
-    out = subprocess.run(["/bin/ps", "-axo", "command="], check=False, capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["/bin/ps", "-axo", "command="], check=False, capture_output=True, text=True, errors="replace"
+    ).stdout
     return sorted(
         {
             m.group(1)
