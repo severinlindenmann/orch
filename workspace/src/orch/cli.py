@@ -3190,9 +3190,12 @@ def _main(argv: list[str] | None, watchdog) -> int:
             "cli.command", "info", root=root, command=argv[0] if argv else "", sub=_sub_word(argv)
         ):
             _resolve_keys(args, root)  # inside: a ticket that is not found is in the debug log too
-            from orch import linkkeys
+            if any("/f/" in a or "/a/" in a for a in argv):  # a publish link may be in it
+                from orch import linkkeys
 
-            linkkeys.check_command(root, typed)  # ORCH-6867: a helper never writes a link that cannot open
+                linkkeys.check_command(
+                    root, typed
+                )  # ORCH-6867: a helper never writes a link that cannot open
             run(args)
         if not want_json:
             line = nextstep.hint(nextstep.leaf_path(parser, args), getattr(args, "_next_data", None), args)

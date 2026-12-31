@@ -181,9 +181,7 @@ def refuse_cut(root: Path | None, body) -> None:
 
 # The commands that write words a person reads. Not the ones that search, list or scan: they may name a cut
 # link.
-WRITES = frozenset(
-    {"ask", "answer", "chat", "check", "lessons", "log", "ref", "relay", "rules", "ticket", "wait"}
-)
+WRITES = frozenset({"ask", "answer", "chat", "check", "log", "ref", "relay", "rules", "ticket", "wait"})
 _ONLY_LOOKS = frozenset({"list", "show", "find", "search", "for", "rm", "tree", "set", "merge", "wait"})
 # what was there before and a command that ran: not new words for the person
 _NOT_WORDS = frozenset({"was", "ran", "command"})
