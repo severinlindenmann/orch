@@ -223,13 +223,14 @@ def _ticket_text(t: dict) -> str:
 def same_thing(root: Path, note: str, expected: str) -> dict | None:
     """The ticket this report belongs to: an open ticket, or a finished one whose change is merged but not
     released yet (ORCH-87). Best effort and strict: most of the report's words must be in the ticket.
-    Returns {"ticket", "key", "why"} or None."""
+    Returns {"ticket", "key", "why"}, {"wait": True, "key"} when only a finished ticket fits and GitHub cannot
+    say now whether its fix is released, or None."""
     mine = _words_of(f"{note} {expected}")
     if len(mine) < JOIN_MIN_WORDS:
         return None
     from orch import released
 
-    best = None
+    best = waits = None
     for t in tickets.list_all(root):
         status = t.get("status")
         if (
@@ -246,13 +247,15 @@ def same_thing(root: Path, note: str, expected: str) -> dict | None:
             continue
         if status in FINISHED or status == "done":
             rel = released.ticket_release(t)
+            if not rel and released.unreadable(t):
+                waits = {"wait": True, "key": t.get("key")}
             if not rel or rel.get("state") != "merged":
                 continue  # released (or unknown): a new report may be a new problem
             why = "its fix is merged, not released yet"
         else:
             why = "it is still open"
         best = (share, {"ticket": t["id"], "key": t.get("key"), "why": why})
-    return best[1] if best else None
+    return best[1] if best else waits
 
 
 def _relay_ready(root: Path) -> bool:
@@ -343,7 +346,15 @@ def run_pass(root: Path, *, dry_run: bool = False, now: float | None = None) -> 
             return _pass(root, dry_run, now)
     except Refused as e:
         if "busy" in str(e):
-            return {"busy": True, "opened": [], "skipped": [], "relay": {}, "closed": [], "joined": []}
+            return {
+                "busy": True,
+                "opened": [],
+                "skipped": [],
+                "relay": {},
+                "closed": [],
+                "joined": [],
+                "waiting": [],
+            }
         raise
 
 
@@ -353,6 +364,7 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
     res: dict = {
         "opened": [],
         "joined": [],
+        "waiting": [],  # reports left for a later pass
         "skipped": [],
         "relay": _relay_pass(root, state, now, dry_run),
         "closed": [],
@@ -385,6 +397,9 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
         title = _title(folder, man, note)
         wish = man.get("about") == "feature"
         join = None if wish or o else same_thing(root, note, expected)
+        if join and join.get("wait"):  # not marked seen: a later pass asks again
+            res["waiting"].append({"ref": ref, "key": join["key"]})
+            continue
         if join:
             res["joined"].append({"ref": ref, **join})
             if not dry_run:
@@ -432,6 +447,10 @@ def text(res: dict) -> str:
     out += [
         f"Report {r['ref']} added to {r.get('key') or r['ticket']} ({r['why']})"
         for r in res.get("joined", [])
+    ]
+    out += [
+        f"Report {r['ref']} waits: GitHub cannot say now whether the fix of {r['key']} is released"
+        for r in res.get("waiting", [])
     ]
     out += [f"Skipped {r['ref']}: a relay copy of the own report {r['copy_of']}" for r in res["skipped"]]
     for p in (res.get("relay") or {}).get("taken") or []:

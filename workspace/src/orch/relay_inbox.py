@@ -193,11 +193,14 @@ def _tell_not_taken(root: Path, m: dict) -> None:
 NOT_TAKEN = "Not started: their orch could not take this task in. Ask them, or send it again in other words."
 
 
+NOT_READABLE = "It is not in a form orch can read."
+
+
 def _why_not_used(e: BaseException) -> str:
     """The reason in words for the person: orch's own refusal (it names a kind and a field, never a value),
     else one plain line (another error's text may quote the message)."""
     if not isinstance(e, Refused):
-        return "It is not in a form orch can read."
+        return NOT_READABLE
     extra = getattr(e, "extra", None)
     said = extra.get("plain") if isinstance(extra, dict) else None
     return " ".join(clean_untrusted(str(said or e), 300).split())
@@ -645,7 +648,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         messages, cut = relay._inbox_pages(root, wait)
     relay_ms = max(clock, default=None)  # our own clock may be behind: a laptop that just woke (ORCH-5840)
     later = _unsettled_device_writes(root, messages) if cut else set()
-    from orch import keepkey, msgtrust
+    from orch import group_authors, keepkey, msgtrust
 
     d = root / ".orch" / "inbox"
     ok = []
@@ -664,7 +667,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         # message is ever saved where the rest of orch reads it (ORCH-1202)
         try:
             v = msgtrust.check_incoming(root, m, hold_unlisted=True, relay_ms=relay_ms)
-        except Refused as e:  # the trust list cannot be read: leave it on the relay for the next pull
+        except (Refused, ValueError) as e:  # a list of ours cannot be read: left there for the next pull
             relay.log_send_failure(root, "check of a received message", e)
             continue
         if v.kind == "held" and msgtrust.holds_kept_key(m):
@@ -698,10 +701,12 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
             if v.code == "expired":
                 late.append(m)
-            if v.group_copy:  # its number in the group is used up: a line of ours says so in its place
-                notice = _group_refused(root, m, v.code)
-                if notice is not None and not _saved_here(root, notice):
-                    v = msgtrust.Verdict("notice", v.code, notice)
+            # its number in the group is used up: a line of ours says so in its place
+            notice = group_authors.notice_for(root, m, v)
+            if notice is not None and not _saved_here(root, notice):
+                v = msgtrust.Verdict("notice", v.code, notice)
+            elif v.code == msgtrust.UNREADABLE and notice is None:  # no group to say it in: on Home
+                _note_set_aside(root, m, NOT_READABLE)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -729,6 +734,9 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull
             relay.log_send_failure(root, "saving a received message", e)
             acked.remove(m["id"])
+            continue
+        except (ValueError, TypeError, RecursionError):  # no file can hold it: the ones behind it go on
+            _note_set_aside(root, m, NOT_READABLE)
             continue
         arrival[m["id"]] = n
         ok.append(m)
@@ -1579,7 +1587,7 @@ def _group_step(root: Path, m: dict) -> dict | None:
     """The group rules before the normal ones: None (not a group message, or an answer or delegate the normal
     rules go on with), or {"handled", "auto", "note", "applied"}. An allow that carries body.group is dropped
     (the host matches an allow by reply_to, never by group content: G10)."""
-    from orch import chat_groups
+    from orch import chat_groups, group_authors
 
     if m.get("type") == "allow" and relay.msg_group(m):
         with relay.locked(root):
@@ -1592,30 +1600,29 @@ def _group_step(root: Path, m: dict) -> dict | None:
         }
     if not chat_groups.is_group_message(m):
         return None
+    if isinstance(m.get("refused"), dict) and m["refused"].get("unreadable"):  # ours (notice_for)
+        if not group_authors.put_aside(root, m):  # no group to say it in: on Home
+            _note_set_aside(root, m, NOT_READABLE)
+        return {
+            "handled": True,
+            "auto": True,
+            "note": f"set aside, not handled: {NOT_READABLE}",
+            "applied": None,
+        }
     try:
         res = chat_groups.receive(root, m)
     except (relay.Transient, LockBusy):
         raise
-    except (Refused, OSError, KeyError, TypeError, ValueError) as e:
+    except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError) as e:
         if not _bad_message(e):
             raise
-        return {
-            "handled": True,
-            "auto": True,
-            "note": f"dropped: {clean_untrusted(str(e), 200)}",
-            "applied": None,
-        }
+        why = clean_untrusted(str(e), 200) if isinstance(e, Refused) else NOT_READABLE
+        res = {"handled": True, "auto": True, "dropped": True, "note": f"dropped: {why}", "applied": None}
+    if res and res.get("dropped") and m["body"].get("own_seq") is not True:
+        # its number is used up: the later lines do not wait (ORCH-6807). An own_seq stub is only a number:
+        # the line itself may still come
+        group_authors.put_aside(root, m)
     return None if res is None or res.get("pass") else res
-
-
-def _group_refused(root: Path, m: dict, code: str) -> dict | None:
-    from orch import group_authors
-
-    try:
-        return group_authors.refused_notice(m, code)
-    except (Refused, KeyError, TypeError, ValueError, AttributeError) as e:  # never fails the pull
-        relay.log_send_failure(root, "the note that a group message was not taken", e)
-        return None
 
 
 def _group_denied(root: Path, mid: str) -> None:
