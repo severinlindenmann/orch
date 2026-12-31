@@ -194,12 +194,15 @@ def send_waiting(root: Path, lessons: list[dict]) -> int:
         todo = [r for r in lessons if r.get("target") == "orch" and not r.get("sent")]
         if not todo or not _may_report(root):
             return 0
-        from orch import cli_report
+        from orch import cli_report, relay_problems
+        from orch.errors import Refused as ShareRefused
 
-        for r in reversed(todo[-SEND_MAX:]):
-            ref = store.get(root, r["id"]).get("report")
+        for r, ref in _to_try(root, todo)[:SEND_MAX]:
             if ref:
-                _share_saved(root, ref)
+                try:
+                    relay_problems.share(root, ref)
+                except ShareRefused:  # one that never goes out holds back no other
+                    continue
             else:
                 res = cli_report.report(root, "problem", f"Lesson about orch: {r['text']}", content=False)
                 ref = res["ref"]
@@ -212,13 +215,17 @@ def send_waiting(root: Path, lessons: list[dict]) -> int:
     return sent
 
 
-def _share_saved(root: Path, ref: str) -> None:
-    """Share a report an earlier try saved; raises while that still fails. Nothing to do when the person
-    deleted it, or the relay is off now (the report stays here, where reports become tickets)."""
-    from orch import cli_report, diag_report, relay_problems
+def _to_try(root: Path, todo: list[dict]) -> list[tuple[dict, str | None]]:
+    """(lesson, the report an earlier try saved), those never tried first, then oldest first. A saved report
+    waits while the relay is off; one the person deleted is not made again."""
+    from orch import cli_report, diag_report
 
-    if diag_report.is_kept(diag_report.reports_dir(root) / ref) and cli_report._relay_ready(root):
-        relay_problems.share(root, ref)
+    ready, out = cli_report._relay_ready(root), []
+    for r in reversed(todo):
+        ref = store.get(root, r["id"]).get("report")
+        if not ref or (ready and diag_report.is_kept(diag_report.reports_dir(root) / ref)):
+            out.append((r, ref))
+    return sorted(out, key=lambda row: bool(row[1]))
 
 
 # --- what a ticket gets ------------------------------------------------

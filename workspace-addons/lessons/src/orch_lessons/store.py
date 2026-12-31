@@ -495,6 +495,8 @@ def edit(root: Path, lid: str, text: str, by: str) -> dict:
             if r["id"] != lid and same_text(r["text"], text):
                 raise Refused(f"Already saved as {r['id']}. Remove one of them: orch lessons rm {lid}")
         row["text"] = text
+        row["_meta"].pop("report", None)  # a report saved with the old text is never shared (R5.2)
+        row["_keys"] = [k for k in row["_keys"] if k != "report"]
         row["_meta"]["changed_by"] = by
         row["_meta"]["changed_at"] = now()
         _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
