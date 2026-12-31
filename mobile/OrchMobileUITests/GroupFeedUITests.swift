@@ -42,8 +42,10 @@ final class GroupFeedUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch.exists)
         XCTAssertGreaterThan(app.staticTexts.matching(NSPredicate(format: "label == %@", "Home")).count, 0, "who wrote it")
         // the room opens at the open question (ORCH-6785); the file is further down, at the newest lines
-        let jump = app.buttons["jump-latest"]
-        if jump.waitToTap(timeout: 5) { jump.tap(); XCTAssertTrue(jump.waitForNonExistence(timeout: Self.slow)) }
+        // by element(): with an unread count the button's own id is "jump-latest-jump-latest" (ORCH-6821)
+        let jump = element(app, "jump-latest")
+        XCTAssertTrue(jump.waitForExistence(timeout: Self.slow), "opened above the newest lines")
+        jump.tap(); XCTAssertTrue(jump.waitForNonExistence(timeout: Self.slow))
         try snap(app, "normal-room")
         let file = app.buttons.matching(NSPredicate(format: "label == %@", "Open Car tax letter")).allElementsBoundByIndex.last
         let picture = try XCTUnwrap(file, "the file of a line")
