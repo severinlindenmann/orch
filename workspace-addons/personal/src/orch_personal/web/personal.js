@@ -1453,14 +1453,27 @@
   }
 
   // --- dialogs ---------------------------------------------------------------------------------------------
-  function openFolder() { $('folder-error').hidden = true; $('folder-dialog').showModal(); $('folder-path').focus(); }
+  // the form, or (ORCH-6912) the word that everybody here can read this folder under Files
+  function folderStep(inside) {
+    $('folder-form').hidden = !!inside; $('folder-inside').hidden = !inside; $('folder-error').hidden = true;
+    if (!inside) { $('folder-path').focus(); return; }
+    $('folder-inside-where').textContent = inside.inside; $('folder-inside-text').textContent = inside.text;
+    $('folder-another').focus();
+  }
+  function openFolder() { $('folder-dialog').showModal(); folderStep(null); }
   $('folder-cancel').addEventListener('click', () => $('folder-dialog').close());
-  $('folder-ok').addEventListener('click', async () => {
+  $('folder-another').addEventListener('click', () => folderStep(null));
+  $('folder-ok').addEventListener('click', () => useFolder(false));
+  $('folder-anyway').addEventListener('click', () => useFolder(true));
+  async function useFolder(anyway) {
     const path = $('folder-path').value.trim();
     if (!path) { $('folder-error').textContent = 'Type the folder of your notes.'; $('folder-error').hidden = false; return; }
-    try { await act('folder', {path}); $('folder-dialog').close(); today = null; say('Notes reads this folder now.'); location.hash = '#notes'; route(); }
-    catch (e) { $('folder-error').textContent = e.message; $('folder-error').hidden = false; }
-  });
+    try {
+      const r = await act('folder', anyway ? {path, anyway} : {path});
+      if (r && r.inside) { folderStep(r); return; }
+      $('folder-dialog').close(); today = null; say('Notes reads this folder now.'); location.hash = '#notes'; route();
+    } catch (e) { folderStep(null); $('folder-error').textContent = e.message; $('folder-error').hidden = false; }
+  }
   async function openUse(n) {
     useFrom = n;
     $('use-what').textContent = (n.chat ? 'WhatsApp chat: ' : {meetings: 'Meeting: ', mail: 'Mail: ', messages: 'Chat: '}[n.part] || 'Note: ') + n.title;

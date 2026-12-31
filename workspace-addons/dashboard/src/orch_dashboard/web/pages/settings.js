@@ -1011,6 +1011,9 @@ function copyOnBody(copy) {
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
     copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,
+    copy.back && copy.last_ok ? h('div', {className:'card-row set-item', 'data-key':'copy-back'}, h('div', {className:'grow'}, h('h3', {}, 'Get it back on a new computer'),
+      h('p', {className:'meta'}, 'Install orch, open an empty folder, run this line and type the recovery code.'), h('p', {className:'mono', 'data-key':'copy-back-line'}, copy.back)),
+      h('button', {type:'button', className:'btn outline sm', 'aria-label':'Copy the line that gets it back', 'data-copy-text':copy.back}, 'Copy')) : null,
     row('copy-not', 'Not in the copy', 'Settings, passwords and keys. On a new computer you set these up again.'),
     row('copy-off', 'Stop the daily copy', 'What was copied stays in its folder, and your code still opens it.',
       copyButton('Turn off', 'outline sm', 'copy-turn-off', () => copyClick('copy-off', 'The encrypted copy is off. What was copied stays in its folder.')))];

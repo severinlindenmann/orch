@@ -429,8 +429,122 @@ def test_one_missing_file_is_one_file(work, empty):
         (p for p in (target).rglob("*") if p.is_file() and "days" not in p.parts),
         key=lambda p: p.stat().st_size,
     ).unlink()
-    with pytest.raises(repo.Refused, match="1 file of this copy is not here yet"):
+    with pytest.raises(repo.Refused, match="1 file of this copy is missing"):
         safecopy.restore(empty, folder, code)
+
+
+OFFER = f"tickets/{T}/artifacts/offer äöü & more.txt"
+
+
+def take_away(target, code, data):
+    """One file of the copy is gone from its folder: (where it was, what it held)."""
+    p = safecopy._part(target, safecopy.Box(code).name(data))
+    blob = p.read_bytes()
+    p.unlink()
+    return p, blob
+
+
+def run_restore(empty, folder, monkeypatch, typed):
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    return cli.main(["--dir", str(empty), "copy", "restore", str(folder)])
+
+
+@pytest.mark.parametrize("answer", ["", "\n", "n\n"])
+def test_orch_6912_a_missing_file_is_named_and_no_changes_nothing(work, empty, capsys, monkeypatch, answer):
+    _, _, folder = work
+    target, code = made(work)
+    take_away(target, code, b"the offer")
+    assert run_restore(empty, folder, monkeypatch, f"{code}\n{answer}") != 0
+    err = capsys.readouterr().err
+    assert (
+        "1 file of this copy is missing: offer äöü & more.txt (ABC-7).\nRestore everything else now? [y/N]"
+        in err
+    )
+    assert "Nothing was changed. If a cloud drive is still downloading, let it finish, then try again." in err
+    assert content(empty) == {}
+
+
+def test_orch_6912_everything_else_comes_back_and_the_file_later(work, empty, capsys, monkeypatch):
+    _, files, folder = work
+    target, code = made(work)
+    part, blob = take_away(target, code, b"the offer")
+    assert run_restore(empty, folder, monkeypatch, f"{code}\ny\n") == 0
+    out = capsys.readouterr().out
+    assert "Restored 1 ticket, 6 files in all" in out
+    assert "Missing: offer äöü & more.txt (ABC-7). Run it again when the file is back." in out
+    assert content(empty) == {k: v for k, v in files.items() if k != OFFER}
+    # not back yet: said, and there is nothing else to ask about
+    assert run_restore(empty, folder, monkeypatch, f"{code}\n") != 0
+    err = capsys.readouterr().err
+    assert "is missing: offer" in err and "[y/N]" not in err
+    # back: only this file comes, and what was changed here since stays
+    chat = empty / ".orch/chat/2026-12-20.json"
+    chat.write_bytes(b'{"messages": ["mine"]}')
+    part.write_bytes(blob)
+    assert run_restore(empty, folder, monkeypatch, f"{code}\n") == 0
+    assert "Restored 0 tickets, 1 file in all" in capsys.readouterr().out
+    assert content(empty) == {**files, "chat/2026-12-20.json": chat.read_bytes()}
+    # all of it is here now: a workspace with tickets is refused again
+    with pytest.raises(repo.Refused, match="already has tickets"):
+        safecopy.restore(empty, folder, code)
+
+
+def test_orch_6912_a_missing_ticket_comes_back_on_the_second_run(work, empty):
+    _, files, folder = work
+    target, code = made(work)
+    part, blob = take_away(target, code, files[f"tickets/{T}.json"])
+    with pytest.raises(safecopy.Missing) as no:
+        safecopy.restore(empty, folder, code)
+    assert no.value.names == [f"a ticket ({T}.json)"]
+    assert safecopy.restore(empty, folder, code, rest=True)["tickets"] == 0
+    part.write_bytes(blob)
+    assert safecopy.restore(empty, folder, code)["tickets"] == 1
+    assert content(empty) == files
+
+
+def test_orch_6912_the_file_of_a_ticket_deleted_since_stays_away(work, empty):
+    _, _, folder = work
+    target, code = made(work)
+    part, blob = take_away(target, code, b"the offer")
+    safecopy.restore(empty, folder, code, rest=True)
+    (empty / f".orch/tickets/{T}.json").unlink()
+    part.write_bytes(blob)
+    r = safecopy.restore(empty, folder, code)
+    assert (r["files"], r["kept"]) == (0, []) and OFFER not in content(empty)
+
+
+def test_orch_6912_a_file_made_here_since_is_never_replaced(work, empty):
+    _, _, folder = work
+    target, code = made(work)
+    part, blob = take_away(target, code, b"the offer")
+    safecopy.restore(empty, folder, code, rest=True)
+    (empty / ".orch" / OFFER).parent.mkdir(exist_ok=True)
+    (empty / ".orch" / OFFER).write_bytes(b"my own")
+    part.write_bytes(blob)
+    assert safecopy.restore(empty, folder, code)["kept"] == [OFFER]
+    assert content(empty)[OFFER] == b"my own"
+
+
+def test_orch_6912_a_second_run_takes_the_same_code_only(work, empty):
+    _, _, folder = work
+    target, code = made(work)
+    part, blob = take_away(target, code, b"the offer")
+    safecopy.restore(empty, folder, code, rest=True)
+    part.write_bytes(blob)
+    with pytest.raises(repo.Refused, match="does not fit"):
+        safecopy.restore(empty, folder, "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
+    assert OFFER not in content(empty)
+
+
+def test_orch_6912_a_copy_without_any_of_its_files_does_not_ask(work, empty, capsys, monkeypatch):
+    root, _, folder = work
+    (root / f".orch/tickets/{T}/evidence/empty.txt").unlink()  # an empty file is never missing
+    target, code = made(work)
+    shutil.rmtree(target / "parts")
+    assert run_restore(empty, folder, monkeypatch, f"{code}\ny\n") != 0
+    err = capsys.readouterr().err
+    assert "6 files of this copy are missing" in err and "[y/N]" not in err
+    assert content(empty) == {}
 
 
 def test_one_ticket_is_one_ticket(work, empty, capsys, monkeypatch):

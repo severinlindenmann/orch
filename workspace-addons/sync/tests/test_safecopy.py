@@ -193,7 +193,7 @@ def test_a_part_that_is_gone_or_cut_off_is_sent_again(work, empty):
     parts = sorted(p for p in (target / "parts").rglob("*") if p.is_file())
     parts[0].unlink()
     parts[1].write_bytes(b"cut")
-    with pytest.raises(repo.Refused, match="not here yet"):
+    with pytest.raises(repo.Refused, match="let it finish, then try again"):
         safecopy.restore(empty, folder, code)
     assert content(empty) == {}
     safecopy.run(root, NOW + DAY)

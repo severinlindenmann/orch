@@ -376,7 +376,15 @@ def _act(root: Path, op: str, args: dict):
         api.remove_part(root, who, _s(args, "part"))
         return {"on": False}
     if op == "folder":
-        return api.set_folder(root, who, _s(args, "path"))
+        path = _s(args, "path")
+        # ORCH-6912: said before it is chosen; "Use it anyway" sends the same click again with `anyway`
+        if (
+            args.get("anyway") is not True
+            and Path(os.path.expanduser(path.strip())).is_dir()
+            and (inside := api.folder_in_workspace(root, path))
+        ):
+            return {"inside": inside, "text": api.IN_WORKSPACE}
+        return api.set_folder(root, who, path)
     if op == "rules":
         read, write = args.get("read"), args.get("write")
         part = args.get("part", "notes")
