@@ -56,7 +56,10 @@ A Merge card (ORCH-6686) holds its pull request for the person, and a helper can
 it back or take it out of the file. So every pull request orch made one for is noted for good in
 `helper-merges.json`: {<workspace>: {"owner/name#12": <when>, "+off"?: [those made before the sandbox was
 last turned off]}}, with the sandbox on or off. While it is on the merge queue merges none of them without
-the person's own click, and none of "+off" after that (`carded`)."""
+the person's own click, and none of "+off" after that (`carded`).
+
+An encrypted copy of the workspace (ORCH-6791) carries of all this only what holds something back
+(`_holds_back`): on the computer it is restored to, what was refused or held stays so (`from_copy`)."""
 
 from __future__ import annotations
 
@@ -797,7 +800,7 @@ def answers_refused(root: Path) -> None:
     there nobody can tell, and turning it off and on takes them in. The same for the recorded fields. The pull
     requests with a Merge card stay held for the person too (`carded`). Refused while the note is there and
     cannot be read."""
-    from orch import sandbox, tickets
+    from orch import tickets
 
     if unreadable(root):
         raise Refused(
@@ -807,11 +810,19 @@ def answers_refused(root: Path) -> None:
             "tickets counts then."
         )
     _cards_stay(root)
+    if change := _refusing(root, tickets.list_all(root, include_general=True)):
+        _answers_change(root, change)
+
+
+def _refusing(root: Path, rows: list[dict]):
+    """change(this workspace's answers): notes as refused what these tickets say and orch did not note, while
+    the sandbox is on. None: nothing was ever taken in here, so nobody can tell."""
+    from orch import sandbox
+
     noted, fields = NOTED in _answers(root).get(ALL, {}), sandbox.fields_noted(root)
     made = sandbox.asked_noted(root)
     if not noted and not fields and not made:
-        return
-    rows = tickets.list_all(root, include_general=True)
+        return None
 
     def change(mine: dict) -> None:
         for t in rows:
@@ -831,7 +842,137 @@ def answers_refused(root: Path) -> None:
             if new := {_mark(q) for q in given if not _stands(_note_of(had, q), q)}:
                 mine[t["id"]] = {**had, REFUSED: {"sums": sorted(new | _refused(had))}}
 
-    _answers_change(root, change)
+    return change
+
+
+# ------------------------------------------------------------------ the encrypted copy (ORCH-6791)
+
+
+def _holds_back(key: str, note: object) -> dict | None:
+    """The part of a note that only ever stops something, None when it has none. Nothing else goes into an
+    encrypted copy or comes out of one: no copy can say that an answer counts."""
+    if not isinstance(note, dict):
+        return None
+    if key == REFUSED:
+        return {"sums": sorted(x for x in _refused({REFUSED: note}) if isinstance(x, str))}
+    if key == PLAN:
+        return {}
+    if key == REQUEST:
+        return {"to": note.get("to")}
+    if key.startswith(GROUP):
+        return {"title": note.get("title")}
+    if key.startswith(VALUES):
+        return {"refused": note["refused"]} if "refused" in note else None
+    if key.startswith("+") or not isinstance(note.get("sum"), str):
+        return None
+    out = {"used": True} if note.get("used") else {}
+    if note.get("over"):
+        out |= {k: note[k] for k in ("merge", "at") if k in note} | {"over": True}
+    return {"sum": note["sum"], **out} if out else None
+
+
+def any_notes(root: Path) -> bool:
+    """There is something for_copy may have to say of the tickets here. Refused when a note cannot be read."""
+    fields_once(root)  # after a person deleted a damaged note: what the files say counts again
+    return counts(root) or bool(_answers(root)) or unreadable(root)
+
+
+def for_copy(root: Path, tid: str, data: bytes) -> tuple[dict | None, dict]:
+    """(the ticket, its notes that go with it) for a ticket file as it goes into the copy, right after it was
+    read: with what turning the sandbox off now would refuse in it. None: orch does not list such a file."""
+    from orch import tickets
+
+    try:
+        t = json.loads(data)
+    except ValueError:
+        return None, {}
+    if not isinstance(t, dict) or t.get("id") != tid or tickets.newer_format(t) or tickets.shape_problem(t):
+        return None, {}
+    t = tickets.fill_missing(t)
+    had = _answers(root).get(tid)
+    mine = {tid: had} if isinstance(had, dict) else {}
+    if counts(root) and (change := _refusing(root, [t])):
+        change(mine)
+    # pairs: a helper can write a second question with the same id
+    here = {(q.get("id"), _answer_sum(q)) for q in _all_questions([t]) if isinstance(q, dict)}
+    kept = {}
+    for k, v in (mine.get(tid) or {}).items():
+        # an answer's own note only while the file holds that answer; one taken out of it: merges_for_copy
+        if (k.startswith("+") or (k, v.get("sum")) in here) and (v := _holds_back(k, v)) is not None:
+            kept[k] = v
+    return t, kept
+
+
+def merges_for_copy(root: Path, rows: list[dict] | None, notes: dict) -> dict:
+    """All notes of a copy with these tickets (notes: {ticket: its own}, for_copy). A noted answer on a Merge
+    card that its ticket no longer holds, or in a ticket that is hidden now, goes along as one that only ends
+    an older Merge (lost_merges), and every pull request that a person merges stays held. rows None: there was
+    no note when the copy began, so its files count as they are. Refused when a note cannot be read."""
+    from orch import tickets
+
+    if unreadable(root):
+        raise Refused(f"{_file().with_name(ANSWERS)} cannot be read.")
+    held = carded(root, rows or [])
+    here = {
+        (t["id"], q.get("id"), _answer_sum(q))
+        for t in rows or []
+        if not tickets.is_hidden(t)  # the merge queue does not read those
+        for q in _all_questions([t])
+        if isinstance(q, dict)
+    }
+    out = {tid: dict(v) for tid, v in notes.items() if v}
+    for tid, mine in _answers(root).items() if rows is not None else ():
+        for k, v in mine.items():
+            if v.get("merge") and (tid, k, v.get("sum")) not in here:
+                out.setdefault(tid, {})[k] = _holds_back(k, {**v, "over": True})
+    return {"answers": out, "merges": sorted(_merges(root).keys() - {OFF}), "held": sorted(held)}
+
+
+def from_copy(root: Path, notes: object) -> None:
+    """Take in the notes of a copy, before its tickets are here. They tell of the very files that come, so one
+    wins over a note this folder had for the same thing; no other note goes away. Refused when a note here
+    cannot be read: writing would end what it says."""
+    from orch import config
+
+    notes = notes if isinstance(notes, dict) else {}
+    answers = notes.get("answers") if isinstance(notes.get("answers"), dict) else {}
+    held = {x for x in notes.get("held") or () if isinstance(x, str) and x != OFF}
+    pulls = held | {x for x in notes.get("merges") or () if isinstance(x, str) and x != OFF}
+    if not answers and not pulls:
+        return
+    _merges(root)
+    if unreadable(root):
+        raise Refused(
+            f"{_file().with_name(ANSWERS)} cannot be read. Make it readable, or delete it when it is damaged."
+        )
+
+    def change(mine: dict) -> None:
+        for tid, new in answers.items():
+            if tid == ALL or not isinstance(new, dict):
+                continue
+            had = dict(mine.get(tid) or {})
+            for k, v in new.items():
+                if (v := _holds_back(k, v)) is None:
+                    continue
+                old = had.get(k) or {}
+                if k == REFUSED:
+                    v = {"sums": sorted(_refused(new) | _refused(had))}
+                elif "sum" in v and old.get("sum") == v["sum"]:
+                    v = {**old, **v}
+                had[k] = v
+            if had:
+                mine[tid] = had
+
+    if answers:
+        _answers_change(root, change)
+    if pulls:
+        p = _file().with_name(MERGES)
+        with config._writing(p.with_name(".helper-merges.lock"), p):
+            doc, top = config._read_for_write(p), config._perm_key(root)
+            mine = doc[top] if isinstance(doc.get(top), dict) else {}
+            off = {*(mine.get(OFF) or ()), *held}
+            doc[top] = {**dict.fromkeys(sorted(pulls), time.time()), **mine, OFF: sorted(off)}
+            config._write_private(p, doc)
 
 
 def note_wait(root: Path, tid: str, name: str, on: bool = True, **more) -> None:
