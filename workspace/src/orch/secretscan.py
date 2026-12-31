@@ -14,6 +14,11 @@ from orch.errors import Refused
 
 MAX_BYTES = 1_000_000
 
+
+class TooPacked(Refused):
+    """A file that holds too much, or is packed too deep, to be read: says nothing about what is in it."""
+
+
 _RX = [
     re.compile(
         r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
@@ -2145,6 +2150,8 @@ def _views(window: bytes):
 _UNPACK_DEPTH = 8  # a container still packed at this depth is refused, never passed unread (ORCH-5176)
 # all unpacked bytes of one file; a bigger container is refused, not skipped
 _UNPACK_LIMIT = 256 * 1024 * 1024
+# with a caller's own limit each packed file counts as at least this much: 300,000 empty ones cost time too
+_ENTRY_LEAST = 4096
 
 
 def _packing(data: bytes) -> str | None:
@@ -2197,10 +2204,11 @@ def _rest_of(z, info, start: int) -> bytes:
     return bytes(rest)
 
 
-def _unpacked(data: bytes, budget: list[int], depth: int = 0):
+def _unpacked(data: bytes, budget: list[int], depth: int = 0, least: int = 0):
     """The bytes themselves, then (zip, docx and the like, gzip, bz2, xz, tar) everything inside, nested up to
     _UNPACK_DEPTH levels: a secret inside a compressed stream is as much a leak as one in the clear (#915).
-    Raises OverflowError when it is packed deeper or holds more than the budget."""
+    Raises OverflowError when it is packed deeper or holds more than the budget. least: what one
+    packed file counts at least."""
     import gzip
     import io
     import tarfile
@@ -2214,10 +2222,10 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
         raise OverflowError("packed too deep")
 
     def take(chunk: bytes):
-        budget[0] -= len(chunk)
+        budget[0] -= max(len(chunk), least)
         if budget[0] < 0:
             raise OverflowError("container too large")
-        yield from _unpacked(chunk, budget, depth + 1)
+        yield from _unpacked(chunk, budget, depth + 1, least)
 
     try:
         if kind == "zip":
@@ -2414,14 +2422,17 @@ def scan_file(
     name: str | None = None,
     strict: bool = False,
     test: bool = False,
+    limit: int | None = None,
 ) -> tuple[list[dict], bool]:
     """(hits, inside) for one file: the one scan every door uses for file bytes (relay sends, publish uploads,
     `orch secret scan`; R4.3, ORCH-3718). The file itself, then what is packed inside it (zip, docx and the
     like, gzip, bz2, xz, tar; nested, within one unpack budget), each in overlapping windows read in every
     encoding (_views). name picks the code, page, style sheet and test-file readings for the file itself,
     never for what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan
-    cannot run (a container over the budget or packed too deep too): callers refuse, never pass."""
-    for blob in _unpacked(data, [_UNPACK_LIMIT]):
+    cannot run (a container over the budget or packed too deep too): callers refuse, never pass.
+    limit: a smaller unpack budget, for the files of a group (ORCH-6914)."""
+    budget, least = (_UNPACK_LIMIT, 0) if limit is None else (limit, _ENTRY_LEAST)
+    for blob in _unpacked(data, [budget], least=least):
         own = blob is data
         found = _scan_bytes(
             blob,
@@ -2445,6 +2456,7 @@ def refuse_if_secret(
     verb: str = "sent",
     strict: bool = False,
     name: str | None = None,
+    limit: int | None = None,
 ) -> None:
     """The same scanner over a file about to be uploaded: the whole file, in overlapping windows, each window
     read in every encoding (_views) with the full find() including the stored-key check. A picture's proven
@@ -2454,11 +2466,11 @@ def refuse_if_secret(
     find(style=True), only the file itself, never what is
     unpacked from it. Every file is read with the
     value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
-    value."""
+    value. limit: as in scan_file; over it the refusal is TooPacked."""
     try:
-        found, inside = scan_file(data, root, name=name, strict=strict)
+        found, inside = scan_file(data, root, name=name, strict=strict, limit=limit)
     except OverflowError:
-        raise Refused(
+        raise TooPacked(
             f"The {what} is packed too deep or too big for orch to check it for secrets, so nothing was "
             f"{verb}. Unpack it and try again with the files inside."
         ) from None

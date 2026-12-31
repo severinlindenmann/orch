@@ -276,7 +276,9 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
   else `application/octet-stream`. Such a file is read by the scan of a send to one workspace, also what is packed
   inside it; a picture of any kind still needs a person's click. A zip or Office file with a password counts as one that can't be checked, as a
   locked PDF. What a host answers a member about its file never says which key was found or where, and never compares
-  with the keys saved at the host. A host with an older orch refuses the other kinds
+  with the keys saved at the host. A zip or Office file that holds **more than 32 MB once unpacked** (each packed
+  file counts as at least 4 KB) is refused with a plain line, and the host reads a member's file before it takes
+  the group's lock: a small file that unpacks to a huge one never holds up the group. A host with an older orch refuses the other kinds
   with a plain line ("Only PDFs, pictures and text files can be shared"); an older member takes them.
 - **These rules apply to every sender, host and members alike.**
 - **No secrets**: never files from `.orch/secrets/`, `.env*`, key or token files, the agent's config, checked on the

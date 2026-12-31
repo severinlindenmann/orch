@@ -1253,7 +1253,9 @@ def check_file(
         if not allow_unchecked and group_files.locked(data):
             raise Unchecked(UNCHECKED)
         try:
-            secretscan.refuse_if_secret(data, "file", root, name=name)
+            secretscan.refuse_if_secret(data, "file", root, name=name, limit=group_files.UNPACK_MAX)
+        except secretscan.TooPacked:  # says nothing about a key: the sender may hear why
+            raise
         except Refused:
             if host_side:  # the reason goes to another workspace: never which kind of key, or where
                 raise Refused(LOOKS_LIKE_SECRET) from None
@@ -2893,6 +2895,7 @@ def receive(root: Path, m: dict) -> dict | None:
         return None
     me = _me(root)
     g_wire = m["body"]["group"]
+    looked = group_files.look(root, m)  # before the lock: a scan can take minutes
     with _state(root) as st:
         if (done := st["processed"].get(_pkey(m))) is not None:
             if done.get("pass"):
@@ -2911,7 +2914,7 @@ def receive(root: Path, m: dict) -> dict | None:
             g = st["hosted"].get(gid)
             if g is None or m["from"] == me:
                 return _drop(st, m, "not a group this workspace hosts")
-            res = _host_receive(root, st, g, m)
+            res = _host_receive(root, st, g, m, looked)
         else:
             res = _member_receive(root, st, m)
             if m.get("refused") and not res.get("dropped"):
@@ -2924,7 +2927,7 @@ def receive(root: Path, m: dict) -> dict | None:
         return res
 
 
-def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
+def _host_receive(root: Path, st: dict, g: dict, m: dict, looked: dict | None = None) -> dict:
     frm, b, typ = m["from"], m["body"], m["type"]
     errs = receive_errors(m, _host_ctx(g))
     if errs:
@@ -2969,7 +2972,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
     else:
         _picked_by(g, frm)  # anything it says after being named counts as picked up
     if typ == "file":
-        return _host_file(root, st, g, m, errors)
+        return _host_file(root, st, g, m, errors, looked)
     task = b.get("task") if isinstance(b.get("task"), dict) else None
     text = clean_untrusted(str(b.get("text", "")), TEXT_MAX)
     ev_extra: dict = {}
@@ -3085,8 +3088,9 @@ def _tell_busy(root: Path, g: dict, ws: str) -> None:
     )
 
 
-def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
-    """A member's shared file: fetched, checked like our own, re-uploaded as the host's blob, fanned out."""
+def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list, looked: dict | None) -> dict:
+    """A member's shared file: fetched and checked like our own (`looked`, group_files.look), re-uploaded as
+    the host's blob, fanned out."""
     from orch import relay
 
     b, frm = m["body"], m["from"]
@@ -3096,24 +3100,22 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
         return {"handled": True, "auto": False, "note": "group file already taken", "applied": g["ticket"]}
     if not isinstance(b.get("share"), dict):
         return _drop(st, m, "a group file needs body.share")
-    name = relay.safe_name(phone_view.redact(str(b.get("name", "file"))))[:120] or "file"
-    try:
-        raw = relay._fetch_blob(root, b.get("blob_id"), b.get("size"), b.get("sha256"))
-    except relay.Transient:
-        raise
+    name = group_files.file_name(b)
+    if looked is None:  # the group changed between the look and the lock: looked at again next time
+        raise relay.Transient("The group changed while the file was read. It is taken next time.")
+    raw = looked["raw"]
     if raw is None:
         return _drop(st, m, "the file could not be fetched")
-    try:
-        mime = check_file(raw, name, host_side=True)  # the member's person clicked; secrets are still refused
-    except Refused as e:
+    if why := looked.get("refused"):
         _send(
             root,
             frm,
             "text",
-            {"text": str(e), "group": _wire(g), "by": g["host"], "via": "helper", "update": {"kind": "note"}},
+            {"text": why, "group": _wire(g), "by": g["host"], "via": "helper", "update": {"kind": "note"}},
             g["ticket"],
         )
-        return _drop(st, m, str(e))
+        return _drop(st, m, why)
+    mime = looked["mime"]
     if g["bytes"] + len(raw) > GROUP_BYTES_MAX:
         return _drop(st, m, "the group reached its limit for shared files")
     blob = relay._api(root, "POST", "/v1/blobs", raw, 300)[1]

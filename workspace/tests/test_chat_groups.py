@@ -1153,7 +1153,7 @@ def test_an_excel_file_goes_to_the_group_as_to_one_workspace(proj, run, rel, hos
     assert run("relay", "group", "share", host, str(f))[0] == 0
     fm = sent(rel, to=HOME, type="file")[0]["body"]
     assert fm["share"]["kind"] == "file" and fm["share"]["mime"] == cg.OTHER_FILE
-    assert rel.blobs[fm["blob_id"]] == sheet_bytes()
+    assert rel.blobs[fm["blob_id"]] == f.read_bytes()
     pm = sent(rel, to="phones")[0]["body"]
     assert fm["blob_id"] in {a["blob_id"] for a in pm["ticket_view"]["attachments"] if a["kind"] == "file"}
     all_contract_clean(rel)
@@ -1776,6 +1776,83 @@ def test_member_file_is_fetched_checked_and_reshared(proj, run, rel, grp):
         ),
     )
     assert "password" in out[0]["note"] and not sent(rel, to=BANK) and not sent(rel, to="phones")
+
+
+def member_file(rel, gid, host, name, data, blob="b_memberfile000003"):
+    rel.blobs[blob] = data
+    body = {
+        "blob_id": blob,
+        "name": name,
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "share": {"kind": "file", "title": name, "mime": cg.OTHER_FILE},
+    }
+    return group_msg(HOME, gid, host, MEMBERS, body, typ="file", id=mid(name))
+
+
+def zip_of(entries):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries:
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def test_a_tiny_file_that_unpacks_to_a_huge_one_is_refused_unread(proj, run, rel, grp, monkeypatch):
+    """ORCH-6914, security review: 256 MB in a tiny zip took about 20 minutes to scan."""
+    from orch import group_files, secretscan
+
+    host, gid, d = grp
+    bomb = zip_of([("xl/sheet1.xml", bytes(group_files.UNPACK_MAX + 1))])
+    assert len(bomb) < 100_000
+    read = []
+    real = secretscan._scan_bytes
+    monkeypatch.setattr(secretscan, "_scan_bytes", lambda b, *a, **k: read.append(len(b)) or real(b, *a, **k))
+    out = inbox(run, rel, member_file(rel, gid, host, "prices.xlsx", bomb))
+    assert "too big for orch to check" in out[0]["note"] and "password" not in out[0]["note"]
+    assert max(read) <= len(bomb)  # nothing of what is packed inside was scanned
+    assert not sent(rel, to=BANK) and "too big" in sent(rel, to=HOME)[0]["body"]["text"]
+
+
+def test_very_many_empty_files_in_a_zip_count_too(monkeypatch):
+    from orch import group_files
+
+    monkeypatch.setattr(group_files, "UNPACK_MAX", 40_000)
+    cg.check_file(zip_of([(f"{i}", b"") for i in range(5)]), "a.zip", host_side=True)
+    with pytest.raises(cg.Refused, match="too big"):
+        cg.check_file(zip_of([(f"{i}", b"") for i in range(20)]), "a.zip", host_side=True)
+
+
+def test_a_members_file_is_read_before_the_group_is_locked(proj, run, rel, grp, monkeypatch):
+    host, gid, d = grp
+    held = []
+    real = cg.check_file
+    lock = proj / ".orch" / "groups.lock"
+    monkeypatch.setattr(cg, "check_file", lambda *a, **k: held.append(lock.exists()) or real(*a, **k))
+    inbox(run, rel, member_file(rel, gid, host, "prices.xlsx", sheet_bytes()))
+    assert held == [False] and sent(rel, to=BANK, type="file")
+
+
+def test_a_file_the_group_would_drop_is_not_even_fetched(proj, run, rel, grp, monkeypatch):
+    from orch import group_files
+
+    host, gid, d = grp
+    monkeypatch.setattr(relay, "_fetch_blob", lambda *a, **k: pytest.fail("fetched"))
+    m = member_file(rel, gid, host, "prices.xlsx", sheet_bytes())
+    assert group_files.look(proj, {**m, "from": "ws_" + "9" * 12}) is None  # not a member
+
+
+def test_a_group_that_changed_during_the_check_takes_the_file_next_time(proj, run, rel, grp, monkeypatch):
+    from orch import group_files
+
+    host, gid, d = grp
+    m = member_file(rel, gid, host, "prices.xlsx", sheet_bytes())
+    with monkeypatch.context() as mp:
+        mp.setattr(group_files, "look", lambda root, m: None)
+        with pytest.raises(relay.Transient):
+            cg.receive(proj, m)
+    assert not sent(rel, to=BANK, type="file")
+    assert cg.receive(proj, m)["handled"] and sent(rel, to=BANK, type="file")
 
 
 # ---- 8. nothing a group says is an order -------------------------------------------------------------------
