@@ -8,6 +8,9 @@ What it is bound to: the server's source (workspace or admin), its name and wher
 for a program the version of its program and arguments). A sign-in is used only while all three still match:
 a changed address in the folder file needs a new sign-in, so the file cannot send a token somewhere else.
 
+A sign-in of orch's own flow is also for the scopes the entry named then (`asked`): one that asked for more is
+never used after a person narrowed them.
+
 Two kinds:
 - token: a token or API key a person pasted (`orch mcp signin <name> --token`, read from stdin). An address
   server gets it as a header (default `Authorization: Bearer <token>`, or one named header with the raw
@@ -199,8 +202,9 @@ def pending_sweep(root: Path, seconds: float) -> None:
 
 
 def target(root: Path, name: str) -> dict:
-    """{name, source, server (the shape orch hands over), where}: the server a sign-in is for. The admin's
-    wins on one name, as in mcplist.entries. Refused when there is none or it cannot be handed over."""
+    """{name, source, server (the shape orch hands over), where, scopes}: the server a sign-in is for. The
+    admin's wins on one name, as in mcplist.entries. Refused when there is none or it cannot be
+    handed over."""
     from orch import mcplist
 
     name = mcplist.check_name(name)
@@ -228,7 +232,14 @@ def target(root: Path, name: str) -> dict:
             f"{name} is not on the list helpers get yet ({e.get('why') or 'not used'}). "
             f"Give it its OK first: orch mcp ok {name}"
         )
-    return {"name": name, "source": on["source"], "server": on["server"], "where": where(on["server"])}
+    got = on["server"]
+    return {
+        "name": name,
+        "source": on["source"],
+        "server": got,
+        "where": where(got),
+        "scopes": got.get("scopes") or [],
+    }
 
 
 def where(server: dict) -> str:
@@ -264,6 +275,27 @@ def require_person(root: Path, by: str | None = None) -> None:
 
 def bound(rec: dict | None, t: dict) -> bool:
     return bool(rec) and rec.get("source") == t["source"] and rec.get("where") == t["where"]
+
+
+def same_scopes(a, b) -> bool:
+    return set(a or []) == set(b or [])
+
+
+def asked(rec: dict, t: dict) -> bool:
+    """Whether this sign-in asked for the scopes the entry names now. A pasted token has its rights."""
+    chosen = (rec.get("oauth") or {}).get("chosen")
+    return rec.get("kind") == "token" or same_scopes(chosen, t.get("scopes"))
+
+
+def end_other_scopes(root: Path, name: str, server: dict) -> None:
+    """A person said OK to an entry with other scopes than its sign-in asked for: that sign-in ends now, for a
+    run already going too, whatever the list says later (ORCH-4563)."""
+    if read(root, name) is None:
+        return
+    with lock(root, name):
+        rec = read(root, name)
+        if rec and bound(rec, {"source": "workspace", "where": where(server)}) and not asked(rec, server):
+            _save(root, {**rec, "state": AGAIN})
 
 
 # ---------------------------------------------------------------------------------- pasting a token
@@ -427,6 +459,8 @@ def state(root: Path, name: str, source: str, server: dict | None) -> str | None
         server = mcplist.shape(mcplist.workspace_servers(root).get(name))[0]
     if server is None or not bound(rec, {"source": source, "where": where(server)}):
         return "other-address"
+    if not asked(rec, server):
+        return AGAIN
     if rec.get("state") == AGAIN or not rec.get("access_token"):
         return AGAIN
     exp = rec.get("expires_at")
@@ -459,17 +493,21 @@ def needles(root: Path) -> dict[str, str]:
 
 
 def usable(root: Path, name: str, t: dict, *, refused: str | None = None) -> tuple[dict | None, str | None]:
-    """(the sign-in record to use now for the server t {source, where}, None) or (None, why not; None when
-    there is no sign-in at all). Bound: a record for another address or source is never given. An OAuth token
-    that ends within REFRESH_BEFORE seconds is renewed first, under the server's lock across processes; the
-    record is read again inside the lock, so a second run that waited uses the first one's new token (a
-    renewal right is often good for one use only). refused: a token the server said no to although it has not
-    run out; a newer one is given back, else it is renewed now. A refused renewal marks "sign in again"."""
+    """(the sign-in record to use now for the server t {source, where, scopes}, None) or (None, why not;
+    None when there is no sign-in at all). Bound: a record for another address or source is never given. An
+    OAuth token that ends within REFRESH_BEFORE seconds is renewed first, under the server's lock across
+    processes; the record is read again inside the lock, so a second run that waited uses the first one's
+    new token (a renewal right is often good for one use only). refused: a token the server said no to
+    although it has not run out; a newer one is given back, else it is renewed now. A refused renewal marks
+    "sign in again"."""
     rec = read(root, name)
     if not rec:
         return None, None
     if not bound(rec, t):
         return None, f"{name}'s sign-in is for another address: a person runs orch mcp signin {name}"
+    changed = f"{name} needs a new sign-in: orch mcp signin {name}"  # it asked for other scopes
+    if not asked(rec, t):
+        return None, changed
     got, why = _good(rec, name, refused)
     if got is not None or why:
         return got, why
@@ -477,6 +515,8 @@ def usable(root: Path, name: str, t: dict, *, refused: str | None = None) -> tup
         rec = read(root, name)
         if not bound(rec, t):
             return None, f"{name} is not signed in: orch mcp signin {name}"
+        if not asked(rec, t):
+            return None, changed
         got, why = _good(rec, name, refused)
         if got is not None or why:
             return got, why

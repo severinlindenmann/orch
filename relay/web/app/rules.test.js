@@ -161,6 +161,18 @@ test('groupItems: the group from the one feed, its file, the reply to it, and ne
   assert.strictEqual(R.groupsOf([old].concat(R.groupItems(rows)), { [host]: 'Alpha' }, ['ph_me'])[0].lines.length, 4);
 });
 
+// ORCH-6756: the same examples the phone app replays, so both read a group's lines alike
+test('group-feed-v1.json: who wrote each line, its words, its files, and whether an answer may name it', () => {
+  const vec = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../../../contracts/vectors/group-feed-v1.json'), 'utf8'));
+  for (const c of vec.cases) {
+    const [g] = R.groupsOf(R.groupItems([c.item]), vec.workspaces, vec.own_devices);
+    if (!c.expect) { assert.strictEqual(g, undefined, c.name); continue; }
+    const l = g.lines[0], [kind, ws] = l.sender.split(':');
+    assert.deepStrictEqual({ sender: kind === 'member' ? 'member:' + ws : kind, text: l.text, files: (l.files || []).map((f) => f.name), reply: R.groupReplyTo(g) === c.item.id, ...(l.event ? { event: l.event.kind } : {}) }, c.expect, c.name);
+    assert.deepStrictEqual(g.names, vec.names, c.name);
+  }
+});
+
 // ORCH-5924: a tap on the name of a file that is still on the computer
 test('askedFile: the page that brings the file, one that says why not, and one that answers an earlier ask', () => {
   const row = { name: 'shot.png', at: '2026-12-25T09:00:00Z', why: 'local' }, had = ['a_1'];

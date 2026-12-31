@@ -41,6 +41,9 @@ FLAGS = (
     "--restore-last-session",
     "--hide-crash-restore-bubble",
     "--remote-debugging-address=127.0.0.1",
+    # Its "https first" mode stops at a warning page nobody can answer here, so a site with only http never opened
+    # (ORCH-6751). Without it https is still tried first, and http is used when there is none.
+    "--disable-features=HttpsFirstBalancedModeAutoEnable",
     "--window-position=0,0",
     "--window-size=1280,800",
 )
@@ -420,8 +423,9 @@ class Browser:
             text = ""
         if "No usable sandbox" in text:
             return (
-                "This Linux does not let the downloaded browser protect itself (its sandbox is blocked). "
-                "Install the system's own Chromium package, then try again."
+                "This Linux does not let the downloaded browser protect itself (its sandbox is blocked). A person "
+                "turns on locked mode, which works here (orch browse locked on), or installs the system's own "
+                "Chromium package (not the snap)."
             )
         return f"The browser did not start. Its log: {log}"
 

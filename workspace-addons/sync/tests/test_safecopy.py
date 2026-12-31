@@ -431,7 +431,7 @@ def test_the_commands(work, empty, capsys, monkeypatch):
     assert "Encrypted copy: on" in (cli.main(["--dir", str(root), "status"]), capsys.readouterr().out)[1]
     monkeypatch.setattr("sys.stdin", io.StringIO(code + "\n"))
     rc, text = run(empty, "restore", str(folder))
-    assert rc == 0 and "Restored 1 tickets" in text
+    assert rc == 0 and "Restored 1 ticket, " in text
     assert content(empty) == files
     assert run(root, "off")[0] == 0 and not safecopy.is_on(root)
 

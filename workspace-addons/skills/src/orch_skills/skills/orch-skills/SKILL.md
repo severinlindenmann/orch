@@ -44,6 +44,7 @@ refused.
     orch mcp list                              # what helpers get: source, state, one sign-in state per server
     orch mcp add <name> --url https://...      # a server for this workspace (or: orch mcp add <name> -- <program> [args])
     orch mcp add <name> --url https://... --block create_file,delete_file   # single tools helpers do not get
+    orch mcp add <name> --url https://... --scope <scope>,<scope>   # the sign-in asks only for these permissions
     orch mcp import                            # the servers set up inside a helper tool (names only, no keys)
     orch mcp import <name>                     # move one in: its key goes to orch's key store (a person only)
     orch mcp remove <name>
@@ -59,6 +60,16 @@ Blocked tools (a read-only Drive): exact names, as the server lists them. Adding
 `--block-none` clears it. Any change waits for a person's OK. orch leaves a blocked tool out of
 the server's list and refuses a call to it, the same for every helper tool; for a hard limit give the server a sign-in
 with fewer rights.
+
+Fewer rights at the service itself: `--scope` names the permissions the sign-in asks for, instead of every one the server
+lists (Google Drive, read only: `--scope https://www.googleapis.com/auth/drive.readonly`). Adding the server again keeps
+them; `--scope-default` clears them. A change waits for a person's OK and then for a new sign-in; the old one is not used
+any more. orch may also ask for `openid` and `email`, to show whose account it is. What the person allowed before stays at
+the service until they take it away there.
+
+A service that needs a client of your own (Google): make one of type **Desktop app** and keep it with
+`orch secret add <key> --type json` (client_id and client_secret), then `orch mcp signin <name> --client <key>`. The answer comes
+back to `http://127.0.0.1:<any port>/callback`, which a Google client of type Web application refuses (redirect_uri_mismatch).
 
 A server of the relay admin: `orch mcp block <name>` lists its tools, `orch mcp block <name> <tool>` keeps one from helpers
 here (only a person takes it back, with `--none`). A server "signed in by your relay admin" needs no sign-in here.

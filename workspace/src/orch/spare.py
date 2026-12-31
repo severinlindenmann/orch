@@ -22,7 +22,9 @@ The limits, checked by a program before anything is sent (no AI call):
 
 What travels: the tracked files (never `.orch/`, never git history), the prompt on the session's input and the
 values of the variables named with `--env` (a key the caller got from `orch secret run`). Prompt and values go
-over the connection's input only: never a command line, never a file on the spare computer.
+over the connection's input only: never a command line, never a file on the spare computer (the helper's own
+command may make a short-lived one there, see `spare` in agents/base.json). When the session has ended, the
+values are gone from what orch still runs there.
 
 A value passed with `--env` is treated as a key. It is hidden in the session's output, and work that comes
 back holding it (plain, base64, hex or web-encoded) is thrown away, not applied. This catches accidents only:
@@ -140,8 +142,9 @@ FILES = 'j="$HOME/orch-spare/$1"; mkdir "$j/tree" && tar -xf - -C "$j/tree"\n'
 # $1 job, $2 how many NAME=value lines come first on the input; the rest of the input is the session's.
 SESSION = (
     "export COPYFILE_DISABLE=1\n"  # macOS tar would add a `._name` file beside each one
-    'j="$HOME/orch-spare/$1"; n=$2; shift 2\n'
-    'while [ "$n" -gt 0 ]; do IFS= read -r l || exit 70; export "$l"; n=$((n-1)); done\n'
+    'j="$HOME/orch-spare/$1"; n=$2; k=; shift 2\n'
+    'while [ "$n" -gt 0 ]; do IFS= read -r l || exit 70; export "$l"; n=$((n-1))\n'
+    '  case "$l" in GIT_AUTHOR_*) ;; *) k="$k ${l%%=*}";; esac; done\n'
     'cd "$j/tree" || exit 70\n'
     'export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-orch}"\n'
     'export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-orch@localhost}"\n'
@@ -153,6 +156,8 @@ SESSION = (
     'if setsid -w true 2>/dev/null; then setsid -w sh -c \'echo $$ > "$0"; exec "$@"\' "$j/.group" "$@"\n'
     'else "$@"; fi\n'
     "rc=$?\n"
+    # git runs below, and with it the git hooks the session left: they get none of the passed values
+    '[ -z "$k" ] || unset $k\n'
     # programs the session left running could still write into the folder: stop this session's only
     '[ -f "$j/.group" ] && kill -- -"$(cat "$j/.group")" 2>/dev/null\n'
     'if [ -n "$(git status --porcelain)" ]; then\n'

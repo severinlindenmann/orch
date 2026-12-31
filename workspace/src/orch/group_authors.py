@@ -94,7 +94,7 @@ def refused_notice(m: dict, code: str) -> dict | None:
     takes it off every message that comes in)."""
     from orch import chat_groups
 
-    if not chat_groups.is_group_message(m) or chat_groups.message_errors(m):
+    if not chat_groups.is_group_message(m):
         return None
     gw, o = m["body"]["group"], m["body"].get("origin")
     frm = o.get("from") if isinstance(o, dict) else None
@@ -117,8 +117,12 @@ def refused_notice(m: dict, code: str) -> dict | None:
         "update": {"kind": "note"},
     }
     kept = {k: m[k] for k in ("schema", "id", "from", "to", "created_at", "ticket") if k in m}
+    note = {**kept, "type": "text", "body": body}
+    # the rules are for what is kept: news the copy should not carry must not hold the later lines back
+    if chat_groups.message_errors(note):
+        return None
     told = {"from": frm, "text": f"did not take {what} from {who}. {why}"}
-    return {**kept, "type": "text", "body": body, "refused": told}
+    return {**note, "refused": told}
 
 
 def tell_refused(root: Path, st: dict, m: dict) -> None:

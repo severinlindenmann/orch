@@ -85,6 +85,12 @@ def build(root: Path, path: str) -> dict | None:
     row = index.one(root, path)
     if row is None:
         return None
+    if _mtime_ns(root, path) is None:  # deleted since the last look: nothing to open or download (ORCH-6751)
+        return {
+            "type": _widget_type(row["kind"], extract.ext_of(row["name"])),
+            "name": row["title"],
+            "state": "gone",
+        }
     kind, name = row["kind"], row["name"]
     ext = extract.ext_of(name)
     item = {

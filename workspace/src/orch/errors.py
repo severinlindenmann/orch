@@ -28,6 +28,11 @@ class Taken(Refused):
     Not a fault, so it is not counted among the refusals that get reported (ORCH-6152, ORCH-6247)."""
 
 
+class SecretFound(Refused):
+    """`orch secret scan` found something: the answer to what was asked, not a blocked command, so it is not
+    counted among the refusals that get reported (ORCH-6745)."""
+
+
 class SecretInTicket(Refused):
     """The secret check refused a ticket's own text (ORCH-3003). The message adds the way to keep the value as
     a key (the CLI words); `plain` is the refusal alone, for a page that offers Keep it as a key itself."""
