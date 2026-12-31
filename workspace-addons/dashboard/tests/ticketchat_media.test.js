@@ -122,6 +122,36 @@ test('a chat line that names no file never reads the file list', async () => {
   assert.equal(fetched.length, 0);
 });
 
+test('ORCH-6929: a file you shared with the group is the file itself in your own chat, to open like any other', async () => {
+  const m = await media('Group file: stand-plan.pdf', YOU);
+  assert.equal(m.text, '');
+  assert.deepEqual(m.items.map(x => [x.name, x.size]), [['stand-plan.pdf', 98304]]);
+  assert.match(m.items[0].href, /k=artifacts&n=stand-plan\.pdf&dl=1$/);
+  const pic = await media('Group file: Screenshot 21-09.png', YOU);
+  assert.equal(pic.items[0].picture, true);
+  const titled = await media('Group file: The menu (new) (menu, final.pdf)', HELPER);
+  assert.deepEqual([titled.text, titled.items[0].name], ['The menu (new)', 'menu, final.pdf']);
+  const gone = await media('Group file: tool.exe', YOU);  // not on the ticket: its name, nothing to click
+  assert.deepEqual([gone.items[0].name, gone.items[0].href], ['tool.exe', '']);
+});
+
+test('ORCH-6929: a group with tasks shows the shared file the same way', async () => {
+  const {c, made} = context(LIST), e = {in_chat:true, by:'human:you', at:'2026-12-10T08:01:00Z', text:'Group file: stand-plan.pdf'};
+  const t = {...ticket, history:[e]};
+  c.ticketOf = () => t;
+  const g = c.chatHostedGroup({id:'grp_' + TID, ticket:TID, members:[{ws:'ws_a', name:'Studio', host:true}], tasks:[]});
+  const draw = () => JSON.stringify(c.chatMessage(g.messages[0], null, g, 0, false, 0));
+  draw();
+  await new Promise(r => setImmediate(r));
+  assert.doesNotMatch(draw(), /Group file/);
+  assert.equal(made.at(-1).items[0].name, 'stand-plan.pdf');
+});
+
+test('ORCH-6929: words that only look like it stay words: typed by you, or from another workspace', async () => {
+  assert.equal(await media('Group: Group file: stand-plan.pdf', YOU), null);
+  assert.equal(await media('Group file: stand-plan.pdf', {name:'Kitchen helper', mine:false, helper:true, member:{ws:'ws_a'}}), null);
+});
+
 test('Chat info lists the chat\'s pictures and files', async () => {
   const {c} = context(LIST);
   const t = {...ticket, history:[

@@ -2,7 +2,7 @@
 // - Relay: the person presses "Send a message" for Kitchen, writes in the chat with Kitchen and sends it; it is
 //   delivered and still there after a reload.
 // - A group chat on a ticket (made here as a helper would): the person writes to the group, finds it again as the
-//   ticket's chat, and shares a ticket file with the group from the ticket page.
+//   ticket's chat, and shares a ticket file with the group from the ticket page; it then stands in the own chat too.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -82,6 +82,23 @@ module.exports = {
     await shot('share-with-group', share);
     await act('group.share', () => share.click());
     await page.getByText('Shared with the group.').first().waitFor({ timeout: 20000 });
+    // ORCH-6929: the person who shares it sees it in their own chat, once, also after a reload and a second click
+    const own = page.locator('.chat-page .live-chat-msg[data-w="y"] a.msg-file').filter({ hasText: 'guest-list.txt' });
+    const once = async when => {
+      await own.first().waitFor({ timeout: 20000 }).catch(async () => { throw new Error('the shared file is not in the own chat ' + when + ':\n' + (await text()).slice(0, 600)); });
+      must(await own.count() === 1, 'the shared file stands ' + await own.count() + ' times in the own chat ' + when);
+    };
+    await open('#chat/' + tid);
+    await once('after sharing');
+    await shot('own-chat-with-the-file', own.first());
+    const got = await page.request.get(new URL(await own.first().getAttribute('href'), page.url()).href);
+    must(got.ok() && (await got.text()) === 'Anna\nBen\nChiara\n', 'the file in the own chat does not download');
+    await reload();
+    await once('after a reload');
+    await open('#ticket/' + tid);
+    await act('group.share', () => page.getByRole('button', { name: 'Share with group' }).first().click());
+    await open('#chat/' + tid);
+    await once('after a second share');
     await addonOff('relay');   // off again
   },
 };

@@ -87,6 +87,7 @@ from orch import (
     runtoken,
     runwatch,
     startwhen,
+    stopstep,
     stuck,
     tickets,
     worklimits,
@@ -611,6 +612,8 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
             continue  # Waiting on something outside (R2.6): quiet, no reminder and no fresh start (#1339)
         if limitstop.active(root, now, limitstop.rec_source(rec)) is not None:
             continue  # its own account is used up: a reminder or a fresh start would only stop again
+        if stopstep.by_person(rec):
+            continue  # ORCH-6911: a person pressed Stop: it waits for them, never sent on or started fresh
         seen = state.get(tid) or {}
         nudged = _ts(seen.get("nudged_at")) if seen.get("run") == rec["run"] else None
         if nudged is None:

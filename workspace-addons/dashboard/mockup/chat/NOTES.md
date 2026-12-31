@@ -157,7 +157,10 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   the last 8 lines it printed, the tests. The slim line under the chat's name says what the helper does now with its
   clock, Open terminal (a command runs) or Open Live, and the one Stop (the step stops, the helper stays). The helper's
   picture pulses once when it takes your message up. Steps come from the helper's own saved conversation (read only);
-  its answer itself (`orch chat reply`) is no step.
+  its answer itself (`orch chat reply`) is no step. In the message box Stop stands in place of Send and of its hint
+  while the helper writes (ORCH-6911, owner 31 Dec); with words or files in the box
+  Send is back in its place and Stop stands beside it, so what you typed can always be sent. The same in the
+  ticket's chat, Live and a Space.
 - `chat-work-done.html`: the answer came; the steps folded to "Worked for N s · N steps", opened again by a click.
   Stopped before an answer: "Stopped after N s · N steps".
 - `chat-next.html` (ORCH-6356, owner picked draft E): once the ticket under the newest answer is Done, one quiet line
