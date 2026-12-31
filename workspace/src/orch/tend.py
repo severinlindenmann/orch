@@ -78,6 +78,7 @@ from orch import (
     procs,
     runs,
     runs_live,
+    runs_switch,
     runtoken,
     runwatch,
     startwhen,
@@ -232,7 +233,7 @@ def _move_up(root: Path, tid: str, n: int) -> str:
     if not moved:
         return ""
     with contextlib.suppress(Exception):
-        runs_live.switch_model(root, tid, "opus", BY)
+        runs_switch.switch_model(root, tid, "opus", BY)
     return " The ticket moved up to Opus."
 
 

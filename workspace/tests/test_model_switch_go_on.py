@@ -11,7 +11,7 @@ import subprocess
 from test_live_submit import _at, _screen, _stuck, _ticket
 from test_modelpick import _sonnet_ticket
 
-from orch import runs, runs_live, tickets
+from orch import runs, runs_live, runs_switch, tickets
 
 ROWS = [
     "Default (recommended)  Opus 5.6 · x",
@@ -64,9 +64,13 @@ def _claude(proj, monkeypatch, picker=True, confirm=False, cursor=3):
 
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: True)
     monkeypatch.setattr(runs_live, "tmux", fake)
-    for name in ("PASTE_DELAY", "MODEL_SWITCH_DELAY", "CALM_SECONDS"):
-        monkeypatch.setattr(runs_live, name, 0)
-    monkeypatch.setattr(runs_live, "PICKER_WAIT", 0)
+    for mod, name in (
+        (runs_live, "PASTE_DELAY"),
+        (runs_switch, "MODEL_SWITCH_DELAY"),
+        (runs_live, "CALM_SECONDS"),
+    ):
+        monkeypatch.setattr(mod, name, 0)
+    monkeypatch.setattr(runs_switch, "PICKER_WAIT", 0)
     monkeypatch.setattr(runs_live, "_hold_reason", lambda *a, **k: None)
     runs.pending_add(proj, tid, "orch", "message", "Model moved up to Opus. Go on with the ticket.")
     return tid, sent
@@ -97,7 +101,7 @@ def test_the_model_changes_for_this_session_only_and_the_go_on_message_follows(p
 def test_the_question_whether_to_switch_is_answered_before_the_go_on_message(proj, monkeypatch):
     """A conversation with history: Claude Code asks "Switch model?" after the choice (seen on 2.1.358)."""
     tid, sent = _claude(proj, monkeypatch, confirm=True)
-    monkeypatch.setattr(runs_live, "PICKER_WAIT", 2)
+    monkeypatch.setattr(runs_switch, "PICKER_WAIT", 2)
     assert _switch(proj, tid) == [0, 0]
     assert sent == ["/model", "Enter", "Up", "Up", "s", "Enter"]
     assert runs.read(proj, tid)["model"] == "opus"
