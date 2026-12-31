@@ -879,3 +879,32 @@ def test_start_names_the_stand_in_inside_orchs_own_tool_folder(tmp_path):
     assert s and s["path"].endswith("orch_entry.py") and "def main():" in s["source"]
     assert Path(s["path"]).resolve().is_relative_to(Path(sys.prefix).resolve())
     assert winfinish._stand_in(tmp_path) is None
+
+
+def test_uv_has_longer_than_it_gives_compiling(tmp_path, monkeypatch):
+    # ORCH-6783: uv was ended after 480 s while its compiling alone was given 600 s
+    monkeypatch.delenv("UV_COMPILE_BYTECODE_TIMEOUT", raising=False)
+    said = tmp_path / "limit.txt"
+    code = f"import os; open({str(said)!r}, 'w').write(os.environ['UV_COMPILE_BYTECODE_TIMEOUT'])"
+    assert _run_finisher(tmp_path, _job(tmp_path, uv_code=code)).returncode == 0
+    assert winfinish.UV_TIMEOUT >= int(said.read_text()) + 300  # and time to download and install
+
+
+def test_the_marks_stay_fresh_while_uv_runs(tmp_path):
+    # ORCH-6783: with uv allowed longer than a mark lives, a second install must not start meanwhile
+    job = _job(tmp_path)
+    marks = [job["pending"], job["updating"]]
+    said = tmp_path / "ages.json"
+    job["uv"] = [
+        sys.executable,
+        "-c",
+        "import json, os, time\n"
+        f"marks = {marks!r}\n"
+        "for m in marks: os.utime(m, (0, 0))\n"
+        "time.sleep(1.5)\n"
+        f"json.dump([time.time() - os.stat(m).st_mtime for m in marks], open({str(said)!r}, 'w'))\n",
+    ]
+    job["beat"] = 0.1
+    (tmp_path / "finish.pending").write_text("1")
+    assert _run_finisher(tmp_path, job).returncode == 0
+    assert all(age < 60 for age in json.loads(said.read_text()))

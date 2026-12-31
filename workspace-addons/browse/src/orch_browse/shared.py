@@ -501,7 +501,7 @@ class Server:
                 await self.forget(asked["site"])
             return {"ok": True, "sites": await self.signed_in()}
         except (Refused, Refuse, realbrowser.NoBrowser) as e:
-            return {"ok": False, "why": str(e)[:300]}
+            return {"ok": False, "why": str(e)[:1000]}
         except Exception as e:  # noqa: BLE001 - the person hears that it did not work, never a half answer
             print(f"{time.strftime('%FT%T')} signed-in sites: {type(e).__name__}: {e}", flush=True)
             what = (
