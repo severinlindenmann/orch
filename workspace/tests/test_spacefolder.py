@@ -140,20 +140,24 @@ def test_a_finished_space_gives_nothing(proj, two):
     assert "RULE-TRIP" not in runs.fresh_prompt(tickets.load(proj, t["id"]), [], proj)
 
 
-def test_a_run_in_a_copy_may_read_only_its_spaces_folder(proj, two, tmp_path):
+@pytest.mark.parametrize(
+    ("tool", "argv", "at"),
+    [
+        ("claude", ["claude", "-p", "--session-id", "x", "--", "go"], 1),
+        ("codex", ["codex", "exec", "--skip-git-repo-check", "--json", "--", "go"], 2),
+        ("codex", ["codex", "exec", "resume", "--json", "x", "--", "go"], 2),
+        ("copilot", ["copilot", "--autopilot", "--no-ask-user", "--session-id", "x"], 3),
+    ],
+)
+def test_a_run_in_a_copy_may_read_only_its_spaces_folder(proj, two, tool, argv, at):
     from orch import runs_start
 
     (sp, folder), _ = two
-    tid = _ticket(proj, sp["id"])["id"]
-    for tool in adapters.builtin_names():
-        a = adapters.load(tool)
-        after = (a.get("dir_args") or a.get("store_args") or {}).get("after")
-        if not after:
-            continue
-        argv = [after, "--flag", "--", "words"]
-        out = runs_start.space_access(argv, tool, proj, tmp_path / "copy", tid)
-        assert out[1:3] == ["--add-dir", str(folder)] and out.count("--add-dir") == 1
-        assert runs_start.space_access(argv, tool, proj, proj, tid) == argv
+    copy, tid = proj / "copy", _ticket(proj, sp["id"])["id"]
+    want = [*argv[:at], "--add-dir", str(folder), *argv[at:]]
+    assert runs_start.space_access(argv, tool, proj, copy, tid) == want
+    assert runs_start.space_access(argv, tool, proj, proj, tid) == argv  # not a copy
+    assert runs_start.space_access(argv, tool, proj, copy, _ticket(proj)["id"]) == argv  # no space
 
 
 def test_chat_gets_one_sentence_only_with_spaces(proj):
