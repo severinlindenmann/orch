@@ -61,16 +61,62 @@ def test_once_per_click_a_failed_round_or_a_removal_is_not_undone(ws):
     assert tend(ws, gh) == []
 
 
-def test_no_add_for_a_send_back_an_old_answer_or_a_newer_commit(ws):
+def stamp(secs_ahead=0):
+    """A fixed answer time: two answers in the same second tie (the one that is no Merge wins), so a test that
+    lets the clock pick them passes or fails by the second it runs in."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + secs_ahead))
+
+
+def test_no_add_for_a_send_back_even_after_a_merge(ws):
     gh = left_for_its_card(ws)
-    answered(ws, answer="Send back", action="send_back")
+    answered(ws, at=stamp(), answer="Send back", action="send_back")
     assert tend(ws, gh) == []
+    answered(ws, at=stamp(1))
+    answered(ws, at=stamp(2), answer="Send back", action="send_back")  # takes that Merge back
+    assert tend(ws, gh) == [] and states(ws) == {1: "out"}
+
+
+def test_no_add_for_an_old_answer(ws):
+    gh = left_for_its_card(ws)
+    # the entry ended before the answer: only its age keeps it out of the line
+    store.change(ws, lambda rows: rows[-1].update(ended="2019-01-01T00:00:00Z"))
     answered(ws, at="2020-01-01T00:00:00Z")
-    assert tend(ws, gh) == []
+    assert tend(ws, gh) == [] and states(ws) == {1: "out"}
+
+
+def push(gh):
+    """A new commit on #1 (the fake reads "head"; it ignores GitHub's own name "headRefOid")."""
+    gh.prs[1]["head"] = head(9)
+    assert gh.pr(url(1))["headRefOid"] == head(9)
+
+
+class Pushed(FakeGit):
+    """git fetches the pushed commit too: with the old one the runner would take it for pushed to just now,
+    round after round."""
+
+    def fetch(self, base, nums):
+        return {**super().fetch(base, nums), "1": head(9)}
+
+
+def test_no_add_and_no_merge_for_a_newer_commit(ws):
+    gh = left_for_its_card(ws)
+    answered(ws)  # Merge on the commit before the push
+    push(gh)
+    assert tend(ws, gh) == [] and states(ws) == {1: "out"}
+    r, calls = make(ws, gh, Pushed())
+    r.run()
+    assert calls == [] and gh.merged == []
+
+
+def test_a_commit_pushed_after_it_was_put_back_is_not_merged_by_the_old_click(ws):
+    gh = left_for_its_card(ws)
     answered(ws)
-    gh.prs[1]["headRefOid"] = head(9)
-    assert tend(ws, gh) == []
-    assert states(ws) == {1: "out"}
+    assert tend(ws, gh) == [url(1)]
+    push(gh)
+    r, calls = make(ws, gh, Pushed())
+    r.run()
+    assert members(gh, calls) == [[1]] and states(ws) == {1: "out"}  # the new commit was only checked
+    assert gh.merged == [] and gh.reviews == [] and gh.prs[1].get("state", "OPEN") == "OPEN"
 
 
 def test_a_click_that_came_while_the_round_ended_is_not_lost(ws):
