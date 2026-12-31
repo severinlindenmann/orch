@@ -1,5 +1,5 @@
 {
-  "about": "A group's lines as the person's devices get them on the one feed (chat-groups.md section 2, message-standard.md section 12; ORCH-6736, ORCH-6756). `v1`: what the group's host writes. `item`: that message as orch.msg/2 to `person`, exactly what orch.onesend.to_person makes of it. `expect`: what the web app and the phone app read from the item alone: who wrote it (host, member:<ws>, you, other), its words, its files and whether an answer may name it; null = no group is made of it.",
+  "about": "A group's lines as the person's devices get them on the one feed (chat-groups.md section 2, message-standard.md section 12; ORCH-6736, ORCH-6756). `v1`: what the group's host writes. `item`: that message as orch.msg/2 to `person`, exactly what orch.onesend.to_person makes of it. `expect`: what the web app and the phone app read from the item alone: who wrote it (host, member:<ws>, you, other), its words, its files and whether an answer may name it; null = no group is made of it. `questions` (ORCH-6785): a member's allow question for a task of this group, shown on the group's card. `expect`: `buttons` = it can be answered there, `answer_in_bank` = the card only says where to answer (chat-groups.md section 3).",
   "workspaces": {
     "ws_fin0000001": "Finance",
     "ws_hom0000001": "Home"
@@ -1114,6 +1114,471 @@
         }
       },
       "expect": null
+    }
+  ],
+  "members": [
+    "ws_fin0000001",
+    "ws_hom0000001",
+    "ws_ban0000001"
+  ],
+  "questions": [
+    {
+      "name": "the question of this group",
+      "why": "It names this group and comes from a member: answered in the group.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedask0010",
+        "from": "ws_ban0000001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_bank3a",
+        "key": "BANK-3",
+        "body": {
+          "question_id": "q1",
+          "title": "Find the garage invoice",
+          "text": "Bank: let Finance give tasks?",
+          "options": [
+            "once",
+            "always",
+            "no"
+          ],
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_fin14a"
+          },
+          "recommended": null,
+          "scope": "tasks from Finance"
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedask0010",
+        "from": "ws_ban0000001",
+        "to": "person",
+        "chat": "c_80dc73f952c2ef0c",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_bank3a",
+          "owner": "ws_ban0000001",
+          "key": "BANK-3"
+        },
+        "kind": "request",
+        "subtype": "question",
+        "summary": "Bank: let Finance give tasks?",
+        "summary_source": "first_line",
+        "request": {
+          "options": [
+            {
+              "id": "once",
+              "label": "once"
+            },
+            {
+              "id": "always",
+              "label": "always"
+            },
+            {
+              "id": "no",
+              "label": "no"
+            }
+          ],
+          "respondents": [
+            "human:owner"
+          ],
+          "question_id": "q1"
+        },
+        "body": {
+          "question_id": "q1",
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_fin14a"
+          },
+          "scope": "tasks from Finance"
+        }
+      },
+      "expect": "buttons"
+    },
+    {
+      "name": "a workspace that does not name the group",
+      "why": "Every workspace between 2 December 2026 and ORCH-6785 left group_ref out.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedask0020",
+        "from": "ws_ban0000001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_bank3a",
+        "key": "BANK-3",
+        "body": {
+          "question_id": "q1",
+          "title": "Find the garage invoice",
+          "text": "Bank: let Finance give tasks?",
+          "options": [
+            "once",
+            "always",
+            "no"
+          ],
+          "allow_question": true,
+          "recommended": null,
+          "scope": "tasks from Finance"
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedask0020",
+        "from": "ws_ban0000001",
+        "to": "person",
+        "chat": "c_80dc73f952c2ef0c",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_bank3a",
+          "owner": "ws_ban0000001",
+          "key": "BANK-3"
+        },
+        "kind": "request",
+        "subtype": "question",
+        "summary": "Bank: let Finance give tasks?",
+        "summary_source": "first_line",
+        "request": {
+          "options": [
+            {
+              "id": "once",
+              "label": "once"
+            },
+            {
+              "id": "always",
+              "label": "always"
+            },
+            {
+              "id": "no",
+              "label": "no"
+            }
+          ],
+          "respondents": [
+            "human:owner"
+          ],
+          "question_id": "q1"
+        },
+        "body": {
+          "question_id": "q1",
+          "allow_question": true,
+          "scope": "tasks from Finance"
+        }
+      },
+      "expect": "answer_in_bank"
+    },
+    {
+      "name": "the question of another group",
+      "why": "A host shows it in a second group of its own.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedask0030",
+        "from": "ws_ban0000001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_bank3a",
+        "key": "BANK-3",
+        "body": {
+          "question_id": "q1",
+          "title": "Find the garage invoice",
+          "text": "Bank: let Finance give tasks?",
+          "options": [
+            "once",
+            "always",
+            "no"
+          ],
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_other1"
+          },
+          "recommended": null,
+          "scope": "tasks from Finance"
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedask0030",
+        "from": "ws_ban0000001",
+        "to": "person",
+        "chat": "c_80dc73f952c2ef0c",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_bank3a",
+          "owner": "ws_ban0000001",
+          "key": "BANK-3"
+        },
+        "kind": "request",
+        "subtype": "question",
+        "summary": "Bank: let Finance give tasks?",
+        "summary_source": "first_line",
+        "request": {
+          "options": [
+            {
+              "id": "once",
+              "label": "once"
+            },
+            {
+              "id": "always",
+              "label": "always"
+            },
+            {
+              "id": "no",
+              "label": "no"
+            }
+          ],
+          "respondents": [
+            "human:owner"
+          ],
+          "question_id": "q1"
+        },
+        "body": {
+          "question_id": "q1",
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_other1"
+          },
+          "scope": "tasks from Finance"
+        }
+      },
+      "expect": "answer_in_bank"
+    },
+    {
+      "name": "the same id under another host",
+      "why": "A group is its host and its id together.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedask0040",
+        "from": "ws_ban0000001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_bank3a",
+        "key": "BANK-3",
+        "body": {
+          "question_id": "q1",
+          "title": "Find the garage invoice",
+          "text": "Bank: let Finance give tasks?",
+          "options": [
+            "once",
+            "always",
+            "no"
+          ],
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_hom0000001",
+            "id": "grp_t_fin14a"
+          },
+          "recommended": null,
+          "scope": "tasks from Finance"
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedask0040",
+        "from": "ws_ban0000001",
+        "to": "person",
+        "chat": "c_80dc73f952c2ef0c",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_bank3a",
+          "owner": "ws_ban0000001",
+          "key": "BANK-3"
+        },
+        "kind": "request",
+        "subtype": "question",
+        "summary": "Bank: let Finance give tasks?",
+        "summary_source": "first_line",
+        "request": {
+          "options": [
+            {
+              "id": "once",
+              "label": "once"
+            },
+            {
+              "id": "always",
+              "label": "always"
+            },
+            {
+              "id": "no",
+              "label": "no"
+            }
+          ],
+          "respondents": [
+            "human:owner"
+          ],
+          "question_id": "q1"
+        },
+        "body": {
+          "question_id": "q1",
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_hom0000001",
+            "id": "grp_t_fin14a"
+          },
+          "scope": "tasks from Finance"
+        }
+      },
+      "expect": "answer_in_bank"
+    },
+    {
+      "name": "asked by a workspace that is not in the group",
+      "why": "Only a member's own question is answered here.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedask0050",
+        "from": "ws_str0000001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_bank3a",
+        "key": "BANK-3",
+        "body": {
+          "question_id": "q1",
+          "title": "Find the garage invoice",
+          "text": "Bank: let Finance give tasks?",
+          "options": [
+            "once",
+            "always",
+            "no"
+          ],
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_fin14a"
+          },
+          "recommended": null,
+          "scope": "tasks from Finance"
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedask0050",
+        "from": "ws_str0000001",
+        "to": "person",
+        "chat": "c_0e6bdbe9d40a10df",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_bank3a",
+          "owner": "ws_str0000001",
+          "key": "BANK-3"
+        },
+        "kind": "request",
+        "subtype": "question",
+        "summary": "Bank: let Finance give tasks?",
+        "summary_source": "first_line",
+        "request": {
+          "options": [
+            {
+              "id": "once",
+              "label": "once"
+            },
+            {
+              "id": "always",
+              "label": "always"
+            },
+            {
+              "id": "no",
+              "label": "no"
+            }
+          ],
+          "respondents": [
+            "human:owner"
+          ],
+          "question_id": "q1"
+        },
+        "body": {
+          "question_id": "q1",
+          "allow_question": true,
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_fin14a"
+          },
+          "scope": "tasks from Finance"
+        }
+      },
+      "expect": "answer_in_bank"
+    },
+    {
+      "name": "without the mark",
+      "why": "An older member: other words may stand for other answers.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedask0060",
+        "from": "ws_ban0000001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_bank3a",
+        "key": "BANK-3",
+        "body": {
+          "question_id": "q1",
+          "title": "Find the garage invoice",
+          "text": "Bank: let Finance give tasks?",
+          "options": [
+            "once",
+            "always",
+            "no"
+          ],
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_fin14a"
+          },
+          "recommended": null,
+          "scope": "tasks from Finance"
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedask0060",
+        "from": "ws_ban0000001",
+        "to": "person",
+        "chat": "c_80dc73f952c2ef0c",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_bank3a",
+          "owner": "ws_ban0000001",
+          "key": "BANK-3"
+        },
+        "kind": "request",
+        "subtype": "question",
+        "summary": "Bank: let Finance give tasks?",
+        "summary_source": "first_line",
+        "request": {
+          "options": [
+            {
+              "id": "once",
+              "label": "once"
+            },
+            {
+              "id": "always",
+              "label": "always"
+            },
+            {
+              "id": "no",
+              "label": "no"
+            }
+          ],
+          "respondents": [
+            "human:owner"
+          ],
+          "question_id": "q1"
+        },
+        "body": {
+          "question_id": "q1",
+          "group_ref": {
+            "host": "ws_fin0000001",
+            "id": "grp_t_fin14a"
+          },
+          "scope": "tasks from Finance"
+        }
+      },
+      "expect": "answer_in_bank"
     }
   ]
 }

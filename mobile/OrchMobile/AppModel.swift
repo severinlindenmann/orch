@@ -1120,6 +1120,7 @@ final class AppModel {
         for id in GroupRoomRules.answersToCancel(snapshot.groups, pending: Set(pendingAnswers.keys), sending: sendingAnswers) {
             undoTimers[id]?.cancel(); undoTimers[id] = nil; pendingAnswers[id] = nil
         }
+        for id in GroupRoomRules.answersToCancel(snapshot.groups, pending: Set(v2Chosen.keys), sending: []) { undoRequest(id) }
     }
 
     /// Each workspace's listed key (a hint for Accept and for holding), raw bytes.
@@ -2004,7 +2005,12 @@ final class AppModel {
     /// The ticket's workspace's note on the person's Add text (ORCH-2814), newest first.
     func teamNote(replyingTo id: String, from workspace: String) -> String? {
         // the note, not the "Got it" ack every phone text gets with the same reply_to
-        messages.first { $0.message.replyTo == id && $0.message.from == workspace && $0.message.body.update?.kind == "note" }?.message.body.text
+        if let old = messages.first(where: { $0.message.replyTo == id && $0.message.from == workspace && $0.message.body.update?.kind == "note" }) {
+            return old.message.body.text
+        }
+        // since 2 December it comes on the feed (ORCH-6785)
+        return v2.notes.values.filter { $0.replyTo == id && $0.from == workspace && $0.updateKind == "note" }
+            .max { $0.createdAt < $1.createdAt }.map { GroupLines.text(summary: $0.summary, details: $0.details) }
     }
 
     /// Asks the workspace to leave Mobile mode; the banner goes once its next heartbeat says so.

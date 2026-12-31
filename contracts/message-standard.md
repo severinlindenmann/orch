@@ -505,7 +505,7 @@ phone + v1 workspace, group with both).
 | `question` (`q<n>`, review card, digest) | request question / pick (card kept in `body`) |
 | `question` review (`review-<n>`) | request review; to `person` its summary names the ticket ("Is this done? <title>", `summary_source: orch`) and its details are the ticket's one-line summary; the option labels stay `accept` / `changes` and a view says Accept / Ask for changes (ORCH-5816) |
 | `question` proposal make_ticket | request question from the General helper ("Make a ticket? Yes / No") |
-| `question` allow (group `allow_question`) | the command's card (no separate question) |
+| `question` allow (group `allow_question`) | request question with the options `once` / `always` / `no`; kept in `body`: `allow_question`, `scope` and `group_ref`, the group it is asked for (chat-groups.md §3, ORCH-6785) |
 | `answer` (workspace, phone, subscriber) | message answer (+ state item answered) |
 | `delegate` | command make_ticket |
 | `start` | command start_ticket |
