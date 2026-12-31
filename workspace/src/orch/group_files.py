@@ -89,9 +89,9 @@ def is_own(g: dict | None, oid) -> bool:
 
 
 def own_line(root: Path, g: dict, oid: str, path: Path, data: bytes, by: str, by_click: bool) -> None:
-    """The chat line of the workspace that shared a file with its whole group (ORCH-6929): it names the file on
-    the ticket, where the page opens it, and has the id of the group's message, so a phone shows both once. The
-    same file sent twice in a row is one line."""
+    """The chat line of the workspace that shared a file with its whole group (ORCH-6929): it names the file
+    on the ticket, where the page opens it, and has the id of the group's message, so a phone shows both once.
+    The same file sent twice in a row is one line."""
     from orch import chat_groups, history, relay, tickets
 
     f, tid = _own(g, oid), g["ticket"]
@@ -111,5 +111,7 @@ def own_line(root: Path, g: dict, oid: str, path: Path, data: bytes, by: str, by
         saved = path.name
     else:
         saved, _ = relay._attach_request_file(root, tid, f["name"], data, by)
-    said = saved if saved and f["ttl"] in (f["name"], saved) else f"{f['ttl']} ({saved})" if saved else f["ttl"]
+    said = f["ttl"]
+    if saved:
+        said = saved if said in (f["name"], saved) else f"{said} ({saved})"
     chat_groups._history(root, tid, by, f"Group file: {said}", chat=True, mid=oid)

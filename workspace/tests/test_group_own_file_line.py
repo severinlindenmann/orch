@@ -50,7 +50,8 @@ def test_a_file_of_the_ticket_is_one_line_in_the_own_chat(proj, run, rel, grp, m
     f = on_ticket(proj, tid, name, data)
     monkeypatch.setattr(tickets, "require_human", lambda *a, **k: None)
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
-    monkeypatch.setattr(cg, "_checked", lambda *a, **k: "image/png" if name.endswith("png") else cg.OTHER_FILE)
+    kind = "image/png" if name.endswith("png") else cg.OTHER_FILE
+    monkeypatch.setattr(cg, "_checked", lambda *a, **k: kind)
     cg.share_file(proj, tid, f, by_click=True, by="human:annasturm")
     (line,) = file_lines(proj, tid)
     assert line["text"] == f"Group file: {name}" and line["chat_message"] is True
