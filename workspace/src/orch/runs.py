@@ -1339,7 +1339,7 @@ def release(
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
-            if run and not signalled:
+            if run:
                 startnote.ended(root, tid, run)  # its record is gone or another's: it ended all the same
             return {"released": False, "pending": bool(undelivered(root, tid))}
         waiting = bool(undelivered(root, tid))

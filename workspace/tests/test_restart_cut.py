@@ -193,6 +193,25 @@ def test_in_the_sandbox_a_run_that_ended_is_never_cut(proj, run, new_ticket, res
     assert restartcut.find(proj, tid) is None
 
 
+@pytest.mark.parametrize("record", ["gone", "another run"])
+def test_in_the_sandbox_a_stop_holds_whatever_the_record_says(
+    proj, run, new_ticket, restarted, monkeypatch, record
+):
+    monkeypatch.setattr(startnote, "counts", lambda root: True)
+    monkeypatch.setattr(runs_live, "_close", lambda *a, **k: None)
+    monkeypatch.setattr(runs_live, "start_waiting", lambda *a, **k: [])
+    tid = _cut(proj, run, new_ticket)
+    rec = runs.read(proj, tid)
+    startnote._change(proj, tid, run={"run": rec["run"], "at": time.time() - 600, "mode": "oneshot"})
+    if record == "gone":
+        runs._delete(proj, tid)
+    else:
+        runs._write(proj, {**rec, "run": "r_forged001"})
+    runs_live.stop(proj, tid, hold=True)
+    runs._write(proj, rec)
+    assert restartcut.find(proj, tid) is None
+
+
 def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):
     tid = _started(proj, run, new_ticket)
     runs._write(proj, {**runs.read(proj, tid), "stop_requested": _since(1)})

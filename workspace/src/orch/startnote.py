@@ -231,12 +231,12 @@ def started(root: Path, tid: str, run: str | None) -> dict | None:
     return noted
 
 
-def ended(root: Path, tid: str, run: str) -> None:
-    """This run ended or was stopped: a record a helper writes later never makes it one that a restart cut."""
+def ended(root: Path, tid: str, run: str | None = None) -> None:
+    """This run (None: whichever orch noted last for the ticket) ended or was stopped: a record a helper writes later never makes it one that a restart cut."""
 
     def mark(old: dict) -> dict:
         noted = old.get("run")
-        mine = isinstance(noted, dict) and noted.get("run") == run
+        mine = isinstance(noted, dict) and run in (None, noted.get("run"))
         return {"run": {**noted, "ended": True}} if mine else {}
 
     if counts(root):
