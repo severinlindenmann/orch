@@ -1297,9 +1297,10 @@ function reviewLiveButton(it) {
   const id = String(it?.ticketId || '');
   if (!REVIEW_TICKET.test(id) || !liveFocusOn() || !liveLayerPage()) return null;
   return {label:'Open in ' + liveLayerName(), onClick:() => {
+    const from = window.LiveLayer.mode;  // leaving full screen goes back to this
     liveViewSet(id, 'chat');
     window.LiveLayer.open(id, true);
-    window.LiveLayer.place('full');
+    window.LiveLayer.place('full', from);
   }};
 }
 // Ask about this: the panel's message box starts with "About: <the decision>" (never over words already typed)
@@ -1563,7 +1564,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || typeof route !== 'function' || !reviewOnPage() || !reviewTicketId()) return;
     // Esc first closes what is open on top (a dialog, a menu, a sheet of the card) and leaves a text field alone
-    if (document.querySelector('dialog[open]') || e.target.closest?.('textarea,input,select,[contenteditable],details[open],[role="menu"],[role="listbox"],.swipe-viewer,.swipe-sheet')) return;
+    if (window.LiveLayer?.mode === 'full' || document.querySelector('dialog[open]') || e.target.closest?.('textarea,input,select,[contenteditable],details[open],[role="menu"],[role="listbox"],.swipe-viewer,.swipe-sheet')) return;
     if (reviewCloseTicket()) e.preventDefault();
   });
 }

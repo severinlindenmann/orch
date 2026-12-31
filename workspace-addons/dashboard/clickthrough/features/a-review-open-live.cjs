@@ -38,25 +38,32 @@ module.exports = {
       const button = card.getByRole('button', { name: 'Open in Live' });
       await shot('card', button);
 
+      // the panel is put away first, so leaving full screen has to put it away again
+      const putAway = () => page.evaluate(() => window.LiveLayer.panes.length && window.LiveLayer.place('bar'));
+      await putAway();
       await button.click();
       await page.locator('#live-dock[data-mode="full"]').waitFor({ timeout: 10000 });
       await page.locator('#live-dock [data-live-chat="' + tid + '"]').waitFor();
       await page.locator('#live-dock [data-live-msg-text="' + tid + '"]').waitFor();
       must(page.url().includes('#review'), 'the click left Review: ' + page.url());
       await shot('full');
-
       await page.keyboard.press('Escape');
-      await page.locator('#live-dock:not([data-mode="full"])').waitFor();
+      await page.locator('#live-dock[data-mode="bar"]').waitFor();
       await card.waitFor();
 
-      // the way through the ticket is unchanged
-      await page.evaluate(() => window.LiveLayer.place('bar'));
-      await card.getByRole('link', { name: 'Open ticket' }).or(card.locator('.swipe-more > summary')).first().click();
+      // the way through the ticket is unchanged, and with the ticket beside the card Esc leaves full screen first
+      await card.locator('.swipe-more > summary, a.swipe-ticket').first().click();
       if (await card.locator('.swipe-more[open]').count()) await card.getByRole('menuitem', { name: 'Open ticket' }).click();
       const panel = page.locator('.review-ticket');
       await panel.locator('.ticket-page').first().waitFor();
       await panel.getByRole('button', { name: /Open in Live/ }).first().waitFor();
+      await button.click();
+      await page.locator('#live-dock[data-mode="full"]').waitFor({ timeout: 10000 });
+      await page.keyboard.press('Escape');
+      await page.locator('#live-dock:not([data-mode="full"])').waitFor();
+      must(await panel.isVisible(), 'Esc closed the ticket beside the card instead of leaving full screen only');
     } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
       try { orchAsPerson('ticket', 'status', tid, 'dropped'); } catch (e) { /* already closed */ }
     }
   },

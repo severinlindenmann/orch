@@ -806,11 +806,11 @@ test('ORCH-6882: a card with a ticket gets Open in Live, which opens that ticket
   const c = panelCtx('#review', {}), calls = [];
   c.liveFocusOn = () => true; c.liveLayerPage = () => ({name:'focus'}); c.liveLayerName = () => 'Live';
   c.liveViewSet = (id, view) => calls.push(['view', id, view]);
-  c.window.LiveLayer = {open:(id, into) => calls.push(['open', id, into]), place:mode => calls.push(['place', mode])};
+  c.window.LiveLayer = {mode:'bar', open:(id, into) => calls.push(['open', id, into]), place:(mode, from) => calls.push(['place', mode, from])};
   const button = c.reviewLiveButton({ticketId:'t_abcdef'});
   assert.equal(button.label, 'Open in Live');
   button.onClick();
-  jeq(calls, [['view', 't_abcdef', 'chat'], ['open', 't_abcdef', true], ['place', 'full']]);
+  jeq(calls, [['view', 't_abcdef', 'chat'], ['open', 't_abcdef', true], ['place', 'full', 'bar']]);
   assert.equal(c.reviewLiveButton({}), null, 'a card without a ticket has none');
   c.liveLayerPage = () => null;
   assert.equal(c.reviewLiveButton({ticketId:'t_abcdef'}), null, 'no live page: no button');
