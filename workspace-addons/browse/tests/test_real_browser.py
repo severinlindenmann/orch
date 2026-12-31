@@ -91,7 +91,6 @@ def test_setup_also_downloads_the_full_browser_when_the_computer_has_none(
         cli.subprocess, "run", lambda argv, **_k: ran.append(argv) or types.SimpleNamespace(returncode=0)
     )
     monkeypatch.setattr(cli, "_real_missing", lambda: missing)
-    monkeypatch.setattr(cli, "_blocked", lambda: None)
     assert cli.main(["setup"]) == 0
     assert len(ran) == downloads and (not missing or ran[1][-2:] == ["--no-shell", "chromium"])
 
@@ -196,7 +195,7 @@ def test_the_probe_starts_the_browser_only_where_it_is_restricted(tmp_path, core
     assert bool(realbrowser.sandbox_blocked(str(browser))) is stopped and ran.exists()
 
 
-def test_the_health_check_says_the_browser_cannot_start(core, monkeypatch):
+def test_the_health_check_says_the_browser_cannot_start(core, asks_the_machine, monkeypatch):
     from orch import procs
 
     monkeypatch.setattr(cli, "_downloaded", lambda: True)
