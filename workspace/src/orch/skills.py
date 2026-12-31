@@ -528,6 +528,11 @@ def _exclude_lines(root: Path) -> list[str]:
         en = harness.glob_escape(sh.name)
         lines += [f".agents/skills/{en}/", *[f"{w}/{en}" for w in _skill_places(root)[1:]]]
     lines.append(f"{harness.COPY_HARNESS}/")  # a copy's own AGENTS.orch.md (apply_copy_files)
+    from orch import spacefolder, spaces
+
+    for sp in spaces.list_all(root):  # the folders of spaces stay out of a team's git, like the spaces
+        if spacefolder.FOLDER_RE.match(str(sp.get("folder") or "")):
+            lines.append(f"{sp['folder']}/")
     return list(dict.fromkeys(lines))
 
 

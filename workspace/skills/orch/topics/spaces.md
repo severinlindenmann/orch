@@ -17,6 +17,18 @@
     orch space hold "<space>" <ticket> ...   # only a lead a person started by hand: take tickets; again within 30 min to keep them
     orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
+## The space's own folder
+
+Rules, skills and docs that only one space needs live in `spaces/<name>/`: `AGENTS.md` (its rules), `skills/<name>/SKILL.md`
+(with a `description:` that says when to use it) and `docs/` (what stays true). Only that space's helpers get them, named
+in their start text. Skills and rules for every space stay in the workspace; a space skill with a workspace skill's name
+is not used.
+
+    orch space folder "<space>"           # makes the folder when the space has none, and prints it
+
+Write there only what a later helper of this space must know; results stay on the ticket. Never make the folder by
+hand: orch uses only a folder it made. A question in Chat that fits a space: look up the space and its folder first.
+
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
 A send or hold that is refused (the space has `spaces.max_helpers` helpers, the workspace is full, or an add-on
 says wait) sends nobody: say why on the ticket and go on with what you hold.
