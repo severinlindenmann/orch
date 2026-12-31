@@ -3,12 +3,12 @@ of every message box, ORCH-6911).
 
 A live session gets its tool's own stop key (runs_live.interrupt). The tool sends no end-of-turn signal for a
 turn a person stopped, so orch looks at the screen itself: once it stands still at an empty prompt the helper
-is free, else it would read as working for good and the next message would never go in. A person stopped it, so
-the watcher does not send it on (`by_person`, tend) until it gets something new to do.
+is free, else it would read as working for good and the next message would never go in. A person stopped it,
+so the watcher does not send it on (`by_person`, tend) until it gets something new to do.
 
-A helper that has no step to stop alone ends instead: one that works one turn at a time (that turn is the whole
-answer), one that is still starting, one whose task just went in unread, or a tool without a stop key. The
-conversation stays on the ticket and the next message starts it again. A claim made by hand is never touched."""
+A helper that has no step to stop alone ends instead: one that works one turn at a time (that turn is the
+whole answer), one that is still starting, one whose task just went in unread, or a tool with no stop key. The
+conversation stays on the ticket and the next message starts it again. A claim made by hand stays as it is."""
 
 from __future__ import annotations
 
@@ -47,11 +47,12 @@ def stop(root: Path, tid: str) -> str | None:
 def by_person(rec: dict) -> bool:
     """The idle this run is in now began with a person's stop."""
     live = rec.get("live") or {}
-    return live.get("state") == "idle" and bool(live.get("since")) and rec.get("stopped_since") == live["since"]
+    since = live.get("since")
+    return live.get("state") == "idle" and bool(since) and rec.get("stopped_since") == since
 
 
 def stopped_at(root: Path, tid: str) -> str | None:
-    """When a person stopped this helper, while nothing new began since. None: it works, or was not stopped."""
+    """When a person stopped this helper, while nothing new began since. None: it works, or nobody did."""
     rec = runs.read(root, tid)
     if rec:
         return rec["stopped_since"] if by_person(rec) else None

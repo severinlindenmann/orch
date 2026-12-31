@@ -16,8 +16,8 @@ _tmux = pytest.mark.skipif(
     os.name == "nt" or not shutil.which("tmux"), reason="needs tmux (not on Windows, not installed here)"
 )
 
-# A boxed tool at work: its clock moves until Escape, then it stands still. `back`: it puts this text back into
-# its box when it is stopped (Ctrl+U empties it). `deaf`: it does not hear Escape.
+# A boxed tool at work: its clock moves until Escape, then it stands still. `back`: it puts this text back
+# into its box when it is stopped (Ctrl+U empties it). `deaf`: it does not hear Escape.
 TOOL = r"""
 import os, select, sys, time, tty
 back, deaf, log = sys.argv[1], sys.argv[2] == "deaf", sys.argv[3]

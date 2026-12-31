@@ -927,7 +927,8 @@ def dispatch(args, root: Path) -> bool:
             {"interrupted": True, "ended": ended},
             f"Stopped {_name(root, tid)}. The work done so far is kept; send it a message to go on."
             if ended
-            else f"Stopped the current step of {_name(root, tid)}. The session stays; send it a message to go on.",
+            else f"Stopped the current step of {_name(root, tid)}. "
+            "The session stays; send it a message to go on.",
         )
     elif sub == "claim":
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
