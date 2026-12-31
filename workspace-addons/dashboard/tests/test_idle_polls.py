@@ -82,7 +82,9 @@ def test_the_session_lists_are_asked_as_untouched_only_while_nobody_acts(act_ser
     from orch_dashboard import server, state_cache
 
     seen = []
-    monkeypatch.setattr(server.sessionlist, "listings", lambda root, b, ids, untouched: seen.append(untouched) or {})
+    monkeypatch.setattr(
+        server.sessionlist, "listings", lambda root, b, ids, untouched: seen.append(untouched) or {}
+    )
     for idle in (True, False):
         monkeypatch.setattr(state_cache.StateCache, "idle", lambda self, idle=idle: idle)
         _get(act_server, "/api/sessions/many?ids=t_abcdef")

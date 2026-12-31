@@ -64,7 +64,8 @@ class Revisions:
         self.closed = False
         self.folders = []  # the folders the last full look went through (_folders_mark)
         self.asked = time.monotonic()  # the last request for the state, or the last stream opened (ATTENTION)
-        self.again = False  # look_again() was called: the watcher's rest ends, also one that has not begun yet
+        # look_again() was called: the watcher's rest ends, also one that has not begun yet
+        self.again = False
         self.resting = False  # the watcher waits for the next request: its last look may be old
         self._health = None  # the login check results file in the guarded home, once found
         self._gone = (

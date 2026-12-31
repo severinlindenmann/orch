@@ -73,7 +73,8 @@ CATCH_UP_MOST = 1.0
 # a quarter of a processor for hours. A changed ticket then waits for that build too (no quick copy in _changed),
 # and the next click is back at BUILD_SHARE with the budget full.
 IDLE_AFTER = 300.0
-IDLE_SHARE = 0.03  # 0.05 until ORCH-6800: what a build starts and its pages fetch come on top (own_load.py: open_cpu)
+# 0.05 until ORCH-6800: what a build starts and its pages fetch come on top (own_load.py: open_cpu)
+IDLE_SHARE = 0.03
 # ORCH-6800: ... and the minutes before that are no reason for a quarter either. A budget is a share of the time, so a
 # cheaper build only came more often. Nobody clicked for CALM_AFTER seconds: CALM_SHARE, and CALM_BURST seconds of
 # building saved up at most. The first changed ticket after a build still reaches the page at once (the quick copy in
