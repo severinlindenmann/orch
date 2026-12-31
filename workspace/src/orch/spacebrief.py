@@ -99,8 +99,8 @@ def _folder_part(root: Path, sp: dict, room: int) -> str:
             text = f"{where}\n{head}\n{_quote(rules)[:left]}{more}"
             return f"{text}\n{skills}" if skills else text
     short = (
-        f"Folder of this space: {folder}\nBefore you start, read its AGENTS.md (the space's rules), "
-        "its skills/ and its docs/."
+        f"Folder of this space: {folder}\nBefore you start, read its AGENTS.md (the space's rules) "
+        f"and docs/. Use only the skills that orch space show {sp['id']} lists."
     )
     return short if len(short) <= room else ""
 

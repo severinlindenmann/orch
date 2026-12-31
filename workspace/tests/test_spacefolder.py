@@ -133,6 +133,20 @@ def test_long_rules_stay_within_the_cap_and_point_at_the_file(proj, two):
     assert f"orch space show {sp['id']}" in part
 
 
+def test_too_many_skills_never_bring_back_a_switched_off_one(proj, two, monkeypatch, capsys):
+    (sp, folder), _ = two
+    for n in range(30):
+        _skill(folder, f"one-of-many-{n}", "Use for many things. " * 8)
+    spacefolder.set_skill(proj, sp["id"], "skill-trip", False, H)
+    part = spacebrief.text(proj, _ticket(proj, sp["id"]))
+    assert str(folder) in part and "skills/" not in part and "skill-trip" not in part
+    assert f"Use only the skills that orch space show {sp['id']} lists" in part
+    monkeypatch.chdir(proj)
+    assert cli.main(["space", "show", sp["id"]]) == 0
+    shown = capsys.readouterr().out
+    assert "one-of-many-29" in shown and "skill-trip" not in shown
+
+
 def test_a_finished_space_gives_nothing(proj, two):
     (sp, _), _ = two
     t = _ticket(proj, sp["id"])
