@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fakes import helper_on
 
-from orch import addons, brake, mergequeue, reviewer, runs, tickets, triagerules
+from orch import addons, brake, mergequeue, reviewer, runs, tickets, tickets_status, triagerules
 from orch.errors import Refused
 
 T = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
@@ -249,7 +249,9 @@ def _answer(root, r, k, *lines):
     review.decide(root, c["ticket"], c["question"], "ok", note=note, by=ME, via="dashboard")
 
 
-def test_first_answers_act_and_close_the_card(proj):
+def test_first_answers_act_and_close_the_card(proj, monkeypatch):
+    # "Park until" is 30 days after the fixed clock T; `orch wait` refuses a day the real clock has passed
+    monkeypatch.setattr(tickets_status, "PAST_WAIT_GRACE", (datetime.now(UTC) - T).total_seconds() + 3600)
     block, w, kid, one, two, stale = _four(proj)
     r = triagerules.run(proj, ME, T)
     _answer(proj, r, 0, 1, 2, 3, 4)
