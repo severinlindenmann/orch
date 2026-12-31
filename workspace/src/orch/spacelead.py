@@ -289,8 +289,6 @@ def prompt(root: Path, ticket: dict, news: str = "") -> str:
     except Refused:
         sp = {"id": sid, "name": sid, "todos": []}
     about = [f'You are the lead helper of the space "{sp["name"]}" ({sid}).']
-    if sp.get("goal"):
-        about.append(f"Its goal: {sp['goal']}")
     if sp.get("ends"):
         about.append(f"It ends on {sp['ends']}.")
     out = [
@@ -316,4 +314,9 @@ def prompt(root: Path, ticket: dict, news: str = "") -> str:
         )
     if news:
         out.append("New since you last looked:\n" + news)
+    from orch import spacebrief
+
+    part = spacebrief.text(root, ticket, out)  # its goal and all of its notes
+    if part:
+        out.insert(1, part)
     return "\n\n".join(out)[:12000]

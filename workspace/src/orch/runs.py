@@ -2164,6 +2164,7 @@ from orch.runs_prompt import (  # noqa: E402, F401
     PLAN_START,
     PREPARE_MODEL,
     THEIRS,
+    _add_space,
     _changes_text,
     _clip,
     _description_plan,
