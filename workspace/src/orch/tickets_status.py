@@ -615,6 +615,30 @@ def mark_working(root: Path, tid: str, by: str, agent_label: str) -> None:
             raise
 
 
+def start_refused(
+    root: Path, tid: str, by: str, before: dict, agent_label: str, why: str, still_running
+) -> None:
+    """orch refused a start after mark_working: the ticket goes back to where it was (ORCH-6783). `before`:
+    the ticket as read before the claim. still_running() is asked under the ticket lock: a run that started
+    meanwhile wins."""
+
+    def op(ticket):
+        if hidden_kind(ticket) or still_running():
+            return tickets.NO_WRITE
+        moved = ticket["status"] == "active" and before["status"] != "active"
+        if not moved and ticket.get("started") == before.get("started"):
+            return tickets.NO_WRITE
+        if moved:
+            ticket["status"], ticket["waiting_on"] = before["status"], before.get("waiting_on")
+        if "started" in before:
+            ticket["started"] = before["started"]
+        else:
+            ticket.pop("started", None)
+        tickets.add_history(ticket, by, f"{agent_label} did not start: {' '.join(why.split())[:200]}")
+
+    tickets.apply_op(root, tid, op, by=by)
+
+
 STOPPED_TEXT = "The helper stopped before the work was finished. Continue goes on where it left off."
 # ORCH-235: a ticket moved to Working by hand that no helper ever started is To do again,
 # without claiming one ran

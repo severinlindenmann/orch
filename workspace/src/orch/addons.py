@@ -4358,7 +4358,8 @@ def _release_title() -> str | None:
 
 
 SHA_RE = re.compile(r"[0-9a-f]{40}")
-SNAPSHOT_MAX_AGE = 600  # seconds: an older update-before.json belongs to an update that never finished
+# above the Windows finisher's uv limit (ORCH-6783)
+SNAPSHOT_MAX_AGE = 2700  # seconds: an older update-before.json belongs to an update that never finished
 
 
 def _sha_or_none(v: object) -> str | None:

@@ -848,6 +848,9 @@ test('encrypted copy: the files it leaves out are named (ORCH-6557)', () => {
   assert.match(last({left_out:1, left_out_names:['schlüssel ä.pem']}), /Left out: 1 file that may be a key or a link: schlüssel ä\.pem\./);
   assert.match(last({left_out:7, left_out_names:['a', 'b', 'c', 'd', 'e', 'f', 'g']}), /: a, b, c, d, e and 2 more\./);
   assert.match(last({left_out:2}), /Left out: 2 files that may be a key or a link\./);
+  // ORCH-6783: a file held shut waits for the next copy, and the card says which
+  assert.match(last({held:1, held_names:['Preise.xlsx']}), /Not copied this time: 1 file another program holds or orch may not read: Preise\.xlsx\. Close it; the next copy takes it\./);
+  assert.doesNotMatch(last({held:0, held_names:[]}), /Not copied/);
 });
 
 test('ORCH-5508: a damaged key names the way on (a new copy from the folder choice), with no Try again and no code to write down', async () => {

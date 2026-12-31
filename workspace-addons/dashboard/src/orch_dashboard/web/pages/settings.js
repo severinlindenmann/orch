@@ -988,8 +988,8 @@ function copyChooseBody(copy) {
         copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
 }
 // Which files those are: the first five by name (a copy made by an older orch has only the number).
-function copyLeftNames(copy) {
-  const names = array(copy.left_out_names).slice(0, 5), more = copy.left_out - names.length;
+function copyLeftNames(list, count) {
+  const names = array(list).slice(0, 5), more = count - names.length;
   return names.length ? ': ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') : '';
 }
 function copyOnBody(copy) {
@@ -998,13 +998,16 @@ function copyOnBody(copy) {
   const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
   const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
   const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
-  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link' + copyLeftNames(copy) + '.' : '';
+  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link' + copyLeftNames(copy.left_out_names, copy.left_out) + '.' : '';
+  // ORCH-6783: a file held shut waits for the next copy; say which, so the person can close it
+  const it = copy.held === 1 ? 'it' : 'them';
+  const held = copy.last_ok && copy.held ? ' Not copied this time: ' + copy.held + (copy.held === 1 ? ' file' : ' files') + ' another program holds or orch may not read' + copyLeftNames(copy.held_names, copy.held) + '. Close ' + it + '; the next copy takes ' + it + '.' : '';
   return [
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
       // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
       h('div', {className:'row'}, damaged ? copyButton('Choose the folder', '', 'copy-new', copyChoose) : copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
     copy.code_seen || copy.no_key || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
-    copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
+    copy.last_ok ? row('copy-last', 'Last good copy', last + left + held, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
     copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,

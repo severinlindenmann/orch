@@ -29,7 +29,7 @@ from orch.errors import Refused
 FILE = "addon-job.json"
 LOCK = "addon-job.lock"
 KEEP = 600  # seconds a finished or failed result is kept
-HARD_STOP = 1800  # seconds: a run still going after 30 minutes counts as failed
+HARD_STOP = 2700  # seconds: a run still going after 45 minutes counts as failed
 RESTART_GRACE = 120  # seconds a restart may take after the command itself ended
 ENV = "ORCH_ADDON_JOB"  # the job id launch() hands to the command it starts
 LIVE = ("running", "restarting")
