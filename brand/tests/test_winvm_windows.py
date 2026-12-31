@@ -719,3 +719,41 @@ def test_a_setup_that_exits_with_a_try_later_code_is_still_a_failure(tmp_path):
     # ORCH-6493: setup runs the tested source in the VM; its exit code never reaches the dispatcher as 75-78.
     r, _ = _guard_run(tmp_path, SETUP_RC="75")
     assert r.returncode == 1, r.stdout + r.stderr
+
+
+FAKE_WINVM_HANG = r"""#!/usr/bin/env bash
+# Fake winvm: the call named in HANG never returns; its child (like winvm's ssh) holds the output open.
+echo "$*" >> "$HOME/calls"
+case "$HANG:$*" in
+  create:create\ *|start:start\ *|push:push\ *|setup:run\ *setup.ps1*) sleep 60; exit 0 ;;
+esac
+case $1 in
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac ;;
+  wait) echo "42 passed" ;;
+esac
+exit 0
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+@pytest.mark.parametrize(
+    "hang, limit", [("create", "WINVM_CLONE_MAX"), ("start", "WINVM_CLONE_MAX"),
+                    ("push", "WINVM_SETUP_MAX"), ("setup", "WINVM_SETUP_MAX")]
+)
+def test_a_hung_step_before_the_tests_ends_as_host_busy_and_frees_the_slot(tmp_path, hang, limit):
+    # ORCH-6848: only the tests had a time limit; a setup that hung held the only clone slot without end.
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_HANG, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path), "HANG": hang, limit: "3",
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_REPO": str(ROOT)}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=40)
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "still running at its time limit" in (out / "host-full.txt").read_text()
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[-1] == "rm o1127" and "clone o1127 removed" in r.stdout
+    assert not any("tests.ps1" in c for c in calls)

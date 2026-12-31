@@ -15,6 +15,9 @@
 # At background priority the suite runs 3-4 times slower (faf5d2f7, 18 Dec: 77-91 % after 3 h): tests still moving at
 # WINVM_TEST_MAX end in exit 78 "host busy, try later", counted like 77 (a commit that makes the suite slow goes red
 # after a few). Tests that stopped moving are stopped in the clone before the smoke and count as failed (ORCH-4532).
+# Getting the clone ready has limits of its own (ORCH-6848: a setup that hung held the only slot without end): every
+# create, start or remove gets WINVM_CLONE_MAX seconds (default 30 min), copy and setup together WINVM_SETUP_MAX
+# (default 3 h; slowest good one seen: 74 min). Past a limit: exit 78 too, and the clone is removed.
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
 NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
@@ -35,12 +38,23 @@ if ! "${slot[@]}" take --who "${WINVM_WHO:-run of ${COMMIT:0:10} ($(id -un))}" -
 fi
 export WINVM_SLOT_HELD="$NAME"  # the winvm client then takes no second turn for our own create
 
+CLONE_MAX="${WINVM_CLONE_MAX:-1800}"; SETUP_MAX="${WINVM_SETUP_MAX:-10800}"
+LATE="$OUT/step-timed-out"; rm -f "$LATE"
+limited() { local s="$1"; shift; python3 "$HERE/limit.py" "$s" "$LATE" "$@"; }
+# winvm ls has its own short limit and marker: a host that does not answer it must not hold the run either.
+LS_LATE="$OUT/ls-timed-out"; rm -f "$LS_LATE"
+ls_vms() { WINVM_SLOT_SKIP=1 python3 "$HERE/limit.py" "${WINVM_LS_MAX:-60}" "$LS_LATE" winvm ls 2>/dev/null; }
+
 cleanup() {
   rc=$?
-  winvm stop "$NAME" >/dev/null 2>&1 || winvm stop "$NAME" --force >/dev/null 2>&1 || true
-  if winvm rm "$NAME" >/dev/null 2>&1 || ! winvm ls 2>/dev/null | grep -q "^$NAME "; then echo "clone $NAME removed"
+  limited "$CLONE_MAX" winvm stop "$NAME" >/dev/null 2>&1 \
+    || limited "$CLONE_MAX" winvm stop "$NAME" --force >/dev/null 2>&1 || true
+  # Gone only when ls answered and does not name it: no answer is no proof.
+  if limited "$CLONE_MAX" winvm rm "$NAME" >/dev/null 2>&1 \
+      || { list="$(ls_vms)" && ! grep -q "^$NAME " <<< "$list"; }; then echo "clone $NAME removed"
     "${slot[@]}" release --hold-pid $$ || true
-  else echo "WARNING: clone $NAME could not be removed: it keeps the Windows VM slot until it is gone"; rc=1
+  else echo "WARNING: clone $NAME could not be removed: it keeps the Windows VM slot until it is gone"
+    case $rc in 75|76|77|78) ;; *) rc=1 ;; esac  # "try later" stays "try later"
     "${slot[@]}" hand-to-clone --hold-pid $$ --clone "$NAME" || true; fi
   exit $rc
 }
@@ -56,7 +70,7 @@ guard_said() { printf '%s' "$1" | grep -qiE "${WINVM_GUARD_WORDS:-no room to sta
 host_full() { echo "host full, try later: $*" | tee "$OUT/host-full.txt"; exit "${HOST_RC:-$HOST_FULL}"; }
 # The clone's state in winvm ls (running, stopped, paused: the guard's pause shows as paused since MGMT-150); empty
 # when ls did not answer or the clone is gone.
-clone_state() { { WINVM_SLOT_SKIP=1 winvm ls 2>/dev/null || true; } | awk -v n="$NAME" '$1 == n { print $2 }'; }
+clone_state() { { ls_vms || true; } | awk -v n="$NAME" '$1 == n { print $2 }'; }
 # After a failed step: a clone that is no longer running was paused or stopped by the host guard, not by the tests.
 guard_stopped() {
   local s; s="$(clone_state)" || s=""
@@ -64,17 +78,28 @@ guard_stopped() {
   HOST_RC=$HOST_STOPPED host_full "the host guard $([ "$s" = stopped ] && echo stopped || echo paused) the clone $NAME during $1 (state: $s)"
 }
 
+# Called after a step: ends the run as "host busy" when that step was ended at its time limit.
+in_time() {
+  [ -e "$LATE" ] || return 0
+  # A clone that is being made, started or removed is rightly not running: that is no guard's work.
+  case "$1" in "the clone create"|"the start"|removing*) ;; *) guard_stopped "$1" ;; esac
+  HOST_RC=$HOST_SLOW host_full "$1 of $NAME was still running at its time limit"
+}
+
 t0=$SECONDS
 stamp() { echo "STEP $1 $((SECONDS - $2))s" | tee -a "$OUT/timings.txt"; }
 : > "$OUT/timings.txt"
 
 # A clone left behind by a crashed run of this lane is removed first (it is ours: same name).
-winvm ls | grep -q "^$NAME " && { winvm stop "$NAME" >/dev/null 2>&1 || true; winvm rm "$NAME"; }
+list="$(ls_vms)" || [ ! -e "$LS_LATE" ] || HOST_RC=$HOST_SLOW host_full "winvm ls did not answer"
+grep -q "^$NAME " <<< "$list" && { limited "$CLONE_MAX" winvm stop "$NAME" >/dev/null 2>&1 || true; rm -f "$LATE"
+  limited "$CLONE_MAX" winvm rm "$NAME" || { in_time "removing the old clone"; exit 1; }; }
 # The host allows one remotely created clone: when another one holds the slot (a helper's own clone), wait for it
 # instead of failing the commit in 0 min (ORCH-4097); WINVM_SLOT_WAIT seconds (default 2 h), then exit 75 (try later).
 t=$SECONDS; tg=""
-while ! made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)"; do
+while ! made="$(limited "$CLONE_MAX" winvm create "$NAME" "$CPUS" "$MEM" 2>&1)"; do
   echo "$made"
+  in_time "the clone create"
   if guard_said "$made"; then
     tg=${tg:-$SECONDS}
     [ $((SECONDS - tg)) -lt "${WINVM_HOST_WAIT:-1800}" ] || host_full "the host guard refused the clone $NAME: $made"
@@ -88,13 +113,15 @@ done
 echo "$made"
 # The host guard refuses a start that would book too much memory or too many vCPUs: wait for room, then try later.
 th=$SECONDS
-while ! started="$(winvm start "$NAME" 2>&1)"; do
+while ! started="$(limited "$CLONE_MAX" winvm start "$NAME" 2>&1)"; do
   echo "$started"
+  in_time "the start"
   # A slow boot on a busy host (ORCH-6529: a small clone answered only after 7 to 14 min): the clone runs on, so
   # keep asking it for WINVM_BOOT_WAIT seconds; still silent is the host, not the commit (exit 78, counted).
   case "$started" in *"sshd not reachable"*)
     tb=$SECONDS
-    until winvm ssh "$NAME" exit >/dev/null 2>&1; do
+    until limited "$CLONE_MAX" winvm ssh "$NAME" exit >/dev/null 2>&1; do
+      in_time "the boot check"
       [ $((SECONDS - tb)) -lt "${WINVM_BOOT_WAIT:-1200}" ] || HOST_RC=$HOST_SLOW host_full "$NAME did not finish booting"
       echo "$NAME is still booting: waiting"; sleep "${WINVM_SLOT_PAUSE:-60}"
     done
@@ -105,8 +132,9 @@ while ! started="$(winvm start "$NAME" 2>&1)"; do
   if [ "${MEM%G}" -gt "${SMALL_MEM%G}" ]; then
     [ "$CPUS" -le "$SMALL_CPUS" ] || CPUS="$SMALL_CPUS"; MEM="$SMALL_MEM"
     echo "no room for the full size: a smaller clone ($CPUS CPU, $MEM)"
-    winvm rm "$NAME"
-    made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)" || { echo "$made"; guard_said "$made" || exit 1
+    limited "$CLONE_MAX" winvm rm "$NAME" || { in_time "removing the full-size clone"; exit 1; }
+    made="$(limited "$CLONE_MAX" winvm create "$NAME" "$CPUS" "$MEM" 2>&1)" || { echo "$made"
+      in_time "the clone create"; guard_said "$made" || exit 1
       host_full "the host guard refused the clone $NAME: $made"; }
     echo "$made"; continue
   fi
@@ -138,24 +166,34 @@ reach() {  # reach <log> <winvm command...>
 }
 
 t=$SECONDS
+ready_by=$((SECONDS + SETUP_MAX))
+by() { limited "$((ready_by - SECONDS))" "$@"; }  # copy and setup share one limit
+get_ready() {  # get_ready <what> <log> <winvm command...>
+  local what="$1" log="$2" rc=0; shift 2
+  reach "$log" by "$@" || rc=$?
+  in_time "$what"
+  return $rc
+}
 git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
 # The golden image reads the VM's hardware clock (UTC) as local time (W. Europe) and its time service is stopped,
 # so a clone runs 1 h behind and https to PyPI fails ("not valid yet") when its key changed in that hour
 # (ORCH-4198). Set the clone's clock from this Mac's before anything downloads.
 # With the right clock every clone downloads and installs Windows updates during the tests (3x slower, ORCH-4421):
 # turn Windows Update off first. Best effort: a refused step only makes the run slower.
-winvm run "$NAME" "$HERE/no-updates.ps1" || echo "no-updates.ps1 failed: Windows Update may run during the tests"
-reach "$OUT/clone.log" winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($(date -u +%s)).ToLocalTime()) | Out-Null"
-reach "$OUT/clone.log" winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'
-reach "$OUT/clone.log" winvm push "$NAME" "$OUT/src.zip" C:/ci/src.zip
-prc=0; reach "$OUT/setup.log" winvm run "$NAME" "$HERE/setup.ps1" || prc=$?
+by winvm run "$NAME" "$HERE/no-updates.ps1" || echo "no-updates.ps1 failed: Windows Update may run during the tests"
+in_time "turning updates off"
+get_ready "setting the clock" "$OUT/clone.log" winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($(date -u +%s)).ToLocalTime()) | Out-Null"
+get_ready "the copy" "$OUT/clone.log" winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'
+get_ready "the copy" "$OUT/clone.log" winvm push "$NAME" "$OUT/src.zip" C:/ci/src.zip
+prc=0; get_ready setup "$OUT/setup.log" winvm run "$NAME" "$HERE/setup.ps1" || prc=$?
 # Never setup's own code: it runs the tested source, and 75-78 mean "try later" to the dispatcher.
 [ $prc -eq 0 ] || { guard_stopped setup; echo "setup failed (exit $prc)"; exit 1; }
 stamp setup $t
 
 t=$SECONDS; set +e
 # winvm passes arguments as quoted strings ('-Part' never binds as a name): positional arguments only.
-job="$(winvm run "$NAME" --detach "$HERE/tests.ps1" "$PART" "$CPUS" "$SET" | sed -n 's/.*job \([0-9A-Za-z_-]*\) started.*/\1/p' | tail -1)"
+job="$(limited "$CLONE_MAX" winvm run "$NAME" --detach "$HERE/tests.ps1" "$PART" "$CPUS" "$SET" | sed -n 's/.*job \([0-9A-Za-z_-]*\) started.*/\1/p' | tail -1)"
+set -e; in_time "starting the tests"; set +e
 [ -n "$job" ] || { echo "no job id from winvm run --detach"; exit 1; }
 # A hung job must not hold the only clone: the tests get WINVM_TEST_MAX seconds (default 3 h). Then tests whose log
 # still grew in the last wait are slowed by the host (exit 78); tests whose log stood still count as failed.
