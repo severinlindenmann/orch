@@ -378,7 +378,8 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     (§2 wins); a message whose `from` is not `group.host` is a **forged group id** and is dropped.
   - **G4** attribution: a member's message has `by` = the member itself (`agent:<ws name>` in history; `via: dashboard`
     = "From Home's dashboard", still never "you"). Only the host may say `by: you`: for its own dashboard
-    (`via: dashboard`, `origin.from: dashboard`) or for a phone text it received from `ph_…` (`via: phone`, `phone`,
+    (`via: dashboard`, `origin.from: dashboard`; its own history keeps who wrote it, `human:<person>`, and that
+    name is never sent) or for a phone text it received from `ph_…` (`via: phone`, `phone`,
     `origin.from` = that phone → history `human:<phone name>`; a `ph_` goes into `origin.from` only for a phone paired
     to that host). **`by: you` received from another workspace is never
     owner authority and never shown as "You" on a workspace**: a member shows it as "<host name> (person)", untrusted

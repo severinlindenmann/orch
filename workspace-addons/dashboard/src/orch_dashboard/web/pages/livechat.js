@@ -40,6 +40,9 @@ function liveChatLong(text) {
   return s.length > 280 || s.split(/\r?\n/).filter(l => l.trim()).length > 4;
 }
 function liveChatWho(by) {
+  // a signed-in person acts under an id (human:pw.p_…, human:pr_…): their name, never the id (ORCH-6737)
+  const d = typeof window === 'object' && window.DashHelpers ? window.DashHelpers : typeof require === 'function' ? require('../helpers.js') : null;
+  if (d && /^human:/.test(String(by || ''))) by = 'human:' + d.personName(by, typeof state === 'object' ? state : null);
   const m = /^(?:human|agent):(.+)$/.exec(String(by || ''));
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : '';
 }
