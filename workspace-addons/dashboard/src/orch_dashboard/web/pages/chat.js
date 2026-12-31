@@ -768,7 +768,7 @@ function chatThread(g) {
     : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
   const failed = g || readOnly ? [] : chatUi.failed.filter(f => f.chat === chatOpenOne());
   const pastDays = !g && !phoneOnly && !chatHelperChats() ? chatPastDays() : [];
-  const logKey = 'log-' + (g?.id || 'chat');
+  const logKey = 'log-' + (g?.id || chatOpenOne() || 'chat');  // each chat its own box: it opens at its newest line
   // W-045: nothing today and no earlier day open: "Show earlier messages" belongs to the welcome block
   const welcome = !g && !phoneOnly && !readOnly && !messages.length && !failed.length && !!state?.chat;
   const earlierInWelcome = welcome && !chatUi.past.some(d => pastDays.includes(d));
@@ -1066,7 +1066,7 @@ function chatKeydown(event) {
 // Observe committed DOM, not speculative render trees. The log stays at its newest line (the kit's UI.stayAtEnd,
 // ORCH-6874). The welcome block is read from its top (on a phone it is taller than the log): never scroll it to the bottom.
 function chatFollowLog(log) {
-  if (!log.querySelector('.chat-welcome')) window.UI?.stayAtEnd?.(log);
+  window.UI?.stayAtEnd?.(log, {end:() => log.querySelector('.chat-welcome') ? null : log.scrollHeight - log.clientHeight});
 }
 // Follow a newly selected conversation only once; polling must preserve manual list scrolling.
 let chatSelectedRow = null;

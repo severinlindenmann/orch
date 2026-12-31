@@ -172,6 +172,15 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       await page.waitForTimeout(500);
       const now = await page.evaluate(GAP, CHAT);
       if (!now || Math.abs(now.top - was.top) > 4) fail(at('live chat, scrolled up: the place did not stay') + ` ${JSON.stringify([was, now])}`);
+      // a slow turn, a few pixels at a time while the page changes, gets away from the end too
+      await page.evaluate(s => { const b = document.querySelector(s); b._stay.latest(); window.ctBusy = setInterval(() => b.classList.toggle('ct-busy'), 30); }, CHAT);
+      await page.locator(CHAT).filter({ visible: true }).first().hover();
+      for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -4); await page.waitForTimeout(70); }
+      await page.waitForTimeout(900);
+      const slowly = await page.evaluate(GAP, CHAT);
+      await page.evaluate(() => clearInterval(window.ctBusy));
+      if (!slowly || slowly.gap < 30) fail(at('live chat, a slow turn up was pulled back') + ` ${JSON.stringify(slowly)}`);
+      await scrollUp(CHAT);
       const jump = page.locator('#live-dock [data-jump-end]').filter({ visible: true });
       if (!await jump.count()) fail(at('live chat, scrolled up: no button to the end'));
       else {
@@ -179,6 +188,12 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
         await jump.first().click();
         await atEnd(CHAT, at('live chat, after the button to the end'));
         if (await jump.count()) fail(at('the button to the end stayed at the end'));
+        // by keyboard: the cursor goes to the chat, not to the top of the page
+        await scrollUp(CHAT);
+        await jump.first().focus();
+        await page.keyboard.press('Enter');
+        await atEnd(CHAT, at('live chat, after the button by keyboard'));
+        if (!await page.evaluate(s => document.activeElement === document.querySelector(s), CHAT)) fail(at('the button by keyboard lost the cursor'));
         if (w > 720) {  // on a big window too
           await page.setViewportSize({ width: 1920, height: 1080 });
           await atEnd(CHAT, 'live chat, after the window grew to 1920');
@@ -239,6 +254,15 @@ tickets.record_session(Path.cwd(), sys.argv[1], adapters.chosen(Path.cwd()), "ct
       must(own, 'the helper chat is not in the list');
       await open(`#chat/${own}`);
       await atEnd(OWN, at('own chat, opened'));
+      // read further up there, then another chat and back: each opens at its newest line, and no button is left over
+      await page.keyboard.press('Shift');
+      await scrollUp(OWN);
+      if (!await page.locator('.chat-page [data-jump-end]').count()) fail(at('own chat, scrolled up: no button to the end'));
+      await open(`#chat/${tid}`);
+      await atEnd(LOG, at('Chats page, after another chat was read further up'));
+      if (await page.locator('.chat-page [data-jump-end]').count()) fail(at('the button of another chat stayed on the page'));
+      await open(`#chat/${own}`);
+      await atEnd(OWN, at('own chat, opened again'));
       await page.setViewportSize({ width: w - 40, height: h - 250 });
       await atEnd(OWN, at('own chat, after a resize'));
       await page.setViewportSize({ width: w, height: h });

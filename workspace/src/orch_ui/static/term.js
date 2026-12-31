@@ -304,6 +304,7 @@
     function unmake() {
       if (xt) { try { xt.dispose(); } catch (e) { /* already gone */ } xt = null; }
       if (unsheet) { unsheet(); unsheet = null; }
+      if (drawnWatch) { drawnWatch.disconnect(); drawn = drawnWatch = null; }
       fit = null; host.textContent = ''; tried = false; live = false;
     }
     /* keys xterm must leave alone: Esc twice stops typing (a single Esc goes to the helper a moment later); Enter on the
@@ -446,6 +447,8 @@
       if (!make()) return;
       const z = clamp(s);
       xt.reset();
+      inHistory = false;  // the history went with it: the newest line again
+      if (screen._stay) screen._stay.latest();
       mouse.clear(); mouseOff = 0; wheelAcc = 0;  // the screen tells its modes again
       if (z) { cols = z.cols; rows = z.rows; xt.resize(cols, rows); }
       xt.write(bytes(s && s.data), follow);

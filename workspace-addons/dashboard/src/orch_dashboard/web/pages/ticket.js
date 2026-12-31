@@ -1799,7 +1799,7 @@ function conversationPane(t) {
 // .history-scroll.fill takes the rest of the window (--conv-top on the body, which no redraw replaces; the Live bar's
 // room is --live-pad). Measured again when the window changes size.
 function conversationFit(box) {
-  const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.nextElementSibling?.offsetHeight || 0;
+  const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.parentNode?.querySelector('.history-foot')?.offsetHeight || 0;
   // a phone has the tab bar under the Live bar (--live-pad is the Live bar alone): its height is left free too
   const tabs = document.querySelector('.tabbar'), under = tabs && tabs.getClientRects().length ? tabs.offsetHeight : 0;
   document.body.style.setProperty('--conv-top', Math.round(top + foot + 40 + under) + 'px');

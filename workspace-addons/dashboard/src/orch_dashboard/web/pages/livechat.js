@@ -1200,8 +1200,8 @@ function liveChatFollow(box) {
   if (!UI?.stayAtEnd) return;
   if (!box.liveHereWatch) { box.liveHereWatch = true; liveHereHand(box); }
   // ORCH-5303: after Run here the chat's end is as far down as the line above the terminal stays in view
-  UI.stayAtEnd(box, {end:() => liveChatEndAt(box)});
-  if (pb) UI.stayAtEnd(pb, {end:() => liveChatPaneEnd(pb)});
+  UI.stayAtEnd(box, {end:() => liveChatEndAt(box), latest:() => pb?._stay?.latest()});
+  if (pb) UI.stayAtEnd(pb, {end:() => liveChatPaneEnd(pb), button:false});
 }
 // Shows the chosen view in a pane's body: the chat, or the last lines (the terminal's place until it comes).
 function liveViewApply(body) {
