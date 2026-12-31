@@ -57,6 +57,16 @@ module.exports = {
       await card.waitFor({ state: 'detached', timeout: 15000 });
       await reload();
       await held.waitFor({ timeout: 20000 });
+      // ORCH-6781: with the sandbox off nothing is closed, so the list is not there; on again it stands as before
+      orchAsPerson('config', 'set', 'sandbox.mode', 'off');
+      await reload();
+      await page.locator(`[data-key="ticket-page-${id}"]`).waitFor({ timeout: 20000 });
+      const gone = await held.waitFor({ state: 'detached', timeout: 15000 }).then(() => true, () => false);
+      await shot('sandbox-off', null, [[1280, 900], [390, 844]]);
+      must(gone, 'with the sandbox off the ticket still says what is allowed');
+      orchAsPerson('config', 'set', 'sandbox.mode', 'on');
+      await reload();
+      await held.waitFor({ timeout: 20000 });
       must(/photos\.example\.com/.test(await held.innerText()), 'what is allowed stands after a reload');
       await shot('allowed', null, [[1280, 900], [1920, 1080], [390, 844]]);
       await held.getByRole('button', { name: 'Take back' }).focus();
