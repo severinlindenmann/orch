@@ -73,8 +73,8 @@ function build(it){const b=it.box=mk('div','ui-toast'),r=it.r={ic:mk('span','ui-
 const release=()=>setTimeout(()=>{if(!reading())draw()},350);
 function front(it,key){T.want=it;T.bypass=true;draw();if(key)it.r.x.focus()}
 function drop(it,byHand){if(it.leaving)return;const had=it.box.contains(document.activeElement);it.leaving=true;it.open=false;if(byHand&&it.kind==='working'&&it.key)T.muted.add(it.key);
- if(had){const i=T.vis.indexOf(it),next=T.vis.slice(i+1).concat(T.vis.slice(0,Math.max(i,0)).reverse()).find(n=>!n.leaving&&n.shown);
-  if(next)next.r.x.focus({preventScroll:true});else if(T.back?.isConnected)T.back.focus({preventScroll:true})}
+ if(had&&byHand){const i=T.vis.indexOf(it),next=T.vis.slice(i+1).concat(T.vis.slice(0,Math.max(i,0)).reverse()).find(n=>!n.leaving&&n.shown);
+  if(next)next.r.x.focus({preventScroll:true});else if(T.back?.isConnected)T.back.focus({preventScroll:true})}   // after Undo or another action the page says where the focus goes
  it.box.inert=true;                                           // a second click while it fades does nothing
  const end=()=>{T.items=T.items.filter(n=>n!==it);Element.prototype.remove.call(it.box);draw()};
  const a=it.box.isConnected&&!calm()&&move(it.box,{opacity:[1,0],transform:['none','translateY(4px)']},'exit','exit');
