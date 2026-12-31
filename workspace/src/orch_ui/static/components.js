@@ -14,7 +14,7 @@
    Room (ORCH-2485): messages that stay give the page room, body[data-toast-room=bottom|top] and --toast-room
    (interaction.css); ones that go away by themselves take none. A chat always gets it, so its newest answer stays readable. */
 const T={items:[],vis:[],front:null,want:null,all:false,bypass:false,seq:0,last:0,timer:0,sig:'',back:null,muted:new Set(),ro:null};
-const KIND={done:['circle-check','Done'],info:['circle-info','Note'],warning:['warning-sign','Warning'],error:['circle-alert','Error'],working:['','Working']};
+const KIND={done:['circle-check','Done'],info:['circle-info','Note'],warning:['triangle-alert','Warning'],error:['circle-alert','Error'],working:['','Working']};
 const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(tag==='button')n.type='button';if(text!==undefined)n.textContent=text;return n};
 const calm=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tok=(name,or)=>getComputedStyle(document.documentElement).getPropertyValue(name).trim()||or;
