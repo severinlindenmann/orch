@@ -97,3 +97,10 @@ another workspace" stands there too when a task is handed over, with every file.
 are behind "The whole plan". Start is filled, Edit and Not now beside it, "Something else…" and Discard quiet under them
 (kit: `QuestionCard` with `facts`, shown in the gallery). A draft opens as a normal page (kit: `FileViewer.renderMd`), never
 with its raw marks.
+
+## A stop as a short list, and what should change (31 Dec, ORCH-6916)
+The question of a stop is a short list too: what is decided, "This cannot be undone." in amber when that is so, then one
+line each for Ship it, Undo, Checked, Not checked and Changed during run. Several things to decide stand in a Decide row
+under "Put it live?" or "Check at <step>". Send back opens the field "What should change? You can leave it empty."; its
+Send back sends the answer, and the helper gets the words. A text that cannot be cut for sure is shown whole. Drawn in
+the kit's `demo.html` (`QuestionCard` with `facts.warn`, `facts.asks` and `option.ask`).

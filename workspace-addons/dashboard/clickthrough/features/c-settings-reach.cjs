@@ -27,7 +27,7 @@ def http(path, method, body, device=''):
         raise x from None
 
 link.Relay.raw = lambda self, method, path, body=b'', timeout=45, most=0: http(path, method, body, self.device)
-c = computer.Computer(Path(home), engine=Box(), shared=lambda: None)
+c = computer.Computer(Path(home), engine=Box(exit=2 if what == 'fails' else 0), shared=lambda: None)
 way = lambda: link.Relay.of(c)
 if what == 'join':
     link.net.call_json = lambda m, u, h, b, t: (201, json.loads(http(u.removeprefix(url), m, json.dumps(b).encode())))
@@ -54,7 +54,7 @@ elif what == 'on':
 elif what == 'off':
     c.turn_off()
     link.keep_up(c, way())
-elif what == 'command':
+elif what in ('command', 'fails'):
     ws.run(root, rest[0], 'r_4f8a2c', rest[1], [rest[2]])
     s = link.Service(c, way(), lambda _: None)
     s.stop.set()
@@ -140,6 +140,7 @@ module.exports = {
     must(!/Allowed by unknown/.test(await words('reach-Muster AG')), 'the allow does not say who gave it');
     there('command', tid, 'psql -h db.intern -c "select count(*) from stock"', 'db.intern:5432');
     there('command', tid, 'curl https://wiki.intern/', 'wiki.intern:443');
+    there('fails', tid, 'cat /archive/none.csv', 'db.intern:5432');
     python(['import sys', 'from pathlib import Path', 'from orch_reach import workspace as ws', 'root = Path(sys.argv[1])',
       'rid = ws.run(root, sys.argv[2], "r_4f8a2c", "ls /archive/2026", ["db.intern:5432"])',
       'with ws._state(root) as st:', '    st["requests"][rid]["open_until_ms"] = 1', 'ws.collect(root)'].join('\n'), workspace, tid);
@@ -147,6 +148,7 @@ module.exports = {
     await says('reach-Muster AG', /Allowed for .*Check the stock export.*Allowed by/);
     await says('reach-Muster AG', /ls \/archive\/2026.*it is not known whether it ran No answer/);
     await says('reach-Muster AG', /curl.*not on the customer’s list Refused.*select count.* Done/);
+    await says('reach-Muster AG', /none\.csv.*it ended with an error Failed/);  // ORCH-6916
     must(!await page.getByRole('button', { name: /try again|run again/i }).count(), 'the page offers to send a command again');
     await shot('allowed', k('reach-Muster AG'));
     await act('reach.end', () => k('reach-end-' + tid).click());

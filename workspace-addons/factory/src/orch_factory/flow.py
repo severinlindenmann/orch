@@ -464,6 +464,9 @@ def _open_stop_stage(d):
     return op["data"].get("stage") if op and op["row"]["kind"] == "factory:stop" else None
 
 
+SENT_BACK = "Send back: "  # what the question card puts before the words of its "What should change?" field
+
+
 def own_words(q):
     """What a person wrote instead of pressing a button, "" for a button or a question taken back. It never counts as
     a yes: on Start it is an Edit, at a stop a Send back, with these words."""
@@ -478,7 +481,7 @@ def _stage_plan(d, stage):
     sent_back = answer is not None and (answer[0] == "Send back" or bool(words))
     comments = None
     if sent_back:
-        asked = words or last["q"].get("comment")
+        asked = words.removeprefix(SENT_BACK) or last["q"].get("comment")
         comments = (
             [clean(asked, 400)]
             if isinstance(asked, str) and clean(asked, 400)
