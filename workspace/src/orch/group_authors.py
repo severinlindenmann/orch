@@ -113,13 +113,16 @@ def named_both_ways(root: Path, j: dict) -> list[dict]:
 
 def own_note(root: Path, j: dict | None, m: dict, res: dict) -> None:
     """What the inbox says about a group line ("group Studio - Archive: ...") with our own names in front;
-    the words after them stay."""
+    the words after them stay, unless they are orch's own about a refused line."""
     head, colon, words = str(res.get("note") or "").partition(": ")
     if j is None or not head.startswith(("group ", "ticket card from ")):
         return
     by = m["body"].get("by")
     names = {x["ws"]: x.get("name") for x in j["members"] if x.get("ws") in (by, j["host"])}
-    res["note"] = _renamed(head, names, known_names(root)) + colon + words
+    known, told = known_names(root), m.get("refused")
+    if isinstance(told, dict):
+        words = _renamed(words, told.get("names") or {}, known)
+    res["note"] = _renamed(head, names, known) + colon + words
 
 
 def member_marker(root: Path, ticket: dict):

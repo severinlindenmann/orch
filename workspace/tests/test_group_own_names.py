@@ -73,7 +73,8 @@ def test_its_lines_and_the_member_list_carry_our_name(group, run, rel):
 def test_orchs_note_about_a_refused_line_carries_our_name_and_the_group_hears_the_owners(group, run, rel):
     rel.sent.clear()
     said(rel, _group_line(2, "Hello all", by=OTHER))  # without what shows whose it is
-    inbox(run)
+    heard = " ".join(str(x.get("note")) for x in inbox(run))
+    assert f"A message from {OURS} was not taken" in heard and THEIRS not in heard
     text = shown(group)["log"][-1]["text"]
     assert text.startswith(f"A message from {OURS} was not taken here. Studio Bern passed it on")
     assert THEIRS not in text and text.endswith(f"then {OURS} can send it again.")
