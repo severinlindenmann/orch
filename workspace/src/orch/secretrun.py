@@ -754,8 +754,15 @@ AGENT_COMMAND = (
 )
 OTHER_TICKET = (
     "Refused: the key profile {p} is kept for other tickets, so this ticket's helper cannot use it. "
-    "Ask the person to add this ticket to it."
+    "Ask the person, and do not try again before they answer: "
+    'orch ask {t} "Let this ticket use the key profile {p}?" '
+    '--run "orch secret profile ticket-add {p} {t}" --option "Not now"'
 )
+
+
+def _other_ticket(profile_name) -> str:
+    ids = _run_ids()
+    return OTHER_TICKET.format(p=profile_name, t=ids[1] if ids else "<ticket>")
 
 
 def for_this_ticket(profile) -> bool:
@@ -997,7 +1004,7 @@ def run(root, mode, profile_name, argv, *, stdout, stderr, agent) -> int:
         if agent and not for_this_ticket(profile):
             for name in dict.fromkeys([*profile.get("env", {}).values(), *profile.get("files", {}).values()]):
                 recorder.record(name, "other_ticket")
-            raise Refused(OTHER_TICKET.format(p=profile_name))
+            raise Refused(_other_ticket(profile_name))
         if agent and not _agent_may_run(root, profile_name, profile, command):
             for name in dict.fromkeys([*profile.get("env", {}).values(), *profile.get("files", {}).values()]):
                 recorder.record(name, "agent_command")
@@ -1080,7 +1087,7 @@ def _get(root, profile_name, key, *, stdout_is_tty, out, agent) -> None:
     if key not in {*profile.get("env", {}).values(), *profile.get("files", {}).values()}:
         refuse("not_in_profile", f'Refused: the profile "{profile_name}" does not hold the key "{key}".')
     if agent and not for_this_ticket(profile):
-        refuse("other_ticket", OTHER_TICKET.format(p=profile_name))
+        refuse("other_ticket", _other_ticket(profile_name))
     if agent:  # printing a key is for a proven person's pipelines only, whatever allow_get says
         refuse("get_agent", "Refused: only the person can print a key. Use orch secret env instead.")
     if not _switch_on(root, profile_name, "allow_get"):
