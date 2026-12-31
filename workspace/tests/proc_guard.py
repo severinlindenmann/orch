@@ -47,6 +47,7 @@ def _ps() -> list[tuple[int, int, int, str]]:
             ["ps", "-axww", "-o", "pid=,ppid=,pgid=,command="],
             capture_output=True,
             text=True,
+            errors="replace",  # a program may be started with bytes that are not text
             check=False,
             timeout=20,
         ).stdout

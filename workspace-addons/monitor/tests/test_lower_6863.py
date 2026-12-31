@@ -304,6 +304,44 @@ def test_a_person_takes_over_what_a_helper_ordered(env, capsys, monkeypatch):
     assert env["low"] == {11, 12}
 
 
+def test_a_rule_the_person_turned_on_is_theirs_before_it_acts(env, capsys, monkeypatch):
+    r = add(capsys)
+    assert as_person(monkeypatch, "rule", "on", r["id"]) == 0
+    for sub in ("on", "off", "remove"):
+        assert cli.main(["rule", sub, r["id"]]) == 2
+    assert "on the person's yes" in capsys.readouterr().err
+    heavy(env)
+    assert cli.main(["raise", env["tid"]]) == 2 and env["low"] == {11, 12}
+
+
+def _order(env, st, rule, by, members, procs, t, **kw):
+    return lower.apply(env["root"], st, rule, members, procs, set(), t, by, **kw)
+
+
+def test_a_persons_rule_ends_the_click_of_a_helper(env):
+    st = store.state(env["root"])
+    job = [{"pid": 11, "start": T0 - 1000.0, "ticket": env["tid"]}]
+    assert _order(env, st, "r_a", "agent:x", job, JOB, T0, click=True)
+    _order(env, st, "r_b", "human:me", job, JOB, T0)
+    assert {(r["rule"], r["by"], bool(r["click"])) for r in st["lowered"].values()} == {("r_b", "human:me", False)}
+    lower.tend(env["root"], st, [], smp(T0, procs=JOB))  # the person's rule is gone
+    assert st["lowered"] == {} and env["low"] == set()
+
+
+def test_a_later_child_is_the_persons_when_one_of_its_parents_is(env):
+    mid, worker = N(12, 11, 1.0, "mid"), N(13, 12, 1.0, "worker", age=-100.0)
+    row = {"name": "x", "ticket": env["tid"], "at": T0}
+    for first, second in ((11, 12), (12, 11)):
+        env["low"].update({11, 12, 13})
+        st = {"lowered": {
+            f"{first}:0": {**row, "pid": first, "start": T0 - 1000.0, "rule": "r_a", "by": "own run: x"},
+            f"{second}:0": {**row, "pid": second, "start": T0 - 1000.0, "rule": "r_b", "by": "human:me"},
+        }}  # fmt: skip
+        t = T0 + 200
+        lower.adopt(st, smp(t, procs=aged([N(11, 10, 1.0), mid, worker], t)))
+        assert [r["by"] for r in st["lowered"].values() if r["pid"] == 13] == ["human:me"]
+
+
 def test_a_wider_rule_puts_its_card_and_a_rule_elsewhere_offers_nothing_here(env, capsys):
     from orch_monitor import trycard, words
 

@@ -118,7 +118,7 @@ def apply(
     rows, kept = st.setdefault("lowered", {}), st.setdefault("kept_up", {})
     if not _helpers(by):
         kept = {k: r for k, r in kept.items() if not _helpers(r.get("by", ""))}
-    order = {"rule": rule, "by": by, **({"click": True} if click else {})}
+    order = {"rule": rule, "by": by, "click": click}  # always written: a take-over ends an earlier click
     group = _group(members, kept, table, helper_pids, now)
     if not _helpers(by):
         for r in rows.values():
@@ -153,13 +153,16 @@ def adopt(st: dict, smp) -> None:
     now, table = smp.t, smp.procs
     by_pid = {p.pid: p for p in table}
     found: list[tuple[int, float, str, dict]] = []
-    for r in list(rows.values()):
+    # a person's entry goes first: what a program started is never easier to undo than the program itself
+    for r in sorted(rows.values(), key=lambda r: _helpers(r["by"])):
         if _live(r, table, now):
             found += [(p.pid, owned.started_at(p, now), p.name, r) for p in owned.below([r["pid"]], table)]
     for o in (st.get("owned") or {}).values():
         mine = [r for r in rows.values() if r.get("ticket") and r["ticket"] == o.get("ticket")]
         if mine and o["pid"] in by_pid and _live(o, table, now):
-            found.append((o["pid"], o["start"], o.get("name") or "", min(mine, key=lambda r: r["at"])))
+            found.append(
+                (o["pid"], o["start"], o.get("name") or "", min(mine, key=lambda r: (_helpers(r["by"]), r["at"])))
+            )
     new = {}
     for pid, start, name, r in found:
         e = {"pid": pid, "start": start, "name": name}
@@ -227,9 +230,12 @@ def by_hand(root: Path, st: dict, ticket: str | None, everything: bool, smp, by:
     return done
 
 
-def persons(st: dict, rule: str) -> bool:
-    """Does this rule hold programs low on a person's yes? Then a helper does not switch it off or remove it."""
-    return any(r["rule"] == rule and not r.get("click") and not _helpers(r["by"]) for r in st["lowered"].values())
+def persons(st: dict, rule: dict) -> bool:
+    """A slow-down rule that is on by a person's yes, or that holds programs low on one: a helper does not switch it
+    off, remove it or put its own yes in place of the person's."""
+    if rule["then"]["do"] == "lower" and rule.get("state") == "on" and str(rule.get("allowed_by")).startswith("human:"):
+        return True
+    return any(r["rule"] == rule["id"] and not r.get("click") and not _helpers(r["by"]) for r in st["lowered"].values())
 
 
 def what(rows: list[dict]) -> dict:

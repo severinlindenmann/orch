@@ -360,7 +360,7 @@ def _not_the_persons(root: Path, r: dict, who: str) -> None:
     """A helper does not give speed back by ending a rule the person turned on (ORCH-6863)."""
     from . import lower
 
-    if not is_person(who) and lower.persons(store.state(root), r["id"]):
+    if not is_person(who) and lower.persons(store.state(root), r):
         raise Refused(f"Rule {r['id']} slows programs down on the person's yes. {WHO_PERSON}")
 
 
@@ -376,6 +376,7 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
         # option C (owner q10): a helper may turn on its own run's rule; nothing wider (ORCH-3577)
         if r.get("builtin") or not helpers_own(r) or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
             raise Refused(WHO_PERSON)
+        _not_the_persons(root, r, who)
         if str(r.get("off_by", "")).startswith("human:"):
             raise Refused(f"The person turned rule {r['id']} off. Only they turn it on again.")
         if not held(r) and r.get("state") != "on" and ticket_held(root, r.get("ticket")):
