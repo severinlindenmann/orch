@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+from datetime import date, timedelta
 
 import pytest
 from conftest import jrun
@@ -10,6 +11,8 @@ from conftest import jrun
 from orch_usage import computer, sentence, store
 
 SAID = "lindenmann only 20 % now, until the weekly reset"
+# a rule's end must lie ahead: counted from today, so the tests do not expire
+END = date.today() + timedelta(days=30)
 
 
 def _files(ws):
@@ -126,7 +129,7 @@ def test_undo_gives_back_places_ends_and_shared_limits(cli, ws, rules, ticket):
 
     before = store.load(ws)["accounts"]
     code, out = jrun(cli, "propose", "--said", "first last until 2027", "--change", "order first:3",
-                     "--change", "limit first:week:20%", "--change", "end first:2026-12-31", "--ticket", ticket)  # fmt: skip
+                     "--change", "limit first:week:20%", "--change", f"end first:{END}", "--ticket", ticket)  # fmt: skip
     assert code == 0, out
     # a part that stays the same is not said again after "then back to": the line fits (ORCH-4914)
     (line,) = [f for f in tickets.load(ws, ticket)["questions"][0]["facts"] if f.startswith("first: ")]
@@ -214,13 +217,14 @@ def test_a_temporary_rule_shows_its_end_and_what_comes_back(cli, ws, rules, tick
         "--change",
         "limit first:week:20%",
         "--change",
-        "end first:2026-12-31",
+        f"end first:{END}",
         "--ticket",
         ticket,
     )
     (after,) = out["after"]
     assert after.startswith(
-        "first: stops at 90% (5 hours, default), 20% (week), for every kind of work (ends at the end of 31 Dec 2026)"
+        "first: stops at 90% (5 hours, default), 20% (week), for every kind of work "
+        f"(ends at the end of {END.day} {END:%b %Y})"
     )
     assert after.endswith(
         "; then back to stops at 90% (5 hours, default), 85% (week), for every kind of work."
