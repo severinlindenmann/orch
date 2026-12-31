@@ -532,8 +532,9 @@ def _processes() -> list[tuple[float, str]] | None:
     """(CPU %, command line) of every program on this computer (`ps`), None when that cannot be read."""
     try:
         r = subprocess.run(
-            ["ps", "-A", "-o", "%cpu=,command="], capture_output=True, text=True, timeout=5, check=False
-        )
+            ["ps", "-A", "-o", "%cpu=,command="],
+            capture_output=True, text=True, errors="replace", timeout=5, check=False,
+        )  # fmt: skip
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     out = []
