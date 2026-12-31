@@ -118,9 +118,9 @@ args = ["queue", "check"]
 [[offer]]
 id = "open"
 name = "Pull request"
-say = "The change goes in as a pull request. You merge it."
+say = "The change goes in as a pull request. You merge it, or your yes to a picture of the finished change does."
 when = "Code, an app or a website of this workspace is to be fixed, built or changed."
 not_when = "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes."
 examples = ["The login page is blank on Safari, please fix", "Füge auf der Einstellungsseite einen Dunkelmodus hinzu"]
 words = ["pull request", "open a pr"]
-tell = "Deliver the change as a pull request linked on this ticket. Do not merge it: the person merges."
+tell = "Open a PR, link it. The person merges, unless your card of the built change said OK queues it, they said OK, no commit came after and nothing else is open: then `orch pull-requests queue add URL --ticket ID`, `orch wait ID --on pr:URL`, end with `orch ticket summary` (not status done)."
