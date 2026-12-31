@@ -18,6 +18,9 @@
   put in the queue the same way. The helper left it open; nobody had to press Merge. Only the recorded status
   is read first, so drafts and red pull requests cost no GitHub call.
 
+A Merge a person answered after the queue had let the pull request go puts it back in line (click.put_back),
+switch or no switch: the answer alone merges nothing.
+
 What it put in line is remembered per commit in `switch.json`, so a pull request that left the queue (checks
 failed, a conflict, no room in the write limit) is not put back every minute: a new commit puts it back at once;
 the same commit only after RETRY_SECS, while none of its checks failed, at most TRIES times. How often is counted on
@@ -34,7 +37,7 @@ from pathlib import Path
 
 from orch.errors import Refused as CoreRefused
 
-from . import poll, store
+from . import click, poll, store
 from .store import FINISHED, WAITING, Refused
 
 ADDON = "pull-requests"
@@ -171,6 +174,12 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
     keep: set[str] = set()
     stopped_on = stopped_is_on(root)
     cache = poll.fresh(root, now)
+    late, clicks = click.put_back(root, gh, seen, now, log)  # a Merge said after the queue let it go
+    keep |= clicks
+    if late:
+        out["added"] += late
+        queue = _newest_rows(store.read(root))
+        queued = {r.get("ticket") for r in queue.values()}
     for t in all_tickets:
         on = is_on(t)
         if unknown := on and not startnote.field_here(root, t, ADDON, FIELD):
