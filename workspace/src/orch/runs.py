@@ -1474,6 +1474,7 @@ def _ps_names() -> dict[int, tuple[int, str]] | None:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            errors="replace",
         ) as p:
             try:
                 out, _ = p.communicate(timeout=10)
