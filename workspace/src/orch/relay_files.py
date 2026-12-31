@@ -240,7 +240,8 @@ def _file_evidence(t: dict) -> list[dict]:
     return [
         ev
         for step in t.get("checklist") or []
-        for ev in step.get("evidence") or []
+        if isinstance(step.get("evidence"), list)  # a helper writes the ticket's file
+        for ev in step["evidence"]
         if isinstance(ev, dict) and ev.get("type") == "file"
     ]
 
