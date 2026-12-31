@@ -175,7 +175,9 @@ def _changing(root: Path):
 def add(root: Path, section: str, line: str) -> bool:
     """A new line under its heading, checked today. False when the line is there already (it gets today's
     day)."""
-    title, words = SECTIONS[section], _clean(line)
+    from orch import linkkeys
+
+    title, words = SECTIONS[section], linkkeys.for_file(root, _clean(line))
     with _changing(root) as lines:
         rows = _parse("\n".join(lines))
         same = [r for r in rows if r["text"].casefold() == words.casefold()]
@@ -206,7 +208,9 @@ def keep(root: Path, part: str) -> dict:
 
 def change(root: Path, part: str, line: str) -> dict:
     """The line says something else now, checked today."""
-    words = _clean(line)
+    from orch import linkkeys
+
+    words = linkkeys.for_file(root, _clean(line))
     with _changing(root) as lines:
         row = _find(_parse("\n".join(lines)), part)
         lines[row["at"]] = _bullet(words)

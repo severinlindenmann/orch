@@ -56,6 +56,7 @@ def test_report_layout_modes_and_summary_size(proj, hid):
         "state/tickets.json",
         "state/runs.json",
         "state/locks.json",
+        "state/copies.json",
     ):
         assert must in got, got
     assert any(g.startswith("logs/") for g in got) and any(g.startswith("content/") for g in got)

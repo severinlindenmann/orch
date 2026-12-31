@@ -175,7 +175,7 @@
     const re = /https?:\/\/(?:\[key [a-z][a-z0-9-]{0,31}\]|[^\s<>"'`])+/gi;
     let last = 0, m;
     while ((m = re.exec(source))) {
-      let value = m[0].replace(/[.,;:!?]+$/, '');
+      let value = m[0].replace(/[.,;:!?*]+$/, '');  // also the ** of a bold link: a file key with ** opens nothing (ORCH-6867)
       while (value.endsWith(')') && (value.match(/\)/g) || []).length > (value.match(/\(/g) || []).length) value = value.slice(0, -1);
       const url = webUrl(value);
       out.append(source.slice(last, m.index));

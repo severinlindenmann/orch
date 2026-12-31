@@ -863,9 +863,10 @@ def set_found(root: Path, tid: str, data: object, by: str) -> dict:
     except Refused as e:
         e.hint = "orch ticket found <ticket> < found.json"
         raise
-    from orch import secretscan
+    from orch import linkkeys, secretscan
 
     secretscan.refuse_if_secret_in(root, found, "What I found part", verb="saved")
+    linkkeys.check_texts(root, found)
 
     def op(ticket):
         again = isinstance(ticket.get("found"), dict)
