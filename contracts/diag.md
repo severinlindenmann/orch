@@ -154,7 +154,7 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
 
 - `inspect [--ticket T] [--run R] [--json]`: collectors (tickets, runs, services, queues, locks, copies, env, disk, diag; 5 s and
   256 KB each, `{collected_at, revision?, data, gaps[]}`) plus the checks, now. Structure only.
-  `copies`: the copy limit, whether a person set it, the places taken and each ticket that has a copy (id, status,
+  `copies`: the copy limit, whether a fixed number is set and whether a person set it (null: not known), the places taken and each ticket that has a copy (id, status,
   whether it takes a place, number of folders; never a folder name).
 - `query [--ticket T] [--run R] [--ev 'ticket.*'] [--lvl warn] [--around HH:MM --window 2m] [--since 2h] [--limit N]
   [--page TOKEN]`: the debug log plus the activity record (ids, kind and time only), oldest first, at most 500 per page;

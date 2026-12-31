@@ -8,7 +8,7 @@ from orch import config, tickets, worktrees
 
 
 def report(root: Path) -> dict:
-    """For a problem report: the limit, whether a person set it, and what holds the places. Ids, states and
+    """For a problem report: the limit, who set it and what holds the places. Ids, states and
     counts only, never a folder name."""
     rows, held = [], {}
     for ticket, v in sorted(worktrees.registry(root).items()):
@@ -25,7 +25,8 @@ def report(root: Path) -> dict:
     return {
         "mode": config.copies_mode(root),
         "limit": config.copies_max(root),
-        "set_by_person": config.copies_max_set(root),
+        "number_set": config.copies_max_set(root),
+        "set_by_person": config.copies_max_by_person(root),
         "places_taken": worktrees.count(root, places=True),
         "spare_places_taken": worktrees.count(root, places=True, spare=True),
         "held": held,

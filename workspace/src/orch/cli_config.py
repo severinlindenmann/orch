@@ -1074,7 +1074,7 @@ def _config_rest(args, root: Path) -> None:
             v = config.set_copies_mode(root, args.value)
             text = f"Saved: separate copies = {v}."
         elif args.key == "workflow.copies_max":
-            v = config.set_copies_max(root, args.value)
+            v = config.set_copies_max(root, args.value, _actor(args))
             text = f"Saved: at most {v} separate copies at once."
             if v is None:
                 v = "auto"

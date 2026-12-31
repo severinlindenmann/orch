@@ -327,7 +327,7 @@ def summary(
             "- checks.json: every check with its evidence",
             "- timeline.jsonl: all sources merged by time (per source in seq order)",
             "- errors.json: errors grouped by fingerprint",
-            "- state/: tickets, runs, services, queues, locks, env as they were when the report was made",
+            "- state/: tickets, runs, services, queues, locks, copies, env at report time",
             "- logs/: the raw debug log lines of the window; record/: the activity events, normalized",
             "- logs/finish.log (when present): the end of the background install log, with uv's own words",
             "- manifest.json: versions, OS, what was collected and what was skipped",

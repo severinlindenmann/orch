@@ -151,12 +151,12 @@ def test_copies_collector_shows_the_limit_who_set_it_and_what_holds_places(proj,
     tickets.set_status(proj, tid, "review", "human:test")
 
     d = diag_collect.collect(proj, "copies")["data"]
-    assert d["limit"] == config.copies_max(proj) and d["set_by_person"] is False
+    assert d["limit"] == config.copies_max(proj) and d["number_set"] is False
     assert d["places_taken"] == 0 and d["held"] == {"review": 1}
     assert d["tickets"] == [{"id": tid, "status": "review", "takes_place": False, "folders": 1}]
 
     config.set_copies_max(proj, "2")
     d = diag_collect.collect(proj, "copies")["data"]
-    assert d["limit"] == 2 and d["set_by_person"] is True and d["places_taken"] == 1
+    assert d["limit"] == 2 and d["number_set"] is True and d["places_taken"] == 1
     assert d["tickets"][0]["takes_place"] is True
     assert str(folder) not in json.dumps(d)  # no folder names

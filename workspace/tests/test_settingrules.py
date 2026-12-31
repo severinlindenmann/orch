@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from orch import config, settingrules, tickets
+from orch import config, copy_places, settingrules, tickets
 
 H = ("--by", "agent:helper")
 P = ("--by", "human:owner")
@@ -48,6 +48,15 @@ def test_only_a_person_sets_the_copy_limit_back_to_automatic(proj, run):
     code, out, _ = run("config", "set", "workflow.copies_max", "auto", *P)
     assert code == 0 and "automatic" in out
     assert not config.copies_max_set(proj)
+
+
+def test_the_report_says_who_set_the_copy_limit(proj, run):
+    assert copy_places.report(proj)["set_by_person"] is None  # no number is set
+    assert run("config", "set", "workflow.copies_max", "2", *H)[0] == 0
+    d = copy_places.report(proj)
+    assert d["number_set"] is True and d["set_by_person"] is False
+    assert run("config", "set", "workflow.copies_max", "3", *P)[0] == 0
+    assert copy_places.report(proj)["set_by_person"] is True
 
 
 def test_helpers_at_once_no_limit_is_the_widest(proj, run):
