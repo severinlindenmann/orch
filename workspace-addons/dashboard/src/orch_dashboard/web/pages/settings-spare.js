@@ -46,7 +46,7 @@ function spareForm(title, fields, lead, label, send) {
   const ok = h('button', {type:'submit', className:'btn primary'}, label);
   actions.append(ok);
   const form = h('form', {className:'stack'}, lead ? settingsText('p', {}, lead) : null,
-    fields.map(([name, control, hint]) => h('label', {className:'field'}, name, control, hint ? settingsText('span', {className:'meta'}, hint) : null)), actions);
+    fields.map(([name, control, hint, wrong]) => h('label', {className:'field'}, name, control, hint ? settingsText('span', {className:'meta'}, hint) : null, wrong || null)), actions);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (ok.disabled) return;
@@ -64,11 +64,20 @@ function spareAdd() {
   const host = h('input', {className:'input', name:'ssh', required:'', maxlength:'100', autocomplete:'off', spellcheck:'false', placeholder:'spare-mac.local'});
   const most = h('select', {className:'input', name:'sessions'}, [1, 2, 3, 4, 5, 6, 8, 10].map(n => h('option', {value:String(n)}, String(n))));
   most.value = '2';
+  // ORCH-6918: a short name on the list is said at its field; the core refuses it too (a list that is older than this page's)
+  const wrong = h('span', {className:'meta bad', role:'alert', id:'spare-name-error', hidden:true});
+  const taken = on => {
+    wrong.hidden = !on;
+    wrong.textContent = on ? name.value.trim() + ' is on the list already. Pick another name or remove it first.' : '';
+    if (on) { name.setAttribute('aria-invalid', 'true'); name.setAttribute('aria-describedby', wrong.id); name.focus(); }
+    else { name.removeAttribute('aria-invalid'); name.removeAttribute('aria-describedby'); }
+  };
+  name.addEventListener('input', () => taken(false));
   spareForm('Add a spare computer', [
-    ['Short name', name, 'Small letters, digits and dashes.'],
+    ['Short name', name, 'Small letters, digits and dashes.', wrong],
     ['Address', host, 'What ssh reaches it by, without asking for a password.'],
     ['Helpers at once', most, ''],
-  ], '', 'Add computer', () => spareSend('spare.add', {name:name.value.trim(), ssh:host.value.trim(), sessions:Number(most.value)}, 'Added.'));
+  ], '', 'Add computer', () => array(spareUi.data?.computers).some(c => c.name === name.value.trim()) ? (taken(true), {ok:false}) : spareSend('spare.add', {name:name.value.trim(), ssh:host.value.trim(), sessions:Number(most.value)}, 'Added.'));
 }
 function spareChoose() {
   const d = spareUi.data, now = d.chosen || {};
