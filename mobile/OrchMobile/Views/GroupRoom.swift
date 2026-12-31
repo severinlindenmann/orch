@@ -3,6 +3,7 @@ import SwiftUI
 struct GroupRoomView: View {
     let key: GroupKey
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     @State private var members = false
     @State private var details = false
@@ -72,7 +73,7 @@ struct GroupRoomView: View {
                         // atBottom from the scroll position, in two halves that cannot feed each other (ORCH-2672 rules):
                         // reaching the end counts at once; leaving it is read only when the person's scroll glides or stops.
                         .onScrollGeometryChange(for: Bool.self) { ConversationRules.reachedEnd(ConversationRules.distanceToEnd($0)) } action: { _, reached in
-                            if reached && !atBottom { atBottom = true; markRead(group) }
+                            if reached && !atBottom && positioned { atBottom = true; markRead(group) }
                         }
                         .onScrollPhaseChange { _, phase, context in
                             if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
@@ -86,26 +87,27 @@ struct GroupRoomView: View {
                         // The newest open approval card wins over the newest message: the card lands just above the composer.
                         .task(id: key) {
                             let card = GroupRoomRules.openRowID(group, questions: model.groupQuestions(group), answered: model.groupQuestionsDone)
+                            // At the accessibility sizes the card is higher than the screen: its question comes first.
+                            let edge: UnitPoint = typeSize.isAccessibilitySize ? .top : .bottom
                             if let card {
+                                // The jump row shows first (ORCH-6821): it takes its height from the list, and a list held at its
+                                // bottom answers that by staying there, so a jump to the card in the same moment was lost.
+                                if card.hasPrefix("m-") { atBottom = false }
                                 // A row in the middle, unlike the bottom edge, is not held: the first jump goes by guessed
                                 // row heights and can miss the card by a screen, the second (below) by the real ones.
-                                proxy.scrollTo(card, anchor: .bottom)
+                                proxy.scrollTo(card, anchor: edge)
                             } else {
                                 positioned = true; markRead(group)
                                 position.scrollTo(edge: .bottom)
                             }
                             if !positioned {
                                 try? await Task.sleep(for: .milliseconds(300))
-                                if let card { proxy.scrollTo(card, anchor: .bottom) }
+                                if let card { proxy.scrollTo(card, anchor: edge) }
                                 await Task.yield()
-                                // Opened at a card above the newest messages: the bottom marker has not reported leaving yet,
-                                // so do not let a stale "at the bottom" mark the unseen messages read (P55). It reports itself
-                                // again if it is really on screen.
                                 if let card, card.hasPrefix("m-"),
                                    let at = group.messages.firstIndex(where: { "m-" + $0.id == card }) {
-                                    atBottom = false
                                     // Rows seen while the list passed over its bottom are not on screen any more: only
-                                    // messages up to the card count as seen.
+                                    // messages up to the card count as seen (P55).
                                     visible.ids = visible.ids.filter { id in (group.messages.firstIndex { $0.id == id } ?? 0) <= at }
                                 }
                                 positioned = true; markRead(group)
@@ -332,6 +334,7 @@ struct GroupTaskView: View {
 
 struct GroupApprovalView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let event: GroupEvent
     let group: PhoneGroup
     var late: Bool = false
@@ -398,10 +401,16 @@ struct GroupApprovalView: View {
                         let options = question.message.body.options.enumerated().compactMap { index, option in
                             Self.approvalLabel(option).map { ApprovalOption(id: "\(index)-\(option)", option: option, label: $0) }
                         }
-                        HStack {
+                        // ORCH-6821: side by side the words break inside at the accessibility sizes ("Alwa / ys")
+                        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout())
+                        row {
                             ForEach(options) { entry in
-                                Button(entry.label) { choose(question, entry.option) }.themeFont(15, .medium).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s))
+                                // the size belongs to the label: outside the button only the word itself took a tap
+                                Button { choose(question, entry.option) } label: {
+                                    Text(entry.label).themeFont(15, .medium).frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s))
+                                        .contentShape(Rectangle())
+                                }
                             }
                         }
                     }
