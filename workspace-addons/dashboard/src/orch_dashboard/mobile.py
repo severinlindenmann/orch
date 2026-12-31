@@ -537,6 +537,7 @@ def load_groups(root: Path, orch_bin: str | None) -> dict | None:
                     "type": _short(x.get("type"), 12),
                     "at": _short(x.get("at"), 32),
                     "shown": _short(x.get("shown"), 80),
+                    "mine": x.get("mine") is True,  # our own line, from our own kept copy (ORCH-6634)
                     "text": _short(x.get("text"), 600),
                     "authority": False,
                     "late": bool(x.get("late")),

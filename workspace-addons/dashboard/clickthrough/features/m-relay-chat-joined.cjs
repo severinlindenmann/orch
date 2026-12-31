@@ -41,17 +41,21 @@ module.exports = {
     if (!fs.existsSync(path.join(workspace, '.orch', 'secrets', 'relay.json'))) {
       orchAsPerson('relay', 'connect', r.url, '--workspace', r.workspace, '--token', r.token);
     }
+    await open('#home');
     python(SEED, workspace);
     await until(s => (s.groups?.joined || []).some(g => g.title === 'Menu for Friday' && g.log.filter(x => x.mine).length === 2), 'the group with both own lines');
+    const pick = async () => {  // at 390 the page opens on a chat and "‹ Chat" shows the list
+      const back = page.getByRole('button', { name: '‹ Chat' }).first();
+      if (await back.isVisible().catch(() => false)) await back.click();
+      await page.locator('[data-chat-action="select"]').filter({ hasText: 'Menu for Friday' }).first().click();
+    };
     await open('#chat');
-    const back = page.getByRole('button', { name: '‹ Chat' }).first();
-    if (await back.isVisible().catch(() => false)) await back.click();
-    await page.locator('[data-chat-action="select"]').filter({ hasText: 'Menu for Friday' }).first().click();
+    await pick();
     const check = async () => {
       await page.locator('.chat-message', { hasText: 'Thank you, that fits' }).first().waitFor({ timeout: 20000 });
       const own = page.locator('.chat-message.chat-out');
       must(await own.count() === 2, 'not both own lines stand on our side: ' + await own.count());
-      must(/^\s*You/.test(await own.first().innerText()) || /You/.test(await own.first().innerText()), 'the own line does not say You');
+      must(/\bYou\b/.test(await own.first().innerText()), 'the own line does not say You');
       const all = (await page.locator('.chat-message').allInnerTexts()).join('\n');
       const at = ['How many guests', 'Twelve, and two', 'We cook a second dish', 'Thank you, that fits'].map(x => all.indexOf(x));
       must(at.every((n, i) => n >= 0 && (!i || n > at[i - 1])), 'the lines are not in their order:\n' + all);
@@ -60,6 +64,7 @@ module.exports = {
     await check();
     await shot('own-lines');
     await reload();
+    await pick();
     await check();
     await addonOff('relay');
   },
