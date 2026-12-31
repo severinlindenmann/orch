@@ -138,7 +138,7 @@ def _state(item: dict) -> str:
 def _went(item: dict) -> str:
     """Where a sent message went: its state, or under Read / Answered (ORCH-3017) / Working the Delivered line."""
     st = _state(item)
-    if st in ("Read", "Answered", "Working", "Done"):  # ORCH-6261: where the request stands
+    if st in ("Read", "Answered", "Done") or st.startswith("Working"):  # ORCH-6261: where the request stands
         return next((d.get("value") or st for d in item.get("detail") or [] if d.get("label") == "Delivered"), st)
     return st
 
@@ -462,7 +462,7 @@ def flow_c(e):
     mid1, ft1 = _hand_over(n, t1, "C1 count the plants", "Count them", word="Always allow tasks from Management")
     n.tick(M)  # Management gets the standing allow
     row = [m for m in n.thread(M, F) if m["id"] == mid1]
-    check(row and _state(row[0]) in ("Allowed", "Finished"), f"Management does not see that its task was allowed: {row}")
+    check(row and _state(row[0]) in ("Allowed", f"Working in {F}", "Finished"), f"Management does not see that its task was allowed: {row}")
     cards = sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow")
     t2 = e.orchj(M, "ticket", "new", "C: second new task")["id"]
     mid2 = e.orchj(M, "relay", "delegate", i[F], "C2 photograph the plants", "--check", "Take the photos", "--ticket",
@@ -470,7 +470,7 @@ def flow_c(e):
     n.tick(F)
     n.tick(M)  # ORCH-2549: no card and no allow goes back for a standing allow; Management still hears it is there
     row = [m for m in n.thread(M, F) if m["id"] == mid2]
-    check(row and _state(row[0]) in ("Delivered", "Allowed", "Finished"),
+    check(row and _state(row[0]) in ("Delivered", "Allowed", f"Working in {F}", "Finished"),
           f"under a standing allow Management's new task still says: {row and _state(row[0])!r}")
     ft2 = _copy(n, mid2)
     check(sum(1 for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:allow") == cards,
