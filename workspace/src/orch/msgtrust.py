@@ -880,12 +880,16 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
     from orch import tickets
 
     sb = s.get("body") or {}
+    # news about members, the ticket card and the rest only the host says: it says them in its own name, never
+    # on a line a member signed (ORCH-6757)
+    if any(k in b for k in chat_groups.HOST_ONLY if k != "origin"):
+        return False
     if b.get("via") == tickets.PERSON_VIA and (
         sb.get("via") != tickets.PERSON_VIA or s["origin"] != "person"
     ):
         return False  # "written by the person" only when the member signed it as its person's own words
     if s["type"] == "answer":  # passed on as a quiet text: the host marks it, nothing else is added
-        added = [k for k in ("task", "mentions", "group_event") if b.get(k) is not None]
+        added = [k for k in ("task", "mentions") if b.get(k) is not None]
         return not added and b.get("update") == {"kind": "note"}
     named, signed = b.get("mentions"), sb.get("mentions")
     if named is not None:  # the host may leave out who is gone, never name one more
@@ -895,7 +899,12 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
     if t is not None:
         if not isinstance(t, dict) or not isinstance(st_, dict):
             return False
-        if any(t.get(k) != st_.get(k) for k in ("delegate", "status")):
+        # whose task it is and its ticket there are the member's too; only a title it left out is the host's
+        if any(
+            t.get(k) != st_.get(k) for k in ("delegate", "status", "ws", "ticket", "key", "question_message")
+        ):
+            return False
+        if st_.get("title") and t.get("title") != chat_groups._line(st_["title"], chat_groups.TITLE_MAX):
             return False
     u, su = b.get("update"), sb.get("update")
     if u is not None:

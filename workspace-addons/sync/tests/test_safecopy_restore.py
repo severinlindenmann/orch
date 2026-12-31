@@ -4,10 +4,15 @@
 
 import io
 import json
+import os
 import shutil
+import signal
+import subprocess
+import sys
+import time
 
 import pytest
-from test_safecopy import content, empty, made, work
+from test_safecopy import DAY, NOW, T, content, empty, made, work
 
 from orch_sync import cli, repo, safecopy
 
@@ -226,6 +231,214 @@ def test_the_chat_list_of_the_copy_replaces_one_without_words(lived_in, empty):
     (empty / ".orch/chat/chats.json").write_text('{"chats": []}')
     r = safecopy.restore(empty, folder, code)
     assert r["kept"] == [] and "Pricing" in (empty / ".orch/chat/chats.json").read_text()
+
+
+# ------------------------------------------------------------------ ended in the middle (ORCH-6751)
+
+
+class Killed(BaseException):
+    """The program is gone: nothing after it runs."""
+
+
+def killed_after(m, moves):
+    """Restore like a program that is ended for good after `moves` files are in place: no clean-up runs."""
+    real, count = safecopy.procs.replace, [0]
+
+    def replace(src, dst):
+        if ".tmp-restore-" in str(src):
+            if count[0] == moves:
+                raise Killed
+            count[0] += 1
+        real(src, dst)
+
+    m.setattr(safecopy.procs, "replace", replace)
+    m.setattr(safecopy.shutil, "rmtree", lambda *a, **k: None)
+
+
+@pytest.fixture
+def many(work):
+    """The workspace with 9 more tickets, each with a file."""
+    root, files, _ = work
+    for n in range(9):
+        for rel, data in {
+            f"tickets/t_more0{n}.json": json.dumps(
+                {"id": f"t_more0{n}", "key": f"ABC-{n + 20}", "title": "x"}
+            ),
+            f"tickets/t_more0{n}/artifacts/a.txt": f"text {n}",
+        }.items():
+            p = root / ".orch" / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(data, encoding="utf-8")
+            files[rel] = data.encode()
+    return work
+
+
+def left_open(root):
+    return list((root / ".orch").glob(".tmp-restore-*"))
+
+
+@pytest.mark.parametrize("moves", [0, 5, 15, 19])
+def test_a_restore_ended_in_the_middle_can_be_done_again(many, empty, monkeypatch, moves):
+    _, files, folder = many
+    _, code = made(many)
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        killed_after(m, moves)
+        safecopy.restore(empty, folder, code)
+    assert left_open(empty)  # as a program that was ended leaves it
+    r = safecopy.restore(empty, folder, code)
+    assert content(empty) == files and not left_open(empty)
+    assert (r["tickets"], r["failed"], r["kept"], r["renamed"]) == (10, [], [], [])
+    with pytest.raises(repo.Refused, match="already has tickets"):  # done: now they are the person's
+        safecopy.restore(empty, folder, code)
+
+
+def test_work_done_between_the_two_tries_is_kept(many, empty, monkeypatch):
+    _, files, folder = many
+    _, code = made(many)
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        killed_after(m, len(files) - 1)
+        safecopy.restore(empty, folder, code)
+    here = min((empty / ".orch/tickets").glob("t_more*.json"))
+    here.write_text(json.dumps({"id": here.stem, "title": "my own words"}), encoding="utf-8")
+    r = safecopy.restore(empty, folder, code)
+    assert "my own words" in here.read_text(encoding="utf-8")
+    assert set(r["kept"]) == {f"tickets/{here.name}", f"tickets/{here.stem}/artifacts/a.txt"}
+    assert (
+        content(empty)[f"tickets/{here.stem}/artifacts/a.txt"]
+        == files[f"tickets/{here.stem}/artifacts/a.txt"]
+    )
+    assert {k: v for k, v in content(empty).items() if k not in r["kept"]} == {
+        k: v for k, v in files.items() if k not in r["kept"]
+    }
+
+
+def ended(empty, folder, code, monkeypatch, moves):
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        killed_after(m, moves)
+        safecopy.restore(empty, folder, code)
+
+
+def test_the_chat_opened_between_the_two_tries_does_not_stop_the_second(many, empty, monkeypatch):
+    """The Chat's words came from the copy; the hidden ticket an open Chat makes is nobody's work."""
+    from orch import tickets
+
+    _, files, folder = many
+    _, code = made(many)
+    ended(empty, folder, code, monkeypatch, len(files) - 11)  # every file but the tickets and the counter
+    assert (empty / ".orch/chat/2026-12-20.json").exists() and not list(
+        (empty / ".orch/tickets").glob("t_*.json")
+    )
+    tickets.ensure_general(empty, "human:tester")
+    r = safecopy.restore(empty, folder, code)
+    assert r["tickets"] == 10 and files.items() <= content(empty).items()
+
+
+def test_a_file_the_copy_cannot_give_again_stays(many, empty, monkeypatch):
+    _, files, folder = many
+    _, code = made(many)
+    ended(empty, folder, code, monkeypatch, len(files) - 1)
+    rel = f"tickets/{T}/evidence/proof.png"
+    real = safecopy._fetch
+
+    def damaged(box, target, size, ids, dest):
+        return False if size == 3000 else real(box, target, size, ids, dest)
+
+    monkeypatch.setattr(safecopy, "_fetch", damaged)
+    r = safecopy.restore(empty, folder, code)
+    assert r["failed"] == [rel] and content(empty) == files
+
+
+def test_a_ticket_worked_on_since_keeps_its_files_when_an_older_copy_is_taken(many, empty, monkeypatch):
+    root, files, folder = many
+    later = root / f".orch/tickets/{T}/artifacts/later.txt"
+    made(many)
+    later.write_text("added a day later")
+    safecopy.run(root, NOW + DAY)
+    code = safecopy.recovery_code(root)
+    ended(
+        empty, folder, code, monkeypatch, len(files)
+    )  # one file more than before: only the counter is missing
+    mine = empty / f".orch/tickets/{T}.json"
+    mine.write_text(json.dumps({"id": T, "title": "my own words"}), encoding="utf-8")
+    first = time.strftime("%Y-%m-%d", time.gmtime(NOW))
+    safecopy.restore(empty, folder, code, first)
+    assert "my own words" in mine.read_text(encoding="utf-8")
+    assert (empty / f".orch/tickets/{T}/artifacts/later.txt").read_text() == "added a day later"
+
+
+def test_an_ignored_hangup_stays_ignored():
+    """nohup orch sync copy restore: closing the terminal must not end it."""
+    was = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        with cli._ends_cleanly():
+            assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        with cli._ends_cleanly():
+            assert signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, was)
+
+
+def test_a_new_ticket_after_an_unfinished_restore_still_refuses(many, empty, monkeypatch):
+    from orch import tickets
+
+    _, files, folder = many
+    _, code = made(many)
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        killed_after(m, len(files) - 3)
+        safecopy.restore(empty, folder, code)
+    tickets.create(empty, "Mine", "human:tester")
+    before = content(empty)
+    with pytest.raises(repo.Refused, match="already has tickets"):
+        safecopy.restore(empty, folder, code)
+    assert content(empty) == before and not left_open(empty)
+
+
+def test_the_next_copy_takes_an_open_folder_away(work):
+    root, _, _ = work
+    left = root / ".orch/.tmp-restore-old"
+    left.mkdir()
+    (left / "0").write_text("readable")
+    made(work)
+    assert not left_open(root)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a program without asking it")
+def test_a_closed_terminal_leaves_nothing_open(many, empty):
+    _, _, folder = many
+    _, code = made(many)
+    script = (
+        "import os, signal, sys\n"
+        "from orch_sync import cli, safecopy\n"
+        "safecopy._slots = lambda ready: os.kill(os.getpid(), signal.SIGHUP)\n"
+        "cli.main(sys.argv[1:])\n"
+    )
+    args = ["--dir", str(empty), "copy", "restore", str(folder)]
+    r = subprocess.run(
+        [sys.executable, "-c", script, *args], check=False, input=code + "\n", text=True, capture_output=True
+    )
+    assert r.returncode == 1, r
+    assert not left_open(empty)
+
+
+def test_one_missing_file_is_one_file(work, empty):
+    _, _, folder = work
+    target, code = made(work)
+    max(
+        (p for p in (target).rglob("*") if p.is_file() and "days" not in p.parts),
+        key=lambda p: p.stat().st_size,
+    ).unlink()
+    with pytest.raises(repo.Refused, match="1 file of this copy is not here yet"):
+        safecopy.restore(empty, folder, code)
+
+
+def test_one_ticket_is_one_ticket(work, empty, capsys, monkeypatch):
+    _, _, folder = work
+    _, code = made(work)
+    monkeypatch.setattr("sys.stdin", io.StringIO(code + "\n"))
+    assert cli.main(["--dir", str(empty), "copy", "restore", str(folder)]) == 0
+    assert "Restored 1 ticket, 7 files in all" in capsys.readouterr().out
 
 
 def test_the_command_a_restore_names_also_turns_off_what_one_ticket_has_on(work, empty, monkeypatch):

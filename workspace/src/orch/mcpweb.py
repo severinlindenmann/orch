@@ -265,7 +265,7 @@ def keep(root: Path, name: str, sid: str | None, by: str | None = None) -> dict:
             raise Refused("This sign-in is no longer waiting. Press Sign in again.")
         t = mcpsignin.target(root, name)
         _drop(d, "held.json")
-        if not mcpsignin.bound(held, t):
+        if not mcpsignin.bound(held, t) or not mcpsignin.asked(held, t):
             raise Refused(f"{name} changed during the sign-in. Press Sign in again.")
         mcpsignin.save_oauth(root, t, held["tokens"], held["oauth"], account=held.get("account"))
         _write(d / "state.json", {"schema": SCHEMA, "id": sid, "state": "done", "at": time.time()})

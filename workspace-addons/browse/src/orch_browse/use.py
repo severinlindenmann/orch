@@ -241,6 +241,8 @@ def _step(tab: Tab, folder: Path, cmd: str, rest: list[str]) -> str:
                 + _wrap(f"{url}: {str(e).splitlines()[0][:300]}")
             ) from None
         tab.settle(list(tab.context.pages))
+        if tab.page.url.startswith("chrome-error:"):  # the browser's own error page is not the page
+            raise Stop(f"The page did not open: the browser shows an error page.\n{_wrap(url)}")
         return tab.look()
     if cmd == "look":
         return tab.look()
@@ -289,12 +291,19 @@ def _step(tab: Tab, folder: Path, cmd: str, rest: list[str]) -> str:
 
 @contextlib.contextmanager
 def _attached(root: Path, tid: str):
+    from playwright.sync_api import Error as PwError
     from playwright.sync_api import sync_playwright
 
     run = os.environ.get("ORCH_RUN", "")
     doc = shared.attach(root, tid, run, via="cli", of_run=True)
     with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(doc["endpoint"], timeout=90_000)
+        try:
+            browser = p.chromium.connect_over_cdp(doc["endpoint"], timeout=90_000)
+        except PwError as e:  # it did not start: its own reason, not "Unexpected status 503" (ORCH-6751)
+            st = shared.status(root)
+            if st["browser"] != "open" and st.get("why"):
+                raise Stop(st["why"]) from e
+            raise
         try:
             yield Tab(root, tid, browser.contexts[0])
         finally:

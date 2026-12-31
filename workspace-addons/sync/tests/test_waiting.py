@@ -5,7 +5,7 @@ import pytest
 from test_step import NOW, TICKET, configure, run, save, success, tracked
 from test_two_machines import both, machines
 
-from orch_sync import act, cli, needs, pause, repo, step
+from orch_sync import act, cli, loop, needs, pause, repo, service, step
 
 __all__ = ["machines"]
 
@@ -168,3 +168,44 @@ def test_a_button_never_includes_bytes_written_after_the_question(root, files):
     with pytest.raises(repo.Refused):
         _act(root, "include", target)
     assert tracked(root) == {TICKET, NOTE}
+
+
+@pytest.mark.parametrize("verb", ["include", "leave-out"])
+def test_an_answer_does_not_wait_for_a_pass_while_the_loop_runs(root, verb, monkeypatch):
+    """ORCH-6751: the click made a whole pass itself, in a new program that knew no file: 40 to 53 s with 186 tickets.
+    The answer is saved, the question is gone at once, and the loop (it knows the files) makes the pass."""
+    other = ART + "plan.zip"
+    start(root, PDF, other)
+    success(root)
+    target = waiting_rows(root)[0]["actions"][0]["target"]
+    monkeypatch.setattr(service, "running_pid", lambda r: 4242)
+    passes = []
+    with monkeypatch.context() as m:
+        m.setattr(step, "run_once", lambda *a, **k: passes.append(a) or {})
+        with step.step_lock(root):  # also while a pass is under way
+            answer = _act(root, verb, target)
+    assert answer["paused"] is False and answer["text"].startswith(("Included", "Left out"))
+    assert not passes and loop.Loop(root).woken()
+    assert waiting_rows(root) == []
+    assert success(root)["waiting"] == []
+    assert ({PDF, other} <= tracked(root)) is (verb == "include")
+
+
+def test_leaving_a_password_file_out_does_not_wait_either(root, monkeypatch):
+    start(root)
+    secret = ART + "key.txt"
+    save(root, secret, b"-----BEGIN PRIVATE KEY-----")
+    assert run(root)["paused"]["files"] == [secret]
+    monkeypatch.setattr(service, "running_pid", lambda r: 4242)
+    monkeypatch.setattr(step, "run_once", lambda *a, **k: pytest.fail("a pass ran in the click"))
+    assert _act(root, "leave-out", secret)["paused"] is False
+    assert loop.Loop(root).woken()
+
+
+def test_a_pass_reads_a_file_for_passwords_once(root, monkeypatch):
+    start(root)
+    seen, real = [], step.scan.scan_blob
+    monkeypatch.setattr(step.scan, "scan_blob", lambda path, data: seen.append(path) or real(path, data))
+    monkeypatch.setattr(step, "_CLEAN", {})
+    success(root)
+    assert seen.count(NOTE) == 1

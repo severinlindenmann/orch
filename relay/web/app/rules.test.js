@@ -67,6 +67,14 @@ test('placeRows: state, needs, local link, pins and the summary line', () => {
   assert.strictEqual(h.summary, '2 things need you in 1 workspace.');
 });
 
+// ORCH-6781: a person without a workspace reads why, not that the web app is off
+test('noWorkspace: nothing given yet, or given and the web app is off there', () => {
+  assert.strictEqual(R.noWorkspace([]).title, 'No workspace yet');
+  assert.strictEqual(R.noWorkspace([]).text, 'Your relay admin gives you the workspaces you may open.');
+  // a workspace is given (also one hidden here), or the relay did not say: as before
+  for (const places of [[{ id: 'ws_a' }], [{ id: 'ws_a', hidden: true }], null, undefined]) assert.strictEqual(R.noWorkspace(places).title, 'No workspace is open for the web app yet');
+});
+
 // ORCH-4941: links in chat (linkParts)
 test('linkParts: only https becomes a link, without the sentence around it', () => {
   const links = (s) => R.linkParts(s).filter((p) => p.href).map((p) => p.href);
@@ -151,6 +159,18 @@ test('groupItems: the group from the one feed, its file, the reply to it, and ne
   assert.strictEqual(R.groupReplyTo(g), 'm3');
   const old = { message: { id: 'm0', from: host, to: 'phones', ticket: 't_abc123', created_at: '2026-12-01T10:00:00Z', body: { text: 'Before', by: host, group: { ...group, seq: 0 + 1 } } } };
   assert.strictEqual(R.groupsOf([old].concat(R.groupItems(rows)), { [host]: 'Alpha' }, ['ph_me'])[0].lines.length, 4);
+});
+
+// ORCH-6756: the same examples the phone app replays, so both read a group's lines alike
+test('group-feed-v1.json: who wrote each line, its words, its files, and whether an answer may name it', () => {
+  const vec = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../../../contracts/vectors/group-feed-v1.json'), 'utf8'));
+  for (const c of vec.cases) {
+    const [g] = R.groupsOf(R.groupItems([c.item]), vec.workspaces, vec.own_devices);
+    if (!c.expect) { assert.strictEqual(g, undefined, c.name); continue; }
+    const l = g.lines[0], [kind, ws] = l.sender.split(':');
+    assert.deepStrictEqual({ sender: kind === 'member' ? 'member:' + ws : kind, text: l.text, files: (l.files || []).map((f) => f.name), reply: R.groupReplyTo(g) === c.item.id, ...(l.event ? { event: l.event.kind } : {}) }, c.expect, c.name);
+    assert.deepStrictEqual(g.names, vec.names, c.name);
+  }
 });
 
 // ORCH-5924: a tap on the name of a file that is still on the computer

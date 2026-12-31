@@ -243,6 +243,11 @@ def _mac_rows(macs: list[dict]) -> list[dict]:
 
 
 def _calendar_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
+    way = cal_mod.way_name(root)
+    return {**_calendar_glance(root, needs, who, way), "way": way}
+
+
+def _calendar_glance(root: Path, needs: list, who: Who, way: str | None) -> dict:
     st = cal_mod.state(root)
     if st["status"] == "permission":
         needs.append(
@@ -259,7 +264,7 @@ def _calendar_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
             {
                 "part": "calendar",
                 "title": "Calendar: the way in stopped working",
-                "text": st["problem"] or "Reading the Calendar app failed.",
+                "text": st["problem"] or f"Reading {way or 'the Calendar app'} failed.",
                 "action": "Try again",
                 "tone": "bad",
             }

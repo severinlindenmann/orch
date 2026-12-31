@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
 from orch import chat_groups as cg
-from orch import relay, runs, tickets
+from orch import phone_view, relay, runs, tickets
 
 HOME, BANK, STRANGER, PHONE = "ws_home000001", "ws_bank000001", "ws_other00001", "ph_iphone0001"
 
@@ -685,6 +685,21 @@ def test_a_file_that_can_not_go_is_said_in_the_group(proj, run, rel, grp, monkey
     told = [x["body"]["text"] for x in sent(rel, to=HOME)]
     assert told[0] == "Look" and told[1].startswith(f"{name} did not go to the group: ") and why in told[1]
     assert sent(rel, to="phones")[-1]["body"]["to_person"] is True
+    all_contract_clean(rel)
+
+
+def test_a_key_in_a_phone_text_is_said_in_the_group(proj, run, rel, grp):
+    """ORCH-6781: the others get the text without the key (R5.2), and the writer hears it, once."""
+    host, gid, d = grp
+    copy, key = group_copy(run, rel, host), "ghp_" + "a1B2c3D4e5" * 4
+    m = phone_text(f"Use {key} for it", copy, host)
+    inbox(run, rel, m)
+    inbox(run, rel, m)
+    assert key not in json.dumps(sent(rel, to=HOME))
+    told = [x["body"]["text"] for x in sent(rel, to=HOME)]
+    assert told == [f"Use {phone_view.HIDDEN} for it", cg.KEY_HIDDEN]
+    last = sent(rel, to="phones")[-1]["body"]
+    assert last["text"] == cg.KEY_HIDDEN and last["to_person"] is True
     all_contract_clean(rel)
 
 

@@ -58,7 +58,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import agentsdata, history, procs, startnote
+from orch import agentsdata, history, procs, startnote, userbus
 from orch.errors import Refused
 
 POLICY = 1  # bump when the rules below change: a card made under older rules is refused at run time
@@ -658,6 +658,7 @@ def _env(root: Path) -> dict:
     for k in ("ORCH_HOME", "ORCH_HOME_STRICT", "TMPDIR"):  # where this orch keeps its own files
         if os.environ.get(k):
             env[k] = os.environ[k]
+    env.update(userbus.user_bus_env())  # Linux: `systemctl --user` needs it (orch services on a card)
     return env
 
 

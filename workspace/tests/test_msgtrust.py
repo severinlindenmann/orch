@@ -871,12 +871,12 @@ def _host_copy(author_env: dict | None, text: str, author: str = OTHER, members=
     return signed_msg(SEED_PEER, body=body, ticket="t_abc123")
 
 
-def _author_env(text: str, seed: bytes = SEED_OTHER) -> dict:
+def _author_env(text: str, seed: bytes = SEED_OTHER, mid: str = "m_00000000000000aa") -> dict:
     m = signed_msg(
         seed,
         frm=OTHER,
         to=PEER,
-        mid="m_00000000000000aa",
+        mid=mid,
         body={"text": text, "group": {"id": "grp_t_abc123", "host": PEER}, "by": OTHER},
     )
     return m["envelope"]
@@ -1164,6 +1164,103 @@ def test_a_members_text_names_only_whom_the_member_named(three, run, rel):
     (copy,) = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("origin")]
     assert msgtrust.check_incoming(three.bank, three.resign(copy, mentions=[OTHER])).code == "author_mismatch"
     assert msgtrust.check_incoming(three.bank, copy).kind == "ok"
+
+
+_AT = "2026-11-08T10:00:00Z"
+_NEWS = [  # what only the group's owner says, and says in its own name (chat-groups.md, G3)
+    {"group_event": {"kind": "member_left", "at": _AT, "ws": WS, "reason": "left"}},
+    {"group_event": {"kind": "member_added", "at": _AT, "ws": OTHER, "name": "Pilatus", "from_seq": 1}},
+    {"group_event": {"kind": "closed", "at": _AT}},
+    {"group_event": None, "shared_ticket": {"ticket": "t_abc123", "title": "Pay this", "rev": 9}},
+    {"shared_chat": {"lines": [{"who": "member", "name": "Bank", "text": "I agree"}]}},
+    {"own_seq": True},
+]
+
+
+@pytest.mark.parametrize("news", _NEWS, ids=lambda n: "-".join(n))
+@pytest.mark.parametrize("kind", ["text", "file"])
+def test_a_members_line_carries_no_news_the_member_did_not_write(three, run, rel, kind, news):
+    """ORCH-6757: the owner could put news about members on a line passed on with a member's own signature."""
+    rel.blobs["b_memberfile000001"] = PDF
+    body = {"text": "Found it"} if kind == "text" else _file_body("b_memberfile000001")
+    rel.inbox.append(three.from_home(kind, body))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("origin")]
+    v = msgtrust.check_incoming(three.bank, three.resign(copy, **news))
+    assert (v.kind, v.code) == ("refused", "author_mismatch")
+    assert msgtrust.check_incoming(three.bank, copy).kind == "ok"  # the line as the member wrote it
+
+
+def test_a_members_task_report_is_about_that_member_and_its_own_ticket(three, run, rel):
+    """ORCH-6757: only `delegate` and `status` were compared, so a report could name another workspace."""
+    assert (
+        run("relay", "delegate", "Home", "Find it", "--text", "x", "--ticket", three.tid, "--group")[0] == 0
+    )
+    d = next(x for x in rel.sent if x["type"] == "delegate" and x["to"] == PEER)
+    rel.sent.clear()
+    task = {"delegate": d["id"], "ws": PEER, "status": "working", "ticket": "t_home01", "key": "HOME-7"}
+    for status, more in (("working", {"title": "Find the letter"}), ("done", {})):
+        rel.inbox.append(
+            three.from_home("text", {"text": status, "task": {**task, "status": status, **more}})
+        )
+    inbox(run)
+    titled, untitled = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("task")]
+    own = titled["body"]["task"]
+    for change in (
+        {"ws": OTHER},
+        {"ticket": "t_other1"},
+        {"key": "BANK-1"},
+        {"title": "Pay this"},
+        {"question_message": "m_00000000000000bb"},
+    ):
+        bad = three.resign(titled, task={**own, **change})
+        assert msgtrust.check_incoming(three.bank, bad).code == "author_mismatch", change
+    assert msgtrust.check_incoming(three.bank, titled).kind == "ok"
+    # the member named no title: the owner adds the one of the task it gave, as every owner so far does
+    assert untitled["body"]["task"]["title"] == "Find it"
+    assert msgtrust.check_incoming(three.bank, untitled).kind == "ok"
+
+
+def test_an_invited_workspace_cannot_send_news_about_members(three, run, rel):
+    """Not the owner: its news goes nowhere, whoever it is about."""
+    for news in _NEWS:
+        rel.inbox.append(
+            three.from_home("text", {"text": "Bank left", **{k: v for k, v in news.items() if v}})
+        )
+    inbox(run)
+    assert not [x for x in rel.sent if x["body"].get("origin")]
+    m = three.from_home("text", {"text": "Bank left"})  # straight to another member, past the owner
+    m = signed_msg(SEED_PEER, to=OTHER, body={**m["body"], **_NEWS[0]}, ticket=three.tid)
+    from orch import chat_groups
+
+    assert chat_groups.message_errors(m)
+
+
+@pytest.mark.unsigned_refused_default
+@pytest.mark.parametrize(
+    "news",
+    [*_NEWS, {"task": {"delegate": "m_00000000000000bb", "ws": PEER, "status": "done"}}],
+    ids=lambda n: "-".join(n),
+)
+def test_a_line_refused_for_its_news_holds_nothing_back(ws, run, rel, person, news):
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    ev = {"kind": "member_added", "at": _AT, "ws": WS, "name": "Pilatus", "from_seq": 1}
+    news = {k: v for k, v in news.items() if v}
+    rel.inbox.append(_group_line(1, "added", group_event=ev))
+    env = _author_env("Hello all", mid=f"m_{2:016d}")
+    rel.inbox.append(_group_line(2, "Hello all", by=OTHER, author=env, **news))
+    rel.inbox.append(_group_line(3, "The line after it"))
+    env = _author_env("Me again", mid=f"m_{4:016d}")
+    rel.inbox.append(_group_line(4, "Me again", by=OTHER, author=env))
+    inbox(run)
+    j = json.loads((ws / ".orch/secrets/groups.json").read_text())["joined"][f"{PEER}/grp_t_abc123"]
+    assert [x["seq"] for x in j["log"]] == [1, 2, 3, 4] and not j.get("buf")
+    refused = j["log"][1]
+    assert "was not taken here" in refused["text"] and refused["by"] == PEER
+    assert "event" not in refused and "task" not in refused
+    assert not j["left"] and not j["closed"] and j["card"] is None and not j.get("chat_before")
+    assert j["log"][3]["text"] == "Me again" and j["log"][3]["by"] == OTHER
 
 
 def test_our_own_mark_for_a_refused_line_never_comes_from_outside(ws, run, rel, person):

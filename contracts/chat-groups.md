@@ -79,6 +79,7 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
 - **On the one feed** (message-standard.md §12, ORCH-6736) the copy to `phones` goes to `person` with the same id; its
   group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
   older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
+  Examples for every reader: vectors/group-feed-v1.json.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay
@@ -88,7 +89,12 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   a member's text, `file` and answer (ORCH-1202; files and answers ORCH-6736). The receiver checks it itself: a text
   must have the words of that envelope; a `file` its `sha256`, `size`, name and title (only `blob_id` differs: the host
   uploads the bytes again); an answer goes on as a text with the `answer` of that envelope and
-  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. A `file` from before without it is
+  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. **News rides only on the
+  host's own lines** (ORCH-6757): a copy with a member's words that also carries `group_event`, `shared_ticket`,
+  `shared_chat` or another host-only field but `origin` is refused, and its `task` must have the `ws`, `ticket`, `key`,
+  `question_message` and `title` of the envelope (the host may add a `title` the member left out). No host ever sent
+  anything else, so nothing changes on the wire and an older workspace keeps working; an older receiver still takes
+  such a line until it updates. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
