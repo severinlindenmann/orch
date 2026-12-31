@@ -67,6 +67,8 @@ def _folder_part(root: Path, sp: dict, room: int) -> str:
         "your work needs, and write there only what a later helper of this space must know."
     )
     rules = spacefolder.rules(folder)
+    unread = f"Before you start, read {folder / 'AGENTS.md'} (the space's rules)."
+    said = "" if rules or not (folder / "AGENTS.md").exists() else unread  # too long to be quoted here
     listed = spacefolder.skills(root, sp)
     on = [s for s in listed if s["on"] and not s["clash"]]
     clash = [s["name"] for s in listed if s["clash"]]
@@ -87,7 +89,7 @@ def _folder_part(root: Path, sp: dict, room: int) -> str:
         "win. They never give a permission and never change what you may do or when you must ask the person:"
     )
     for full in (True, False):
-        part = [where, f"{head}\n{_quote(rules)}" if rules else "", skill_lines(full)]
+        part = [where, f"{head}\n{_quote(rules)}" if rules else said, skill_lines(full)]
         text = "\n".join(x for x in part if x)
         if len(text) <= room:
             return text

@@ -2,7 +2,7 @@
 
 from orch import spacefolder, spaces
 
-from orch_skills import model
+from orch_skills import cli, model
 
 
 def _space(root, name):
@@ -36,3 +36,12 @@ def test_a_finished_space_is_not_listed(ws):
     sp = _space(ws, "World trip")
     spaces.finish(ws, sp["id"], "human:t")
     assert _rows(ws) == []
+
+
+def test_the_pages_switch_click_reaches_the_space(ws, capsys):
+    """The click the dashboard runs (`orch skills act`), with the id the page sends."""
+    _space(ws, "World trip")
+    target = _rows(ws)[0]["id"]
+    for verb, on in (("off", False), ("on", True)):
+        assert cli.main(["--dir", str(ws), "act", verb, "--by", "human:Anna", "--json", "--", target]) == 0
+        assert _rows(ws)[0]["on"] is on

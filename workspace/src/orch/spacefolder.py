@@ -81,12 +81,14 @@ def skills(root: Path, sp: dict) -> list[dict]:
     """The space's skills: name, description, path, on (its switch) and clash (a skill of the workspace or
     of orch has the name, and that one is used)."""
     from orch import skillmeta
+    from orch import skills as core_skills
 
     folder = path_of(root, sp)
     dirs = _skill_dirs(folder) if folder else []
     if not dirs:
         return []
-    taken = {e["name"].casefold() for e in skillmeta.list_skills(root)}
+    gone = core_skills.off_names(root)  # a workspace skill that is off takes no name
+    taken = {e["name"].casefold() for e in skillmeta.list_skills(root) if e["name"] not in gone}
     off = set(sp.get("folder_off") or [])
     return [
         {
@@ -108,6 +110,19 @@ def fingerprint(root: Path, sp: dict) -> str:
     listed = [[s["name"], s["description"], s["on"], s["clash"]] for s in skills(root, sp)]
     body = json.dumps([str(folder), rules(folder), listed])
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def of_ticket(root: Path, tid: str) -> Path | None:
+    """The folder the helpers of this ticket get; None without one, or when its space is finished or cannot
+    be read (that holds up no start)."""
+    from orch import tickets
+
+    try:
+        sid = tickets.load(root, tid).get("space")
+        sp = spaces.load(root, str(sid)) if sid else None
+        return None if sp is None or sp.get("finished_at") else path_of(root, sp)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def make(root: Path, ref, by: str) -> tuple[dict, Path]:

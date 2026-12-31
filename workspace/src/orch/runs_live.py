@@ -3392,18 +3392,17 @@ def _names_own_folder(
     """The folder the screen asks about (`named`, from adapters.screen: the whole path, unwrapped) is one orch
     itself set up for this run: the folder it works in, or with `added_for` (a ticket; the screen asks about
     an added folder, ORCH-5695) only that ticket's own copy folder, which orch made and hands to the tool as
-    an added folder. Any other folder is the person's to answer."""
+    an added folder, and the folder of that ticket's space (runs.space_access). Any other folder is the
+    person's to answer."""
     if not named or not adapters.orch_folder(root):
         return False
-    own = work or root
+    own = [work or root]
     if added_for is not None:
-        from orch import worktrees
+        from orch import spacefolder, worktrees
 
-        own = worktrees.group_for(root, added_for)
-        if own is None:
-            return False
+        own = [worktrees.group_for(root, added_for), spacefolder.of_ticket(root, added_for)]
     # the whole path or nothing: a path that wrapped at one of its own spaces does not match, a person answers
-    return named in {str(own), str(own.resolve())}
+    return any(named in {str(p), str(p.resolve())} for p in own if p is not None)
 
 
 def trust_start_folders(root: Path, tid: str, name: str, work: Path, sub: dict | None = None) -> list[str]:

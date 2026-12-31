@@ -338,24 +338,20 @@ def store_access(
 def space_access(argv: list[str] | None, name: str, root: Path, work: Path, tid: str) -> list[str] | None:
     """A run in a separate copy of the workspace reads its space's folder outside that copy: `--add-dir` of
     that one folder for a built-in tool (issue 7511, step 2)."""
-    from orch import spacefolder, spaces
+    from orch import spacefolder
 
     if not argv:
         return argv
     a = adapters.load(name, root)
-    after = ((a.get("dir_args") or {}) or (a.get("store_args") or {})).get("after")
+    after = (a.get("dir_args") or a.get("store_args") or {}).get("after")
     if a["adapter"] not in adapters.builtin_names() or not after:
         return argv
     try:
         if Path(work).resolve() == Path(root).resolve():
             return argv
-        sid = tickets.load(root, tid).get("space")
-        sp = spaces.load(root, str(sid)) if sid else None
-    except Exception:  # noqa: BLE001 - a broken ticket or space file holds up no start
+    except OSError:
         return argv
-    if sp is None or sp.get("finished_at"):
-        return argv
-    folder = spacefolder.path_of(root, sp)
+    folder = spacefolder.of_ticket(root, tid)
     return argv if folder is None else _add_dir(argv, after, folder)
 
 

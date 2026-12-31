@@ -147,6 +147,41 @@ def test_too_many_skills_never_bring_back_a_switched_off_one(proj, two, monkeypa
     assert "one-of-many-29" in shown and "skill-trip" not in shown
 
 
+def test_rules_too_long_to_quote_are_named_not_dropped(proj, two):
+    (sp, folder), _ = two
+    _write(folder / "AGENTS.md", "x" * (spacefolder.FILE_MAX + 1))
+    part = spacebrief.text(proj, _ticket(proj, sp["id"]))
+    assert f"read {folder / 'AGENTS.md'}" in part
+
+
+def test_a_workspace_skill_that_is_off_takes_no_name(proj, two):
+    (sp, folder), _ = two
+    _write(proj / ".agents" / "skills" / "visa" / "SKILL.md", "---\nname: visa\ndescription: All.\n---\n")
+    _write(proj / ".orch" / "skills-off.json", '{"schema": "orch.skills-off/1", "skills": ["visa"]}')
+    _skill(folder, "visa", "Only here.")
+    assert "Only here." in spacebrief.text(proj, _ticket(proj, sp["id"]))
+
+
+def test_a_change_is_seen_when_the_helper_ends(proj, two):
+    (sp, folder), _ = two
+    t = _ticket(proj, sp["id"])
+    spacebrief.remember(proj, t, "claude", "s1")
+    run = runs.claim(proj, t["id"], H, "claude")["run"]
+    _write(folder / "AGENTS.md", "Now say RULE-NEW.\n")
+    runs.release(proj, t["id"], run)
+    log = [x["text"] for x in spaces.load(proj, sp["id"])["log"]]
+    assert any("rules or skills changed, seen when the helper on" in x for x in log)
+
+
+def test_the_tools_question_about_the_added_folder_is_orchs_to_answer(proj, two):
+    from orch import runs_live
+
+    (sp, folder), (_, other) = two
+    tid = _ticket(proj, sp["id"])["id"]
+    assert runs_live._names_own_folder(proj, str(folder), added_for=tid) is True
+    assert runs_live._names_own_folder(proj, str(other), added_for=tid) is False
+
+
 def test_a_finished_space_gives_nothing(proj, two):
     (sp, _), _ = two
     t = _ticket(proj, sp["id"])
