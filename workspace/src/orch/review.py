@@ -2037,7 +2037,7 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
         return
     if not (by.startswith("human:") and (via == "phone" or not tickets.agent_tool())):
         raise Refused("Only a person merges this. Ask the person to click Merge on the card.")
-    from orch import ghmerge
+    from orch import ghmerge, mergequeue
 
     retry = ghmerge.RETRY_PHONE if via == "phone" else None  # the relay inbox waits for this answer
     try:
@@ -2047,16 +2047,23 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
             q["action"].get("head"),
             add_review=ghmerge.card_says_review(q.get("card")),
             retry_for=retry,
+            wait_for=lambda: mergequeue.Queue(root).take_click(url, tid, str(q["action"].get("head"))),
         )
     except ghmerge.OwnPullRequest as e:
         _own_pull_request(root, tid, url, e, by, via)
+        return
+    import contextlib
+
+    if got.get("waits"):  # ORCH-6770: the merge queue took the click; this answer is what it acts on
+        d["next"] = got["waits"]
+        with contextlib.suppress(Refused, OSError):
+            tickets.note_history(root, tid, by, got["waits"], via)
         return
     line = (
         f"The pull request was merged already on GitHub ({got['login']}): {url}"
         if got["already"]
         else f"Merged the pull request on GitHub as {got['login']}: {url}"
     )
-    import contextlib
 
     # ORCH-5734: the ticket's own reference says merged now, as `orch ref merge` records it. Else the ticket
     # counted as "pull request left open, checks only just passed" and its Check card stayed away until the
