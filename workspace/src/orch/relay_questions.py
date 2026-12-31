@@ -1087,9 +1087,9 @@ def _note_group_refusal(root: Path, msg: dict, why: str, asked: dict | None = No
         asked = net.read_json(_asked_path(root), {}).get(str(msg.get("reply_to")))
     if not (isinstance(asked, dict) and asked.get("group") and str(msg.get("from")) == asked.get("to")):
         return
-    from orch import chat_groups
+    from orch import group_authors
 
-    chat_groups.note_answer_refused(root, asked, msg, why)
+    group_authors.note_answer_refused(root, asked, msg, why)
 
 
 # another workspace's work starts or goes on here, words leave to it, or a helper's sandbox opens
