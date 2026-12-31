@@ -23,6 +23,7 @@ from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .ownpasses import by_repeats
 from .plain import daily_or_slower, workspace_tz, zone
 from .runner import history, load_config, load_state, sdir, update_state
+from .spread import LOOKS, Turns, latest
 
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = startrule.OPEN
@@ -431,6 +432,8 @@ class Scheduler:
         self.now: datetime | None = None  # the pass going on (tick)
         self.line_moves = False  # core started a ticket from the line for a free place and more wait in it
         self.next_plan: datetime | None = None  # the next planned time of a repeat, as the last pass saw it
+        self.turns = Turns()  # planned scripts start one after another (spread.py)
+        self.goes_on = False  # the loop: another pass follows this one
         self._input_seen: list = []  # core's input files at the last look (watch_pass)
         self._nothing_to_read: list | None = None  # the input files when core last said that nothing waits
         self._pings: dict[str, set[str]] = {}  # tid -> the webhooks whose calls wait for its helper
@@ -967,11 +970,17 @@ class Scheduler:
         if not due:
             record_last_run(self.root, t, now)  # looked at, nothing due: the health check still sees it alive
             return False
+        # the one that can wait least goes first; the others stay due and a later pass starts them
+        due.sort(key=lambda n: latest(group_of(t)[n], now, tz))
+        turn = [n for n in due if self.turns.take(group_of(t)[n], now, tz)]
+        if not turn:
+            return False
         # the pass is written down before the scripts start: they read the ticket while they begin
-        update_state(self.root, tid, group_runs={**seen, **{n: fmt(now) for n in due}})
-        record_last_run(self.root, t, now)  # the repeat's own line (last run, next planned pass)
+        update_state(self.root, tid, group_runs={**seen, **{n: fmt(now) for n in turn}})
+        if turn == due:  # else the group is looked at again in the next pass, not at its next planned time
+            record_last_run(self.root, t, now)  # the repeat's own line (last run, next planned pass)
         fresh = orchcli.ticket(self.root, tid) or t
-        res = start_group(self.root, fresh, due)
+        res = start_group(self.root, fresh, turn)
         if res["result"] == "failed":
             ask_failure(self.root, tid, f"A script did not run: {res['reason']}")
         return res["result"] == "started"
@@ -1076,6 +1085,17 @@ class Scheduler:
                 continue
         return min(filter(None, times), default=None)
 
+    def _waits_until(self, t: dict, now: datetime) -> datetime:
+        """The order of a pass: script repeats last, the one that can wait least first (spread.py). Everything else
+        keeps its place before them."""
+        try:
+            sched = (t.get("ext") or {}).get("automation") or {}
+            if isinstance(sched.get("cron"), str) and (script_of(t) or group_of(t)):
+                return latest(sched["cron"], now, self.tz_of(sched))
+        except Exception:  # noqa: BLE001, S110 - ORCH-3795: its own turn in the pass names the bad one
+            pass
+        return datetime.min.replace(tzinfo=UTC)
+
     def _rest(self, secs: float) -> float:
         """How long the loop rests: `secs`, or only until the next planned time of a repeat. ORCH-6702: it rested
         a whole interval whatever was planned, so a repeat started up to a minute late. The pass brought forward is
@@ -1090,6 +1110,7 @@ class Scheduler:
 
     def _tick(self, now: datetime) -> list[str]:
         self.cfg = load_config(self.root)
+        self.turns.on = self.goes_on and self.cfg["interval"] <= LOOKS
         self.now = now
         self.next_plan = None  # a pass that breaks off, or a pause: the usual rest
         self.settle_keys(now)
@@ -1115,7 +1136,7 @@ class Scheduler:
         rows = self.rows()
         if fixcheck.settle_allowed(self.root, rows=rows):  # ORCH-5424: a card that only waited for the allow
             rows = self.rows()  # it changed a ticket: read again
-        for t in rows:
+        for t in sorted(rows, key=lambda t: self._waits_until(t, now)):
             try:
                 self.tick_ticket(t, now, state, started)
             except Exception as error:  # noqa: BLE001 - ORCH-3795: one bad ticket never stops the others
@@ -1281,6 +1302,8 @@ class Scheduler:
                         orchcli.set_ext(self.root, t, next_run=fmt(nxt))
                 return
             if is_due(cron, since, now, tz):
+                if script_of(t) and not self.turns.take(cron, now, tz):
+                    return  # it stays due: a later pass starts it
                 run_tid: str | None = tid
                 if sched.get("each_run") == "sub-ticket" and daily_or_slower(cron):
                     run_tid = self.occurrence(t, last_due(cron, now, tz), tz)
@@ -1626,6 +1649,7 @@ class Scheduler:
     # -- loop ---------------------------------------------------------------
     def run_forever(self, once: bool = False, sleep=None) -> None:
         stop = threading.Event()
+        self.goes_on = not once
         if not once and sleep is None:
             with contextlib.suppress(ImportError, AttributeError):  # no orch in this Python, an older core
                 from orch import ticketindex

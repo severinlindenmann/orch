@@ -122,6 +122,8 @@ yourself unless the user asks.
 
 ## Rules
 - A run for the same ticket never starts twice at the same time.
+- Scripts planned for the same minute start one after another, about a minute apart (at most 10 minutes late, never
+  over half their interval). None is left out. A repeat of every 1 to 4 minutes never waits.
 - The run log is in `.orch/run/logs/<ticket>-<run>.log`; each agent run adds a history entry `agent:automation`.
   A script run adds none: its runs are on the Automation page, kept for 30 days (at least the newest 20 for a year).
 - Optional settings in `.orch/config.toml`: `[automation] interval = 60` (seconds between passes).
