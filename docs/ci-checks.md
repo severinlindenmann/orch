@@ -404,7 +404,10 @@ full stays a failure.
 Getting the clone ready has time limits too (ORCH-6848: a setup that hung held the only clone slot without end):
 each create, start or remove gets 30 minutes (`WINVM_CLONE_MAX`), copy and setup together 3 hours
 (`WINVM_SETUP_MAX`), `winvm ls` 60 seconds. Past a limit the clone is removed and `run.sh` ends with exit 78
-"host busy, try later", counted like 77.
+"host busy, try later", counted like 77. The steps after that have them too (ORCH-6899): stopping stuck tests and
+pulling the results 30 minutes each, the smoke 1 hour (`WINVM_SMOKE_MAX`), the standard-user install 2 hours
+(`WINVM_STANDARD_USER_MAX`), and a wait for the tests that does not come back after 15 minutes
+(`WINVM_WAIT_CALL_MAX`) is tried again like a dropped connection.
 The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Windows run.
 **Switch back:** delete the variable or set it to `github`. GitHub runs the Windows parts again on the next push,
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
