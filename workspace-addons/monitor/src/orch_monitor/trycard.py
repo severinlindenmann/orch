@@ -38,11 +38,11 @@ def count_try(rs: dict, rule: dict, now: float) -> None:
 
 
 def wider(rule: dict) -> bool:
-    """A rule that may only act after a person's yes: a stop or clean rule a helper set up on a ticket."""
+    """A rule that may only act after a person's yes: a rule that slows down, stops or cleans, set up by a helper on a ticket."""
     return (
         not rule.get("builtin")
         and bool(rule.get("ticket"))
-        and rule["then"]["do"] in ("stop", "clean")
+        and rule["then"]["do"] in rules.ACTS
         and str(rule.get("made_by", "")).startswith("agent:")
     )
 
@@ -180,9 +180,10 @@ def settle(root: Path, rule: dict, rs: dict, now: float) -> str | None:
             card["state"] = "on"
             per = (rule.get("limits") or {}).get("per_hour", rules.PER_HOUR_DEFAULT)
             verb = "removal" if rule["then"]["do"] == "clean" else "stop"
-            line = (
-                f"Monitor: rule '{title}' is on (turned on by the person on the card). It acts at most {per} times "
-                f"an hour and writes each {verb} here."
+            line = f"Monitor: rule '{title}' is on (turned on by the person on the card). " + (
+                "It writes here when it slows programs down."
+                if rule["then"]["do"] == "lower"
+                else f"It acts at most {per} times an hour and writes each {verb} here."
             )
     elif answer.casefold() == KEEP.casefold():
         card["state"] = "keep"

@@ -67,6 +67,8 @@ counts, so the limit an hour below does not apply; one line per episode goes on 
 - Undo: a person (or the helper, for what its own rule or click slowed down on its own ticket) with `orch monitor raise <ticket>` or the button; when the rule is
   off, removed or ended; when Monitor stops. Never because the rule's number went down: a slowed program uses less, and
   the rule would switch on and off. A program given full speed by hand is not slowed down again.
+- A helper can not end a rule that holds programs low on a person's yes. A click on a suggestion holds until it is
+  taken back, whatever becomes of its rule. What a slowed program starts later is slow too and is put on the list.
 - What is low is written in `state.json` (`lowered`) before the change, so a crash leaves nothing low for good.
 - Programs that are low already are left alone. File writes of a slowed program wait while the disk is busy.
 - Linux and Windows: refused in plain words; use tell, suggest or stop.

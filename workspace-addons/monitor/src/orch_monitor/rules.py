@@ -281,6 +281,8 @@ def _validate(raw: object) -> dict:
     if comp != "this":
         if kind not in REMOTE_KINDS:
             raise RuleError("On other computers a rule watches the computer or its disks.")
+        if then.get("offer") == "lower":
+            raise RuleError("Monitor can slow down only programs on this computer.")
         if do not in REMOTE_DO:
             raise RuleError(
                 "On other computers rules warn and suggest for now (then.do tell or suggest); "

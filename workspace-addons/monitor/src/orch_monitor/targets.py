@@ -190,12 +190,16 @@ def gone_members(rule: dict, ctx: Ctx, have: set) -> list[dict]:
     return out
 
 
-def busiest(ctx: Ctx, at_least: float = 150.0) -> dict | None:
+def busiest(ctx: Ctx, st: dict, at_least: float = 150.0) -> dict | None:
     """The ticket whose helper programs use the most processor now (percent of one core, together), when that is
-    more than `at_least`: {ticket, members, cpu_pct, names}. A rule on the whole computer offers to slow it down."""
+    more than `at_least`: {ticket, members, cpu_pct, names}. A rule on the whole computer offers to slow it down.
+    Programs that are slowed down, or were given full speed by hand, are not offered again."""
     rule = {"watch": {"programs": ".", "started_by": "orch"}}
+    done = {r["pid"] for k in ("lowered", "kept_up") for r in (st.get(k) or {}).values()}
     by: dict = {}
     for m in program_members(rule, ctx):
+        if m["pid"] in done:
+            continue
         by.setdefault(m["ticket"], []).append(m)
     top = max(by.items(), key=lambda kv: sum(m["cpu"] for m in kv[1]), default=None)
     if top is None or sum(m["cpu"] for m in top[1]) < at_least:

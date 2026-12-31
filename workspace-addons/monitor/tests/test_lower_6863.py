@@ -247,3 +247,81 @@ def test_a_helpers_full_speed_does_not_hold_against_the_persons_rule(env, capsys
     assert as_person(monkeypatch, "rule", "on", r["id"]) == 0
     heavy(env, start=T0 + 300)
     assert env["low"] == {11, 12}
+
+
+def test_a_worker_whose_parent_ended_gets_its_speed_back(env, capsys):
+    r = add(capsys)
+    heavy(env)
+    worker = N(13, 11, 300.0, "worker", age=-200.0)  # started after the job was slowed: born low
+    env["low"].add(13)
+    tick(env, T0 + 240, procs=[*JOB, worker])
+    orphan = N(13, 1, 300.0, "worker", age=-200.0)
+    tick(env, T0 + 300, procs=[HELPER, orphan])
+    assert {x["pid"] for x in store.state(env["root"])["lowered"].values()} == {13}
+    assert cli.main(["rule", "off", r["id"]]) == 0
+    tick(env, T0 + 360, procs=[HELPER, orphan])
+    assert 13 not in env["low"]
+
+
+def test_a_failed_undo_is_tried_again(env, capsys, monkeypatch):
+    r = add(capsys)
+    heavy(env)
+    assert cli.main(["rule", "off", r["id"]]) == 0
+    with monkeypatch.context() as m:
+        m.setattr(lower, "_set", lambda pid, low: False)
+        tick(env, T0 + 300, procs=JOB)
+    assert len(store.state(env["root"])["lowered"]) == 2
+    tick(env, T0 + 360, procs=JOB)
+    assert env["low"] == set()
+
+
+def test_an_unread_program_list_forgets_nothing(env, capsys):
+    add(capsys)
+    heavy(env)
+    x = smp(T0 + 300, procs=[], procs_ok=False)
+    loop.tick(env["root"], env["mem"], now=T0 + 300, smp=x)
+    assert len(store.state(env["root"])["lowered"]) == 2
+
+
+def test_full_speed_by_hand_also_holds_for_what_the_job_starts_later(env, capsys):
+    add(capsys)
+    heavy(env)
+    assert cli.main(["raise", env["tid"]]) == 0
+    heavy(env, [*JOB, N(14, 11, 200.0, "worker", age=-250.0)], T0 + 300)
+    assert env["low"] == set()
+
+
+def test_a_person_takes_over_what_a_helper_ordered(env, capsys, monkeypatch):
+    add(capsys)
+    heavy(env)
+    capsys.readouterr()
+    r = add(capsys, "--any-ticket")
+    assert as_person(monkeypatch, "rule", "on", r["id"]) == 0
+    heavy(env, start=T0 + 300)
+    assert cli.main(["raise", env["tid"]]) == 2
+    for sub in ("off", "remove"):  # nor by ending the person's rule
+        assert cli.main(["rule", sub, r["id"]]) == 2
+    assert env["low"] == {11, 12}
+
+
+def test_a_wider_rule_puts_its_card_and_a_rule_elsewhere_offers_nothing_here(env, capsys):
+    from orch_monitor import trycard, words
+
+    r = add(capsys, "--any-ticket")
+    assert trycard.wider(r)
+    card = words.plan_card({**r, "do": "lower"}, {"would": ["node"]})
+    assert "slowed down" in card["body"] and "times an hour" not in card["then"]
+    with pytest.raises(rules.RuleError, match="only programs on this computer"):
+        rules.validate({"id": "r_abcdef12", "title": "x", "computer": "others", "watch": {"computer": "this"},
+                        "when": {"metric": "load_per_core", "over": 1}, "then": {"do": "suggest", "offer": "lower"}})  # fmt: skip
+
+
+def test_the_next_ticket_is_offered_when_the_first_is_slowed(env):
+    st = {"lowered": {"11:0": {"pid": 11}, "12:0": {"pid": 12}}}
+    from orch_monitor import targets
+
+    env["runs"].append({"ticket": "t_other1", "run": "r2", "roots": [20]})
+    tick(env, T0, [*JOB, N(20, 1, 1.0, "claude"), N(21, 20, 200.0, "cargo")])
+    ctx = targets.Ctx(sample=env["now"], now=T0, owned=store.state(env["root"])["owned"], helper_pids={10, 20})
+    assert targets.busiest(ctx, {})["ticket"] == env["tid"]
+    assert targets.busiest(ctx, st)["names"] == ["cargo"]

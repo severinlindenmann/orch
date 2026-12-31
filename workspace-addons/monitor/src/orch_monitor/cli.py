@@ -322,12 +322,14 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused(
                 f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
             )
+        _not_the_persons(root, r, who)
         store.remove_rule(root, r["id"])
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r.get("title")})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
         if not is_person(who) and (r.get("builtin") or not helpers_own(r)):
             raise Refused(WHO_PERSON)
+        _not_the_persons(root, r, who)
         # a person's off holds: the helper can not switch it back on (ORCH-3577)
         act.set_state(root, r, "off", {"off_by": who} if is_person(who) and not r.get("builtin") else None)
         store.audit(root, {"rule": r["id"], "do": "off", "by": who})
@@ -352,6 +354,14 @@ def cmd_rule(args, root: Path) -> int:
             f"Turn it on after a look: orch monitor rule on {r['id']}",
         )
     raise Refused("Use: orch monitor rule list|show|add|on|off|wide|remove")
+
+
+def _not_the_persons(root: Path, r: dict, who: str) -> None:
+    """A helper does not give speed back by ending a rule the person turned on (ORCH-6863)."""
+    from . import lower
+
+    if not is_person(who) and lower.persons(store.state(root), r["id"]):
+        raise Refused(f"Rule {r['id']} slows programs down on the person's yes. {WHO_PERSON}")
 
 
 def rule_on(args, root: Path, r: dict, who: str) -> int:
@@ -673,7 +683,7 @@ def cmd_raise(args, root: Path, target: str, who: str) -> int:
         raise Refused(WHO_PERSON + " (A helper may do this only for programs its own run started.)")
     with _state_locked(root):
         st = store.state(root)
-        done = lower.by_hand(root, st, ticket, target == "all", sample.take().procs, who)
+        done = lower.by_hand(root, st, ticket, target == "all", sample.take(), who)
         store.save_state(root, st)
         left = ticket is not None and any(r.get("ticket") == ticket for r in st["lowered"].values())
     if not done and left and not is_person(who):
@@ -1036,11 +1046,13 @@ def cmd_loop(args, root: Path) -> int:
         except RuntimeError as e:
             emit(args, {"stopped": False, "error": str(e)}, str(e))
             return 1
-        if store.state(root)["lowered"] and res != "not verified":  # a loop that was killed could not do it itself
+        if (
+            store.state(root)["lowered"] and service.running_pid(root) is None
+        ):  # a loop that was killed could not do it itself
             from . import lower, sample
 
             with _state_locked(root):
-                lower.lift_all(root, sample.take().procs, "Monitor stopped")
+                lower.lift_all(root, sample.take(), "Monitor stopped")
         if res == "not verified":
             return emit(
                 args,

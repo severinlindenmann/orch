@@ -172,8 +172,7 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
-    if smp.procs_ok:
-        lower.tend(root, st, store.all_rules(root)[0], smp.procs, now)  # read again: a rule may have ended above
+    lower.tend(root, st, store.all_rules(root)[0], smp)  # read again: a rule may have ended above
     trycard.tend(root, st, all_rules, now)  # a wider rule's try run asks the person once; their yes turns it on
     lift_waits(root, st)
     act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
@@ -281,7 +280,7 @@ def run_forever(root: Path, stop=None) -> None:
     finally:
         if not updated:
             with contextlib.suppress(Exception), store.state_lock(root):
-                lower.lift_all(root, sample.take().procs, "Monitor stopped")
+                lower.lift_all(root, sample.take(), "Monitor stopped")
         store.drop_alive(root)
         mem.board.close()
 

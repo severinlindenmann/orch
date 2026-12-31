@@ -390,7 +390,7 @@ def plan_card(rule: dict[str, Any], trial: dict[str, Any]) -> dict[str, Any]:
     body = [
         lead
         + (f" In a try run since {since} it would have" if since else " In a try run it would have")
-        + (" removed:" if rule.get("do") == "clean" else " stopped:")
+        + {"clean": " removed:", "lower": " slowed down:"}.get(rule.get("do"), " stopped:")
     ]
     lines = list(trial.get("would") or [])
     if rule.get("do") == "clean":
@@ -402,6 +402,8 @@ def plan_card(rule: dict[str, Any], trial: dict[str, Any]) -> dict[str, Any]:
         f"If you turn it on: it runs at most {per_hour} times an hour and writes each "
         f"{'removal' if rule.get('do') == 'clean' else 'stop'} on this ticket."
     )
+    if rule.get("do") == "lower":
+        then = "If you turn it on: these programs go on running, slower while the computer is full. You can undo it."
     return {
         "question": f"Turn on “{title}”?",
         "body": " ".join(body),
