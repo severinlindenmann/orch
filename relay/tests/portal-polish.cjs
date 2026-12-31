@@ -576,6 +576,12 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   w.history.replaceState(null,'','#groups');const done=api.route();const first=[...asked];
   check('ORCH-6917 the lists every page needs are asked for at the same time',()=>{for(const p of ['/workspaces','/phones','/groups','/subscribers'])assert.ok(first.includes(p),p+' in the first go, asked: '+first.join())});
   w.fetch=real;held.forEach(f=>f());await done;await settle();check('ORCH-6917 the page shows once they are there',()=>assert.ok(d.querySelector('tr[data-list-row=g_work]')))}
+ // ORCH-6917: Undo in a group's window puts the switch back and leaves the window open.
+ {await go('groups');click(d.querySelector('tr[data-list-row=g_work] td'));await wait();const x=dlg(),talk=()=>x.querySelector('input[name=talk]');
+  flip(talk());await wait();await settle();assert.equal(w.portalDemo.groups[0].talk,false);click(byText(toasts.at(-1),'button','Undo'));await wait();await settle();
+  check('ORCH-6917 Undo in a group keeps its window open, with the switch as it was',()=>{assert.equal(w.portalDemo.groups[0].talk,true);assert.equal(dlg(),x);assert.ok(x.open);assert.equal(talk().checked,true);assert.match(w.location.hash,/open=g_work/);assert.match(toastText(),/Undone/)});
+  flip(talk());await wait();await settle();const t=toasts.at(-1);x.close();await wait();click(byText(t,'button','Undo'));await wait();await settle();
+  check('ORCH-6917 Undo after the window was closed draws the page again',()=>{assert.equal(w.portalDemo.groups[0].talk,true);assert.equal(dlg(),undefined);assert.match(d.querySelector('tr[data-list-row=g_work]').textContent,/All members/)})}
  w.fetch=hold;const late=api.route();api.signOut();w.fetch=demoFetch;free();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));

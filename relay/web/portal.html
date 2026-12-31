@@ -31,7 +31,7 @@ const link=(t,h)=>el('a',{href:h,class:'quiet-link'},t);
 function empty(t,why,action){return el('div',{class:'empty'},el('strong',{},t),why?el('p',{},why):null,action||null)}
 function toast(t,kind='ok'){orch.toast(t,kind)}
 // PFX-03: a change that saved at once says what happened and offers Undo while the message shows (6 s, longer on hover).
-function toastUndo(text,undo,done){const t=orch.toast(text,'ok');if(!undo)return t;const b=el('button',{type:'button',class:'ghost',onclick:async()=>{busy(b,true,'Undoing…');try{await undo();t.querySelector('[aria-label="Dismiss notification"]')?.click();toast(done||'Undone');await route()}catch(e){busy(b,false);showError(null,e)}}},'Undo');t.querySelector('.grow')?.after(b);return t}
+function toastUndo(text,undo,done,after=route){const t=orch.toast(text,'ok');if(!undo)return t;const b=el('button',{type:'button',class:'ghost',onclick:async()=>{busy(b,true,'Undoing…');try{await undo();t.querySelector('[aria-label="Dismiss notification"]')?.click();toast(done||'Undone');await after()}catch(e){busy(b,false);showError(null,e)}}},'Undo');t.querySelector('.grow')?.after(b);return t}
 function clearToast(){clearTimeout(toastTimer);$('#toast').hidden=true;document.querySelectorAll('.toast').forEach(t=>t.remove())}
 function focusSoon(n){if(n&&n.isConnected){n.setAttribute('tabindex','-1');n.focus({preventScroll:false})}}
 function focusMain(sel){focusSoon(document.querySelector(sel||'#app h1')||document.querySelector('#app h2'))} // the sign-in page has only an h2
@@ -318,7 +318,9 @@ function newGroupSheet(){let d;const f=form(async f=>{const n=f.elements.groupNa
 function groupSheet(g){
  const gid=g?g.id:null,cur=()=>gid?groupById(gid):null,members=()=>workspaces.filter(w=>gid?w.group===gid:!groupById(w.group)).sort(byName),ticked=new Set();let shown=8,d;
  async function reload(){const [ws,gs]=await Promise.all([all('/workspaces'),api('/groups')]);workspaces=ws;groupList=gs.items||[];if(gid&&!cur()){orch.close(d);return}fill()}
- const save=async(patch,msg,back)=>{await api('/groups/'+enc(gid),'PATCH',patch);await reload();if(msg)toastUndo(msg,back?()=>api('/groups/'+enc(gid),'PATCH',back):null)};
+ // ORCH-6917: Undo with the window still open fills it again; a whole page load would close it.
+ const undone=()=>d.open?reload():route();
+ const save=async(patch,msg,back)=>{await api('/groups/'+enc(gid),'PATCH',patch);await reload();if(msg)toastUndo(msg,back?()=>api('/groups/'+enc(gid),'PATCH',back):null,'',undone)};
  const sw=(on,fn)=>async e=>{const c=e.target;c.disabled=true;try{await fn(c.checked)}catch(err){c.checked=!c.checked;showError(null,err)}finally{c.disabled=false}};
  const talk=input('talk','',{type:'checkbox',class:'toggle',role:'switch','aria-label':'Workspaces in this group may message each other'});
  talk.onchange=sw(talk,on=>save({talk:on},on?'Workspaces in '+cur().name+' may now message each other.':'Workspaces in '+cur().name+' no longer message each other through the group.',{talk:!on}));
@@ -327,7 +329,7 @@ function groupSheet(g){
  const count=el('span',{class:'meta'}),moveSel=el('select',{'aria-label':'Move the ticked workspaces to'}),moveBar=el('div',{class:'row move-bar'},count,moveSel,button('Move',moveTicked,'outline'));
  q.oninput=()=>{shown=8;drawList()};
  async function moveTicked(){const to=moveSel.value;if(!to)throw Error('Choose the group to move them to.');const ids=[...ticked];for(const id of ids)await api('/workspaces/'+enc(id),'PATCH',{group:to});ticked.clear();const back=gid;await reload();
-  toastUndo(plural(ids.length,'workspace','workspaces')+' moved to '+(groupById(to)?.name||'the group')+'. '+(ids.length===1?'It keeps the tools it has.':'They keep the tools they have.'),back?async()=>{for(const id of ids)await api('/workspaces/'+enc(id),'PATCH',{group:back})}:null)}
+  toastUndo(plural(ids.length,'workspace','workspaces')+' moved to '+(groupById(to)?.name||'the group')+'. '+(ids.length===1?'It keeps the tools it has.':'They keep the tools they have.'),back?async()=>{for(const id of ids)await api('/workspaces/'+enc(id),'PATCH',{group:back})}:null,'',undone)}
  function drawBar(){const others=groupList.filter(x=>x.id!==gid);moveSel.replaceChildren(el('option',{value:''},'Move to…'),...others.map(x=>el('option',{value:x.id},x.name)));moveBar.hidden=!ticked.size||!others.length;count.textContent=ticked.size+' ticked'}
  function drawList(){const m=members(),t=q.value.trim().toLowerCase(),hits=m.filter(w=>!t||w.name.toLowerCase().includes(t));for(const id of [...ticked])if(!m.some(w=>w.id===id))ticked.delete(id);
   head.textContent='Members · '+m.length;qField.hidden=m.length<=8;
@@ -335,7 +337,7 @@ function groupSheet(g){
    hits.length>shown?el('div',{class:'row card-row list-foot'},el('span',{class:'meta grow'},'Showing '+shown+' of '+hits.length),button('Show '+Math.min(25,hits.length-shown)+' more',()=>{shown+=25;drawList()},'outline sm')):null].filter(Boolean));drawBar()}
  const addFind=input('','',{type:'search',autocomplete:'off',placeholder:'Type a workspace name','aria-label':'Add a workspace to this group'}),addHits=el('div',{class:'access-matches'});
  function drawHits(){const t=addFind.value.trim().toLowerCase();if(!t){addHits.replaceChildren();return}const m=workspaces.filter(w=>w.group!==gid&&w.name.toLowerCase().includes(t)).sort(byName);
-  addHits.replaceChildren(...[...m.slice(0,5).map(w=>el('div',{class:'card-row access-hit'},el('span',{class:'grow'},w.name,el('span',{class:'meta muted'},' · '+(groupById(w.group)?.name||'No group'))),button('Add',async()=>{const from=w.group;await api('/workspaces/'+enc(w.id),'PATCH',{group:gid});addFind.value='';await reload();addFind.focus();toastUndo(w.name+' joined '+cur().name+'.',from?()=>api('/workspaces/'+enc(w.id),'PATCH',{group:from}):null)},'ghost'))),
+  addHits.replaceChildren(...[...m.slice(0,5).map(w=>el('div',{class:'card-row access-hit'},el('span',{class:'grow'},w.name,el('span',{class:'meta muted'},' · '+(groupById(w.group)?.name||'No group'))),button('Add',async()=>{const from=w.group;await api('/workspaces/'+enc(w.id),'PATCH',{group:gid});addFind.value='';await reload();addFind.focus();toastUndo(w.name+' joined '+cur().name+'.',from?()=>api('/workspaces/'+enc(w.id),'PATCH',{group:from}):null,'',undone)},'ghost'))),
    m.length>5?el('p',{class:'meta muted card-row'},(m.length-5)+' more match. Type more of the name.'):null,m.length?null:el('p',{class:'meta muted card-row'},'No workspace matches.')].filter(Boolean))}
  addFind.oninput=drawHits;addFind.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addHits.querySelector('button')?.click()}};
  const nameIn=input('rename','',{maxLength:40,'aria-label':'Group name'});let colour=null;
