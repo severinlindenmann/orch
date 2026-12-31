@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-from orch import addons, cli, diag, refusals, runs, tickets
+from orch import addons, cli, diag, refusals, runs, secretscan, tickets
 from orch.errors import Refused
 
 HELPER = "agent:claude"
@@ -427,3 +427,28 @@ def test_a_ticket_that_is_not_found_is_in_the_debug_log(proj, run, tid):
     assert run("ticket", "show", "ZZ-999")[0] == 2
     (e,) = [e for e in diag.read_events(proj) if e["ev"] == "cli.command" and e["err"]]
     assert e["kv"] == {"command": "ticket", "sub": "show"} and "ZZ-999" not in json.dumps(e)
+
+
+def test_a_scan_that_finds_something_is_an_answer_and_not_counted(proj, run, tid, helper, home):
+    f = proj / "note.md"
+    f.write_text("password = hunter2Xy77Qq\n", encoding="utf-8")
+    code, _, err = run("secret", "scan", str(f))
+    assert code == 2 and "Remove it and try again." in err, err  # the answer is the same as before
+    assert _rows() == []
+    # the same text blocked on its way into a ticket is a refusal like any other
+    assert run("check", "done", tid, "c1", "--note", "password = hunter2Xy77Qq")[0] == 2
+    assert [r["cmd"] for r in _rows()] == ["check done"]
+
+
+def test_a_scan_that_could_not_run_is_still_counted(proj, run, helper, home):
+    f = proj / "big.md"
+    f.write_text("x" * (secretscan.MAX_BYTES + 1), encoding="utf-8")
+    assert run("secret", "scan", str(f))[0] == 2
+    assert [r["cmd"] for r in _rows()] == ["secret scan"]
+
+
+def test_evidence_that_names_a_place_in_orchs_code_is_saved(proj, run, tid, helper, home):
+    f = proj / "report.md"
+    f.write_text("Raised in cli_secret:_scan, 23 times.\n", encoding="utf-8")
+    code, _, err = run("check", "done", tid, "c1", "--file", str(f), "--summary", "cli_secret:_scan:390")
+    assert code == 0, err
