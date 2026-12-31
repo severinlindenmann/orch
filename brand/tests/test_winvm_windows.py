@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -394,6 +395,9 @@ def test_a_full_size_clone_runs_everything(tmp_path):
     calls = (tmp_path / "calls").read_text()
     assert "tests.ps1 1/1 4 full" in calls and "smoke.ps1" in calls and "standard-user.ps1" in calls
     assert not (out / "short-set.txt").exists()
+    # ORCH-6951: the tested source is as committed, not stamped by git archive like a downloaded release
+    with zipfile.ZipFile(out / "src.zip") as z:
+        assert z.read("workspace/src/orch/built.txt").startswith(b"$Format:")
 
 
 def test_a_short_set_result_says_so():
