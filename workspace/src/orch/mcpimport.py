@@ -83,14 +83,14 @@ def found(root: Path, *, account_home: Path | None = None, environ: dict | None 
 
 
 def _same(there: dict, row: dict) -> bool:
-    """The workspace list has this very server under this name already, blocked tools aside."""
+    """The workspace list has this very server under this name already, blocked tools and scopes aside."""
     mine = there.get(row["as"]) or {}
     return bool(mine) and row["entry"] is not None and _shape(mine) == _shape(row["entry"])
 
 
 def _shape(entry: dict):
-    """The server an entry stands for, its blocked tools aside."""
-    return mcplist.shape({k: v for k, v in entry.items() if k != "blocked_tools"})[0]
+    """The server an entry stands for, its blocked tools and scopes aside."""
+    return mcplist.shape({k: v for k, v in entry.items() if k not in ("blocked_tools", "scopes")})[0]
 
 
 def slug(name: str) -> str:
@@ -166,6 +166,8 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         return out
     if http:
         entry = {"url": shape["url"], **({"type": shape["type"]} if shape.get("type") else {})}
+        if shape.get("scopes"):  # its sign-in here asks for no more than the tool's did (ORCH-4563)
+            entry["scopes"] = shape["scopes"]
         found_key = _header_key(raw, env)
     else:
         entry = {"command": [shape["command"], *shape["args"]]}
@@ -432,6 +434,12 @@ def move(
                     f"{new} would block more than {mcplist.MAX_BLOCKED} tools, and the list holds no more. "
                     "Nothing was moved."
                 )
+        if old and "scopes" in old:  # nor does its sign-in ask for more
+            if mcplist.scopes(old) is None:
+                raise Refused(
+                    f"The sign-in scopes of {new} in the workspace list cannot be read. Nothing was moved."
+                )
+            row["entry"] = {**row["entry"], "scopes": old["scopes"]}
         row["own_signin"] = own_signin or row["own_signin"] or (old or {}).get("signin") == "computer"
         if row["own_signin"]:
             row["entry"]["signin"] = "computer"
@@ -439,7 +447,8 @@ def move(
         # orch's own sign-in is never replaced by the tool's older key; one left of a removed server does
         # not count: a server new on the list starts signed out (mcplist.put forgets it, ORCH-4847)
         row["kept"] = (
-            old is not None and mcpsignin.state(root, new, "workspace", _shape(row["entry"])) == "signed-in"
+            old is not None
+            and mcpsignin.state(root, new, "workspace", mcplist.shape(row["entry"])[0]) == "signed-in"
         )
         if key and not row["kept"]:
             why = key_problem(root, new, key)

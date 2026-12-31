@@ -199,6 +199,7 @@ def _message(
     reply_to: str | None = None,
     mid: str | None = None,
     created_at: str | None = None,
+    by: str | None = None,
 ) -> dict:
     """Save the exact bytes first, then post. When the relay can't be reached the file stays in
     .orch/outbox/ and the result carries sent=False: the next orch relay command sends the same bytes."""
@@ -231,7 +232,7 @@ def _message(
         _replace_outbox(path, raw)
     from orch import relay_view
 
-    relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token
+    relay_view.record_sent(root, cut_links(root, msg), by)  # the sent log never keeps a link's key or token
     if any(x["id"] != msg["id"] for x in relay.outbox_list(root)):
         return _send_after_older(root, msg)
     try:
@@ -339,12 +340,14 @@ def outbox_list(root: Path) -> list[dict]:
 def drop_from_outbox(root: Path, drop) -> list[str]:
     """Delete the messages still waiting in .orch/outbox/ for which `drop(message)` is true (e.g. copies for
     a workspace that was removed from a group). Returns the ids deleted. Unreadable entries are left alone."""
+    from orch import procs
+
     gone = []
     for item in relay.outbox_list(root):
         p = _outbox(root) / f"{item['id']}.json"
         m = net.read_json(p, None)
         if isinstance(m, dict) and drop(m):
-            p.unlink(missing_ok=True)
+            procs.unlink(p)
             gone.append(item["id"])
     return gone
 
@@ -465,6 +468,8 @@ def _scan_view(msg: dict) -> dict:
 
 def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
     """resend_outbox without applying allow answers; also returns the relay's refusal per dropped id."""
+    from orch import procs
+
     res: dict = {"sent": [], "waiting": [], "dropped": [], "failed": []}
     errors: dict[str, Refused] = {}
     items = relay.outbox_list(root)
@@ -487,14 +492,17 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                         res["waiting"].append(m["id"])
                         continue
                     res["dropped"].append({"id": m["id"], "reason": why})
-                    p.unlink(missing_ok=True)
+                    procs.unlink(p)
                     continue
                 # every field, as decoded (escapes, signed bytes)
                 relay.scan_outgoing(root, _for_scan(root, _scan_view(msg), msg.get("to")))
                 from orch import msgtrust
 
                 # waited past its hour (ORCH-3711): signed again, else the receiver drops it as expired
-                queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                try:
+                    queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                except FileNotFoundError:
+                    continue  # ORCH-6818: another command sent or removed it since it was read
                 if (fresh := msgtrust.reseal_expiring(root, msg, queued_ms=queued)) is not None:
                     raw = json.dumps(fresh).encode("utf-8")
                     _replace_outbox(p, raw)
@@ -502,6 +510,8 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
+            if not p.exists():
+                continue  # ORCH-6818: another command dealt with it meanwhile; nothing to report here
             if getattr(e, "unchecked", False) and _queued_recently(p):
                 # the check itself could not run (nothing was found): it waits for the next try, as its
                 # own words say ("Try again"). Before, it was deleted like a message with a secret in it
@@ -509,7 +519,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                 continue
             res["failed"].append({"id": m["id"], "reason": str(e)})
             _record_not_sent(root, m["id"], str(e))
-            p.unlink(missing_ok=True)  # a secret is not kept on disk for another try
+            procs.unlink(p)  # a secret is not kept on disk for another try
             continue
         try:
             relay._post_message(root, raw)
@@ -533,7 +543,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
         else:
             _record_posted(root, m["id"])
             res["sent"].append(m["id"])
-        p.unlink(missing_ok=True)
+        procs.unlink(p)
     if not res["waiting"] and "problem" not in res:
         _set_problem(root, None)  # nothing is blocked any more
     return res, errors
@@ -554,12 +564,13 @@ def _queued_recently(p: Path) -> bool:
 UPDATE_KINDS = ("ack", "working", "note", "result", "question", "failure", "stopped")
 
 
-def _update_title(root: Path, ticket: str) -> str | None:
+def _update_title(root: Path, ticket: str, outside: bool = False) -> str | None:
     """The ticket's title as the phone's one-line title (letters, numbers, punctuation, symbols, spaces), with
     secrets and stored key values hidden like every text of the ticket view (send_text itself hides nothing).
-    No value hider: no title (fail closed)."""
+    No value hider: no title (fail closed). outside: it goes to another workspace (startnote.shown_title)."""
     try:
-        title = tickets.load(root, ticket)["title"]
+        t = tickets.load(root, ticket)
+        title = startnote.shown_title(root, t) if outside else t["title"]
     except (Refused, ValueError, KeyError):
         return None
     return _phone_line(root, title)
@@ -683,7 +694,7 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
     if t.get("general") is True:
         return None
     line: dict = {
-        "title": relay._line(t.get("title") or "", 200) or "Ticket",
+        "title": relay._line(startnote.shown_title(root, t), 200) or "Ticket",
         "status": str(t.get("status") or "open"),
     }
     if t.get("key"):
@@ -874,7 +885,7 @@ def send_text(
         if not ticket and not general:
             raise Refused("An update belongs to a ticket. Add --ticket <id>.")
         body["update"] = {"kind": update}
-        if ticket and tells and (title := _update_title(root, ticket)):
+        if ticket and tells and (title := _update_title(root, ticket, to.startswith("ws_"))):
             body["update"]["title"] = title
     to_phone = to == "phones" or to.startswith("ph_")
     if general and not update and sender != "you" and to_phone:
@@ -1314,7 +1325,7 @@ def send_delegate(
         body["allow_token"] = tok
     if hops:
         body["hops"] = hops
-    m = relay._message(root, to, "delegate", body, ticket)
+    m = relay._message(root, to, "delegate", body, ticket, by=tickets.acting_actor(by))
     if ticket and not _DRY_RUN.get():
         _note_delegated(root, ticket, to, m, by)
     return m
@@ -1338,7 +1349,9 @@ def _note_delegated(root: Path, tid: str, to: str, m: dict, by: str | None = Non
         tickets.apply_op(root, tid, op, by=by)
 
 
-def send_start(root: Path, target: str, key: str, text: str, ticket: str | None) -> dict:
+def send_start(
+    root: Path, target: str, key: str, text: str, ticket: str | None, by: str | None = None
+) -> dict:
     if not re.fullmatch(r"[a-z0-9-]{1,48}", key):
         raise Refused("A start key has lowercase letters, digits and dashes (max 48).")
     to = relay.resolve(root, target)
@@ -1350,7 +1363,7 @@ def send_start(root: Path, target: str, key: str, text: str, ticket: str | None)
     if to.startswith("ws_") and tickets.acting_actor().startswith("agent:"):
         if n := relay_space.next_hops(root, to, ticket, None):
             body["hops"] = n
-    return relay._message(root, to, "start", body, ticket)
+    return relay._message(root, to, "start", body, ticket, by=tickets.acting_actor(by))
 
 
 from orch import relay  # noqa: E402  (see the module text above)

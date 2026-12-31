@@ -176,8 +176,9 @@ def _after_theirs(root: Path, msg: dict) -> bool:
     )
 
 
-def record_sent(root: Path, msg: dict) -> None:
-    """Remember one message this workspace sent (the relay keeps no history for us). Never fails the send."""
+def record_sent(root: Path, msg: dict, by: str | None = None) -> None:
+    """Remember one message this workspace sent (the relay keeps no history for us). Never fails the send.
+    by: who handed a task over (ORCH-6779), as the command says it."""
     if msg.get("type") not in KINDS:
         return
     line, extra = preview(msg["type"], msg.get("body"))
@@ -209,6 +210,9 @@ def record_sent(root: Path, msg: dict) -> None:
         # person asked when none comes). Never a group copy or a status note, and no line from before this.
         # ORCH-5079: nor a thank-you: after a message of theirs only one that asks something is watched.
         entry["watch"] = True
+    if msg["type"] in ("delegate", "start") and by:
+        # ORCH-6779: a result for no ticket goes to who gave the task. Not `by`: that one is shown on the page
+        entry["given_by"] = "helper" if by.startswith("agent:") else "person"
     if msg["type"] == "text" and str(msg["to"]).startswith("ws_") and not {"update", "group"} & set(body):
         # O-19 step 1 (owner, 28 Nov): the words as they were written. Chat shows a short line of a long
         # message and opens all of it; before, only the first 120 characters of what a helper sent were kept.

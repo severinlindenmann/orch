@@ -37,7 +37,7 @@ def test_sync_now_and_the_needs_row_say_it_could_not_be_checked(root, path, caps
 
     found = row(root, path)
     assert found["text"] == (
-        f"Not synced: {name} could not be checked for passwords or keys. Everything else is saved."
+        f"Not backed up: {name} could not be checked for passwords or keys. Everything else is saved."
     )
     assert found["answer"]["options"] == ["Include it", "Leave it out"]
     assert [a["label"] for a in found["actions"]] == ["Include it", "Leave it out", "View file", "Look again"]

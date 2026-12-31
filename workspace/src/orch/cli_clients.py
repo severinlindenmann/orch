@@ -1795,7 +1795,7 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
             by=tickets.acting_by(args),
         )
     if sub == "start":
-        return relay.send_start(root, args.workspace, args.key, args.text, t)
+        return relay.send_start(root, args.workspace, args.key, args.text, t, by=tickets.acting_by(args))
     if args.file and (args.update or args.speak):
         raise Refused("--update and --speak go with a text, not a file.")
     if args.summary and not args.text:

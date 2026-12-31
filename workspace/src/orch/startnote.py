@@ -46,10 +46,11 @@ only (`from_here`). What stands in the files counts when the sandbox is turned o
 (sandbox.note_fields) or after the note was lost.
 
 A group task's result waits for the person's Done (ORCH-6697), and a helper writes the status and the group
-mark in the file. So orch notes "+group:<message id>" for such a ticket, and "+done": {"value": a sum of the
-summary and the result files} when it sets the ticket to Done outside a helper (tickets.write, or sync from
-another computer). The result goes only while both the file and that note say so (`accepted_here`), and once:
-"sent" in the note, as a helper can take out of the file that it went.
+mark in the file. So orch notes "+group:<message id>": {"title": as it was made} for such a ticket, and
+"+done": {"value", "files"?: {name: sha256}} when it sets the ticket to Done outside a helper (tickets.write,
+or sync from another computer). "value" is a sum of the title, the summary, the result files and what is in
+them. The result goes only while both the file and that note say so (`accepted_here`), and once: "sent" in the
+note, as a helper can take out of the file that it went.
 
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
@@ -64,6 +65,7 @@ import hashlib
 import json
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 from orch.errors import Refused
@@ -267,15 +269,18 @@ def _words(old: dict) -> dict:
 
 def came(root: Path, tid: str, item: dict, inside: bool) -> None:
     """orch takes this input in, before it is in the file. inside: written from inside an agent, so it is
-    no person's words; a note that cannot be written (the sandbox) then only means that it starts nothing."""
-    if not (item.get("human") or item.get("wake")):
+    no person's words; a note that cannot be written (the sandbox) then only means that it starts nothing.
+    What starts nothing anyway (the copy of an answer, a start prompt) is noted as `told`: it is shown as from
+    whoever sent it only then (as_noted, ORCH-6769)."""
+    told = not (item.get("human") or item.get("wake"))
+    if told and (inside or not counts(root)):
         return
 
     def add(old: dict) -> dict:
         new = {"sum": _sum(item), "at": time.time(), "wake": item.get("wake")}
-        return {"words": {**_words(old), item["id"]: new}}
+        return {"words": {**_words(old), item["id"]: {**new, "told": True} if told else new}}
 
-    if counts(root) and not inside:
+    if counts(root) and not inside and not told:
         _change(root, tid, add)
         return
     with contextlib.suppress(Refused, OSError):
@@ -358,10 +363,40 @@ def messages(root: Path, tid: str, items: list[dict], read: bool = False) -> lis
     out = []
     for i in items:
         noted = words.get(i.get("id")) or {}
-        if noted.get("sum") == _sum(i) and (read or not noted.get("read")):
+        if noted.get("sum") == _sum(i) and not noted.get("told") and (read or not noted.get("read")):
             i = {k: v for k, v in i.items() if k != "wake"}
             out.append({**i, "wake": noted["wake"]} if noted.get("wake") else i)
     return out
+
+
+def input_sums(root: Path, tid: str, unread: bool = False) -> dict:
+    """{input id: sum} of what orch took in for this ticket. unread: only what no helper has read."""
+    with contextlib.suppress(Refused):
+        words = _words(_entry(root, tid)).items()
+        return {k: v["sum"] for k, v in words if v.get("sum") and not (unread and v.get("read"))}
+    return {}
+
+
+def as_noted(root: Path, tid: str, items: list[dict], unread: bool = False) -> list[dict]:
+    """The inputs as a helper or a person may read them (ORCH-6769). With the sandbox on a helper may have put
+    one into the file: one orch did not take in is from nobody, and no start prompt either.
+    unread: so is one that was read before and stands there as new. Not for a start prompt: a start that hung
+    is built again from what it just marked read."""
+    from orch import history, sandbox_door
+
+    def claims(i: dict) -> bool:
+        # a phone is a person too, whatever stands in `by` (runs._human_author)
+        return i.get("via") in ("start", "phone") or bool(i.get("phone")) or history.needs_proof(i.get("by"))
+
+    if not any(claims(i) for i in items) or not counts(root):
+        return items
+    sums = sandbox_door.inputs(tid, unread) if sandbox_door.limited() else input_sums(root, tid, unread)
+    return [
+        {**i, "by": history.UNRECORDED_BY, "via": None, "phone": None, "human": False}
+        if claims(i) and sums.get(i.get("id")) != _sum(i)
+        else i
+        for i in items
+    ]
 
 
 # ------------------------------------------------------------------ answers (ORCH-6679)
@@ -406,6 +441,101 @@ def _answers_change(root: Path, change) -> None:
         change(mine)
         doc[top] = mine
         config._write_private(p, doc)
+
+
+_ON: tuple[tuple | None, bool] = (None, False)
+
+
+def shown_counts(root: Path) -> bool:
+    """`counts` for what reads every ticket (a list, a page): read once while the settings stay."""
+    global _ON
+    from orch import ticketindex
+
+    try:
+        p = ticketindex.orch_home(root) / "sandbox.json"
+        st = p.stat()
+        mark = (str(root), str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+    except FileNotFoundError:
+        return False  # nobody ever set the sandbox here
+    except (OSError, Refused):
+        return counts(root)
+    if _ON[0] != mark:
+        _ON = (mark, counts(root))
+    return _ON[1]
+
+
+def recorded_sums(root: Path) -> dict:
+    """{ticket: {question id: {"sum", "over"?}}} of the answers orch recorded here: checksums, for a helper's
+    own view."""
+    out = {}
+    for tid, mine in _answers(root).items():
+        if isinstance(mine, dict):
+            sums = {
+                k: {n: v[n] for n in ("sum", "over", "said") if v.get(n)}
+                for k, v in mine.items()
+                if isinstance(v, dict) and v.get("sum")
+            }
+            if sums:
+                out[tid] = sums
+    return out
+
+
+def notes_of(root: Path, tid: object) -> dict:
+    """{question id: {"sum", "over"?}} noted for this ticket. A helper asks orch outside."""
+    from orch import sandbox_door
+
+    if not isinstance(tid, str):
+        return {}
+    got = sandbox_door.recorded(tid) if sandbox_door.limited() else _answers(root).get(tid)
+    if not isinstance(got, dict):
+        return {}
+    return {k: v for k, v in got.items() if isinstance(v, dict) and v.get("sum")}
+
+
+def recorded(notes: dict, q: dict) -> bool:
+    """Did orch record exactly this answer, so it may be shown as a person's (ORCH-6769)? notes: notes_of. One
+    that was replaced since only while the ticket says so: put back in place of the newer one it is none."""
+    noted = _note_of(notes, q)
+    if noted is None or noted["sum"] != _answer_sum(q):
+        return False
+    d = q.get("decision")
+    return not noted.get("over") or bool(isinstance(d, dict) and d.get("replaced_by"))
+
+
+def line_of(q: dict) -> str:
+    """The history line of an answer (tickets.answer)."""
+    return f"Answered {q.get('id')}: {q.get('answer')}"
+
+
+def _line_sum(by: object, text: object) -> str:
+    return hashlib.sha256(json.dumps([by, text]).encode()).hexdigest()[:16]
+
+
+def _said(had: dict, q: dict) -> list[str]:
+    """The lines of every answer to this question so far, the new one last."""
+    said = list(had.get("said") or [])
+    if said and had.get("sum") == _answer_sum(q):  # noted once more, not given once more
+        return said
+    return [*said, _line_sum(q.get("answered_by"), line_of(q))][-20:]
+
+
+def lines_of(notes: dict, now: list[dict]) -> Counter:
+    """How often each history line about an answer may be shown as a person's: as often as orch noted it.
+    now: the questions whose answer is recorded (all there is for one from before the sandbox was on)."""
+    out: Counter = Counter()
+    for noted in notes.values():
+        out.update(noted.get("said") or ())
+    for q in {str(q.get("id")): q for q in now}.values():  # a question written twice counts once
+        if not (notes.get(q.get("id")) or {}).get("said"):
+            out[_line_sum(q.get("answered_by"), line_of(q))] += 1
+    return out
+
+
+def line_recorded(left: Counter, h: dict) -> bool:
+    """Is this history line one of them? It is used up then: a copy of a real line is nobody's."""
+    k = _line_sum(h.get("by"), h.get("text"))
+    left[k] -= 1
+    return left[k] >= 0
 
 
 def _answer_sum(q: dict) -> str | None:
@@ -472,6 +602,9 @@ def answered(root: Path, tid: str, questions: list[dict]) -> None:
 
     def change(mine: dict) -> None:
         had = {k: {**v, "over": True} if k in olds else v for k, v in (mine.get(tid) or {}).items()}
+        for q in questions:  # the history lines of every answer it had, also one taken back since
+            if q.get("id") in new:
+                new[q["id"]]["said"] = _said(had.get(q["id"]) or {}, q)
         mine[tid] = {**had, **new}
 
     try:
@@ -621,7 +754,7 @@ def _in_files(root: Path) -> dict:
             sums[REQUEST] = {"to": r.get("from") if isinstance(r, dict) else None}
         if runs._plan_open(t):
             sums[PLAN] = {}
-        sums |= {k: {"value": v} for k, v in _values(t, fields).items()} | _groups(t)
+        sums |= {k: {"value": v} for k, v in _values(root, t, fields).items()} | _groups(t)
         if sums:
             now[t["id"]] = sums
     return now
@@ -683,7 +816,7 @@ def answers_refused(root: Path) -> None:
     def change(mine: dict) -> None:
         for t in rows:
             ours = {ASKED + str(q.get("id")) for q in _open(t) if _only_orch(q)}
-            for key, value in _values(t, fields, made).items():
+            for key, value in _values(root, t, fields, made).items():
                 had = mine.get(t["id"]) or {}
                 if key.startswith(ASKED) and key not in had and key not in ours:
                     continue  # a helper's own question
@@ -837,7 +970,7 @@ def _field_of(ticket: dict, name: str) -> object:
     return part.get(key) if isinstance(part, dict) else None
 
 
-def _values(ticket: dict, fields: list[str], made: bool = True) -> dict:
+def _values(root: Path, ticket: dict, fields: list[str], made: bool = True) -> dict:
     """What the ticket's file says now of what is noted by its value (VALUES). made: also its open questions,
     its messages and that it is done."""
     out = {FIELD + n: v for n in fields if (v := _field_of(ticket, n)) is not None}
@@ -846,7 +979,7 @@ def _values(ticket: dict, fields: list[str], made: bool = True) -> dict:
         out |= _messages_of(ticket)
         went = _relay_of(ticket).get("result_sent")
         if ticket.get("status") == "done" and not went and any(k.startswith(FROM) for k in out):
-            out[DONE] = _result_sum(ticket)
+            out[DONE] = _result_sum(ticket, _file_marks(root, ticket))
     return out
 
 
@@ -977,7 +1110,7 @@ def fields_stand(root: Path, names: list[str], made: bool = False) -> None:
     def change(mine: dict) -> None:
         for t in rows:
             had = mine.get(t["id"]) or {}
-            new = {k: {"value": v} for k, v in _values(t, names, made).items()}
+            new = {k: {"value": v} for k, v in _values(root, t, names, made).items()}
             if new := {k: v for k, v in (new | (_groups(t) if made else {})).items() if k not in had}:
                 mine[t["id"]] = {**had, **new}
         if made:
@@ -1074,9 +1207,15 @@ def made_for(root: Path, tid: str, frm: str, mid: str, what: str = FROM, group: 
     if _inside() or not (on or _value_note(root, tid, key)):
         return
 
+    task = {}
+    if group and on:
+        from orch import tickets
+
+        task = {GROUP + mid: {"title": tickets.load_raw(root, tid).get("title")}}
+
     def change(mine: dict) -> None:
         had = {k: v for k, v in (mine.get(tid) or {}).items() if k != key}
-        mine[tid] = {**had, key: {"value": frm}, **({GROUP + mid: {}} if group else {})} if on else had
+        mine[tid] = {**had, key: {"value": frm}, **task} if on else had
 
     _answers_change(root, change)
 
@@ -1123,7 +1262,9 @@ def _relay_of(ticket: dict) -> dict:
 
 def _groups(ticket: dict) -> dict:
     r = _relay_of(ticket)
-    return {GROUP + r["message"]: {}} if r.get("group_task") and isinstance(r.get("message"), str) else {}
+    if not (r.get("group_task") and isinstance(r.get("message"), str)):
+        return {}
+    return {GROUP + r["message"]: {"title": ticket.get("title")}}
 
 
 def group_task(root: Path, ticket: dict) -> bool:
@@ -1135,18 +1276,32 @@ def group_task(root: Path, ticket: dict) -> bool:
     return any(k.startswith(GROUP) for k in mine)
 
 
-def _result_sum(ticket: dict) -> str:
-    """The words and files that leave as its result."""
+def _file_marks(root: Path, ticket: dict, files: list | None = None) -> dict:
+    """{name: sha256 of its bytes} of the result files that go, None for one of the newest that cannot be
+    sent. files: the (name, bytes) that are about to leave, so that what is checked is what goes."""
+    from orch import relay
+
+    names = [str(ev.get("ref")).rsplit("/", 1)[-1] for ev in reversed(relay._result_evidence(ticket))]
+    marks = dict.fromkeys(list(dict.fromkeys(names))[: relay.PEER_RESULT_FILES])
+    for name, data in relay._result_files(root, ticket) if files is None else files:
+        marks[name] = hashlib.sha256(data).hexdigest()
+    return marks
+
+
+def _result_sum(ticket: dict, marks: dict) -> str:
+    """The title, words and files that leave as its result, and what is in the files (_file_marks)."""
     from orch import relay
 
     marked = [ev.get("ref") for ev in relay._result_evidence(ticket)]  # only these are sent
-    return hashlib.sha256(json.dumps([relay._told_mark(ticket), marked]).encode()).hexdigest()[:16]
+    said = [ticket.get("title"), relay._told_mark(ticket), marked, sorted(marks.items())]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
 
 
-def accepted_here(root: Path, ticket: dict) -> bool:
+def accepted_here(root: Path, ticket: dict, files: list | None = None) -> bool:
     """Is this group task done, with the result it has now? With the sandbox on only when orch set it to Done
     itself, not a helper in the file; one refused then stays refused when it is turned off. Where the person
-    lets helpers finish tickets themselves (a setting closed to a limited helper) no accept is waited for."""
+    lets helpers finish tickets themselves (a setting closed to a limited helper) no accept is waited for.
+    files: the result files as read for sending (_file_marks)."""
     from orch import config
 
     if ticket.get("status") != "done":
@@ -1154,9 +1309,11 @@ def accepted_here(root: Path, ticket: dict) -> bool:
     if _inside() or config.agents_may_finish(root):
         return True
     noted = _value_note(root, ticket.get("id"), DONE)
-    if not counts(root):
-        return "refused" not in noted or noted["refused"] != _result_sum(ticket)
-    return "value" in noted and noted["value"] == _result_sum(ticket)
+    key = "value" if counts(root) else "refused"
+    if key not in noted:
+        return key == "refused"  # no file is read for it
+    same = noted[key] == _result_sum(ticket, _file_marks(root, ticket, files))
+    return same if key == "value" else not same
 
 
 def words_wait(root: Path, ticket: dict) -> bool:
@@ -1165,6 +1322,16 @@ def words_wait(root: Path, ticket: dict) -> bool:
     if not group_task(root, ticket) or accepted_here(root, ticket):
         return False
     return counts(root) or "refused" in _value_note(root, ticket.get("id"), DONE)
+
+
+def shown_title(root: Path, ticket: dict) -> str:
+    """The title other workspaces get: a group task's new one waits for the accept like its other words
+    (words_wait), until then the one orch made the ticket with."""
+    if not words_wait(root, ticket):
+        return str(ticket.get("title") or "")
+    mine = {} if _inside() else _answers(root).get(ticket.get("id")) or {}
+    made = (v.get("title") for k, v in mine.items() if k.startswith(GROUP) and isinstance(v, dict))
+    return next((t for t in made if isinstance(t, str) and t), "Task")
 
 
 def result_went(root: Path, ticket: dict) -> bool:
@@ -1188,10 +1355,11 @@ def result_goes(root: Path, tid: str) -> None:
 GIVEN, KEPT = "given", "kept"
 
 
-def accepted(root: Path, ticket: dict, stands: str) -> None:
+def accepted(root: Path, ticket: dict, stands: str, known: dict | None = None) -> None:
     """orch writes this ticket, before it is in the file. stands: GIVEN, it was not done until now; KEPT, it
     was done as noted (accepted_here); "": it was done, but not by orch. Refused when an accept cannot be
-    noted. Sandbox off: only an earlier refusal ends."""
+    noted. Sandbox off: only an earlier refusal ends. known (sync): the only files that count, {name: sha256}
+    of those accepted here before; whoever accepted elsewhere did not have the files that are here."""
     if _inside() or not group_task(root, ticket):
         return
     noted, on = _value_note(root, ticket["id"], DONE), counts(root)
@@ -1199,7 +1367,16 @@ def accepted(root: Path, ticket: dict, stands: str) -> None:
     if done and (not stands or (stands == KEPT and not on)):
         return
     sent = {"sent": True} if stands == KEPT and noted.get("sent") else {}
-    new = {DONE: {"value": _result_sum(ticket), **sent}} if done and on else {}
+    new = {}
+    if done and on:
+        marks = _file_marks(root, ticket, None if known is None else [])
+        if known is not None:
+            marks = {k: known.get(k) for k in marks}
+        elif stands == KEPT:  # a file accepted before stays as it was, also when it changes just now
+            old = noted.get("files") or {}
+            marks = {k: old.get(k, v) for k, v in marks.items()}
+        files = {"files": marks} if marks else {}
+        new = {DONE: {"value": _result_sum(ticket, marks), **files, **sent}}
     if new.get(DONE, {}) == noted:
         return
 
@@ -1218,7 +1395,8 @@ def accepted(root: Path, ticket: dict, stands: str) -> None:
 def synced(root: Path, old: dict | None, new: dict, remote: dict | None) -> None:
     """Sync writes `new` over `old`, this computer's last synced state (the sync add-on, before the file is
     written); `remote`: what came. A Done that is new was given on another computer, for the result that came
-    with it: not for words of this computer that only the merge put beside it. An open question of ours that
+    with it: not for words of this computer that only the merge put beside it, and not for result files that
+    are here, as those are not synced. An open question of ours that
     got a new number keeps its note; an answered one does not, or orch could act on its answer twice."""
     if _inside() or not (counts(root) or _value_note(root, new["id"], DONE)):
         return
@@ -1228,11 +1406,13 @@ def synced(root: Path, old: dict | None, new: dict, remote: dict | None) -> None
         stands = KEPT if old.get("status") == "done" else GIVEN
         ours = old if stands == KEPT else {}
         theirs = remote if remote and remote.get("status") == "done" else {}
-        if new.get("status") == "done" and _result_sum(new) not in [
-            _result_sum(t) for t in (ours, theirs) if t
-        ]:
+        sums = [_result_sum(t, _file_marks(root, t)) for t in (new, ours, theirs) if t]
+        if new.get("status") == "done" and sums[0] not in sums[1:]:
             stands = ""
-    accepted(root, new, stands)
+    known = {}
+    if stands == KEPT:
+        known = _value_note(root, new["id"], DONE).get("files") or _file_marks(root, old)
+    accepted(root, new, stands, known)
     tid, before = new["id"], {q.get("id") for q in _all_questions([old]) if isinstance(q, dict)}
     now = {q.get("id"): q for q in _all_questions([new]) if isinstance(q, dict)}
     moved = {}

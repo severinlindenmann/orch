@@ -442,6 +442,13 @@ def _peer_copy_refusal(root: Path, ref: str, e: Refused) -> Refused:
     return Refused("\n".join(out))
 
 
+def _who_answered(names_: dict, q: dict) -> str:
+    if q.get("answered_by") == history.UNRECORDED_BY:  # ORCH-6769
+        return "not recorded by orch: no person's answer, ask again"
+    who = people.line_who(names_, q.get("answered_by") or "")
+    return who + (f", on {phone}" if (phone := tickets.answered_device(q)) else "")
+
+
 def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     t = history.shown_ticket(root, t)  # every person field as this machine can prove it (idempotent)
     open_q = [q for q in t["questions"] if q["answer"] is None]
@@ -451,8 +458,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         names_ = people.names(root)
         out.append("New answer:" if len(new) == 1 else "New answers:")
         for q in new:
-            who = people.line_who(names_, q.get("answered_by") or "")
-            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
+            who = _who_answered(names_, q)
             out.append(f"  {q['id']}: {q.get('text') or ''} - {tickets.answer_words(q)} ({who})")
         out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
@@ -578,8 +584,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         if (gone := tickets.taken_back_text(q)) is not None:
             out.append(f"  Taken back {q['id']}: {q['text']} - {gone[len(tickets.TAKEN_BACK) :]}")
         else:
-            who = people.line_who(names_, q.get("answered_by") or "")
-            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
+            who = _who_answered(names_, q)
             out.append(f"  Answered {q['id']}: {q['text']} - {tickets.answer_words(q)} ({who})")
     rows = refs.all_refs(root, t)
     if rows:

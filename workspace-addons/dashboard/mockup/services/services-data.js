@@ -48,7 +48,7 @@ const found=[
   health:{ok:true,how:'process alive',text:'Process alive'},depends:['Nothing we know of'],log:[]}
 ];
 const data={today:'Tue 17 Nov',services,found};
-const WORD={running:'Running',stopped:'Stopped',failing:'Failing'};
+const WORD={running:'Running',stopped:'Stopped',failing:'Failing',unknown:'Unknown'};
 /* ORCH-641: running but silent on its address is amber 'Not answering' in the list and the panel head, never a green Running */
 const hung=s=>s.state==='running'&&s.health&&!s.health.ok;
 const listWord=s=>!s.state?'Running, not managed':hung(s)?'Not answering':WORD[s.state];
@@ -112,6 +112,7 @@ const pill=s=>{const state=s.state||'found';
  if(state==='running')return h('span',{class:'pill done'},h('span',{class:'dot-ok','aria-hidden':'true'}),'Running');
  if(state==='failing')return h('span',{class:'pill failed'},window.UI.statusIcon('needs'),'Failing');
  if(state==='stopped')return h('span',{class:'pill'},window.UI.statusIcon('todo'),'Stopped');
+ if(state==='unknown')return h('span',{class:'pill'},window.UI.statusIcon('todo'),'Unknown');
  return h('span',{class:'pill'},h('span',{class:'dot-ok','aria-hidden':'true'}),'Running, not managed')};
 const madeBy=s=>!s.madeBy?document.createTextNode('Not made by orch'):s.madeBy.href?h('a',{href:s.madeBy.href},s.madeBy.text):document.createTextNode(s.madeBy.text);
 /* the app's own address (ORCH-846): a link while it runs, plain text when stopped */
@@ -127,8 +128,8 @@ const importantSwitch=s=>h('input',{class:'switch',type:'checkbox',role:'switch'
 const importantWords=s=>s.important?'Yes, Stop asks first':'No';
 const btn=(s,what,label,cls)=>h('button',{class:'btn sm '+(cls||'outline'),type:'button','data-k':s.id+':'+what,'aria-label':label+' '+s.name,onclick:()=>act[what](s.id)},label);
 /* one order everywhere: Start or Stop first, then Restart (then Open log, added by the page) */
-const mainButton=s=>s.state==='stopped'?btn(s,'start','Start'):btn(s,'stop','Stop');
-const stateButtons=s=>s.state==='stopped'?[mainButton(s)]:[mainButton(s),btn(s,'restart','Restart')];
+const mainButton=s=>s.state==='stopped'?btn(s,'start','Start'):s.state==='unknown'?null:btn(s,'stop','Stop');
+const stateButtons=s=>s.state==='unknown'?[]:s.state==='stopped'?[mainButton(s)]:[mainButton(s),btn(s,'restart','Restart')];
 const logBtn=(s,show)=>h('button',{class:'btn ghost sm',type:'button','data-k':s.id+':log','aria-label':'Open log of '+s.name,onclick:()=>show()},'Open log');
 const removeRow=(s,after)=>h('div',{class:'row between quiet-note'},h('span',{class:'meta'},'Remove takes it off this list for good.'),h('button',{class:'btn danger sm',type:'button','data-k':s.id+':remove','aria-label':'Remove '+s.name,onclick:()=>act.remove(s.id,after)},'Remove'));
 /* everything about one service, plainly, top to bottom: state, starts by itself, made by, address, health check, depends on it, last log lines, Remove.
@@ -148,13 +149,13 @@ const about=(s,o)=>{o=o||{};
    h('div',null,h('dt',null,'Important'),h('dd',null,h('label',{class:'row'},importantSwitch(s),h('span',null,importantWords(s))))),
    h('div',null,h('dt',null,'Made by'),h('dd',null,madeBy(s))),
    s.address?h('div',null,h('dt',null,'Address'),h('dd',null,addressLine(s))):null,
-   h('div',null,h('dt',null,'Health check'),h('dd',null,h('span',{class:s.health.ok?'dot-ok':'dot-err','aria-hidden':'true'}),' '+s.health.text))),
+   h('div',null,h('dt',null,'Health check'),h('dd',null,s.state==='unknown'?null:h('span',{class:s.health.ok?'dot-ok':'dot-err','aria-hidden':'true'}),' '+s.health.text))),
   logBox(s),
   removeRow(s,o.afterRemove))};
 const dependsRow=s=>s.depends.length?h('div',null,h('dt',null,'Depends on it'),h('dd',null,s.depends.join(', '))):
  s.state==='failing'?h('div',null,h('dt',null,'Depends on it'),h('dd',null,'Not known')):null;
 const toLog=(root,id)=>{const l=(root||document).querySelector('[data-log="'+id+'"]');if(!l)return;const dlg=l.closest('dialog');if(dlg)dlg.scrollTop=l.getBoundingClientRect().top-dlg.getBoundingClientRect().top+dlg.scrollTop-16;else l.scrollIntoView({block:'nearest'});l.focus({preventScroll:true})};
-const stateLine=s=>WORD[s.state]+(s.state==='failing'?': ':' ')+s.since;
+const stateLine=s=>s.state==='unknown'?WORD.unknown:WORD[s.state]+(s.state==='failing'?': ':' ')+s.since;
 /* the suggested answer is the one filled button: Restart, or Look into it after many failures; Stop is never first */
 const question=s=>{const look=s.question.suggested==='Look into it';
  const restart=h('button',{class:'btn '+(look?'outline':'primary')+' sm',type:'button','data-k':s.id+':q-restart',onclick:()=>act.answer(s.id,'restart')},'Restart'),
@@ -172,8 +173,10 @@ const recoveredLine=()=>{const r=data.services.filter(s=>s.recovered);if(!r.leng
 const preview=new URLSearchParams(location.search).get('case');
 if(preview==='recovered'){const b=data.services[0];Object.assign(b,{state:'running',since:'since today 16:52',recovered:'today 16:52'});delete b.question;b.health.ok=true;b.health.text='Process alive'}
 if(preview==='stale')data.services[0].question.text='Affected: Every helper run that has a budget. It was failing at the last check and orch has not checked it since. Suggested: Restart.';
-const counts=()=>{const c={running:0,stopped:0,failing:0};data.services.forEach(s=>c[s.state]++);return c};
-const summary=()=>{const c=counts(),n=data.services.length;return [n+(n===1?' service':' services'),c.running+' running',c.stopped?c.stopped+' stopped':null,c.failing?c.failing+' failing':null].filter(Boolean).join(' · ')};
+/* ?case=unreachable (ORCH-6798): the computer's service manager cannot be asked, so no service is called Stopped */
+if(preview==='unreachable')data.services.forEach(s=>{s.state='unknown';delete s.question;s.health.ok=false;s.health.text="Not checked: this computer's service manager did not answer"});
+const counts=()=>{const c={running:0,stopped:0,failing:0,unknown:0};data.services.forEach(s=>c[s.state]++);return c};
+const summary=()=>{const c=counts(),n=data.services.length;return [n+(n===1?' service':' services'),c.running+' running',c.stopped?c.stopped+' stopped':null,c.failing?c.failing+' failing':null,c.unknown?c.unknown+' unknown':null].filter(Boolean).join(' · ')};
 const order=()=>[...data.services.filter(s=>s.state==='failing'),...data.services.filter(s=>s.state!=='failing')];
 /* re-draw and keep the keyboard focus on the same control */
 const keep=draw=>{const k=document.activeElement?.dataset?.k;draw();if(k){const n=[...(window.UI?.overlay?.top()||document).querySelectorAll('[data-k]')].find(e=>e.dataset.k===k&&!e.closest('[inert]'));(n||(window.UI?.overlay?.top()?null:document.querySelector('[data-k^="'+k.split(':')[0]+':"]')))?.focus({preventScroll:true})}};
@@ -183,6 +186,6 @@ const fillStates=()=>{const e=document.querySelector('[data-view="empty"]'),x=do
  if(e){const a=h('a',{class:'btn outline sm',href:'../chat/chat.html'},'Ask the helper');const box=window.UI.pageEmpty({title:'No services yet',text:'When a ticket needs something to keep running on this computer, it shows up here.',step:a});e.replaceChildren(box)}
  if(x)x.replaceChildren(window.UI.state({kind:'error',title:'Could not read the services on this computer',text:'Nothing was changed. Your services keep running as they were.',action:{label:'Try again',onClick:()=>{const u=new URL(location.href);u.searchParams.set('state','loaded');location.href=u.href}}}))};
 // The regular check stopped (?case=stale): the same notice and Start button as Home (ORCH-5049).
-const stoppedLine=()=>preview==='stale'?h('div',{class:'banner page-notice attn',role:'status'},h('p',{class:'grow'},h('strong',null,'Services has stopped.'),' Its work waits. Your tickets and everything else still work.'),h('button',{type:'button',class:'btn primary sm'},'Start Services')):null;
+const stoppedLine=()=>preview==='unreachable'?h('div',{class:'banner page-notice attn',role:'status'},h('p',{class:'grow'},'This computer cannot keep services running for you: the service manager of your account is not running.')):preview==='stale'?h('div',{class:'banner page-notice attn',role:'status'},h('p',{class:'grow'},h('strong',null,'Services has stopped.'),' Its work waits. Your tickets and everything else still work.'),h('button',{type:'button',class:'btn primary sm'},'Start Services')):null;
 window.servicesDemo={data,stoppedLine,recoveredLine,WORD,hung,listWord,importantSwitch,importantWords,askStop,stateLine,question,get,act,h,pill,madeBy,logBox,facts,autoSwitch,autoWords,btn,mainButton,stateButtons,logBtn,removeRow,about,toLog,counts,summary,order,keep,param,fillStates,on:f=>listeners.push(f)};
 })();

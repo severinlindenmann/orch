@@ -217,6 +217,17 @@ def any_on(root: Path) -> bool:
     return _on_somewhere(_mine(root))
 
 
+def off_commands(root: Path) -> list[str]:
+    """The commands that turn off everything any_on counts: the workspace's own setting and each ticket's."""
+    mine = _mine(root)
+    out = ["orch config set sandbox.mode off"] if mine.get("mode", "off") != "off" else []
+    return out + [
+        f"orch config set sandbox.mode {CLEAR} --ticket {tid}"
+        for tid, d in sorted(mine.get("tickets", {}).items())
+        if _TID.match(tid) and d.get("mode", "off") != "off"  # printed to be copied: only a real id
+    ]
+
+
 def _on_somewhere(mine: dict) -> bool:
     return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
 
@@ -355,7 +366,9 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
     if key not in KEYS:
         raise Refused(f"Unknown sandbox setting {key}.")
     if tid:
-        tid = _check_tid(root, tid)
+        # taking a ticket's own setting away works also when the ticket is gone, else it would stay for good
+        if str(value).strip().lower() != CLEAR or tid not in _mine(root).get("tickets", {}):
+            tid = _check_tid(root, tid)
         if key not in TICKET_KEYS:
             raise Refused("A ticket narrows only sandbox.mode and sandbox.network.")
     if (
@@ -382,6 +395,25 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             raise Refused(no)
 
     went_on: list[bool] = []
+    if name == "mode":  # ORCH-6766: what ended runs left behind goes before anything counts differently
+        from orch import sandbox_procs
+
+        loosens = new in (None, "off")
+        try:
+            left = sandbox_procs.sweep()
+        except OSError as e:
+            left = []
+            if loosens:
+                raise Refused(
+                    f"The sandbox stays on: orch could not check for programs earlier helpers left ({e}). "
+                    "Try again, or restart the computer first."
+                ) from None
+        if left and loosens:
+            raise Refused(
+                f"{len(left)} program(s) an earlier helper left behind still run and orch could not end them "
+                f"(process {', '.join(map(str, left))}). The sandbox stays on. End them or restart the "
+                "computer, then try again."
+            )
 
     def change(mine: dict) -> None:
         if not person and _wider(mine, key, value, tid):  # against what is in force under the lock

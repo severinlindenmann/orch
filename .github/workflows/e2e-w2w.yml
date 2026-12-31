@@ -3,7 +3,7 @@ name: e2e-w2w
 # and merge queue group that touches the relay path (ci.yml filter w2w: the relay server, the relay client, Chat,
 # messaging, the phone view, automation), so a break of workspace messaging is red before the merge (R3.4, R8.1).
 # Two jobs at once on GitHub's machines (ORCH-6347), the flows split by measured time; each with three real local
-# workspaces on a local relay with a scripted helper, no real agent, no secrets; a browser for MSG-CHAT-UI alone.
+# workspaces on a local relay with a scripted helper, no real agent, no secrets; a browser in part 2 alone (MSG-CHAT-UI, MSG-GROUP-WEB).
 # About 4 minutes of scenarios a part plus the build of the two servers, which comes from the cache.
 # The cache is written only by a run on develop (a pull request's own cache is of no use to the next one), so
 # ci.yml also runs this job on the push to develop that changes the relay path.
@@ -13,6 +13,8 @@ name: e2e-w2w
 # ORCH-2872: MSG-N (a workspace takes another workspace's orch.msg/2 with its envelope, and the fan-out copies).
 # MSG-CLOCK and MSG-NIGHT (e2e/scenarios_hard.py): a wrong clock, a computer asleep for a night, two answers in one second.
 # ORCH-5607: MSG-O (Accept tapped on a review round from a device: the ticket leaves Review).
+# ORCH-6736: MSG-GROUP (a member's text, file and answer reach the other member of a group of three);
+# MSG-GROUP-WEB (the same group in the web app, both ways, in a browser).
 # ORCH-5126: MSG-P (a handed-over task's result on the asking ticket, also in its dashboard).
 on:
   workflow_call:
@@ -36,9 +38,9 @@ jobs:
         # Every flow is in exactly one part (brand/tests/test_ci_w2w.py); a new one goes to the shorter part.
         include:
           - part: 1
-            flows: MSG-A,MSG-B,MSG-C,MSG-F,MSG-G,MSG-H
+            flows: MSG-A,MSG-B,MSG-C,MSG-F,MSG-G,MSG-H,MSG-GROUP
           - part: 2
-            flows: MSG-D,MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-P,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT
+            flows: MSG-D,MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-P,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT,MSG-GROUP-WEB
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
@@ -60,6 +62,7 @@ jobs:
           (cd relay && cargo build --release -j 4 -q) & relay=$!
           wait "$publish"
           wait "$relay"
+      # ORCH-6736: MSG-GROUP-WEB (part 2) needs this browser too.
       # ORCH-6422: MSG-CHAT-UI (part 2) clicks through two real dashboards; 109 went red on it after its merge
       - uses: ./.github/actions/playwright-chromium
         if: matrix.part == 2
@@ -69,4 +72,4 @@ jobs:
         run: |
           PW_DIR="$(npm root -g)" e2e/run.sh ${{ matrix.flows }} --mode local | tee "$RUNNER_TEMP/flows.log"
           # a browser that is missing would skip it and leave the check green
-          if grep -E '^MSG-CHAT-UI +SKIP' "$RUNNER_TEMP/flows.log"; then exit 1; fi
+          if grep -E '^(MSG-CHAT-UI +SKIP|MSG-GROUP-WEB +SKIP)' "$RUNNER_TEMP/flows.log"; then exit 1; fi

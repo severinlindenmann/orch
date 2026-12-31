@@ -24,6 +24,7 @@ from orch import (
     runwatch,
     services,
     session_history,
+    startnote,
     tend,
     term,
     ticketindex,
@@ -405,8 +406,10 @@ def _waiting_input(root: Path, tid: str) -> list[dict]:
     """The messages a person wrote that the agent has not read yet (what `run take-back` can remove)."""
     return [
         {"id": i["id"], "text": i["text"][:2000], "at": i.get("at")}
-        for i in runs.undelivered(root, tid)
-        if i.get("kind") == "message" and i.get("via") not in ("start", "slots")
+        for i in startnote.as_noted(root, tid, runs.undelivered(root, tid), unread=True)
+        if runs._human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
+        and i.get("kind") == "message"
+        and i.get("via") not in ("start", "slots")
     ][-20:]
 
 
@@ -501,6 +504,10 @@ def line_words(root: Path, t: dict) -> str | None:
 
 def status_of(root: Path, tid: str) -> tuple[dict, str]:
     n = tickets.load(root, tid).get("key") or tid  # how a person names it in the commands below
+    with contextlib.suppress(Exception):  # ORCH-6766: before it says that no helper works here
+        from orch import sandbox_procs
+
+        sandbox_procs.sweep(seconds=1.0)
     runs.settle_orphan(root, tid)  # Working with no agent for a while: Ready (status matches reality)
     runs.check_start_timeout(root, tid)  # a start that never got an agent says why
     rec = runs.read(root, tid)

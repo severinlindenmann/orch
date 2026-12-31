@@ -6,6 +6,7 @@ import http.client
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.request
@@ -101,6 +102,53 @@ def test_old_server_restarts_itself_and_serves_the_new_files(tmp_path, build, mo
     finally:
         for r in roots:
             stop(r)
+
+
+def zombies(parent: int) -> list[int]:
+    """The defunct children of `parent`."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True, check=True)
+    rows = [line.split() for line in out.stdout.splitlines()]
+    return [int(r[0]) for r in rows if len(r) == 3 and int(r[1]) == parent and r[2].startswith("Z")]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no zombies and does not restart in place")
+def test_orch_6799_a_restart_leaves_no_zombies_of_what_the_old_server_started(tmp_path, build, monkeypatch):
+    """One program already ended and one still running at the exec: the new image never knew either."""
+    monkeypatch.setenv("HOME", str(tmp_path / "launchd-home"))
+    started = tmp_path / "started"
+    mine = Path(os.environ["PYTHONPATH"].split(os.pathsep)[0]) / PKG / "selfupdate.py"
+    spawn = (
+        f"kids = [subprocess.Popen(['true']), subprocess.Popen(['sleep', '2'])]\n"
+        f"            Path({str(started)!r}).write_text(' '.join(str(k.pid) for k in kids))\n"
+        "            time.sleep(0.3)\n            "
+    )
+    before = "cwd = os.getcwd()"
+    text = mine.read_text()
+    assert before in text
+    mine.write_text(text.replace(before, spawn + before, 1))
+    root = tmp_path / "Pilatus"
+    (root / ".orch").mkdir(parents=True)
+    try:
+        info = service.start(root)
+        build()
+        get(info["port"], "/")  # the page request that restarts
+        _, body, err = wait_serving(info["port"], NEW, b"window.NEW")
+        assert b"window.NEW" in body, f"never served the new files: {err!r}"
+        kids = [int(p) for p in started.read_text().split()]
+        end = time.monotonic() + 30
+        while set(zombies(info["pid"])) & set(kids) or _alive(kids[1]):
+            assert time.monotonic() < end, f"zombies stay: {zombies(info['pid'])}"
+            time.sleep(0.2)
+    finally:
+        stop(root)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 def test_wait_serving_retries_until_the_new_answer_and_gives_up_at_the_deadline():

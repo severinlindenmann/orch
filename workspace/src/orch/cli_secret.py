@@ -11,7 +11,7 @@ from pathlib import Path
 
 from orch import home as orch_home
 from orch import keystore, renew, secretrun, secretscan, term, tickets
-from orch.errors import Refused
+from orch.errors import Refused, SecretFound
 
 SUBCOMMANDS = ("env", "file", "exec", "list", "get", "add", "remove", "profile", "scan")
 # one line each for `orch secret --help` (ORCH-6741); the group itself stays out of `orch --help`
@@ -467,7 +467,9 @@ def _scan(args, root: Path) -> None:
     text = secretscan.refusal(found, root, scanned)
     if inside and found[0]["kind"] != "keys-unreadable" and " on line " in text:
         text = text.replace(" on line ", " in a file inside it on line ", 1)
-    err = Refused(text)
+    # "could not compare with your saved keys" is no finding: the scan failed, and that counts
+    could_not = any(f["kind"] == "keys-unreadable" for f in found)
+    err = (Refused if could_not else SecretFound)(text)
     if len(found) > 1 and path is not None and not getattr(args, "json", False):
         err.hint = f"orch secret scan {shlex.quote(str(path))} --json"  # every place at once (ORCH-4719)
     err.extra = {"code": "refused", "found": found, **({"inside": True} if inside else {})}

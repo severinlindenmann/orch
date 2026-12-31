@@ -26,6 +26,10 @@ the start is planned, so both hold a placeholder until the run's wrapper fills t
 An entry may name `blocked_tools` (ORCH-4595): tools of that server helpers do not get (a read-only Drive).
 The list is part of the entry, so a change needs a new OK. The door blocks them, the same for every tool; it
 is no lock against a helper that calls the service by itself.
+
+An https entry may name `scopes` (ORCH-4563): the permissions its sign-in asks for (mcpoauth.py), instead of
+every one the server lists. Part of the entry too, so a change needs a new OK, and then a new sign-in
+(mcpsignin.asked).
 """
 
 from __future__ import annotations
@@ -59,9 +63,11 @@ ADMIN_WAITS = "the relay admin shared this program: a person's OK is needed befo
 OFF_WHY = "turned off here: no helper tool gets it"
 # what orch hands over; anything else needs a key. signin "computer": the program opens its own browser to
 # sign in (ORCH-4622), only shown, never handed over
-SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools"}
+SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools", "scopes"}
 TOOL_RE = re.compile(r"^[A-Za-z0-9_./-]{1,128}\Z")  # one tool of a server, by its exact name; no patterns
 MAX_BLOCKED = 200
+SCOPE_RE = re.compile(r"^[!#-+\--\[\]-~]{1,256}\Z")  # one OAuth scope (RFC 6749, 3.3), without a comma
+MAX_SCOPES = 50
 SHARED_LABEL = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]{1,64}")
 SHARED_NAME = "the relay shares a server of this name with a team sign-in; that one is used"
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
@@ -296,18 +302,38 @@ def blocked(server) -> list[str] | None:
     return list(dict.fromkeys(names))
 
 
+def scopes(server) -> list[str] | None:
+    """The permissions a sign-in to this entry asks for, each once ([]: every one the server lists); None when
+    its list is not readable, an empty one too: it must never end in asking for everything."""
+    if not isinstance(server, dict) or "scopes" not in server:
+        return []
+    names = server["scopes"]
+    if not isinstance(names, list) or not 0 < len(names) <= MAX_SCOPES:
+        return None
+    if not all(isinstance(n, str) and SCOPE_RE.match(n) for n in names):
+        return None
+    return list(dict.fromkeys(names))
+
+
 def shape(server) -> tuple[dict | None, str | None]:
     """(the server as orch hands it over, None) or (None, why it is not handed over). The shape is
     {"command": str, "args": [str]} or {"url": "https://..."}, with "blocked_tools": [str] when it blocks
-    some; a `command` list is split into both."""
+    some and "scopes": [str] when its sign-in asks only for those; a `command` list is split into both."""
     if not isinstance(server, dict):
         return None, "it is not a server entry"
     off = blocked(server)
     if off is None:
         return None, f"its blocked tools are not a list of at most {MAX_BLOCKED} exact tool names"
+    ask = scopes(server)
+    if ask is None:
+        return None, f"its sign-in scopes are not a list of 1 to {MAX_SCOPES} exact names"
     got, why = _shape(server)
+    if got is not None and ask and not got.get("url"):
+        return None, "only a server with an https address has sign-in scopes"
     if got is not None and off:
         got["blocked_tools"] = off
+    if got is not None and ask:
+        got["scopes"] = ask
     return got, why
 
 
@@ -492,6 +518,8 @@ def entries(root: Path) -> list[dict]:
                         got["blocked_tools"] = list(dict.fromkeys([*got.get("blocked_tools", []), *more]))
                     if (got or {}).get("blocked_tools") or blocked(raw):
                         e["blocked_tools"] = (got or {}).get("blocked_tools") or blocked(raw)
+                    if ask := scopes(raw):
+                        e["scopes"] = ask
                     if raw.get("signin") == "computer" and raw.get("command"):
                         e["own_signin"] = True
             if not NAME_RE.match(name):
@@ -596,11 +624,13 @@ def add(
     url: str | None = None,
     label: str | None = None,
     block: list[str] | None = None,
+    scope: list[str] | None = None,
 ) -> dict:
     """Add or change a workspace server. Refused for an admin name, a bad name, a bad shape or a key in its
     address or arguments. It waits for a
     person's OK (approve) before helpers get it. block: the tools helpers do not get; None keeps the list a
-    server of this name already has (a change of its address never unblocks a tool), [] clears it."""
+    server of this name already has (a change of its address never unblocks a tool), [] clears it. scope: the
+    permissions its sign-in asks for, kept and cleared the same way (a program has none)."""
     name = check_name(name)
     if name in admin_names(root):
         raise Refused(f"The relay admin shares a server named {name}; choose another name.")
@@ -610,9 +640,14 @@ def add(
     if label:
         server["label"] = label
     doc = _ws_doc(root)
+    old = doc["servers"].get(name)
+    old = old if isinstance(old, dict) else {}
     if block is None:
-        old = doc["servers"].get(name)
-        block = old.get("blocked_tools") if isinstance(old, dict) else None
+        block = old.get("blocked_tools")
+    if scope is None and url and "scopes" in old:
+        server["scopes"] = old["scopes"]
+    elif scope:
+        server["scopes"] = list(dict.fromkeys(scope))
     if block:
         server["blocked_tools"] = list(dict.fromkeys(block)) if isinstance(block, list) else block
     if shape(server)[0] is None:
@@ -639,7 +674,12 @@ def put(root: Path, name: str, server: dict) -> dict:
         mcpsignin.forget(root, name, source="workspace")
     doc["servers"][name] = server
     _ws_write(root, doc)
-    return {"name": name, "version": version(server), "blocked_tools": blocked(server) or []}
+    return {
+        "name": name,
+        "version": version(server),
+        "blocked_tools": blocked(server) or [],
+        "scopes": scopes(server) or [],
+    }
 
 
 def remove(root: Path, name: str) -> bool:
@@ -723,6 +763,9 @@ def approve(
     if program:
         _set_ok(root, name, program_version(program), "admin_ok")
     else:
+        from orch import mcpsignin
+
+        mcpsignin.end_other_scopes(root, name, shape(raw)[0])  # first: no OK while the old one still counts
         _set_ok(root, name, v)
     return {"name": name, "version": v, "server": raw}
 

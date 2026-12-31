@@ -26,6 +26,12 @@ if not args or args[0] != "--user":
     print("only --user", file=sys.stderr); save(); sys.exit(1)
 verb, rest = args[1], args[2:]
 units = Path(os.environ["HOME"]) / ".config/systemd/user"
+if os.environ.get("FAKE_SD_NEEDS_RUNTIME") and not os.environ.get("XDG_RUNTIME_DIR"):
+    print("Failed to connect to bus", file=sys.stderr); save(); sys.exit(1)
+if os.environ.get("FAKE_SD_SHOW_FAILS") and verb == "show":
+    print("Failed to connect to bus", file=sys.stderr); save(); sys.exit(1)
+if os.environ.get("FAKE_SD_GONE"):
+    print("Failed to connect to bus", file=sys.stderr); save(); sys.exit(1)
 if verb == "show-environment":
     if os.environ.get("FAKE_SD_HOME"):
         print("HOME=" + os.environ["FAKE_SD_HOME"])
@@ -225,3 +231,51 @@ def test_closes_itself_is_kept_in_the_record(scli, ws):
     recs = ws / ".orch" / "addons" / "services" / "services"
     assert json.loads((recs / "browser.json").read_text())["closes_itself"] is True
     assert "closes_itself" not in json.loads((recs / "plain.json").read_text())
+
+
+def test_linux_works_in_a_shell_without_the_runtime_folder_variable(scli, sd, ws, monkeypatch, tmp_path):
+    """A card's terminal, cron or sudo -u has no XDG_RUNTIME_DIR: it is worked out from the user id."""
+    from orch import userbus
+
+    if not hasattr(os, "getuid"):
+        pytest.skip("Linux only")
+    (tmp_path / "run" / str(os.getuid())).mkdir(parents=True)
+    monkeypatch.setattr(userbus, "RUN_USER", tmp_path / "run")
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setenv("FAKE_SD_NEEDS_RUNTIME", "1")
+    code, out = jrun(scli, "add", "Web", "--id", "web", "--start", "--", "python3", "-m", "http.server")
+    assert code == 0 and out["service"]["state"] == "running", out
+
+
+@pytest.mark.parametrize("broken", ["FAKE_SD_SHOW_FAILS", "FAKE_SD_GONE"])
+def test_linux_does_not_say_stopped_when_the_service_manager_cannot_be_asked(
+    scli, sd, ws, monkeypatch, broken
+):
+    from orch_services import view
+    from orch_services.cli import _rows
+
+    assert jrun(scli, "add", "Web", "--id", "web", "--start", "--", "python3", "-m", "http.server")[0] == 0
+    monkeypatch.setenv(broken, "1")
+    code, text, _ = scli("list")
+    assert code == 0 and "(Unknown" in text and "Stopped" not in text
+    item = view.build(ws, _rows(ws))["blocks"][0]["groups"][0]["items"][0]
+    assert item["state"] == {"label": "Unknown", "tone": "neutral"}
+    assert "action" not in item and item["panel"]["buttons"] == []  # no button could reach it
+    assert item["panel"]["facts"][0]["value"] == "Unknown"
+
+
+@pytest.mark.parametrize("hangs", ["show-environment", "show"])
+def test_linux_a_hung_service_manager_is_unknown_not_stopped(scli, sd, ws, monkeypatch, hangs):
+    from orch_services import drivers
+
+    assert jrun(scli, "add", "Web", "--id", "web", "--start", "--", "python3", "-m", "http.server")[0] == 0
+    real = drivers.run_tool
+
+    def run_tool(argv, timeout=60):
+        if hangs in argv:
+            raise drivers.NoAnswer("systemctl did not answer within 60 seconds.")
+        return real(argv, timeout)
+
+    monkeypatch.setattr(systemd, "run_tool", run_tool)
+    code, text, _ = scli("list")
+    assert code == 0 and "(Unknown" in text and "Stopped" not in text

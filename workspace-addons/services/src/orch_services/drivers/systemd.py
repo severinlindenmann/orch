@@ -176,8 +176,8 @@ class Systemd(Driver):
         cp = self._run(*args, "--timestamp=utc")
         if cp.returncode != 0:  # systemd before 248 has no --timestamp: no `since` then
             cp = self._run(*args)
-        if cp.returncode != 0:
-            return Status(running=False)
+        if cp.returncode != 0:  # a unit it does not know still answers: this is the manager not answering
+            return Status(running=False, unknown=True)
         v = dict(line.split("=", 1) for line in cp.stdout.splitlines() if "=" in line)
         running = v.get("ActiveState") == "active"
         pid = int(v["MainPID"]) if v.get("MainPID", "").isdigit() and int(v["MainPID"]) > 0 else None

@@ -43,6 +43,7 @@ from orch import home as orch_home
 from orch import safefile
 
 SYNC_BY = "agent:sync"  # reserved: tickets.current_actor refuses it, only core and the sync merge write it
+UNRECORDED_BY = "agent:not recorded"  # shown only, never stored: an answer orch did not record
 SYNCED_UNVERIFIED = "(synced, not verified here) "
 RESERVED_AGENT_LABELS = ("sync",)
 OWN_LINES = (".orch", "run", "own-lines")  # local-only (run/ is never synced); one MAC'd file per ticket
@@ -1138,15 +1139,98 @@ def _need_root(root) -> Path:
 
 def shown_ticket(root: Path, ticket, _proof: _Proof | None = None):
     """The ticket to SHOW or give to an agent: every person field this core cannot prove here is SYNC_BY (a
-    history text gets "(synced, not verified here) " in front). A copy; the input is never changed. Sync never
-    enabled: the very same object. Idempotent."""
+    history text gets "(synced, not verified here) " in front), and with the sandbox on an answer orch did not
+    record is UNRECORDED_BY. A copy; the input is never changed. Nothing to say: the very same object.
+    Idempotent."""
     root = _need_root(root)
-    if not isinstance(ticket, dict) or not sync_enabled(root):
+    if not isinstance(ticket, dict):
         return ticket
+    out = ticket
+    if sync_enabled(root):
+        try:
+            out = _shown(_proof or _Proof(root), ticket)
+        except Exception:  # noqa: BLE001 - never show a person we could not check: every one demoted
+            out = _all_demoted(ticket)
+    return _unrecorded(root, out, ticket)
+
+
+_ANSWERED = re.compile(r"\s*Answered\s+([^\s:]+)\s*:", re.I)
+
+
+def _claims(root: Path, by) -> bool:
+    """Reads as a person: also a bare name, no name at all (a page then says "You"), and an agent orch does
+    not know (a page shows "agent:Anna" as Anna)."""
+    if by in (UNRECORDED_BY, "agent:unknown") or is_reserved_label(by):
+        return False
+    if needs_proof(by):
+        return True
+    from orch import adapters
+
+    label = by[6:]
+    if label in adapters.builtin_names():
+        return False
     try:
-        return _shown(_proof or _Proof(root), ticket)
-    except Exception:  # noqa: BLE001 - never show a person we could not check: every person field demoted
-        return _all_demoted(ticket)
+        adapters.load(label, root)
+    except Exception:  # noqa: BLE001 - not an agent of this workspace
+        return True
+    return False
+
+
+def _unrecorded(root: Path, shown: dict, raw: dict) -> dict:
+    """While the sandbox is on a helper may have written an answer into a ticket's file (ORCH-6769): one orch
+    did not record is nobody's, and neither is the history line that says a person gave it."""
+    from orch import startnote
+
+    qs, was, hist = shown.get("questions"), raw.get("questions"), shown.get("history")
+    qs = qs if isinstance(qs, list) else []
+    was = was if isinstance(was, list) and len(was) == len(qs) else qs
+    hist = hist if isinstance(hist, list) else []
+
+    def persons(q) -> bool:
+        return (
+            isinstance(q, dict)
+            and q.get("answer") is not None
+            and (q.get("person") is True or _claims(root, q.get("answered_by")))
+        )
+
+    def answer_line(h) -> bool:
+        found = isinstance(h, dict) and _ANSWERED.match(str(h.get("text", "")))
+        return bool(found) and _claims(root, h.get("by"))
+
+    if not (any(map(persons, qs)) or any(map(answer_line, hist))) or not startnote.shown_counts(root):
+        return shown
+    notes = startnote.notes_of(root, raw.get("id"))
+    new, bad, good = [], 0, []
+    for q, old in zip(qs, was, strict=True):
+        try:
+            fine = not persons(q) or startnote.recorded(notes, old)
+        except Exception:  # noqa: BLE001 - nobody can tell: no person's
+            fine = False
+        if not fine:
+            bad += 1
+            q = {k: v for k, v in q.items() if k not in ("person", "via", "device")}
+            q["answered_by"] = UNRECORDED_BY
+        elif isinstance(old, dict) and old.get("answer") is not None:
+            good.append(old)
+        new.append(q)
+    left = startnote.lines_of(notes, good)
+    lines = [
+        {
+            **{k: v for k, v in h.items() if k not in ("by_name", "person", "via", "device")},
+            "by": UNRECORDED_BY,
+        }
+        if answer_line(h) and not startnote.line_recorded(left, h)
+        else h
+        for h in hist
+    ]
+    if not bad and all(a is b for a, b in zip(lines, hist, strict=True)):
+        return shown
+    out = {**shown}
+    if qs:
+        out["questions"] = new
+    if hist:
+        out["history"] = lines
+    return out
 
 
 def _all_demoted(t: dict) -> dict:
@@ -1247,8 +1331,10 @@ def _is_ticket(data) -> bool:
 def shown_json(root: Path, data, _proof: _Proof | None = None, _depth: int = 0):
     """JSON an agent or a person reads (`orch ticket show --json`, `list --json`, ...): every ticket in `data`
     (a ticket, or one inside a list or a dict) through shown_ticket. Other data is returned as it is."""
+    from orch import startnote
+
     root = _need_root(root)
-    if _depth > 64 or not sync_enabled(root):
+    if _depth > 64 or not (sync_enabled(root) or startnote.shown_counts(root)):
         return data
     proof = _proof or _Proof(root)
     if _is_ticket(data):

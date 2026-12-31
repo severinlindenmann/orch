@@ -14,7 +14,7 @@ from pathlib import Path
 
 from orch.plainargs import PlainParser
 
-from . import remote, service, sockets
+from . import remote, selfupdate, service, sockets
 from .actions import SELF
 from .data import find_workspace
 from .server import DEFAULT_PORT, make_server, warm
@@ -193,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
             return publish_snapshot(root, with_addons=args.with_addons)
         print(write_snapshot(root, Path(args.out), args.with_addons))
         return 0
+    selfupdate.reap_inherited()  # before anything is started here (ORCH-6799)
     explicit = getattr(args, "port", None) is not None
     port = args.port if explicit else DEFAULT_PORT
     if not explicit and not getattr(args, "auto_port", False) and not getattr(args, "ready_file", None):

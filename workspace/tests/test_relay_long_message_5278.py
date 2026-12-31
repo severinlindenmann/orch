@@ -71,7 +71,7 @@ def test_the_helper_is_told_where_the_whole_message_is(proj, run, rel):
     run("relay", "inbox")
     (row,) = relay.pickups(proj)
     (told,) = runs.undelivered(proj, row["ticket"])
-    prompt = runs._items_text([told])
+    prompt = runs._items_text([told], proj, row["ticket"])
     (path,) = set(re.findall(r"\.orch/tickets/\S+/artifacts/message-[0-9a-f]{8}\.txt", prompt))
     assert (proj / path).read_text(encoding="utf-8") == text.strip()
     assert "(orch cut " in prompt and "Answer it: orch relay send" in prompt

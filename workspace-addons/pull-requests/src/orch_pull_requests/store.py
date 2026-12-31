@@ -149,8 +149,9 @@ def _write_held(root: Path, rows: list[dict]) -> None:
             "until": r["held_until"],
             "why": (
                 f"The merge queue is checking this branch right now ({r.get('url')}), so it takes no push. Wait "
-                "for the verdict on your ticket, or take it out of the queue first: "
-                f"orch pull-requests queue remove {r.get('url')}"
+                "for the verdict on your ticket; more work after a merge goes in a new pull request. Do not take "
+                "it out to add work: in a running group that cancels the whole group, and every other member is "
+                "checked again. Only if it must not merge as it is: orch pull-requests queue remove {r.get('url')}"
             ),
         }
         for r in rows

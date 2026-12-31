@@ -21,8 +21,8 @@ from pathlib import Path
 from . import store
 
 LOG_LINES = 100  # the page shows the last 6 and Open log shows all of these (ORCH-639)
-WORD = {"running": "Running", "stopped": "Stopped", "failing": "Failing"}
-TONE = {"running": "good", "stopped": "neutral", "failing": "bad"}
+WORD = {"running": "Running", "stopped": "Stopped", "failing": "Failing", "unknown": "Unknown"}
+TONE = {"running": "good", "stopped": "neutral", "failing": "bad", "unknown": "neutral"}
 AUTO_WORDS = {
     True: "Yes, after this computer restarts",
     False: "Only after a crash, not after this computer restarts",
@@ -185,10 +185,11 @@ def _service_item(root: Path, r: dict) -> dict:
     # relied on by the person: it keeps Stop with its one question (ORCH-641).
     alone = _alone(r, depends)
     restart = _btn("Restart", "restart", sid)
+    unknown = state == "unknown"  # running or not is not known, and no button could reach it
     main = _btn("Start", "start", sid) if stopped else restart if alone else _stop(r, name, depends)
     auto, important = bool(r.get("auto")), bool(r.get("important"))
     facts: list[dict] = [
-        {"label": "State", "value": f"{word} since {since}" if since else word, "tone": tone},
+        {"label": "State", "value": f"{word} since {since}" if since and not unknown else word, "tone": tone},
     ]
     if depends:  # the effect comes before the switches, the health check and the log
         facts.append({"label": "Depends on it", "value": _plain(", ".join(depends))})
@@ -237,7 +238,7 @@ def _service_item(root: Path, r: dict) -> dict:
                 "label": "Health check",
                 "value": _plain(health["text"]),
                 "tone": "neutral"
-                if stopped or health.get("starting")
+                if stopped or unknown or health.get("starting")
                 else ("good" if health.get("ok") else "bad"),
             }
         )
@@ -245,9 +246,11 @@ def _service_item(root: Path, r: dict) -> dict:
         "id": sid,
         "title": name,
         "state": list_state,
-        "action": main,
+        **({} if unknown else {"action": main}),
         "panel": {
-            "buttons": [main]
+            "buttons": []
+            if unknown
+            else [main]
             if stopped
             else [restart, _stop(r, name, depends)]
             if alone
@@ -338,7 +341,9 @@ def _found_item(f: dict) -> dict | None:
 
 def _summary(rows: list[dict]) -> str:
     n = {s: sum(1 for r in rows if r["state"] == s) for s in WORD}
-    return " · ".join([f"{n['running']} running"] + [f"{n[s]} {s}" for s in ("stopped", "failing") if n[s]])
+    return " · ".join(
+        [f"{n['running']} running"] + [f"{n[s]} {s}" for s in ("stopped", "failing", "unknown") if n[s]]
+    )
 
 
 def _recovered_notice(rows: list[dict]) -> str | None:

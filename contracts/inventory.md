@@ -45,6 +45,8 @@ Both entries of a name are listed; the loser has `shadowed: true`. Usage shows b
   `{url: "https://…", profile?, label?}`. No `env`, no headers: a key comes only through `profile`.
   `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. orch's MCP
   door leaves them out of the server's tool list and refuses a call to one (ORCH-4618).
+  `scopes?` (ORCH-4563, a `url` entry only): the OAuth scopes its sign-in asks for, instead of every one the server lists;
+  a sign-in that asked for others is not used. Absent = every one; an empty or odd list = the server is not handed over.
   A program may carry `signin: "computer"` (ORCH-4622): it opens its own browser to sign in; shown, never handed over.
 - **In a helper run** (ORCH-4618, `mcpdoor.py`): the helper tool gets one address on 127.0.0.1 per connection, with a key that
   counts for this run only. orch starts the program or calls the https server itself, adds and renews the sign-in, and

@@ -52,6 +52,7 @@ from orch import (
     adapters,
     addons,
     config,
+    copy_places,
     diag,
     harness,
     history,
@@ -534,7 +535,7 @@ def count(root: Path, places: bool = False, spare: bool = False) -> int:
     for ticket, v in registry(root).items():
         if places and any(e.get("spare") is True for e in v["paths"]) != spare:
             continue
-        if places and _ticket_closed(root, ticket) and not _alive_here(root, ticket):
+        if places and copy_places.holds_none(root, ticket):
             continue
         if _is_multi(v["paths"]):  # one copy folder, however many projects it holds
             n += Path(v["paths"][0]["path"]).parent.is_dir()

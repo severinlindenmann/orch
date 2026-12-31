@@ -166,6 +166,56 @@ def changed(now: float | None = None) -> bool:
         return _cache["stamp"] != _START
 
 
+def _children() -> list[int]:
+    """The pids of this process's children, ended or still running."""
+    try:
+        ps = subprocess.Popen(
+            ["ps", "-A", "-o", "pid=,ppid="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return []
+    with ps:
+        out = ps.stdout.read()
+    me = os.getpid()
+    rows = [line.split() for line in out.splitlines()]
+    return [int(r[0]) for r in rows if len(r) == 2 and int(r[1]) == me and int(r[0]) != ps.pid]
+
+
+def _collect(pids: list[int]) -> list[int]:
+    """Wait, without blocking, for each of these; the ones still running are returned."""
+    left = []
+    for pid in pids:
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == 0:
+                left.append(pid)
+        except ChildProcessError:
+            pass
+    return left
+
+
+def reap_inherited() -> None:
+    """A restart in place keeps the pid, so what the old image started is still a child of this one, and nothing
+    here would ever wait for it: each stayed a zombie (ORCH-6799). Call before this process starts anything:
+    every child there is now is one of those. Only they are waited for, never `waitpid(-1)`, which would take the
+    exit code of a command this process runs itself."""
+    if os.name == "nt":
+        return
+    left = _collect(_children())
+    if not left:
+        return
+
+    def run():
+        pids = left
+        while pids:
+            time.sleep(1.0)
+            pids = _collect(pids)
+
+    threading.Thread(target=run, daemon=True, name="reap").start()
+
+
 def new_argv(orig: list[str], port: int) -> list[str] | None:
     """The command of the new process, rebuilt (not copied): this interpreter with -P (the working folder is never
     on the import path), `-m <package>`, the old arguments after the module name with the same port (no

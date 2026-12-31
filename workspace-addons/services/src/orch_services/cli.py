@@ -222,7 +222,7 @@ def _row(root: Path, rec: dict, st: drivers.Status | None, off: bool = False) ->
     row = {
         "id": rec["id"],
         "name": rec["name"],
-        "state": "running" if running else "stopped",
+        "state": "unknown" if st and st.unknown else "running" if running else "stopped",
         "since": since,
         "auto": bool(rec.get("auto")) and not off,
         "important": bool(rec.get("important")),
@@ -250,21 +250,24 @@ def _row(root: Path, rec: dict, st: drivers.Status | None, off: bool = False) ->
 
 def _rows(root: Path) -> tuple[list[dict], int, str | None]:
     recs, bad = store.load_all(root)
-    note = None
+    note, unasked = None, False
     try:
         drv = _driver()
         wid = _workspace_id(root)
     except Refused as e:
         drv, wid, note = None, None, str(e)
+        unasked = isinstance(e, (drivers.Unavailable, drivers.NoAnswer))
     rows = []
     for r in recs:
-        st, off = None, False
+        st, off = drivers.Status(running=False, unknown=True) if unasked else None, False
         if drv and wid:
             try:
                 _same_kind(drv, r)
                 spec = _spec(root, r, wid, strict=False)
                 st = drv.status(spec)
                 off = _switched_off(drv, r, spec)
+            except drivers.NoAnswer:
+                st = drivers.Status(running=False, unknown=True)
             except Refused:
                 st = None
         rows.append(_row(root, r, st, off))
@@ -460,7 +463,7 @@ def _list_text(rows: list[dict], bad: int, note: str | None) -> str:
     lines = []
     for r in rows:
         bits = [r["state"].capitalize()]
-        if r.get("health") and r["state"] != "stopped":
+        if r.get("health") and r["state"] not in ("stopped", "unknown"):
             bits.append(r["health"]["text"])
         if r["auto"]:
             bits.append("starts by itself")

@@ -1053,6 +1053,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     now = time.time() if now is None else now
     if not dry_run:
         chatkeys.settle(root, now)  # also while paused: a password that is over is never kept for longer
+        with contextlib.suppress(Exception):  # ORCH-6766: a Mac keeps what killed limited runs left behind
+            from orch import sandbox_procs
+
+            sandbox_procs.sweep(seconds=1.0)
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": queue(root)}
     from orch import managerroles, ownpasses

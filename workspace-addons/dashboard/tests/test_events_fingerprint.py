@@ -34,6 +34,19 @@ def test_caches_a_build_writes_itself_are_no_change(tmp_path):
     assert rev.fingerprint() == before
 
 
+def test_the_sandbox_turned_on_or_off_counts(tmp_path, monkeypatch):
+    """ORCH-6781: a ticket names what it is allowed only while the sandbox is on, so the stored copy is built anew."""
+    from orch import addons
+
+    home = tmp_path / "orch-home"
+    home.mkdir()
+    monkeypatch.setattr(addons, "home", lambda: home)
+    rev = Revisions(_ws(tmp_path))
+    before = rev.fingerprint()
+    _touch(home / "sandbox.json", '{"ws": {"mode": "off"}}')
+    assert rev.fingerprint() != before
+
+
 def test_tickets_runs_and_chat_still_count(tmp_path):
     root = _ws(tmp_path)
     rev = Revisions(root)
