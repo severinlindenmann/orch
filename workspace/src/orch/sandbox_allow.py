@@ -343,9 +343,9 @@ def _doc(shown: Path | None = None) -> dict:
         if shown is None:
             p = _file()
         else:
-            from orch import addons
+            from orch import ticketindex
 
-            p = addons.home_in_pass(shown) / FILE
+            p = ticketindex.orch_home(shown) / FILE
         st = p.stat()
         mark = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
         if _SEEN[0] != mark:  # the page asks for every ticket
