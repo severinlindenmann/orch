@@ -31,7 +31,9 @@ def stop(root: Path, tid: str) -> str | None:
     rec = runs.read(root, tid)
     if not rec:
         return "step" if runs_live.interrupt(root, tid) else None
-    if rec.get("mode") == "live" and runs_live.session_exists(root, tid) and _one_step(root, rec):
+    if rec.get("mode") == "live" and not runs_live.session_exists(root, tid):
+        return None
+    if rec.get("mode") == "live" and _one_step(root, rec):
         if not runs_live.interrupt(root, tid):
             return None
         if (rec.get("live") or {}).get("state") != "idle":

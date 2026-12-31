@@ -79,7 +79,7 @@ let voice=null;if(options.voice&&UI.voiceRecorder){voice=UI.voiceRecorder({lang:
 /* Stop in place of Send (onStop): one press, then Stopping until the page says the helper is done */
 const stopEl=root.querySelector('[data-composer-stop]');let isWriting=false,stopping=0;
 const stopDraw=()=>{if(!stopEl)return;const had=document.activeElement===stopEl;stopEl.hidden=!isWriting;if(submit)submit.hidden=isWriting;const keys=root.querySelector('.composer-keys');if(keys)keys.hidden=isWriting;
-stopEl.disabled=!!stopping;stopEl.innerHTML=(window.icon?window.icon('stop',16):'')+`<span>${stopping?'Stopping':'Stop'}</span>`;if(had&&(!isWriting||stopping))field.focus({preventScroll:true})};
+stopEl.disabled=!!stopping;stopEl.setAttribute('aria-label',stopping?'Stopping':'Stop your helper');stopEl.innerHTML=(window.icon?window.icon('stop',16):'')+`<span>${stopping?'Stopping':'Stop'}</span>`;if(had&&(!isWriting||stopping))field.focus({preventScroll:true})};
 const writing=on=>{on=!!on&&!!stopEl;if(on===isWriting)return;isWriting=on;if(!on){clearTimeout(stopping);stopping=0}stopDraw()};
 if(stopEl)stopEl.onclick=async e=>{if(stopping||e?.detail>1)return;/* the second click of a double click on Send is no Stop */
 error.textContent='';stopping=-1;stopDraw();let r;try{r=await options.onStop()}catch(err){r={ok:false,text:String(err?.message||err)}}

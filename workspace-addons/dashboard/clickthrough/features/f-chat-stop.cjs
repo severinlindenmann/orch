@@ -1,8 +1,8 @@
 // Stop in the message box (ORCH-6911): while a helper writes, Stop stands in place of Send in the Chat, in a ticket's
-// chat, in the Live panel and in a Space. One press ends the helper's work for real (the stand-in helper is a running
+// chat and in a Space. One press ends the helper's work for real (the stand-in helper is a running
 // program here), Send is back, and what was typed meanwhile is still in the box. At 1280 and at 390.
 module.exports = {
-  name: 'Stop in the message box: Chat, ticket chat, Live and Space',
+  name: 'Stop in the message box: Chat, ticket chat and Space',
   covers: ['run.interrupt'],
   async run({ page, open, act, must, orch, orchAsPerson, until, shot }) {
     const words = 'And one more thing';
@@ -47,8 +47,10 @@ module.exports = {
     const box = page.locator('.space-chat-area .live-msg').first();
     await box.locator('[data-composer-stop]').waitFor({ timeout: 20000 });
     await box.getByRole('textbox').fill(words);
+    await shot('space-writing', box, [[1280, 800], [390, 844]]);
     await act('run.interrupt', () => box.locator('[data-composer-stop]').click());
     await box.locator('[type=submit]').waitFor({ timeout: 20000 });
+    await shot('space-stopped', box, [[1280, 800], [390, 844]]);
     must((await box.getByRole('textbox').inputValue()) === words, 'space: the typed words are gone');
   },
 };

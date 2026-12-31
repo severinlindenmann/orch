@@ -107,6 +107,7 @@ function scDraw(host, d) {
   }
   scFit(host);
   scFill(host, d);
+  scStops();
 }
 function scRedraw(sid) {
   const host = scUi.mounted.get(sid), d = spUi.data.get(sid);
@@ -186,15 +187,15 @@ function scComposer(sid, x, label, i = 0) {
     attachLabel:'Add files', sendStyle:'outline', sendLabel:'Send', maxLength:SC_TEXT_MAX, emptyError:'Write something or add a file.', dropLabel:'Drop to add to the message',
     draft:liveMsgDraft.get(mine) || '', onDraft:v => oneDraft(mine, v, root.scComposer?.field || null),
     fieldAttrs:{'data-sc-text':x.s, 'data-live-msg-text':mine}, sendAttrs:{'data-key':'space-msg-send'},
-    onStop:x.tid ? () => window.boxStop(x.tid) : null,
+    onStop:x.tid ? async () => { const r = await window.boxStop(x.tid); await spaceLoad(sid, true); return r; } : null,
     onSend:message => scSend(sid, x.s, message)});
-  root.scComposer = composer; root.scTid = x.tid || '';
+  root.scComposer = composer; root.scWrites = !x.tid ? null : x.s === 'lead' ? () => scLead(spUi.data.get(sid)).working === true : () => !!window.boxWriting?.(x.tid);
   scUi.boxes.set(key, root);
   scStops();
   return root;
 }
-// ORCH-6911: Stop in place of Send while the pane's helper writes.
-function scStops() { for (const root of scUi.boxes.values()) if (root.scTid) root.scComposer?.writing?.(!!window.boxWriting?.(root.scTid)); }
+// ORCH-6911: Stop in place of Send while the pane's helper writes (the lead is in no session list: its state says it).
+function scStops() { for (const root of scUi.boxes.values()) if (root.scWrites) root.scComposer?.writing?.(root.scWrites()); }
 async function scSend(sid, s, message) {
   const d = spUi.data.get(sid), x = d && scSessOf(d, s);
   if (!x) return {ok:false, text:'This helper is no longer in the space.'};
