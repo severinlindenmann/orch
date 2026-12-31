@@ -131,6 +131,8 @@ groups (goal under 6).
 - A pull request a person merges with a Merge card is only checked by the queue (alone, then marked); a Merge
   card made while it waits takes it out. One whose card a person answered Merge on that very commit (their own
   pull request) is approved and merged by the queue after its green run.
+- A Merge click while a group is being checked: when both change the same files, the click waits for the group and the
+  queue merges that pull request right after it (the ticket says so). Do not merge it another way, and do not ask again.
 - New commits on a pull request with an open Merge card: orch renews the card saying only that version's own
   checks ran and adds it to the queue for the full check; the card says "checked green in its own queue group"
   only after that. No full check running: `queue add` takes it while the card is open, and only checks it.

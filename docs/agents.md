@@ -100,7 +100,15 @@ to helpers, as "not recorded by orch", not as yours: so does an answer that came
 acts only on answers it recorded. An answer from before the sandbox was turned on counts, so look at the answered questions
 first when a helper worked without the sandbox. Stop the running helpers before you turn the sandbox off, also for a
 moment: what one that still runs writes after that counts. An answer orch refused stays refused when you turn the sandbox
-off. After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
+off.
+When a limited helper's run ends, is stopped or crashes, every program it started ends with it, also one that put itself
+into a session of its own. On a Mac orch finds them by the helper's sandbox, which they keep. If orch's own process for
+a run was killed, the helper and its programs end at orch's next look (`orch run status`, the dashboard, the next helper
+start) and always before the sandbox goes off. When orch cannot end one, or cannot tell, the sandbox stays on and orch says
+why. Turning the sandbox off does not stop a helper that works right now. Programs left by helpers of an earlier orch version
+are not found: restart the computer once after the update.
+A folder you take back, or one of a ticket that is done, stays readable to a helper that still works until its run ends.
+After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
 those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
 A question orch asked outside the sandbox takes no answer once its text, its answers to pick, the facts under it, its card or

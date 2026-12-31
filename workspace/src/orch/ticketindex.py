@@ -96,6 +96,15 @@ def once(what: str, root: Path, ask):
     return shared["asked"][key]
 
 
+def orch_home(root: Path) -> Path:
+    """addons.home() for readers that ask once per ticket: inside one read-only pass it is worked out once.
+    It looks up a dozen paths, and asking it for every ticket shown was a quarter of the processor time of a
+    busy workspace's dashboard (ORCH-6800). Never for a write: those call addons.home()."""
+    from orch import addons
+
+    return once("orch-home", root, lambda: addons.home())
+
+
 @contextlib.contextmanager
 def no_write():
     """Inside: the index is brought up to date in memory only, never written (`orch diag` reads a workspace
