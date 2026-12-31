@@ -728,6 +728,9 @@ case "$HANG:$*" in
   create:create\ *|start:start\ *|push:push\ *|setup:run\ *setup.ps1*) sleep 60; exit 0 ;;
 esac
 case $1 in
+  ls) [ "$HANG" != ls ] || sleep 60
+      [ -z "${KEPT:-}" ] || ! grep -q "^start " "$HOME/calls" || echo "o1127 ${KEPT} 4 8G" ;;
+  rm) [ -z "${KEPT:-}" ] || exit 1 ;;
   run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac ;;
   wait) echo "42 passed" ;;
 esac
@@ -757,3 +760,24 @@ def test_a_hung_step_before_the_tests_ends_as_host_busy_and_frees_the_slot(tmp_p
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls[-1] == "rm o1127" and "clone o1127 removed" in r.stdout
     assert not any("tests.ps1" in c for c in calls)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+@pytest.mark.parametrize(
+    "extra", [{"HANG": "ls", "WINVM_LS_MAX": "2"},  # the host does not answer at all
+              {"HANG": "setup", "WINVM_SETUP_MAX": "3", "KEPT": "running"},  # and the clone cannot be removed
+              {"HANG": "start", "WINVM_CLONE_MAX": "3", "KEPT": "stopped"}]  # not started is not "guard stopped"
+)
+def test_a_time_limit_stays_try_later_on_a_host_that_answers_badly(tmp_path, extra):
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_HANG, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_REPO": str(ROOT), **extra}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=40)
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert ("could not be removed" in r.stdout) == ("KEPT" in extra)
