@@ -35,12 +35,13 @@ jobs:
       matrix:
         # ORCH-6347: split by the middle time of each flow in 6 green queue groups of 27 Dec, about 245 and 255 s.
         # MSG-F stays with MSG-C: it needs the "always allow" MSG-C gives.
+        # ORCH-6504: MSG-D (about 40 s) moved to part 1 after part 2 got three more flows and the browser install.
         # Every flow is in exactly one part (brand/tests/test_ci_w2w.py); a new one goes to the shorter part.
         include:
           - part: 1
-            flows: MSG-A,MSG-B,MSG-C,MSG-F,MSG-G,MSG-H,MSG-GROUP
+            flows: MSG-A,MSG-B,MSG-C,MSG-D,MSG-F,MSG-G,MSG-H,MSG-GROUP
           - part: 2
-            flows: MSG-D,MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-P,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT,MSG-GROUP-WEB
+            flows: MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-P,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT,MSG-GROUP-WEB
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
