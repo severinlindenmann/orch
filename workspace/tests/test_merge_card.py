@@ -1215,6 +1215,7 @@ def test_a_phone_answer_tries_only_a_short_while(monkeypatch):
     monkeypatch.setattr(review.tickets, "note_history", lambda *a, **k: None)
     q = {"action": {"merge": PR, "head": HEAD}, "card": {"kind": "link", "open": PR, "ok_label": "Merge"}}
     review._merge_first(None, "t1", q, {"action": "approve"}, "human:pat", "phone")
+    assert callable(seen[0].pop("wait_for"))  # the merge queue is asked on the phone's way too (ORCH-6770)
     assert seen == [{"add_review": False, "retry_for": ghmerge.RETRY_PHONE}]  # the card said nothing
 
 

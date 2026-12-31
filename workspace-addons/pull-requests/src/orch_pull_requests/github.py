@@ -14,7 +14,7 @@ from .store import Refused, parse_url
 
 VIEW = (
     "url,state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
-    "reviewDecision,reviews,labels,files,changedFiles,headRefName"
+    "reviewDecision,reviews,labels,files,changedFiles,headRefName,author"
 )
 MERGE_WAITS = (3, 6, 12)  # seconds before each next try of a merge that met another one
 # the commit status the queue sets on what it checked (a develop rule can require it)
