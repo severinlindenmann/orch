@@ -319,14 +319,18 @@ struct OptionPreview: View {
 /// A refused answer (ORCH-3434): the card or bar is open again with "Not sent · Try again". Try again sends the same
 /// answer again (same client_id, so the relay never takes it twice); choosing another option drops the refused one.
 struct NotSentRetryLine: View {
-    let clientId: String
+    /// What Try again does; nil = the outbox sends `clientId` again.
+    private let again: (@MainActor () async -> Void)?
+    private let clientId: String
+    init(clientId: String) { self.clientId = clientId; again = nil }
+    init(again: @escaping @MainActor () async -> Void) { clientId = ""; self.again = again }
     @Environment(AppModel.self) private var model
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.danger).accessibilityHidden(true)
             Text(QuestionCardRules.notSent).foregroundStyle(Theme.danger).accessibilityIdentifier("answer-failed")
             Spacer(minLength: 0)
-            Button { model.haptic(.light); Task { await model.retryAnswer(clientId) } } label: {
+            Button { model.haptic(.light); Task { if let again { await again() } else { await model.retryAnswer(clientId) } } } label: {
                 Text(QuestionCardRules.tryAgain).themeFont(15, .medium).foregroundStyle(Theme.brand)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }.accessibilityIdentifier("answer-retry")

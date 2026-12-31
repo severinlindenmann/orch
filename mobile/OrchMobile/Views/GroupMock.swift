@@ -13,6 +13,20 @@ enum GroupMock {
                                text: "Bank: let Finance give tasks?", options: ["once", "always", "no"], recommended: nil, scope: "tasks from Finance", allowQuestion: true, groupRef: GroupRef(host: finance, id: "grp_" + ticket)), key: "BANK-3"), workspaceName: "Bank")
     }
 
+    /// The same question as Bank sends it on the feed; `named` false = as every workspace did before ORCH-6785.
+    static func feedQuestion(at: String, named: Bool = true) -> PhoneItem {
+        let q = question(at: at).message
+        var body: [String: JSONValue] = ["question_id": .string("q1"), "allow_question": .bool(true), "scope": .string(q.body.scope ?? "")]
+        if named { body["group_ref"] = .object(["host": .string(finance), "id": .string("grp_" + ticket)]) }
+        return PhoneItem(message: .object([
+            "schema": .string(V2.schema), "id": .string(q.id), "from": .string(bank), "to": .string("person"), "chat": .string(V2.chatId(workspace: bank, ticket: q.ticket ?? "")),
+            "created_at": .string(at), "ticket": .object(["id": .string(q.ticket ?? ""), "owner": .string(bank), "key": .string("BANK-3")]),
+            "kind": .string("request"), "subtype": .string("question"), "summary": .string(q.body.text), "summary_source": .string("first_line"),
+            "request": .object(["question_id": .string("q1"), "respondents": .array([.string("human:owner")]),
+                                "options": .array(q.body.options.map { .object(["id": .string($0), "label": .string($0)]) })]),
+            "body": .object(body)]), workspaceName: "Bank")
+    }
+
     static func messages(now: Date = Date(), long: Bool = false, feed: Bool = false) -> [PhoneMessage] {
         let members = [finance, home, bank].map { GroupMember(ws: $0, name: names[$0] ?? "Workspace") }
         let formatter = ISO8601DateFormatter()

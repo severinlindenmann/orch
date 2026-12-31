@@ -403,6 +403,7 @@ _QUESTION_KEEP = (
     "digest",
     "kind",
     "allow_question",
+    "group_ref",  # ORCH-6785: the group it is asked for; only there the phone answers it on the group's card
     "preview",
     "previews",
     "scope",
