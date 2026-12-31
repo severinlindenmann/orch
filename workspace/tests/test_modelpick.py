@@ -295,6 +295,8 @@ def test_a_live_session_switches_model_at_its_next_turn_end(proj, monkeypatch):
     monkeypatch.setattr(runs_live, "PASTE_DELAY", 0)
     monkeypatch.setattr(runs_live, "MODEL_SWITCH_DELAY", 0)
     monkeypatch.setattr(runs_live, "_hold_reason", lambda *a, **k: None)
+    monkeypatch.setattr(runs_live, "CALM_SECONDS", 0)
+    monkeypatch.setattr(runs_live, "_pick_in_list", lambda root, t, pick, label: sent.append(label) or True)
     t, moved = tickets.move_up(proj, tid, "the plan needs a new design", "agent:claude")
     assert moved and runs_live.switch_model(proj, tid, "opus", "agent:claude")
     assert sent == []  # mid-turn: nothing is typed yet
@@ -303,8 +305,10 @@ def test_a_live_session_switches_model_at_its_next_turn_end(proj, monkeypatch):
     rec = runs.read(proj, tid)
     rec["live"] = {"state": "idle", "since": tickets.now()}
     runs._write(proj, rec)
-    assert runs_live.deliver(proj, tid) == 1
-    assert sent == ["/model opus", "Enter", runs_live.notice_line(tid, False), "Enter"]
+    assert runs_live.deliver(proj, tid) == 0  # the change alone, the notice on a later look
+    assert sent == ["/model", "Enter", "Opus"]
+    assert sum(runs_live.deliver(proj, tid) for _ in range(2)) == 1
+    assert sent[3:] == [runs_live.notice_line(tid, False), "Enter"]
     rec = runs.read(proj, tid)
     assert rec["model"] == "opus" and "model_switch" not in rec
     sent.clear()
@@ -312,7 +316,7 @@ def test_a_live_session_switches_model_at_its_next_turn_end(proj, monkeypatch):
     rec.pop("submit", None)
     runs._write(proj, rec)
     runs_live.deliver(proj, tid)
-    assert "/model opus" not in sent  # switched once
+    assert "/model" not in sent  # switched once
 
 
 def test_no_live_session_means_the_next_start_switches(proj):
@@ -428,7 +432,7 @@ def test_a_persons_fable_switches_a_live_session_with_the_drafts_way(proj, run, 
     assert runs.read(proj, tid)["model_switch"]["to"] == "fable"
     (item,) = runs.undelivered(proj, tid)
     assert item["text"].startswith("Model set to Fable. Go on with the ticket. This ticket runs on Fable")
-    assert runs_live._model_line(runs.read(proj, tid), proj) == "/model fable"
+    assert runs_live._model_line(runs.read(proj, tid), proj) == "/model"
 
 
 def test_usage_counts_fable_as_its_own_family():

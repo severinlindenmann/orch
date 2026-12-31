@@ -93,6 +93,9 @@ SUBMIT_WATCHDOG_SECONDS = 60.0  # still nothing: Enter a last time
 SUBMIT_GIVE_UP_SECONDS = 90.0  # still unsent: end the session; the input waits for a one-step run
 SUBMIT_QUIET_SECONDS = 30.0  # ... but only once the pane has not changed for this long
 SUBMIT_POLL = 0.5
+NOT_TAKEN_SECONDS = 120.0  # no prompt hook, the box empty, the screen still: the notice never arrived
+NOT_TAKEN_LONG = 240.0  # ... also on a screen that never stands still; both inside the five minutes
+STILL_LOOK = 10.0  # how often a "working" run with input in line is looked at for an empty, still prompt
 KINDS = ("session", "idle", "working", "attention")
 
 
@@ -1472,10 +1475,10 @@ def deliver(root: Path, tid: str, stop=None) -> int:
         if not items or not session_exists(root, tid):
             return 0
         old = rec.get("submit") or {}
-        nudges = int(old.get("nudges") or 0)
+        nudges = max(int(old.get("nudges") or 0), int(rec.get("nudges") or 0))
         if nudges >= NUDGES:  # it took the notice and went idle without reading, twice: the wrapper ends it
             if not old.get("stale"):
-                rec["submit"] = {**old, "stale": True}
+                rec["submit"] = {"at": tickets.now(), **old, "stale": True}
                 runs._write(root, rec)
             return 0
         line = notice_line(tid, any(i.get("via") == "start" for i in items))
@@ -1488,23 +1491,25 @@ def deliver(root: Path, tid: str, stop=None) -> int:
             )
         if (stop is not None and stop.is_set()) or (runs.read(root, tid) or {}).get("stop_requested"):
             return 0
-        if any(i.get("via") == "start" for i in items) and not _calm(root, tid, rec):
+        if rec.get("switched_at") and time.time() - rec["switched_at"] < MODEL_SWITCH_DELAY:
+            return 0
+        if (rec.get("switched_at") or any(i.get("via") == "start" for i in items)) and not _calm(root, tid, rec):
             return (
                 0  # the first task waits until the tool has stopped drawing notices (the watcher asks again)
             )
         if not runhooks.gate(root=root, tid=tid, run=rec["run"]):
             return 0
-        if switch:  # the ticket moved up: the same conversation goes on on the new model (a fixed line)
-            if not _type_line(root, tid, switch, QUICK):
-                return 0
-            time.sleep(MODEL_SWITCH_DELAY)
-            rec = runs.read(root, tid) or rec
-            rec["model"] = rec.pop("model_switch", {}).get("to")
-            runs._write(root, rec)
+        if switch:  # the ticket moved up: the same conversation goes on on the new model
+            # Alone in this pass: a notice typed right after the change was lost (31 Dec). The watcher types
+            # it once the screen stands still.
+            _switch_locked(root, rec, switch)
+            return 0
+        shown = _on_screen(_pane_text(root, tid), line)  # the turn before may have left the same line there
         if not _type_line(root, tid, line, QUICK):
             return 0
         rec = runs.read(root, tid) or rec
         rec.pop("hold", None)
+        rec.pop("switched_at", None)
         rec["live"] = {"state": "working", "since": tickets.now()}
         rec["renewed_at"] = tickets.now()
         rec["submit"] = {
@@ -1513,12 +1518,93 @@ def deliver(root: Path, tid: str, stop=None) -> int:
             "enters": 1,
             "nudges": nudges + 1,
             "live_since": rec["live"]["since"],
+            "shown": shown,
         }
         runs._write(root, rec)
         return len(items)
 
 
 MODEL_SWITCH_DELAY = 1.0  # the tool redraws after a model change: the notice waits this long
+PICKER_WAIT = 5.0  # the tool's model list must show within this
+
+
+def _on_screen(pane: str, line: str) -> int:
+    """How often the line stands on the screen (spaces and wrapping apart)."""
+    return _squeeze(pane).count(_squeeze(line))
+
+
+def _switch_locked(root: Path, rec: dict, line: str) -> None:
+    """Under the run lock: change the live session's model. A tool with a model list (adapter
+    live.model_pick) takes the choice for this session only, so this computer's default for new sessions
+    stays. A list that never shows is closed and the work goes on on the old model, said on the ticket."""
+    tid = rec["ticket"]
+    to = rec["model_switch"]["to"]
+    pick = adapters.load(rec["agent"], root).get("live", {}).get("model_pick")
+    if not _type_line(root, tid, line, QUICK):
+        return  # nothing went in: the change still waits
+    done = True
+    if pick:
+        done = _pick_in_list(root, tid, pick, modelpick.LABELS[to])
+    rec.pop("model_switch", None)
+    rec.pop("calm", None)
+    rec["switched_at"] = time.time()
+    if done:
+        rec["model"] = to
+    runs._write(root, rec)
+    if not done:
+        with contextlib.suppress(Exception):
+            tickets.log(
+                root,
+                tid,
+                f"The model could not be changed to {modelpick.LABELS[to]} in the running session. "
+                "The helper goes on; the next start uses the new model.",
+                f"agent:{rec['agent']}",
+            )
+
+
+def _pick_in_list(root: Path, tid: str, pick: dict, label: str) -> bool:
+    """Walk the tool's model list to the row of `label` and press its "this session only" key. Never presses
+    it unless the cursor is seen on that row."""
+    row = re.compile(pick["row"].replace("{label}", re.escape(label)))
+    any_row = re.compile(pick["row"].replace("{label}", r"\S+"))
+    end = time.monotonic() + PICKER_WAIT
+    while True:
+        lines = _pane_text(root, tid).split("\n")
+        want = next((n for n, ln in enumerate(lines) if row.match(ln)), None)
+        at = next((n for n, ln in enumerate(lines) if (m := any_row.match(ln)) and m.group(1)), None)
+        if want is not None and at is not None:
+            break
+        if time.monotonic() >= end:
+            tmux(root, "send-keys", "-t", target(tid), pick["close_key"], timeout=QUICK)
+            return False
+        time.sleep(0.2)
+    for _ in range(abs(want - at)):
+        tmux(root, "send-keys", "-t", target(tid), "Down" if want > at else "Up", timeout=QUICK)
+        time.sleep(PASTE_DELAY)
+    on = next((ln for ln in _pane_text(root, tid).split("\n") if row.match(ln)), "")
+    if pick["cursor"] not in on:
+        tmux(root, "send-keys", "-t", target(tid), pick["close_key"], timeout=QUICK)
+        return False
+    if tmux(root, "send-keys", "-t", target(tid), pick["session_key"], timeout=QUICK).returncode != 0:
+        return False
+    return _confirm_switch(root, tid, pick)
+
+
+def _confirm_switch(root: Path, tid: str, pick: dict) -> bool:
+    """After the choice: a conversation with history is asked once more whether to switch. Answer only with
+    the cursor seen on "yes"; True once neither the list nor the question shows."""
+    end = time.monotonic() + PICKER_WAIT
+    while True:
+        time.sleep(PASTE_DELAY)
+        pane = _pane_text(root, tid)
+        if re.search(pick["confirm"], pane):
+            tmux(root, "send-keys", "-t", target(tid), "Enter", timeout=QUICK)
+            return True
+        gone = not re.search(pick["open"], pane)
+        if time.monotonic() >= end:
+            if not gone:
+                tmux(root, "send-keys", "-t", target(tid), pick["close_key"], timeout=QUICK)
+            return gone  # no question came
 
 
 def _model_line(rec: dict, root: Path) -> str | None:
@@ -1621,6 +1707,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
         if rec is not None and mode == "live":
             rec = runs.read(root, tid) or rec
             rec.pop("submit", None)  # the agent has it: nothing more to check or type
+            rec.pop("nudges", None)
             rec["live"] = {"state": "working", "since": tickets.now()}
             rec["renewed_at"] = tickets.now()
             runs._write(root, rec)
@@ -1717,7 +1804,7 @@ def _box_rows(lines: list[str], cy: int) -> tuple[int, int]:
     return max(0, cy - 2), cy + 1
 
 
-def _look(root: Path, tid: str, line: str, dialog: str | None) -> tuple[bool | None, str, bool]:
+def _look(root: Path, tid: str, line: str, dialog: str | None, shown: int = 0) -> tuple[bool | None, str, bool]:
     """(unsent, pane hash, lost). lost: the notice is nowhere on the visible pane (not in the box, not
     echoed above it): the tool dropped the typed keys. unsent: True when the notice line still sits in
     the prompt box, False when it does not, None when that cannot be told safely: copy mode, the tool's
@@ -1741,8 +1828,24 @@ def _look(root: Path, tid: str, line: str, dialog: str | None) -> tuple[bool | N
     lines = pane.stdout.split("\n")
     a, b = _box_rows(lines, cy)
     unsent = _squeeze(line) in _squeeze("".join(lines[a:b]))
-    lost = not unsent and _squeeze(line) not in _squeeze("".join(lines))
+    lost = not unsent and _on_screen("".join(lines), line) <= shown
     return unsent, digest, lost
+
+
+def _hooked(root: Path, rec: dict) -> bool:
+    """The tool says by itself when a prompt went in, so silence means none did."""
+    return bool(adapters.load(rec["agent"], root).get("hooks"))
+
+
+def _not_taken(root: Path, rec: dict, s: dict, age: float, quiet: float, dialog: str | None) -> bool:
+    if s.get("stale") or s.get("taken") or age < NOT_TAKEN_SECONDS or not _hooked(root, rec):
+        return False
+    if quiet < SUBMIT_QUIET_SECONDS and age < NOT_TAKEN_LONG:
+        return False
+    tid = rec["ticket"]
+    return bool(runs.undelivered(root, tid)) and (
+        _hold_reason(root, tid, dialog, _prompt_box(rec["agent"], root)) is None
+    )
 
 
 def check_submit(
@@ -1779,7 +1882,7 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
             if age < SUBMIT_CHECK_SECONDS or not session_exists(root, tid):
                 return None
             dialog = _dialog_rule(rec["agent"], root)
-            unsent, digest, lost = _look(root, tid, s.get("line") or "", dialog)
+            unsent, digest, lost = _look(root, tid, s.get("line") or "", dialog, int(s.get("shown") or 0))
             if digest and digest != s.get("pane"):
                 s["pane"], s["quiet"] = digest, runs._iso(t)
             quiet = t - runs._parse(s.get("quiet") or s["at"])
@@ -1791,6 +1894,13 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
                 and ((s.get("watchdog") and unsent is True) or s["unknown"] >= NONE_POLLS)
             )
         did = None
+        if not stuck and unsent is False and _not_taken(root, rec, s, age, quiet, dialog):
+            rec["nudges"] = int(s.get("nudges") or 1)
+            rec.pop("submit", None)
+            rec["live"] = {"state": "idle", "since": tickets.now()}
+            runs._write(root, rec)
+            _log_submit(root, tid, run, f"not taken at {int(age)} s, the prompt is empty: idle, typed again")
+            return "not_taken"
         if (
             not stuck
             and unsent is True
@@ -1941,6 +2051,25 @@ def _pane_text(root: Path, tid: str) -> str:
     return r.stdout if r.returncode == 0 else ""
 
 
+def _stands_still(root: Path, rec: dict, memo: dict, t: float) -> bool:
+    """A "working" run with input in line whose empty prompt has not changed for NOT_TAKEN_LONG: nothing
+    works there (a working tool keeps drawing), and no turn end will come."""
+    last = memo.get("still")
+    if last and t - last[2] < STILL_LOOK:
+        return False
+    if not _hooked(root, rec) or not _prompt_box(rec["agent"], root):
+        return False
+    tid = rec["ticket"]
+    if not runs.undelivered(root, tid):
+        return False
+    digest = hashlib.sha256(_pane_text(root, tid).encode()).hexdigest()[:16]
+    since = last[1] if last and last[0] == digest else t
+    memo["still"] = (digest, since, t)
+    return t - since >= NOT_TAKEN_LONG and (
+        _hold_reason(root, tid, _dialog_rule(rec["agent"], root)) is None
+    )
+
+
 def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None = None, end=None, stop=None):
     """Input waits and no notice is out: while the agent is idle, type it (deliver; a dialog may have kept
     it back). Kept back for DELIVER_GIVE_UP_SECONDS while idle, starting up, or waiting at a screen before
@@ -1954,6 +2083,9 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
         memo.pop("blocked", None)
         return None
     state = (rec.get("live") or {}).get("state", "starting")
+    if state == "working" and _stands_still(root, rec, memo, t) and _set_state(root, tid, run, "idle"):
+        rec = runs.read(root, tid) or rec
+        state = "idle"
     if not (state in ("idle", "starting") or (state == "attention" and not rec.get("up"))):
         memo.pop("blocked", None)
         return None
@@ -2466,6 +2598,14 @@ def asked_call(root: Path, agent: str, payload: dict | None) -> str | None:
     return None
 
 
+def _taken(root: Path, tid: str, run: str) -> None:
+    with runs.locked(root, tid):
+        rec = runs.read(root, tid)
+        if rec and rec["run"] == run and rec.get("submit"):
+            rec["submit"] = {**rec["submit"], "taken": True}
+            runs._write(root, rec)
+
+
 def event(
     root: Path,
     kind: str,
@@ -2503,6 +2643,7 @@ def event(
         runhooks.fire("event_line", root=root, tid=tid, run=run, kind=kind)
         return result
     elif kind == "working":  # a prompt went in (also one a person typed in the live session): never paste now
+        _taken(root, tid, run)
         up("working")
         runhooks.fire("event_line", root=root, tid=tid, run=run, kind=kind)
         return 0
