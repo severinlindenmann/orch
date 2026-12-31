@@ -3003,7 +3003,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         origin_id=m["id"],
         origin_from=frm,
         at=m.get("created_at") or tickets.now(),
-        via=tickets.PERSON_VIA if b.get("via") == tickets.PERSON_VIA else "helper",
+        via=group_authors.passed_via(m),
         update=update,
         task=task,
         # the member's own envelope rides along unchanged: every other member checks the author's own

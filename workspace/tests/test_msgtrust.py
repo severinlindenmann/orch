@@ -1389,6 +1389,36 @@ def test_a_later_member_gets_a_members_file_only_with_its_own_signature(three, r
     assert ".orch/tickets" not in json.dumps([x["body"] for x in rel.sent if x["to"] == late])
 
 
+@pytest.mark.parametrize(("origin", "shown"), [("helper", "helper"), ("person", "dashboard")])
+def test_the_host_keeps_the_persons_mark_only_if_the_member_signed_it(proj, run, rel, person, origin, shown):
+    """A mark the member did not sign would make every receiver refuse the copy, and blame the host."""
+    from orch import tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        _dir_entry(PEER, SEED_PEER, "Home"),
+        _dir_entry(OTHER, SEED_OTHER, "Bank"),
+    ]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    signkey.ensure(proj)
+    tid = tickets.create(proj, "Pay car tax 2027", "human:test")["id"]
+    run("relay", "delegate", "Home", "Find the letter", "--text", "x", "--ticket", tid, "--group")
+    run("relay", "group", "add", tid, OTHER)
+    accept(proj, PEER)
+    members = [{"ws": w, "name": n} for w, n in ((WS, "Pilatus"), (PEER, "Home"), (OTHER, "Bank"))]
+    body = {
+        "group": {"id": "grp_" + tid, "host": WS, "title": "Pay car tax 2027", "members": members},
+        "by": PEER,
+        "via": "dashboard",
+        "text": "Found it",
+    }
+    rel.sent.clear()
+    inbox(run)
+    rel.inbox.append(signed_msg(SEED_PEER, frm=PEER, to=WS, body=body, ticket=tid, origin=origin))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER]
+    assert copy["body"]["via"] == shown
+
+
 def test_after_a_lost_list_old_actions_are_refused(ws, person, homes):
     """A workspace that handled messages before and lost its list (reinstall, restore): an allow or start made
     before the new list cannot be played again. A brand-new workspace has no such floor."""
@@ -1503,6 +1533,28 @@ def test_a_host_cannot_drop_or_bend_the_members_fields(ws, person):
         msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=body, ticket="t_abc123")).code
         == "author_mismatch"
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"group_event": {"kind": "member_left", "at": "2026-11-08T10:00:00Z", "ws": WS, "reason": "left"}},
+        {"text": "Draft is NOT ready"},
+        {"by": PEER},
+    ],
+    ids=lambda c: "-".join(c),
+)
+def test_a_copy_the_owner_changed_counts_against_the_owner_never_the_member(ws, person, change):
+    """The member signed its own words; only the group's owner could have changed the copy."""
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    body = {**_host_copy(_author_env("Draft is ready"), "Draft is ready")["body"], **change}
+    body = {k: v for k, v in body.items() if v is not None}
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=body, ticket="t_abc123"))
+    assert v.kind == "refused"
+    by_id = {c["id"]: c for c in msgtrust.contacts(ws)}
+    assert (by_id[OTHER]["state"], by_id[OTHER]["not_valid"]) == ("accepted", 0)
+    assert (by_id[PEER]["state"], by_id[PEER]["not_valid"]) == ("not_valid", 1)
 
 
 # ---------------------------------------------------------------- a phone's signed answer (ORCH-1204 c9)

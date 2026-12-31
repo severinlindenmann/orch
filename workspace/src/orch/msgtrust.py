@@ -875,6 +875,12 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     return None
 
 
+def from_person(m: dict) -> bool:
+    """Whether a checked message was signed as its sender's person's own words (`signed` is set only by
+    check_incoming)."""
+    return (m.get("signed") or {}).get("origin") == "person"
+
+
 def _members_readable(members) -> bool:
     return isinstance(members, list) and all(
         isinstance(x, dict) and isinstance(x.get("ws"), str) for x in members

@@ -1106,6 +1106,8 @@ def msg_group(e, f: Fan):
     said = [t for _, t in got["lines"]]
     check("Hello all" not in said and any("was not taken here" in str(t) for t in said), f"the changed line was taken: {got}")
     check(said.count("The line after it") == 1 and not got["waits"] and not got["left"], f"the refused line held the group back: {got}")
+    member = next(c for c in e.orchj(F, "relay", "contacts", "list")["items"] if c["id"] == f.ids[M])
+    check(member["state"] == "accepted" and not member["not_valid"], f"the owner's change counted against the member: {member}")
     # ORCH-6807: a line with a member list nobody can read: the group and every other sender go on
     e.orch(M, "relay", "group", "reply", host, g.gid, "Broken on the way")
     rc, out, err = e.sh([lib.tool_python(e.bin), "-c", _GROUP_BROKEN, f.ids[M], f.ids[F]], cwd=e.ws(P))
