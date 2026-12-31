@@ -83,7 +83,7 @@
     host.replaceChildren(wrap, whyLine, fixSlot);
     let isOpen = false;
     let menuNow = null; /* the drawn caret menu: a redraw reads its open state, as its toggle event comes later */
-    const toast = (text, kind, again) => (o.toast || (UI.toast ? (t, k, a) => UI.toast(t, a, k) : () => {}))(text, kind, again);
+    const toast = (text, kind, again, more) => (o.toast || (UI.toast ? (t, k, a, m) => UI.toast(t, a, k, m) : () => {}))(text, kind, again, more);
 
     const view = () => S.sessions(o.sessions, new Date(), UI.stamp ? (at, now) => UI.stamp(at.toISOString(), {now: now.toISOString()}) : null);
     const pickOf = () => {
@@ -224,7 +224,7 @@
           box.dataset.busy = '1';
           const r = await w.answer(a);
           delete box.dataset.busy;
-          if (r && r.ok) toast('Answered: ' + a, 'ok'); else toast((r && r.text) || 'Could not send your answer.', 'error');
+          if (r && r.ok) toast('Answered: ' + a, 'ok', undefined, {name:a}); else toast((r && r.text) || 'Could not send your answer.', 'error');
         };
         if ((q.options || []).length) {
           const row = el('div', 'live-why-opts');

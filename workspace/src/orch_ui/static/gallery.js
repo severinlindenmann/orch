@@ -123,7 +123,14 @@ q('#w-preview-fail').append(UI.state({kind:'error',title:'The preview did not lo
  const e5={id:'core:q:T-5:q1',ticket:'T-5',ticket_key:'PIL-1',ticket_title:'Plan the team lunch',by:'Severin',via:'dashboard',at:Date.now()-11e6,card:{kind:'choice',title:'Which restaurant?',preview:{type:'options',options:[{id:'Seehaus',title:'Seehaus'},{id:'Krone',title:'Krone'}]}},decision:{action:'use',picked:'Seehaus',summary:'Use Seehaus'}};
  q('#w-decision').append(UI.appliesNow([e]),UI.answerRecord(e),UI.answerRecord(e2,{fileUrl:sf,ticketHref:()=>'#kit'}),UI.answerRecord(e3,{ticketHref:()=>'#kit'}),UI.answerRecord(e4,{ticketHref:()=>'#kit'}),UI.answerRecord(e5,{ticketHref:()=>'#kit'}));}
 q('#w-sheet').onclick=()=>{const p=document.createElement('p');p.textContent='Side sheet over the current page. Escape closes it.';UI.sheet('Summary notes',p)};
-q('#w-toast').onclick=()=>UI.toast('Answered: Newsletter logo',()=>UI.toast('Undone'));q('#w-toast-err').onclick=()=>UI.toast('Could not reach your storage',null,'error')}
+q('#w-toast').onclick=()=>UI.toast('Answered: Newsletter logo',()=>UI.toast('Undone'));q('#w-toast-err').onclick=()=>UI.toast('Could not reach your storage',null,'error');
+ const long='Please move the delivery to Tuesday and tell the kitchen that the vegetarian boxes go first. '.repeat(20).trim();
+ const show={long:()=>UI.toast('Answered: '+long,()=>UI.toast('Undone'),'ok',{name:long}),
+  log:()=>UI.notify({kind:'error',title:'The preview did not start',detail:'The build stopped at step 3 of 5.\n\n$ npm run build\n  Error: Cannot find module "./menu"\n'+'  at load (loader:1143:15)\n'.repeat(30),actions:[{label:'Try again',run:()=>{}}]}),
+  warning:()=>UI.notify({kind:'warning',title:'This computer is nearly full',detail:'6 GB are free. New helpers wait until there is room.'}),
+  job:()=>{let p=0;const step=()=>{p+=.2;if(p<1){UI.notify({key:'gallery-job',kind:'working',title:'Uploading 3 files',progress:p});setTimeout(step,700)}else UI.notify({key:'gallery-job',kind:'done',title:'3 files uploaded'})};step()},
+  several:()=>['Moved to Done','Link copied','Ticket created','Copied','Unpinned'].forEach((t,i)=>setTimeout(()=>UI.toast(t,i?null:()=>UI.toast('Moved back'),'ok'),i*400))};
+ document.querySelectorAll('[data-notify]').forEach(b=>b.onclick=()=>show[b.dataset.notify]())}
 {
 // Reference-only state toggles; no application data or network requests.
 let toastTimer;

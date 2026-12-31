@@ -51,7 +51,7 @@
   };
   const KIND = {workspace: 'Workspace', relay: 'Relay', publish: 'Publish'};
   const UI = () => window.UI || {};
-  const toast = (text, undo) => (UI().toast ? UI().toast(text, undo) : null);
+  const toast = (text, undo, more) => (UI().toast ? UI().toast(text, undo, 'ok', more) : null);
   const now = () => Date.now();
   const here = () => location.origin + location.pathname.replace(/\/+$/, '');
 
@@ -208,8 +208,7 @@
       return;
     }
     if (hidden) {
-      const box2 = toast('Hidden: ' + r.name, () => setHidden(r, false));
-      if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
+      toast('Hidden: ' + r.name, () => setHidden(r, false), {name:r.name});
     }
   }
   const hideLast = {};  // relay id -> the newest press
@@ -385,8 +384,7 @@
     if (!save(P.remove(load(), p.id, now()))) { refused(); return; }
     S.rowMenu = null;
     draw(); land();
-    const box2 = toast('Removed ' + p.name, () => { save(P.restore(load(), p, now())); draw(); });
-    if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
+    toast('Removed ' + p.name, () => { save(P.restore(load(), p, now())); draw(); }, {name:p.name});
   }
 
   function renameRow(p) {

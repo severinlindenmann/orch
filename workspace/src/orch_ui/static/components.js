@@ -1,23 +1,171 @@
 /* Shared interaction controllers: toast, copy link, menus, tabs/segments, switches.
    Port of mockup/system/components.js without the mockup-only question and phone demos. Page code owns domain actions. */
-(()=>{'use strict';const UI=window.UI=window.UI||{},$=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];let toastTimer;
-/* Keep clear (ORCH-1359): a toast never covers what a page marks [data-toast-clear] near the bottom of the screen (the Focus bar,
-   a message box). It moves up above the highest such element whose bottom is in the lowest quarter; one taller than 70% of the
-   screen (a full-height panel) is left out so the toast stays on screen. A toast a page rule moved to the top stays there. */
-/* A toast clears what a page marks [data-toast-clear] near the bottom (the Focus bar, a message box). A big panel
-   (over a quarter of the screen high) is left out: the toast sits over its quiet lower corner, just above its message
-   box, never over the page above it (ORCH-1616: an error toast covered Home's Helpers card). Only what is under the
-   toast side to side counts: beside a message box on the left it sits just above the bar.
-   data-toast-clear="box" (ORCH-6586): the page's own message box. However tall it is, the toast stands above it and
-   takes its width, so Send and the words being typed stay free. */
-/* ORCH-2485: an error toast stays until dismissed, so the page makes room for it: body[data-toast-room=bottom|top] and
-   --toast-room (the toast's height and a gap; interaction.css). At the bottom the page can scroll its last control
-   (the ticket's Properties + Add) clear above the toast; at the top (beside the Focus layer) the page starts under it.
-   A toast that goes away by itself takes no room: the page never jumps for it. */
+(()=>{'use strict';const UI=window.UI=window.UI||{},$=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+/* Notifications (ORCH-6881, owner picked A "corner stack", 31 Dec): UI.notify({kind,title,detail,name,actions,key,progress})
+   is the one call. UI.toast(text, undo, kind) and orch.toast pass their one text to it. Returns the box.
+   kind done|info|warning|error|working · name is shown in quotes where the title says {name} · actions: one {label,run} ·
+   the same key replaces its own message (a job: working, then done or error) · progress 0 to 1.
+   Length: title 2 lines, detail 3; whatever is cut gets Show more and Copy. The pile is at most 40% of the screen and
+   never more than the free space, then it scrolls inside. At most 3 show (the newest, then errors, warnings, jobs).
+   Place: bottom right, above what a page marks [data-toast-clear] near the bottom (ORCH-1359): bars and small panels;
+   a panel over a quarter of the screen high is left out (ORCH-1616), its message box is marked too. "box" (ORCH-6586) is
+   a message box: cleared however tall it is, and followed while it grows. A page rule may put the pile at the top; in an
+   open dialog it stands above the dialog's buttons.
+   Room (ORCH-2485): messages that stay give the page room, body[data-toast-room=bottom|top] and --toast-room
+   (interaction.css); ones that go away by themselves take none. A chat always gets it, so its newest answer stays readable. */
+const T={items:[],vis:[],front:null,want:null,all:false,bypass:false,seq:0,last:0,timer:0,sig:'',back:null,muted:new Set(),ro:null};
+const KIND={done:['circle-check','Done'],info:['circle-info','Note'],warning:['warning-sign','Warning'],error:['circle-alert','Error'],working:['','Working']};
+const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(tag==='button')n.type='button';if(text!==undefined)n.textContent=text;return n};
+const calm=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tok=(name,or)=>getComputedStyle(document.documentElement).getPropertyValue(name).trim()||or;
+const move=(n,frames,dur,ease)=>n.animate?.(frames,{duration:parseFloat(tok('--dur-'+dur,'150'))||150,easing:tok('--ease-'+ease,'ease-out')});
+/* the start and the end of a long name, cut at whole words */
+const middle=(s,max)=>{const h=Math.floor((max-3)/2);let a=s.slice(0,h),b=s.slice(-h);if(/\s\S{1,8}$/.test(a))a=a.replace(/\s+\S*$/,'');if(/^\S{1,8}\s/.test(b))b=b.replace(/^\S*\s+/,'');return a.trimEnd()+' … '+b.trimStart()};
+UI.notifyText=o=>{let title=String(o.title??''),detail=String(o.detail??''),name=o.name?String(o.name):'';
+ if(name)title=title.replace('{name}',()=>'“'+name+'”');
+ const full=title+(detail?'\n'+detail:'');
+ const typed=name&&title.includes(name)&&title.length-name.length<=100;
+ if(!detail&&title.length>160&&!typed){let c=title.lastIndexOf(' ',80);if(c<20)c=80;detail='…'+title.slice(c).trimStart();title=title.slice(0,c)+'…';name=''}   // one long text: a short first line, the rest goes on below
+ else if(!name)name=title.match(/“([^”]{25,})”/)?.[1]||'';
+ let log='';const i=detail.indexOf('\n\n'),isLog=s=>/(^|\n)(\$ |\s{2,}\S|Traceback|\w+Error:)/.test(s);
+ if(i>0&&i<=300&&!detail.slice(0,i).includes('\n')&&isLog(detail.slice(i+2))){log=detail.slice(i+2);detail=detail.slice(0,i)}   // the useful sentence shows, the log waits behind Show more
+ return {title,detail,log,name,full}};
+const undoLike=it=>it.act?.label==='Undo'||it.extra;
+const stays=it=>it.kind!=='done'&&it.kind!=='info'||(!!it.act&&!undoLike(it));
+const read=it=>it.open||it.hover||(it.box.contains(document.activeElement)&&document.activeElement.matches(':focus-visible'));
+const reading=()=>T.items.some(it=>it.shown&&!it.leaving&&read(it));
+const weight=it=>it.kind==='error'?(it.seen?2.5:3):it.kind==='warning'?2:it.kind==='working'?1:0;
+
+function toastHost(){let host=$('#ui-toasts');if(!host){host=mk('div','ui-toasts');host.id='ui-toasts';host.setAttribute('role','group');host.setAttribute('aria-label','Notifications');
+  host.setAttribute('aria-live','polite');host.setAttribute('aria-relevant','additions')}return host}
+/* the open dialog the person is in, above its buttons; else the page */
+UI.toastHome=()=>{const host=$('#ui-toasts')||toastHost(),d=UI.overlay?.top(),row=d?[...d.querySelectorAll(':scope>.actions,:scope>form>.actions,:scope>footer,:scope>form>footer')].pop():null;
+ const home=row?row.parentElement:d||document.body;
+ if(host.parentElement!==home||(row&&host.nextElementSibling!==row))home.insertBefore(host,row);host.toggleAttribute('data-in-dialog',!!d);return host};
+
+UI.notify=o=>{o=typeof o==='string'?{title:o}:o||{};const kind=KIND[o.kind]?o.kind:'info',act=(o.actions||[])[0]||null,key=o.key==null?null:String(o.key),t=UI.notifyText(o);
+ if(key&&T.muted.has(key)){if(kind==='working')return null;T.muted.delete(key)}   // a job closed by hand stays away until it ends
+ let it=T.items.find(i=>!i.leaving&&(key?i.key===key:!i.key&&!i.extra&&act?.label!=='Undo'&&i.act?.label!=='Undo'&&i.kind===kind&&i.t.full===t.full&&i.act?.label===act?.label));
+ const same=!!it&&!key,job=!!it&&it.kind==='working'&&kind==='working';
+ if(!it){it={id:++T.seq,count:0,open:false};build(it);T.items.push(it);if(!reading())T.want=null}
+ Object.assign(it,{kind,act,key,t,progress:o.progress??null,count:same?it.count+1:1,at:++T.seq});
+ if(!same&&!job){it.seen=false;it.open=false;it.cut=false}
+ it.left=undoLike(it)?10000:6000;UI.toastHome();draw();tick();return it.box};
+/* more: {name, detail}. name = the words in the message that somebody typed (a long one is shortened in its middle) */
+UI.toast=(message,undo,kind,more)=>UI.notify({...more,kind:kind==='ok'?'done':kind==='warn'?'warning':kind||'info',title:message,actions:undo?[{label:undo.label||'Undo',run:undo}]:[]});
+
+/* one box, built once and then only changed in place, so a button that has the focus stays the same button */
+function build(it){const b=it.box=mk('div','ui-toast'),r=it.r={ic:mk('span','ui-toast-ic'),text:mk('div','ui-toast-text'),title:mk('p','ui-toast-title'),count:mk('span','badge'),detail:mk('div','ui-toast-detail'),log:mk('div','ui-toast-detail ui-toast-log'),body:mk('div','ui-toast-body'),acts:mk('div','ui-toast-acts'),x:mk('button','btn ghost icon sm ui-toast-x')};
+ r.ic.setAttribute('role','img');r.x.title='Dismiss';r.x.innerHTML=window.icon?.('x',16)||'';r.x.append(mk('span','sr-only','Dismiss'));
+ r.head=mk('div','ui-toast-head');r.head.append(r.title,r.count);r.body.append(r.detail,r.log);r.text.append(r.head,r.body);b.append(r.ic,r.text,r.acts,r.x);
+ r.x.onclick=()=>drop(it,true);
+ r.text.onclick=()=>{if(it.small)front(it)};
+ b.onpointerenter=()=>{it.hover=true};
+ b.onpointerleave=()=>{it.hover=false;it.seen=true;release()};
+ b.onfocusin=()=>{it.seen=true};b.onfocusout=()=>release();
+ b.remove=()=>drop(it,false);
+ b.endAction=()=>{it.act=null;draw()};                        // its Undo is over, the message may stay
+ /* a button made by the page (Undo with its own steps, Start helper) */
+ b.addAction=n=>{it.extra=true;it.left=10000;r.acts.append(n);draw()}}
+const release=()=>setTimeout(()=>{if(!reading())draw()},350);
+function front(it,key){T.want=it;T.bypass=true;draw();if(key)it.r.x.focus()}
+function drop(it,byHand){if(it.leaving)return;const had=it.box.contains(document.activeElement);it.leaving=true;it.open=false;if(byHand&&it.kind==='working'&&it.key)T.muted.add(it.key);
+ if(had){const i=T.vis.indexOf(it),next=T.vis.slice(i+1).concat(T.vis.slice(0,Math.max(i,0)).reverse()).find(n=>!n.leaving&&n.shown);
+  if(next)next.r.x.focus({preventScroll:true});else if(T.back?.isConnected)T.back.focus({preventScroll:true})}
+ const end=()=>{T.items=T.items.filter(n=>n!==it);Element.prototype.remove.call(it.box);draw()};
+ const a=it.box.isConnected&&!calm()&&move(it.box,{opacity:[1,0],transform:['none','translateY(4px)']},'exit','exit');
+ if(!a)return end();a.onfinish=a.oncancel=()=>{if(T.items.includes(it))end()};UI.toastPlace()}
+
+function paint(it,small){const {box,r,t}=it;it.small=small;if(small)it.open=false;
+ box.className='ui-toast'+(it.kind==='error'?' error':'');box.dataset.kind=it.kind;box.toggleAttribute('data-small',small);box.toggleAttribute('data-open',it.open);
+ if(it.drawn!==it.kind){const [ic,word]=KIND[it.kind];r.ic.innerHTML=ic?window.icon?.(ic,20)||'':'<span class="spinner"></span>';r.ic.setAttribute('aria-label',word);
+  if(it.kind==='error')box.setAttribute('role','alert');else box.removeAttribute('role');
+  if(it.drawn){const n=mk('p','ui-toast-title');r.title.replaceWith(n);r.title=n;if(!calm())move(r.ic,{opacity:[0,1],transform:['scale(.6)','none']},'settle','enter')}   // a new line, so a screen reader says how the job ended
+  it.drawn=it.kind}
+ /* opened, a long typed text goes under the first line, so the buttons and the x stay while it scrolls */
+ const long=it.open&&t.name.length>160&&t.title.includes(t.name),title=long?t.title.endsWith(t.name)?t.title.slice(0,-t.name.length).trim():t.title.replace(t.name,()=>'…'):t.title,detail=long?t.name+(t.detail?'\n'+t.detail:''):t.detail;
+ if(r.title.textContent!==title)r.title.textContent=title;
+ r.count.hidden=it.count<2;r.count.textContent=it.count>1?it.count+' times':'';
+ r.detail.textContent!==detail&&(r.detail.textContent=detail);r.log.textContent!==t.log&&(r.log.textContent=t.log);
+ r.detail.hidden=small||!detail;r.log.hidden=small||!t.log||(!it.open&&!!t.detail);r.body.hidden=r.detail.hidden&&r.log.hidden;if(!it.open)r.body.style.maxHeight='';
+ if(it.act&&!r.act){r.act=mk('button','btn sm');r.act.onclick=()=>{const run=it.act?.run;drop(it,false);run?.()};r.acts.append(r.act)}
+ if(!it.act&&r.act){r.act.remove();r.act=null}
+ if(r.act&&r.act.textContent!==it.act.label)r.act.textContent=it.act.label;
+ const more=!small&&(it.cut||it.open);
+ if(more&&!r.more){r.more=mk('button','btn ghost sm');r.copy=mk('button','btn ghost sm','Copy');
+  r.more.onclick=()=>{it.open=!it.open;for(const o of T.items)if(o!==it)o.open=false;T.want=it;T.bypass=true;draw()};
+  r.copy.onclick=async()=>{r.copy.textContent=await UI.copyText(it.t.full)?'Copied':'Could not copy';setTimeout(()=>{if(r.copy)r.copy.textContent='Copy'},1600)};r.acts.prepend(r.more,r.copy)}
+ if(!more&&r.more){r.more.remove();r.copy.remove();r.more=r.copy=null}
+ if(r.more){r.more.textContent=it.open?'Show less':'Show more';r.more.setAttribute('aria-expanded',String(it.open))}
+ if(it.open)r.body.tabIndex=0;else r.body.removeAttribute('tabindex');
+ r.acts.hidden=!r.acts.childElementCount;
+ if(small){r.text.tabIndex=0;r.text.setAttribute('role','button');r.text.setAttribute('aria-expanded','false')}else for(const a of ['tabindex','role','aria-expanded'])r.text.removeAttribute(a);
+ if(it.progress!=null){if(!r.bar){r.bar=mk('span','ui-toast-bar');r.bar.setAttribute('role','progressbar');r.bar.setAttribute('aria-valuemin','0');r.bar.setAttribute('aria-valuemax','100');r.bar.append(mk('span'));box.append(r.bar)}
+  const p=Math.round(Math.max(0,Math.min(1,it.progress))*100);r.bar.firstChild.style.width=p+'%';r.bar.setAttribute('aria-valuenow',p);r.bar.setAttribute('aria-label',t.title)}
+ else if(r.bar){r.bar.remove();r.bar=null}
+ box.toggleAttribute('data-stack',!small&&(!r.body.hidden||more||it.two))}
+/* on screen and in full: is anything cut, and do the words need two lines (then the buttons get their own row)? */
+function measure(it){const {r,box,t}=it,over=n=>!n.hidden&&n.scrollHeight>n.clientHeight+1;it.two=false;box.toggleAttribute('data-stack',!r.body.hidden||!!r.more);
+ if(!box.hasAttribute('data-stack')&&r.title.offsetHeight>30){it.two=true;box.setAttribute('data-stack','')}
+ let short=false;r.title.textContent=t.title;
+ if(t.name&&over(r.title))for(const max of [96,72,56,44,32,24]){if(t.name.length<=max)continue;short=true;r.title.textContent=t.title.replace(t.name,()=>middle(t.name,max));if(!over(r.title))break}
+ const said=r.title.textContent,cut=short||over(r.title)||over(r.detail)||over(r.log)||!!(t.detail&&t.log);
+ if(cut!==it.cut||it.two){it.cut=cut;paint(it,false);r.title.textContent=said}}
+
+function choose(){const live=T.items.filter(i=>!i.leaving);if(live.length<4)T.all=false;
+ const hold=!T.bypass&&reading();let vis;                       // someone is reading one: nothing moves, new ones wait
+ if(hold)vis=T.vis.filter(i=>live.includes(i));
+ else if(T.all)vis=live;
+ else{const newest=live.reduce((a,b)=>!a||b.at>a.at?b:a,null);vis=newest?[newest,...live.filter(i=>i!==newest).sort((a,b)=>weight(b)-weight(a)||b.at-a.at).slice(0,2)]:[]}
+ vis=[...vis].sort((a,b)=>a.id-b.id);
+ const lead=(hold&&vis.includes(T.front)&&T.front)||(vis.includes(T.want)&&T.want)||vis.find(i=>i.open)||[...vis].sort((a,b)=>weight(b)-weight(a)||b.at-a.at)[0]||null;
+ return {live,vis,lead,hold}}
+function listRow(host,p){let row=$('.ui-toast-more',host);const rest=p.live.length-p.vis.length;if(p.hold&&T.top)return;
+ if(!rest&&!T.all){row?.remove();return}
+ if(!row){row=mk('div','ui-toast-more');row.list=mk('button','btn ghost sm');const all=mk('button','btn ghost sm','Clear all');row.append(row.list,all);
+  row.list.onclick=()=>{T.all=!T.all;T.bypass=true;draw()};all.onclick=()=>{for(const i of [...T.items])if(i.kind!=='error'||i.seen)drop(i,true)}}   // an error nobody has read stays
+ row.list.textContent=T.all?'Show fewer':'Show '+rest+' more';row.list.setAttribute('aria-expanded',String(T.all));if(host.firstChild!==row)host.prepend(row)}
+function draw(){const host=toastHost(),was=new Map(T.items.filter(i=>i.box.isConnected).map(i=>[i,i.box.getBoundingClientRect().top]));
+ const p=choose();T.bypass=false;T.vis=p.vis;T.front=p.lead;
+ for(const it of p.live){it.shown=p.vis.includes(it);if(!it.shown){it.open=false;if(it.box.isConnected)Element.prototype.remove.call(it.box);continue}
+  paint(it,it!==p.lead&&!p.vis.some(o=>o!==it&&o.t.title===it.t.title))}        // two with the same first line both show their second
+ let at=null;for(const it of [...T.items].sort((a,b)=>b.id-a.id)){if(!it.shown&&!it.leaving)continue;if(it.box.parentElement!==host||it.box.nextElementSibling!==at)host.insertBefore(it.box,at);at=it.box}
+ listRow(host,p);for(const it of p.vis)if(!it.small&&!it.open)measure(it);
+ UI.toastPlace(true);
+ for(const it of p.vis){const y=was.get(it);if(y===undefined)move(it.box,calm()?{opacity:[0,1]}:{opacity:[0,1],transform:['translateY('+(T.top?-8:8)+'px)','none']},'settle','enter');
+  else if(!calm()){const d=y-it.box.getBoundingClientRect().top;if(Math.abs(d)>1)move(it.box,{transform:['translateY('+d+'px)','none']},'settle','move')}}}
+/* the clock: runs only while something shows, stands still while the tab is hidden or someone reads one */
+function tick(){if(T.timer)return;T.last=Date.now();T.timer=setInterval(()=>{const now=Date.now(),gone=Math.min(1000,now-T.last);T.last=now;
+  if(!T.items.length){clearInterval(T.timer);T.timer=0;T.ro?.disconnect();T.ro=null;return}
+  if(!$('#ui-toasts')){UI.toastHome();draw()}                   // the dialog it stood in was taken out of the page
+  const sig=$$('[data-toast-clear]').map(n=>{const r=n.getBoundingClientRect();return r.top+','+r.height}).join();if(sig!==T.sig){T.sig=sig;UI.toastPlace()}
+  if(document.hidden||reading())return;
+  for(const it of [...T.items])if(!it.leaving&&!stays(it)&&(it.left-=gone)<=0)drop(it,false)},250)}
+
 const toastRoom=(at,px)=>{const b=document.body;if(!b)return;if(at){b.dataset.toastRoom=at;b.style.setProperty('--toast-room',px+'px')}else if(b.dataset.toastRoom!==undefined){delete b.dataset.toastRoom;b.style.removeProperty('--toast-room')}};
-UI.toastPlace=()=>{const host=$('#ui-toasts');if(!host)return toastRoom();host.style.bottom=host.style.left=host.style.right='';host.toggleAttribute?.('data-fit',false);if(host.parentElement!==document.body||!host.firstChild)return toastRoom();const vh=document.documentElement.clientHeight||innerHeight;let own=host.getBoundingClientRect();if(!own.height)return toastRoom();const stays=!!host.querySelector('.ui-toast.error');if(own.top<vh/2)return toastRoom(stays&&'top',Math.ceil(own.height)+8);let lift=0,fit=null;for(const el of $$('[data-toast-clear]')){const r=el.getBoundingClientRect(),box=el.dataset?.toastClear==='box';if(!r.width||!r.height||r.bottom<vh*.75||r.top<vh*.3||(r.height>vh*.25&&!box)||r.right<=own.left||r.left>=own.right)continue;if(box)fit=r;lift=Math.max(lift,vh-r.top+8)}if(lift>vh-own.bottom){host.style.bottom=lift+'px';if(fit){host.toggleAttribute('data-fit',true);host.style.left=fit.left+'px';host.style.right=document.documentElement.clientWidth-fit.right+'px'}own=host.getBoundingClientRect()}toastRoom(stays&&'bottom',Math.ceil(own.height)+16)};
-if(typeof addEventListener==='function')addEventListener('resize',()=>UI.toastPlace());
-UI.toast=(message,undo,kind)=>{let host=$('#ui-toasts');if(!host){host=document.createElement('div');host.id='ui-toasts';host.className='ui-toasts';document.body.append(host)}(UI.overlay?.top()||document.body).append(host);clearTimeout(toastTimer);host.replaceChildren();const box=document.createElement('div');box.className='ui-toast'+(kind==='error'?' error':'');const text=document.createElement('span');text.setAttribute('role','status');text.textContent=message;box.append(text);if(undo){const b=document.createElement('button');b.type='button';b.className='btn sm';b.textContent=undo.label||'Undo';b.onclick=()=>{undo();host.replaceChildren();UI.toastPlace()};box.append(b)}const x=document.createElement('button');x.type='button';x.className='btn ghost sm';x.textContent='Dismiss';x.onclick=()=>{host.replaceChildren();UI.toastPlace()};box.append(x);host.append(box);UI.toastPlace();const expire=()=>{toastTimer=setTimeout(()=>{if(box.contains(document.activeElement)||(undo&&box.matches(':hover')))expire();else{box.remove();UI.toastPlace()}},5000)};if(kind!=='error')expire();return box};
+/* the pile gets `cap` pixels: the opened text scrolls in its box first, then the pile scrolls, from the title of the one in front */
+function fit(host,cap,jump){const it=T.items.find(i=>i.open&&i.shown),body=it?.r.body,at=host.scrollTop;host.style.maxHeight='';host.toggleAttribute?.('data-scroll',false);if(body)body.style.maxHeight='';
+ let need=host.scrollHeight||0;if(need<=cap)return;
+ if(body){const h=body.offsetHeight,room=Math.max(60,cap-(need-h));if(room<h)body.style.maxHeight=room+'px';need=host.scrollHeight;if(need<=cap)return}
+ host.style.maxHeight=cap+'px';host.toggleAttribute('data-scroll',true);
+ const f=T.front?.box,row=$('.ui-toast-more',host)?.offsetHeight||0;if(!jump||!f){host.scrollTop=at;return}
+ const top=f.offsetTop-row-8;host.scrollTop=T.front.open||f.offsetHeight+16>=cap-row?top:Math.max(0,Math.min(top,f.offsetTop+f.offsetHeight+8-cap))}
+UI.toastPlace=jump=>{const host=$('#ui-toasts');if(!host)return toastRoom();host.style.bottom='';const logRoom=px=>{const log=$('.chat-log');if(!log?.style)return;const end=log.scrollHeight-log.scrollTop-log.clientHeight<48;log.style.paddingBottom=px?px+'px':'';if(px&&end)log.scrollTop=log.scrollHeight};
+ const vh=document.documentElement.clientHeight||innerHeight,vv=window.visualViewport,kb=vv?Math.max(0,innerHeight-vv.height-vv.offsetTop):0,keys=kb>40&&!(vv.scale>1.05)?kb:0,most=Math.round((vh-keys)*.4);
+ if(host.parentElement!==document.body||!host.firstChild){if(host.firstChild){fit(host,most,jump);const row=host.nextElementSibling;host.style.setProperty('--row',(row?.offsetHeight||0)+'px')}logRoom(0);return toastRoom()}
+ fit(host,most,jump);let own=host.getBoundingClientRect();if(!own.height)return toastRoom();const keep=!!host.querySelector('.ui-toast:is(.error,[data-kind=warning],[data-kind=working])');
+ T.top=own.top<vh-own.bottom;if(T.top){logRoom(0);return toastRoom(keep&&'top',Math.ceil(own.height)+8)}
+ let lift=keys?keys+8:0,box=false;
+ for(const el of $$('[data-toast-clear]')){const r=el.getBoundingClientRect(),is=el.dataset?.toastClear==='box';if(typeof ResizeObserver==='function'&&T.items.length)(T.ro=T.ro||new ResizeObserver(()=>UI.toastPlace())).observe(el);
+  if(!r.width||!r.height||r.bottom<vh*.75-keys||r.right<=own.left||r.left>=own.right||(!is&&(r.top<vh*.3||r.height>vh*.25)))continue;if(is)box=true;lift=Math.max(lift,vh-r.top+8)}
+ if(lift>vh-own.bottom){host.style.bottom=lift+'px';const bar=$('.topbar')?.getBoundingClientRect?.(),free=vh-lift-8-(bar?.height&&bar.top>=0?bar.bottom:0);if(free<own.height)fit(host,Math.max(96,Math.min(most,free)),jump);own=host.getBoundingClientRect()}
+ logRoom(box?Math.ceil(own.height)+16:0);toastRoom(keep&&!box&&'bottom',Math.ceil(own.height)+16)};
+if(typeof addEventListener==='function'){addEventListener('resize',()=>{if(T.items.length)draw()});window.visualViewport?.addEventListener?.('resize',()=>UI.toastPlace());
+ /* before the dialog's own Escape (overlay.js): it closes the message that has the focus, not the dialog */
+ addEventListener('keydown',e=>{const it=T.items.find(i=>!i.leaving&&i.box.contains(e.target));if(!it)return;
+  if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();drop(it,true)}else if((e.key==='Enter'||e.key===' ')&&it.small&&e.target===it.r.text){e.preventDefault();front(it,true)}},true);
+ addEventListener('focusin',e=>{if(!e.target?.closest?.('#ui-toasts'))T.back=e.target})}
+document.addEventListener?.('DOMContentLoaded',()=>{if(!$('#ui-toasts'))document.body.append(toastHost())});   // there before the first message, so a screen reader hears it
 /* An action that draws its row again (or removes it) leaves the keyboard on nothing: the next Tab starts at the top. handBack
    gives it to the first of these that is there and on; a person who went on to something else keeps their place (ORCH-6733). */
 UI.handBack=(...to)=>{const at=document.activeElement;if(at&&at!==document.body&&at.isConnected&&!at.disabled)return false;const n=to.find(x=>x?.isConnected&&!x.disabled&&x.getClientRects().length);if(!n)return false;n.focus({preventScroll:true});/* only a person at the keyboard is taken to it; the page never jumps for the mouse */if(n.matches(':focus-visible'))n.scrollIntoView({block:'nearest'});return true};
@@ -30,7 +178,7 @@ UI.showLink=(value,title)=>{value=String(value);const d=document.createElement('
    (local time, " (2)" when taken). One place for the chat box and New ticket. */
 const pastedNames=new Set();
 UI.pastedFiles=event=>{const list=Array.from(event?.clipboardData?.files||[]);return list.map(f=>{if(!/^image\.[a-z0-9]+$/i.test(f.name||''))return f;const t=new Date(),pad=n=>String(n).padStart(2,'0'),ext=f.name.split('.').pop().toLowerCase(),base='Screenshot '+pad(t.getHours())+'-'+pad(t.getMinutes());let name=base+'.'+ext,n=2;while(pastedNames.has(name))name=base+' ('+n++ +').'+ext;pastedNames.add(name);return new File([f],name,{type:f.type,lastModified:f.lastModified})})};
-UI.copy=async value=>{if(await UI.copyText(value))UI.toast('Link copied');else UI.showLink(value)};
+UI.copy=async value=>{if(await UI.copyText(value))UI.toast('Link copied',null,'ok');else UI.showLink(value)};
 let openMenu=null;
 /* scope (overlay.js: the dialog the person is in): only a menu or select list inside it takes the Escape; one left open
    behind the modal (the gallery's open menu specimens) does not keep the dialog open (ORCH-2979) */

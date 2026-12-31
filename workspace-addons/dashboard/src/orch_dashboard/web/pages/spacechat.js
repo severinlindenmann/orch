@@ -251,7 +251,7 @@ async function scAnswer(b) {
   b.closest('.report-card')?.querySelectorAll('button').forEach(x => { x.disabled = true; });
   const r = await act('answer', {ticket:tid, question:qid, digest:q.digest, answer:b.dataset.answer});
   if (!r.ok) { window.orch.toast(r.text || 'The answer did not go. Try again.', 'error'); b.closest('.report-card')?.querySelectorAll('button').forEach(x => { x.disabled = false; }); return; }
-  window.orch.toast('Answered: ' + b.dataset.answer, 'ok');
+  window.orch.toast('Answered: ' + b.dataset.answer, 'ok', undefined, {name:b.dataset.answer});
   if (b.dataset.space) spaceLoad(b.dataset.space, true);
 }
 

@@ -4,6 +4,11 @@
   const P = {
     check: '<path d="M20 6 9 17l-5-5"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    // the signs of a notification (UI.notify, ORCH-6881)
+    'circle-check': '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    'circle-info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    'circle-alert': '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16h.01"/>',
+    'warning-sign': '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     filter: '<path d="M3 5h18l-7 8v6l-4-2v-4z"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',

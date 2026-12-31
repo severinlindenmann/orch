@@ -1019,7 +1019,7 @@ async function chatClick(event) {
     const {ticket, q, digest, answer} = control.dataset, id = 'answer-' + ticket + '-' + q;
     if (snapshot || chatUi.pending.has(id)) return;
     chatUi.pending.set(id, true); render();
-    if (await chatOperation('answer', {ticket, question:q, digest, answer}, 'Could not send your answer.')) window.orch.toast('Answered: ' + clean(answer), 'ok');
+    if (await chatOperation('answer', {ticket, question:q, digest, answer}, 'Could not send your answer.')) window.orch.toast('Answered: ' + clean(answer), 'ok', undefined, {name:clean(answer)});
     chatUi.pending.delete(id); render(); return;
   }
   if (action === 'move') return chatMove(control.dataset.id, control.dataset.to, control.dataset.label);

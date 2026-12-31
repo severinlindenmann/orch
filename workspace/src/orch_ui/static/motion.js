@@ -33,23 +33,8 @@
       row.addEventListener('animationend', () => row.classList.remove('needs-in'), {once:true});
       return true;
     },
-    toast(text, kind='info') {
-      let host = document.querySelector('.toasts');
-      if (!host) {host=document.createElement('div');host.className='toasts';host.setAttribute('role','group');host.setAttribute('aria-label','Notifications');document.body.append(host);}
-      host.replaceChildren();const item=document.createElement('div');item.className=`toast ${kind==='error'?'error':''}`;item.dataset.state='opening';item.setAttribute('role',kind==='error'?'alert':'status');
-      const mark=document.createElement('span');mark.innerHTML=window.icon?.(kind==='ok'?'check':kind==='error'?'stop':'note',16)||'';
-      const copy=document.createElement('span');copy.className='grow';copy.textContent=text;
-      const close=document.createElement('button');close.className='btn ghost icon sm';close.setAttribute('aria-label','Dismiss notification');close.innerHTML=window.icon?.('x',16)||'×';
-      let timer,remaining=4000,started=0,hovered=false,focused=false;
-      const dismiss=()=>{if(item.dataset.state==='closing')return;clearTimeout(timer);item.dataset.state='closing';setTimeout(()=>item.remove(),reduce()?0:200);};
-      const pause=()=>{clearTimeout(timer);if(started){remaining-=Date.now()-started;started=0;}};
-      const start=()=>{if(kind!=='error'&&!hovered&&!focused){clearTimeout(timer);started=Date.now();timer=setTimeout(dismiss,Math.max(0,remaining));}};
-      close.onclick=dismiss;item.append(mark,copy,close);
-      host.append(item);start();
-      item.onmouseenter=()=>{hovered=true;pause();};item.onmouseleave=()=>{hovered=false;start();};
-      item.onfocusin=()=>{focused=true;pause();};item.onfocusout=()=>{focused=false;start();};
-      return item;
-    },
+    /* the one notification (kit/components.js UI.notify, ORCH-6881); every page that loads this file loads that one too */
+    toast: (text, kind = 'info', undo, more) => window.UI?.toast?.(text, undo, kind, more),
     async skeleton(el, ms=900) {
       if(loading.has(el)) return;
       const token={shown:false};loading.set(el,token);el.setAttribute('aria-busy','true');

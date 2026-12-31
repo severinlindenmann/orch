@@ -34,12 +34,43 @@ dialog.ui-closing::backdrop{animation:ui-fade var(--ui-exit) reverse forwards}
 .ui-option{width:100%;text-align:left;display:block;white-space:normal;overflow-wrap:anywhere;padding:9px 10px;border:0;border-radius:5px;font:inherit;font-size:13px;color:inherit;background:transparent;cursor:pointer}
 .ui-option:hover,.ui-option:focus-visible{background:var(--surface-2,#f1f1f8);outline-offset:-2px}
 .ui-option[aria-selected=true]{background:var(--brand-soft,#173c33);font-weight:600}
-.ui-toasts{position:fixed;bottom:24px;right:24px;z-index:10000;width:max-content;max-width:min(380px,calc(100vw - 32px))}
-.ui-toast{display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid var(--border,#ddd);border-radius:10px;background:var(--surface,#fff);box-shadow:0 8px 30px #17203425;animation:ui-enter 150ms ease-out}
-.ui-toast [role=status]{max-width:500px;flex:1;min-width:0}
+/* Notifications (UI.notify, ORCH-6881): a pile of at most 400 px at the bottom right. UI.toastPlace sets its bottom and height. */
+.ui-toasts{position:fixed;bottom:24px;right:24px;z-index:10000;display:flex;flex-direction:column;gap:var(--s2);width:min(400px,calc(100vw - 32px));pointer-events:none;overscroll-behavior:contain}
+@media(max-width:720px){.ui-toasts{left:var(--s4);right:var(--s4);bottom:var(--s4);width:auto}}
+.ui-toasts[data-scroll]{overflow:hidden auto;pointer-events:auto}
+.ui-toasts>*{flex:none;pointer-events:auto}
+.ui-toast{position:relative;display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;align-items:start;padding:var(--s1) var(--s1) var(--s1) var(--s3);border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--surface-2);box-shadow:var(--lift-shadow);color:var(--text);text-align:left}
+.ui-toast.error{border-color:var(--danger)}
+.ui-toast-ic{grid-area:1/1;display:grid;place-items:center;height:20px;margin-top:6px;color:var(--info)}
+.ui-toast[data-kind=done] .ui-toast-ic{color:var(--success)}.ui-toast[data-kind=warning] .ui-toast-ic{color:var(--warning)}.ui-toast.error .ui-toast-ic{color:var(--danger)}
+.ui-toast-text{grid-area:1/2;min-width:0;padding:6px 0 6px var(--s3);border-radius:var(--radius)}
+.ui-toast-text[role=button]{cursor:pointer}
+.ui-toast-head{display:flex;align-items:flex-start;gap:var(--s2)}
+.ui-toast-title{margin:0;min-width:0;font-weight:500;line-height:20px;overflow-wrap:anywhere}
+.ui-toast-title,.ui-toast-detail{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ui-toast-detail{-webkit-line-clamp:3;margin-top:2px;line-height:20px;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.ui-toast-log{font:12px/18px var(--font-mono)}
+.ui-toast [hidden]{display:none}
+.ui-toast[data-small] .ui-toast-title{display:block;white-space:nowrap;text-overflow:ellipsis}
+.ui-toast[data-open] :is(.ui-toast-title,.ui-toast-detail:not([hidden])){display:block;overflow:visible}
+.ui-toast[data-open] .ui-toast-body{overflow:hidden auto;padding-right:var(--s2)}
+.ui-toast-acts{grid-area:1/3;display:flex;align-items:center;gap:var(--s1);min-width:0;padding-left:var(--s3)}
+.ui-toast[data-stack] .ui-toast-text{grid-area:1/2/2/4}
+.ui-toast[data-stack] .ui-toast-acts{grid-area:2/2/3/5;flex-wrap:wrap;padding-left:var(--s1)}
+.ui-toast[data-stack] .ui-toast-acts>:last-child:not([aria-expanded]+.btn){margin-left:auto}
 .ui-toast .btn{flex:none;white-space:nowrap}
-/* ORCH-6586: above the page's message box it is as wide as the box (UI.toastPlace) */
-.ui-toasts[data-fit]{width:auto;max-width:none}.ui-toasts[data-fit] [role=status]{max-width:none}
+.ui-toast-x{grid-area:1/4}
+@media(max-width:720px){html:not([data-window=wide]) .ui-toast-ic{margin-top:12px}html:not([data-window=wide]) .ui-toast-text{padding-block:12px}html:not([data-window=wide]) .ui-toast[data-stack] .ui-toast-text{padding-bottom:6px}}   /* the buttons are 44 px high there */
+.ui-toast-bar{position:absolute;inset:auto 0 0;height:3px;border-radius:0 0 var(--radius-card) var(--radius-card);background:var(--surface-3);overflow:hidden}
+.ui-toast-bar>span{display:block;height:100%;background:var(--brand);transition:width var(--dur-base) var(--ease-move)}
+/* "Show 3 more" and Clear all; the opened list scrolls under it */
+.ui-toast-more{position:sticky;top:0;z-index:1;align-self:flex-end;display:flex;justify-content:space-between;border:1px solid var(--border);border-radius:99px;background:var(--surface)}
+.ui-toast-more:has([aria-expanded=true]){align-self:stretch;border-color:var(--border-strong);border-radius:var(--radius)}
+/* in a dialog: part of it, right above its buttons, and both stay in view while the dialog scrolls */
+#ui-toasts[data-in-dialog]{position:sticky;inset:auto;bottom:var(--row,0px)!important;z-index:2;width:auto;margin:var(--s3) 0 0}
+dialog #ui-toasts[data-in-dialog]:not(:empty)+.actions{position:sticky;bottom:0;z-index:2;margin-top:0;padding-top:var(--s3);background:var(--surface)}
+#ui-toasts[data-in-dialog]:empty{display:none}
+@media(prefers-reduced-motion:reduce){.ui-toast-bar>span{transition:none}}
 /* ORCH-2485: room for an error toast that stays (UI.toastPlace sets it): at the end of the page (inside it, so the shell
    and its side menu grow with it), so its last control scrolls clear above the toast; above the page when the toast
    sits at the top */
