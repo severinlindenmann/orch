@@ -586,6 +586,11 @@ def start(
 
         manager.before_start(root, tid, by, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
+    from orch import phone_first  # loaded only by a start (ORCH-2929)
+
+    # ORCH-6910: asked before anything is claimed: a claim ends "no helper has worked it yet"
+    # It takes no new place; an add-on's wait (Usage, Monitor) still holds it, unlike over_limit.
+    phone = not _prepare and not over_limit and phone_first.waiting(root, tid) and phone_first.room(root)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
     if not may:
@@ -603,6 +608,10 @@ def start(
         runs_live.MANAGER_BY,
     ):  # an explicit start (any caller) ends a person's stop hold
         runs_live.clear_held(root, tid)
+    if not _prepare:
+        from orch import restartcut
+
+        restartcut.tell(root, tid)  # ORCH-6868
     worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run; never waits, never raises
     from orch import health
 
@@ -791,6 +800,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
+            phone=phone,
             start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over, _retry_of),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
@@ -809,7 +819,7 @@ def start(
     # a one-step helper holds a place too (ORCH-1677): it waits in line like a live start (ORCH-4929: for the
     # same reasons). Prepare was asked already (start_prepare); input for a helper at work and the Chat pass.
     passes = _prepare or runs.snapshot(root, tid).held or tickets.is_general(root, tid)
-    free = over_limit or tickets.is_manager(root, tid)
+    free = over_limit or phone or tickets.is_manager(root, tid)
     hold = None if passes else runs_live.may_start(root, tid, by, free=free)
 
     def in_line(why: str | None = None) -> None:
@@ -830,7 +840,7 @@ def start(
         allow = []
     # ORCH-2502: a start no person made waits in line at orch's own limit, on a busy computer, or right
     # behind another such start (runs_live.auto_hold); looked at and claimed by one process at a time
-    with runs_live.auto_place(root, tid, by, in_line, skip=passes or free):
+    with runs_live.auto_place(root, tid, by, in_line, skip=passes or (free and not phone), phone=phone):
         before = tickets.load(root, tid)
         rec, copy_notes = runs.claim_routed(
             root,
@@ -1372,7 +1382,7 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
     if current.get("guard") is not None:  # wait out a check under way before the claim goes
         current["guard"].acquire(timeout=30)  # longer than the worst check: lock wait 10 s + tmux 5 x 3 s
     with contextlib.suppress(Exception):
-        runs.release(root, tid, run)
+        runs.release(root, tid, run, signalled=True)
 
 
 STDIN_NOTICE = "Reading additional input from stdin"  # a tool's notice when stdin is not a terminal
@@ -1750,7 +1760,9 @@ def _wrap(
             and not rec.get("prepare") and not crashed and sandbox.may_go_on(root, tid)
             and not (rc == 127 and out.startswith(runs.NOT_STARTED))
         )  # fmt: skip
-        if runs.release(root, tid, run, keep_if_pending=drain, failed=why is not None)["released"]:
+        killed = (rc < 0 or rc in crashstop.SIGNAL_CODES) and not flags.get("hung")
+        over = runs.release(root, tid, run, keep_if_pending=drain, failed=why is not None, signalled=killed)
+        if over["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, keystart.end_line(credit, key["turns"]), f"agent:{name}")
@@ -2003,8 +2015,9 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
             elif rc > 0 and rc not in crashstop.SIGNAL_CODES and tend.limit_of(root, now) is None:
                 crashstop.note(root, tid, now.get("started_at"), f"agent:{name}")
     again = bool(now and now["run"] == run and now.get("restart") and now.get("live_retry"))
+    killed = rc < 0 or rc in crashstop.SIGNAL_CODES
     runs.release(
-        root, tid, run, failed=failed
+        root, tid, run, failed=failed, signalled=killed
     )  # input still waiting stays in the pending file for the next start
     # no agent reads what waits now: Ready, the input stays queued (the automation host may start the next)
     runs.settle(root, tid, f"agent:{name}", say=said is None, ignore_input=True)

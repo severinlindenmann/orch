@@ -1,5 +1,5 @@
 {
- "about": "ORCH-5809: the copy of a push's words (contracts/msgsig.md 'Push copy'). copy is what the workspace seals for message, and the only thing the relay lets ride for it. Replayed by relay/tests/push_copy.rs and workspace/tests/test_push_copy.py.",
+ "about": "ORCH-5809: the copy of a push's words (contracts/msgsig.md 'Push copy'). copy is what the workspace seals for message, and the only thing the relay lets ride for it. Replayed by relay/tests/push_copy.rs and workspace/tests/test_push_copy.py. groups (ORCH-6914): lines of a group. copy = what goes to a relay that serves push_group, older = the copy to an older relay (null = none); push = the relay's payload fields; names = what the device calls the workspaces it knows; title and body = what it shows. Replayed by the phone app and relay/web/sw.test.js too.",
  "cases": [
   {
    "name": "question with details",
@@ -105,6 +105,316 @@
     "summary": "Done: Faster export",
     "update_title": "Done"
    }
+  }
+ ],
+ "groups": [
+  {
+   "name": "a member reports to the person",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-31T10:00:00Z",
+    "id": "m_group00000000001",
+    "kind": "message",
+    "subtype": "update",
+    "summary": "We bring four lamps",
+    "ticket": {
+     "id": "t_market01",
+     "owner": "ws_abcdefghij",
+     "key": "STU-3"
+    },
+    "body": {
+     "group": {
+      "id": "grp_t_market01",
+      "host": "ws_abcdefghij",
+      "title": "Market day",
+      "members": [
+       {
+        "ws": "ws_abcdefghij",
+        "name": "Studio"
+       },
+       {
+        "ws": "ws_archive001",
+        "name": "Archive"
+       }
+      ],
+      "seq": 7
+     },
+     "by": "ws_archive001",
+     "via": "helper",
+     "origin": {
+      "id": "m_origin0000000001",
+      "from": "ws_archive001",
+      "at": "2026-12-31T10:00:00Z"
+     },
+     "update": {
+      "kind": "result",
+      "title": "Lamps"
+     }
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000001",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "message",
+    "summary": "We bring four lamps",
+    "update_title": "Lamps",
+    "group": {
+     "title": "Market day",
+     "ws": "ws_archive001",
+     "name": "Archive"
+    }
+   },
+   "older": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000001",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "message",
+    "summary": "We bring four lamps",
+    "update_title": "Lamps"
+   },
+   "push": {
+    "type": "text",
+    "key": "STU-3"
+   },
+   "names": {
+    "ws_abcdefghij": "Studio"
+   },
+   "title": "Archive in “Market day”",
+   "body": "STU-3 · Lamps: We bring four lamps"
+  },
+  {
+   "name": "the device knows the writer under its own name",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-31T10:00:00Z",
+    "id": "m_group00000000001",
+    "kind": "message",
+    "subtype": "update",
+    "summary": "We bring four lamps",
+    "ticket": {
+     "id": "t_market01",
+     "owner": "ws_abcdefghij",
+     "key": "STU-3"
+    },
+    "body": {
+     "group": {
+      "id": "grp_t_market01",
+      "host": "ws_abcdefghij",
+      "title": "Market day",
+      "members": [
+       {
+        "ws": "ws_abcdefghij",
+        "name": "Studio"
+       },
+       {
+        "ws": "ws_archive001",
+        "name": "Archive"
+       }
+      ],
+      "seq": 7
+     },
+     "by": "ws_archive001",
+     "via": "helper",
+     "origin": {
+      "id": "m_origin0000000001",
+      "from": "ws_archive001",
+      "at": "2026-12-31T10:00:00Z"
+     },
+     "update": {
+      "kind": "result",
+      "title": "Lamps"
+     }
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000001",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "message",
+    "summary": "We bring four lamps",
+    "update_title": "Lamps",
+    "group": {
+     "title": "Market day",
+     "ws": "ws_archive001",
+     "name": "Archive"
+    }
+   },
+   "older": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000001",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "message",
+    "summary": "We bring four lamps",
+    "update_title": "Lamps"
+   },
+   "push": {
+    "type": "text",
+    "key": "STU-3"
+   },
+   "names": {
+    "ws_abcdefghij": "Studio",
+    "ws_archive001": "Old papers"
+   },
+   "title": "Old papers in “Market day”",
+   "body": "STU-3 · Lamps: We bring four lamps"
+  },
+  {
+   "name": "the host writes",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-31T10:00:00Z",
+    "id": "m_group00000000002",
+    "kind": "message",
+    "subtype": "update",
+    "summary": "The day is on Friday",
+    "ticket": {
+     "id": "t_market01",
+     "owner": "ws_abcdefghij",
+     "key": "STU-3"
+    },
+    "body": {
+     "group": {
+      "id": "grp_t_market01",
+      "host": "ws_abcdefghij",
+      "title": "Market day",
+      "members": [
+       {
+        "ws": "ws_abcdefghij",
+        "name": "Studio"
+       },
+       {
+        "ws": "ws_archive001",
+        "name": "Archive"
+       }
+      ],
+      "seq": 7
+     },
+     "by": "ws_abcdefghij",
+     "via": "helper",
+     "origin": {
+      "id": "m_origin0000000001",
+      "from": "ws_abcdefghij",
+      "at": "2026-12-31T10:00:00Z"
+     },
+     "to_person": true
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000002",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "message",
+    "summary": "The day is on Friday",
+    "group": {
+     "title": "Market day",
+     "ws": "ws_abcdefghij",
+     "name": "Studio"
+    }
+   },
+   "older": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000002",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "message",
+    "summary": "The day is on Friday"
+   },
+   "push": {
+    "type": "text",
+    "key": "STU-3"
+   },
+   "names": {
+    "ws_abcdefghij": "Studio"
+   },
+   "title": "Studio in “Market day”",
+   "body": "STU-3 · The day is on Friday"
+  },
+  {
+   "name": "a member's plain line rings as news, names only",
+   "message": {
+    "schema": "orch.msg/2",
+    "from": "ws_abcdefghij",
+    "to": "person",
+    "created_at": "2026-12-31T10:00:00Z",
+    "id": "m_group00000000003",
+    "kind": "state",
+    "subtype": "ticket",
+    "ticket": {
+     "id": "t_market01",
+     "owner": "ws_abcdefghij",
+     "key": "STU-3"
+    },
+    "state": {
+     "rev": 4,
+     "at": "2026-12-31T10:00:00Z",
+     "ticket_view": {
+      "title": "Market day",
+      "status": "active",
+      "running": false,
+      "checklist": [],
+      "done": 0,
+      "total": 0,
+      "attachments": [],
+      "history_tail": [
+       {
+        "at": "2026-12-31T10:00:00Z",
+        "who": "Severin",
+        "role": "person",
+        "text": "Who brings lamps?",
+        "chat": true,
+        "id": "m_line000000000001"
+       },
+       {
+        "at": "2026-12-31T10:00:00Z",
+        "who": "Archive",
+        "role": "agent",
+        "text": "Group: We bring four lamps",
+        "chat": true,
+        "id": "m_line000000000002",
+        "member": {
+         "ws": "ws_archive001",
+         "name": "Archive"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "copy": {
+    "schema": "orch.push/1",
+    "id": "m_group00000000003",
+    "from": "ws_abcdefghij",
+    "created_at": "2026-12-31T10:00:00Z",
+    "kind": "state",
+    "group": {
+     "title": "Market day",
+     "ws": "ws_archive001",
+     "name": "Archive"
+    }
+   },
+   "older": null,
+   "push": {
+    "type": "text",
+    "key": "STU-3",
+    "news": 1
+   },
+   "names": {
+    "ws_abcdefghij": "Studio"
+   },
+   "title": "Archive in “Market day”",
+   "body": "News in STU-3"
   }
  ]
 }

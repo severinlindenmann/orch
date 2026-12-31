@@ -87,6 +87,27 @@ def test_a_refused_answer_stays_refused_and_a_real_one_counts(work, empty, ticke
     assert _counts(empty, tid) == want
 
 
+def test_orch_6912_a_ticket_that_comes_back_on_the_second_run_keeps_its_refused_answer(work, empty, ticket):
+    """Its file was missing at the restore; since then the sandbox was on and off, which takes in what stands here."""
+    root, tid, real, forged = ticket
+    _on(root)
+    tickets.answer(root, tid, real, "Yes", ME, "dashboard")
+    _forge(root, tid, forged)
+    target, code = made(work)
+    part = safecopy._part(target, safecopy.Box(code).name(tickets.ticket_path(root, tid).read_bytes()))
+    blob = part.read_bytes()
+    part.unlink()
+    safecopy.restore(empty, work[2], code, rest=True)
+    assert not tickets.ticket_path(empty, tid).exists()
+    startnote._answers_change(empty, dict.clear)  # what orch noted for the ticket is gone by now
+    _on(empty)
+    _on(empty, "off")
+    part.write_bytes(blob)
+    assert safecopy.restore(empty, work[2], code)["tickets"] == 1
+    _on(empty)
+    assert _counts(empty, tid) == {real: True, forged: False}
+
+
 def test_it_stays_refused_in_the_copy_of_the_copy_and_when_nothing_changed_since_the_last_day(
     work, empty, ticket, tmp_path
 ):

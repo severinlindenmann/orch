@@ -16,7 +16,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import msgsummary, net, phone_view, relay, runs, runs_live, startnote, tickets
+from orch import msgsummary, net, phone_view, relay, runs, runs_live, runs_switch, startnote, tickets
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -673,7 +673,7 @@ def _ask_model(root: Path, gid: str, cid: str | None, text: str, files: int) -> 
     run_model, _how = chatlist.model_for(choice, text, files)
     with contextlib.suppress(Exception):  # the message goes out on the model the helper has
         chatlist.keep_next_model(root, run_model)
-        runs_live.want_model(root, gid, run_model)
+        runs_switch.want_model(root, gid, run_model)
     return run_model
 
 

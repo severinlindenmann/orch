@@ -23,6 +23,8 @@ const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
 const text=()=>d.querySelector('#app').textContent,app=()=>d.querySelector('#app');
 const click=el=>{assert.ok(el,'click target exists');el.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true}))};
+// A wait that never ends lets node leave with 0: a run that did not reach its last line is a failure.
+let ended=false;process.on('exit',c=>{if(!c&&!ended){console.error('Stopped before the last check: something still waits for an answer.');process.exitCode=1}});
 let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
 (async()=>{try{
  await settle();
@@ -257,10 +259,10 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  w.portalDemo.messages[0].body={text:'A refreshed message'};const old=d.querySelector('[data-msg=m_phone]');
  await api.refreshVisible();
  check('PFX-01 visible refresh commits new data after loading',()=>{assert.ok(requests>0);assert.match(text(),/A refreshed message/);assert.ok(!old.isConnected)});
- let release;w.fetch=(...args)=>new Promise(resolve=>{release=()=>resolve(demoFetch(...args))});
+ const held=[],free=()=>held.splice(0).forEach(f=>f()),hold=(...args)=>{requests++;return new Promise(resolve=>{held.push(()=>resolve(demoFetch(...args)))})};w.fetch=hold; // a page asks for several lists at once: all are held and let go
  const before=d.querySelector('#app').innerHTML,pending=api.refreshVisible();
  check('PFX-01 keeps current content while waiting',()=>assert.equal(d.querySelector('#app').innerHTML,before));
- d.dispatchEvent(new w.Event('input',{bubbles:true}));w.fetch=demoFetch;release();await pending;
+ d.dispatchEvent(new w.Event('input',{bubbles:true}));w.fetch=demoFetch;free();await pending;
  check('PFX-01 intervening edits discard a refresh',()=>assert.equal(d.querySelector('#app').innerHTML,before));
  w.fetch=async()=>{throw Error('offline')};await api.refreshVisible();
  check('PFX-01 failure keeps data and gives next step',()=>{assert.equal(d.querySelector('#app').innerHTML,before);assert.match(d.querySelector('#upd').textContent,/Could not refresh.*Try again/)});
@@ -276,10 +278,10 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  requests=0;w.dispatchEvent(new w.Event('focus'));await settle();
  check('PFX-01 focus return refreshes the visible page',()=>assert.ok(requests>0));
  // A second tick must not duplicate the in-flight request; navigation owns the next screen.
- let unblock;requests=0;w.fetch=(...args)=>{requests++;return new Promise(resolve=>{unblock=()=>resolve(demoFetch(...args))})};
- const racing=api.refreshVisible();await api.refreshVisible();
- check('PFX-01 overlapping triggers share one in-flight refresh',()=>assert.equal(requests,1));
- w.fetch=demoFetch;w.history.replaceState(null,'','#config');await api.route();const configBefore=text();unblock();await racing;
+ requests=0;w.fetch=hold;
+ const racing=api.refreshVisible(),asked=requests;await api.refreshVisible();
+ check('PFX-01 overlapping triggers share one in-flight refresh',()=>{assert.ok(asked>0);assert.equal(requests,asked)});
+ w.fetch=demoFetch;w.history.replaceState(null,'','#config');await api.route();const configBefore=text();free();await racing;
  check('PFX-01 navigation rejects a late refresh result',()=>{assert.equal(text(),configBefore);assert.match(text(),/Shared tools/)});
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await go('overview');
  check('ORCH-3440 overview: four counts, one Needs you list with a button each, busiest connections; no big table',()=>{
@@ -558,7 +560,29 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-6749 What changed shows all of it above Use the new one',()=>{assert.ok(byText(dlg(),'button','Use the new one'));assert.ok(boxes().length>1);assert.ok(boxes().every(b=>b.classList.contains('full')),boxes().map(b=>b.className).join())});
   check('ORCH-6749 a full box in a panel has no height limit',()=>assert.match(read('relay/web/style.css'),/\n\.sheet \.copy-box\.full\{max-height:none\}/));
   click(byText(dlg(),'button','Close'));await wait();}
- let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
+ // ORCH-6917: only the admin can sign in again, so the Overview says which shared sign-in ended.
+ {const demo=w.portalDemo,needs=()=>d.querySelector('#needs'),row=()=>[...needs().querySelectorAll('.needs-row')].find(r=>/sign-in/.test(r.textContent)),teams=demo.teams,real=w.fetch;
+  demo.seedTeam('problem');demo.teams[0].workspaces=['ws_demo_a'];await go('overview');
+  check('ORCH-6917 overview: an ended shared sign-in stands under Needs you, with a button to its page',()=>{assert.ok(row(),'row');assert.equal(row().querySelector('h3').textContent,'acme-wiki asks for a new sign-in');
+   assert.equal(row().querySelector('p').textContent,'Helpers in 1 workspace go on without it');assert.equal(byText(row(),'a','Open').getAttribute('href'),'#config?server=acme-wiki');assert.doesNotMatch(needs().textContent,/Nothing needs you/)});
+  demo.teams[0].on=false;await go('overview');check('ORCH-6917 overview: one the admin stopped asks for nothing',()=>assert.equal(row(),undefined));
+  demo.seedTeam('ok');await go('overview');check('ORCH-6917 overview: a sign-in that works is not listed',()=>assert.equal(row(),undefined));
+  w.fetch=async(url,...rest)=>new w.URL(url,w.location.href).pathname==='/admin/api/mcp-shared'?{status:500,ok:false,text:async()=>'{}'}:real(url,...rest);await go('overview');
+  check('ORCH-6917 overview: shared sign-ins that could not be read are an error row with Try again',()=>{const r=needs().querySelector('[data-load-error=teams]');assert.match(r.textContent,/Shared sign-ins could not be loaded/);assert.ok(byText(r,'button','Try again'));assert.doesNotMatch(needs().textContent,/Nothing needs you/)});
+  w.fetch=real;demo.teams=teams}
+ // ORCH-6917: on a slow line each question is a wait: the page asks for what every page needs in one go.
+ {const real=w.fetch,asked=[],held=[];
+  w.fetch=(url,...rest)=>new Promise((yes,no)=>{asked.push(new w.URL(url,w.location.href).pathname.replace('/admin/api',''));held.push(()=>real(url,...rest).then(yes,no))});
+  w.history.replaceState(null,'','#groups');const done=api.route();const first=[...asked];
+  check('ORCH-6917 the lists every page needs are asked for at the same time',()=>{for(const p of ['/workspaces','/phones','/groups','/subscribers'])assert.ok(first.includes(p),p+' in the first go, asked: '+first.join())});
+  w.fetch=real;held.forEach(f=>f());await done;await settle();check('ORCH-6917 the page shows once they are there',()=>assert.ok(d.querySelector('tr[data-list-row=g_work]')))}
+ // ORCH-6917: Undo in a group's window puts the switch back and leaves the window open.
+ {await go('groups');click(d.querySelector('tr[data-list-row=g_work] td'));await wait();const x=dlg(),talk=()=>x.querySelector('input[name=talk]');
+  flip(talk());await wait();await settle();assert.equal(w.portalDemo.groups[0].talk,false);click(byText(toasts.at(-1),'button','Undo'));await wait();await settle();
+  check('ORCH-6917 Undo in a group keeps its window open, with the switch as it was',()=>{assert.equal(w.portalDemo.groups[0].talk,true);assert.equal(dlg(),x);assert.ok(x.open);assert.equal(talk().checked,true);assert.match(w.location.hash,/open=g_work/);assert.match(toastText(),/Undone/)});
+  flip(talk());await wait();await settle();const t=toasts.at(-1);x.close();await wait();click(byText(t,'button','Undo'));await wait();await settle();
+  check('ORCH-6917 Undo after the window was closed draws the page again',()=>{assert.equal(w.portalDemo.groups[0].talk,true);assert.equal(dlg(),undefined);assert.match(d.querySelector('tr[data-list-row=g_work]').textContent,/All members/)})}
+ w.fetch=hold;const late=api.route();api.signOut();w.fetch=demoFetch;free();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
@@ -569,6 +593,6 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.equal(api.plainError(Object.assign(Error('That name is taken.'),{status:409})),'That name is taken.');
   const nav=[...d.querySelectorAll('#nav .nav-item')].map(x=>x.textContent);assert.ok(nav.includes('Wake-up links')&&nav.includes('Message feeds'),nav.join());assert.ok(!nav.some(t=>/Webhook|Subscriber/.test(t)));
  });
- console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
+ ended=true;console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
  }finally{dom.window.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
