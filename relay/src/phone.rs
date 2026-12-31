@@ -730,7 +730,7 @@ async fn blob(
                WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr AND (m.stored_at>=?3 OR {})
                  AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value
                    WHERE f.dev=1 OR EXISTS(SELECT 1 FROM ticket_snaps t WHERE t.seq=f.seq AND t.to_addr='person')))",
-                crate::feed::open_ask("m", "?5")), // the pictures of a question the feed shows (ORCH-6634)
+                crate::feed::open_ask("m", "?3", "?5")), // the pictures of a question the feed shows (ORCH-6634)
             params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), reads.since, reads.ids_json(), fmt_time(reads.since)],
             |r| r.get(0),
         )?;

@@ -141,3 +141,46 @@ def test_connecting_again_with_the_same_id_changes_no_waiting_message(proj, run,
     assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
     assert not (proj / ".orch/secrets" / relay_relink.EARLIER).exists()
     assert relay_relink.remake(proj, {"id": "m_00000000000000aa", "from": WS}) is None
+
+
+def test_a_waiting_file_asks_to_be_sent_again(proj, rel, studio):
+    """The relay keeps an uploaded file for the workspace that uploaded it: the old link."""
+    body = {"blob_id": "b_0000000000000001", "name": "lamp.pdf", "size": 3, "sha256": "0" * 64}
+    m = _queue(proj, msgtrust.seal_outgoing(proj, relay._build_message(proj, PEER, "file", body)))
+    studio()
+    assert m["id"] not in [x["id"] for x in rel.sent]
+    assert relay.not_sent(proj)[m["id"]] == relay_relink.FILE
+
+
+def test_a_damaged_file_never_holds_back_the_messages_behind_it(proj, run, rel, studio):
+    bad = {"schema": "orch.msg/2", "id": "m_00000000000000b1", "from": OLD, "to": PEER, "kind": "command"}
+    _queue(proj, {**bad, "chat": commands.general_chat(OLD), "command": {"params_sha256": "x"}})
+    out = json.loads(run("relay", "send", PEER, "Behind it", "--json")[1])
+    studio()
+    assert out["id"] in [x["id"] for x in rel.sent]
+    assert relay.not_sent(proj)[bad["id"]] == relay_relink.NOT_OURS
+
+
+def test_a_key_that_cannot_be_read_right_now_loses_no_message(proj, run, rel, studio, monkeypatch):
+    out = json.loads(run("relay", "send", PEER, "Please check the lamps", "--json")[1])
+    path = proj / ".orch/secrets/relay.json"
+    old = json.loads(path.read_text())
+    relay_relink.net.write_json(path, {**old, "workspace": WS}, True)
+    relay_relink.note(proj, old)
+
+    def locked(root):
+        raise relay.Refused("The key store is busy.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(signkey, "public_key", locked)
+        assert relay.resend_outbox(proj)["waiting"] == [out["id"]]
+    assert [x["id"] for x in relay.outbox_list(proj)] == [out["id"]]
+    studio()
+    assert out["id"] in [x["id"] for x in rel.sent]
+
+
+def test_a_message_the_relay_took_under_the_old_link_is_not_called_lost(proj, run, rel, studio):
+    out = json.loads(run("relay", "send", PEER, "Order twelve lamps", "--json")[1])
+    rel.sent.append({"id": out["id"], "from": OLD})  # taken, but its answer never came back
+    studio()
+    assert relay.not_sent(proj)[out["id"]] == relay_relink.MAYBE

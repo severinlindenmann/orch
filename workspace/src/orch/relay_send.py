@@ -536,7 +536,9 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["problem"] = str(e)  # not the network: needs fixing before anything goes out
                     _set_problem(root, res["problem"])
                 break
-            e = relay._said_no(root, m["id"], m.get("to"), e, queued=True)
+            from orch import relay_relink
+
+            e = relay._said_no(root, m["id"], m.get("to"), relay_relink.twice(root, e), queued=True)
             res["dropped"].append(
                 {
                     "id": m["id"],

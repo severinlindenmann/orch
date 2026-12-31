@@ -25,6 +25,15 @@ GROUP_LINE = (
     "This workspace was linked again while this group line waited, and the group knows it by its old link. "
     "Once it is back in the group, write the line again."
 )
+FILE = (
+    "This workspace was linked again while this file waited, and the relay kept it for the old link. "
+    "Send it again."
+)
+MAYBE = (
+    "It was sent just before this workspace was linked again and may have arrived. "
+    "Look there before you repeat it."
+)
+NO_KEY = "This workspace's signing key could not be read right now. orch tries again."
 NOT_OURS = (
     "This workspace was linked again while it waited, and orch could not check who wrote it. Send it again."
 )
@@ -76,7 +85,32 @@ def _own_chat(root: Path, chat, ticket, old: str, new: str):
     return chat
 
 
+def twice(root: Path, e: Refused) -> Refused:
+    """The relay says it has this message id already. After a new link that can be the same message, taken
+    under the old one: its words must not make the person send a task a second time."""
+    if getattr(e, "status", None) != 409 or not _links(root):
+        return e
+    err = Refused(MAYBE)
+    err.status = 409
+    return err
+
+
+def _later() -> Refused:
+    err = Refused(NO_KEY)
+    err.unchecked = True  # nothing is wrong with the message: it waits (relay_send._flush_outbox)
+    return err
+
+
 def remake(root: Path, msg: dict) -> dict | None:
+    """`_remake`; a file that is no whole message (damaged, written by hand) is refused, never a crash that
+    keeps every message behind it waiting."""
+    try:
+        return _remake(root, msg)
+    except (KeyError, TypeError, AttributeError, ValueError) as e:
+        raise Refused(NOT_OURS) from e
+
+
+def _remake(root: Path, msg: dict) -> dict | None:
     """The waiting message `msg` as this workspace sends it now. None: it already names this workspace. Raises
     Refused, in words for the person, when it cannot go out under the new link."""
     from orch import commands, msgtrust, relay, signkey
@@ -91,24 +125,30 @@ def remake(root: Path, msg: dict) -> dict | None:
     said = {k: v for k, v in msg.items() if k != "envelope"}
     signed = None
     if env is not None:
+        try:
+            pub = signkey.public_key(root)
+        except Refused:
+            pub = None
+        if pub is None:
+            raise _later()
         try:  # only what our own key signed is signed again, read from the signed bytes
             e = msgsig.read_envelope(env)
-            pub = signkey.public_key(root)
             signed = msgsig.read_strict_json(e.signed)
             ours = (
-                pub is not None
-                and e.key_id == msgsig.key_id(pub)
+                e.key_id == msgsig.key_id(pub)
                 and msgsig.verify_raw(pub, msgsig.signature_input("msg", e.signed), e.sig)
                 and signed.get("from") == old
                 and signed.get("id") == msg.get("id")
             )
-        except (msgsig.SigError, ValueError, AttributeError, Refused):
+        except (msgsig.SigError, ValueError, AttributeError):
             ours = False
         if not ours:
             raise Refused(NOT_OURS)
     body = (signed or said).get("body")
     if isinstance(body, dict) and isinstance(body.get("group"), dict):
         raise Refused(GROUP_LINE)
+    if (signed or said).get("type") == "file" or (signed or said).get("attachments"):
+        raise Refused(FILE)
     if v2:
         if signed is not None:  # the host's `seq` stands outside the signed bytes (msgtrust.seal_v2)
             said = {**signed, **({"seq": msg["seq"]} if "seq" in msg else {})}
@@ -116,11 +156,20 @@ def remake(root: Path, msg: dict) -> dict | None:
         out["chat"] = _own_chat(root, said.get("chat"), said.get("ticket"), old, me)
         if commands.is_command(out) and "params_sha256" in (out.get("command") or {}):
             out["command"]["params_sha256"] = commands.params_sha(out)  # an Allow is bound to the chat too
-        return msgtrust.seal_v2(root, out) if signed is not None else out
+        try:
+            sealed = msgtrust.seal_v2(root, out) if signed is not None else out
+        except Refused:
+            raise _later() from None
+        if signed is not None and "envelope" not in sealed:
+            raise _later()
+        return sealed
     out = _renamed(said, old, me)
     if signed is None:
         return out
-    fresh = msgtrust.sign_again(root, env, _renamed(signed, old, me))
+    try:
+        fresh = msgtrust.sign_again(root, env, _renamed(signed, old, me))
+    except Refused:
+        raise _later() from None
     if fresh is None:
         raise Refused(NOT_OURS)
     if out.get("type") == "question":

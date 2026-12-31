@@ -321,7 +321,7 @@ pub fn ms_feed(c: &Value) -> Value {
                 s(r, "kind") == "state"
                     && s(r, "subtype") == "item"
                     && r["state"]["of"] == m["id"]
-                    && r["state"]["value"] != "open"
+                    && !["open", "read"].contains(&s(&r["state"], "value"))
             })
     };
     for (i, m) in all.iter().copied().enumerate() {

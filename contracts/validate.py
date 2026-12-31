@@ -2478,7 +2478,7 @@ def ms_feed(c):
     dev = c["device"]
     rows = []
     settled = {m["state"]["of"] for m in c["rows"][:dev.get("since", 1) - 1]
-               if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["value"] != "open"}
+               if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["value"] not in ("open", "read")}
     for n, m in enumerate(c["rows"], start=1):
         still_open = m["kind"] == "request" and m["id"] not in settled
         if n <= c.get("after", 0) or (n < dev.get("since", 1) and not still_open):

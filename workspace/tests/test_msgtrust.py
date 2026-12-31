@@ -1003,6 +1003,19 @@ def test_group_lines_held_before_are_let_in_once_the_admin_links_their_author(ws
     assert msgtrust.held(ws) == [] and _state_of(ws, OTHER) == "accepted"
 
 
+def test_a_held_group_line_is_let_in_when_its_author_was_accepted_by_a_direct_message(ws, person):
+    """Held by an older orch, then a direct message pinned the author's key: the line stayed held for ever."""
+    accept(ws, PEER)
+    peer, author = _dir_entry(PEER, SEED_PEER, "Reports"), _dir_entry(OTHER, SEED_OTHER, "Contoso")
+    author["accepts_from"]["text"] = False
+    _relist(ws, peer, author)
+    msgtrust.hold(ws, msgtrust.check_incoming(ws, _host_copy(_author_env("Hello group"), "Hello group")))
+    assert msgtrust.check_incoming(ws, signed_msg(SEED_OTHER, frm=OTHER)).kind == "ok"
+    assert _state_of(ws, OTHER) == "accepted" and len(msgtrust.held(ws)) == 1
+    _relist(ws, peer, _dir_entry(OTHER, SEED_OTHER, "Contoso"))
+    assert msgtrust.held(ws) == []
+
+
 def _own_stub(**more) -> dict:
     """The host's own_seq stub (chat-groups.md §2): it tells us which seq our own group message took."""
     m = _host_copy(None, "Our words", author=WS)

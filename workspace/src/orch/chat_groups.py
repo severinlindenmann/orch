@@ -3582,11 +3582,12 @@ def _keep_mine(j: dict, msg: dict) -> None:
     j["mine"] = [*(x for x in j.get("mine", []) if x["id"] != msg["id"]), item][-SHOWN_LINES:]
 
 
-def _with_mine(j: dict) -> list[dict]:
+def _with_mine(j: dict, unsent=()) -> list[dict]:
     """The newest lines of the group for our page: what came in, with our own lines in their place. One the
-    host has not numbered yet stands by its time."""
+    host has not numbered yet stands by its time. `unsent`: ids that never went out; the group did not hear
+    them."""
     out = list(j["log"])
-    for mine in j.get("mine", []):
+    for mine in (x for x in j.get("mine", []) if x["id"] not in unsent):
         at, seq = str(mine.get("at") or ""), mine.get("seq")
 
         def later(x, at=at, seq=seq):
@@ -4394,7 +4395,10 @@ def view(root: Path) -> dict:
                 "not_picked_up": _not_picked(root, g),
             }
         )
+    from orch import relay
+
     joined = []
+    unsent = relay.not_sent(root) if any(j.get("mine") for j in st["joined"].values()) else {}
     for j in st["joined"].values():
         joined.append(
             {
@@ -4408,7 +4412,7 @@ def view(root: Path) -> dict:
                 "card": j.get("card"),
                 "chat_before": j.get("chat_before"),
                 "seq_max": j.get("seq_max", 0),
-                "log": _with_mine(j),
+                "log": _with_mine(j, unsent),
             }
         )
     return {"hosted": hosted, "joined": joined}

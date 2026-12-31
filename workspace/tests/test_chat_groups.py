@@ -2401,6 +2401,13 @@ def test_our_own_lines_show_as_you_in_their_place_with_our_words(proj, run, rel,
     assert all(x["by"] == WS for x in g["log"] if x.get("mine"))
 
 
+def test_an_own_line_that_never_went_out_does_not_show_as_said(proj, run, rel, member):
+    inbox(run, rel, _added(1))
+    a, b = _say(proj, "This one went out"), _say(proj, "This one did not")
+    relay._record_not_sent(proj, b, "The relay refused it")
+    assert a != b and [x[2] for x in _shown(proj)[1:]] == ["This one went out"]
+
+
 def test_a_host_cannot_put_words_in_our_mouth(proj, run, rel, member):
     inbox(run, rel, _added(1), _own_stub(mid("never sent"), 2))
     assert [x[0] for x in _shown(proj)] == [1]

@@ -233,7 +233,8 @@ async fn one_row_reaches_every_device_of_the_person_in_store_order() {
 
 /// ORCH-6634: a new person's first device read "Nothing waits for you" while questions stood open.
 #[tokio::test]
-async fn a_new_device_gets_the_questions_still_open_and_their_pictures_and_nothing_else_from_before() {
+async fn a_new_device_gets_the_questions_still_open_and_their_pictures_and_nothing_else_from_before(
+) {
     let t = start().await;
     let a = t.add_ws("Studio").await;
     let fern = t.add_ws("Fernscout").await;
@@ -247,18 +248,22 @@ async fn a_new_device_gets_the_questions_still_open_and_their_pictures_and_nothi
         m
     };
     let (open, settled, later) = (with_picture(request(&a)), request(&a), request(&a));
-    let foreign = request(&fern);
+    let (foreign, old_path) = (request(&fern), request(&a));
     for (w, m) in [
         (&a, note(&a, 1)),
         (&a, open.clone()),
         (&a, settled.clone()),
         (&a, later.clone()),
+        (&a, old_path.clone()),
         (&fern, foreign),
     ] {
         let (s, v) = post(&t, w, &m).await;
         assert_eq!(s, 201, "{v}");
     }
     let (s, v) = post(&t, &a, &owner_state(&a, &settled, "answered", 1)).await;
+    assert_eq!(s, 201, "{v}");
+    // read is not settled: it still waits
+    let (s, v) = post(&t, &a, &owner_state(&a, &later, "read", 1)).await;
     assert_eq!(s, 201, "{v}");
     {
         // all of it an hour ago
@@ -268,6 +273,16 @@ async fn a_new_device_gets_the_questions_still_open_and_their_pictures_and_nothi
         c.execute("UPDATE item_state SET at='2026-01-01T00:00:00Z'", [])
             .unwrap();
     }
+    // answered by the old path, which kept no item state: settled all the same
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE messages SET type='m2:message:answer', reply_to=?1 WHERE seq=(SELECT MIN(seq) FROM messages)",
+            [old_path["id"].as_str().unwrap()],
+        )
+        .unwrap();
     let new = device(&t, &[&a], "phone", Some(7)).await;
     let id = |m: &Value| m["id"].as_str().unwrap().to_string();
     assert_eq!(ids(&feed(&t, &new, "").await), [id(&open), id(&later)]);

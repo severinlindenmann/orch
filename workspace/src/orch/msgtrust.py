@@ -370,8 +370,8 @@ def keep_listed(root: Path, directory: dict, notes: list[dict] | None = None) ->
     # group lines held before the admin linked their writer to us, or by an older orch (ORCH-6634)
     st = _load(root)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == "author_not_accepted"} & set(texts_from)):
-        c = st["contacts"].get(peer) or {}
-        if peer in keys and not c.get("keys") and not c.get("withdrawn"):
+        # its key may be accepted by now (a direct message came first): each line is checked again as it is
+        if peer in keys and not (st["contacts"].get(peer) or {}).get("withdrawn"):
             release(root, peer, only="author_not_accepted", notes=notes)
     # the list is new now: every message that waited for it gets its answer (let in, held for a person, or
     # refused as a forgery), never a second wait (ORCH-2749)
