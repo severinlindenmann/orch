@@ -1378,9 +1378,9 @@ def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
 
 def apply_request_answers(root: Path) -> list[str]:
     """What a person answered on a request's card takes effect (relayask.apply_answers)."""
-    from orch import relayask
+    from orch import groupquestions, relayask
 
-    return relayask.apply_answers(root)
+    return [*relayask.apply_answers(root), *groupquestions.apply(root)]
 
 
 def _own_receipt(said: str) -> bool:

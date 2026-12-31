@@ -1403,6 +1403,9 @@ def _remaining_parsers(sub, common):
     x.add_argument("text")
     x.add_argument("--option", action="append", default=[])
     x.add_argument("--recommend", "--recommended", dest="recommend")
+    # an add-on puts its person's question to another workspace (orch relay group ask, ORCH-6913): never in
+    # the help
+    x.add_argument("--for-workspace", dest="for_workspace", help=argparse.SUPPRESS)
     x.add_argument(
         "--because",
         help="with --recommend: the reason for the answer you suggest, one line (shown under the question)",
@@ -2097,6 +2100,21 @@ def _run_ask_in_conversation(args: argparse.Namespace, root: Path, by) -> None:
     _out(args, q, f"Closed {q['id']}: answered in the conversation.")
 
 
+def _asked_of(args: argparse.Namespace, root: Path, by: str, card: bool) -> dict:
+    """`orch ask --for-workspace <ws>`: {ws, name} of the workspace that answers this question. Only a person
+    puts a question to somebody else: with a helper's it would leave the person's list unseen."""
+    if tickets.agent_actor(by):
+        raise Refused(
+            "Only a person's click puts a question to another workspace. Ask without --for-workspace."
+        )
+    if card or args.phone or args.option or args.kind or args.action or args.idea:
+        raise Refused("--for-workspace goes with a plain question only.")
+    if "relay" not in addons.active(root):
+        raise Refused(addons.not_on_message(root, "relay"))
+    ws = relay.resolve(root, args.for_workspace)
+    return {"ws": ws, "name": relay._shown_name(root, ws, ws)}
+
+
 def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
     """orch ask"""
     if args.phone and "relay" not in addons.active(root):
@@ -2104,6 +2122,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
     if (args.preview or args.scope) and not args.phone:
         raise Refused("--preview and --scope go with --phone.")
     card = cli_review.has_card_flags(args)
+    asked_of = _asked_of(args, root, by(), card) if args.for_workspace else None
     place = args.folder is not None or args.address is not None  # ORCH-4383: a closed folder or address
     if place and (
         card or args.option or args.recommend or args.because or args.kind or args.action or args.idea
@@ -2188,6 +2207,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
             from_ticket=_asking_ticket(root),
             reuse_answer=not args.kind and not args.action and tickets.agent_actor(by()),
             previewed=bool(args.preview or args.scope),
+            asked_of=asked_of,
         )
         if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
             _out(
@@ -2208,6 +2228,8 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
 
             if isinstance(q.get("card"), dict):
                 pic_warn = phone_view.card_phone_problems(root, t["id"], q["card"], q.get("shown") or {})
+    elif tickets.asked_elsewhere(q):
+        pass  # ORCH-6913: another workspace answers it, so no phone of this person asks it
     elif not _questions_to_phone(root, t["id"], q):
         pass  # ORCH-4150: questions are off on the phone or it is quiet hours: sent later (orch.notify)
     elif args.phone:
@@ -2285,6 +2307,8 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
     if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:loop":
         # ORCH-6254: a helper never carries its own talk with another workspace on
         raise Refused("Whether this talk with another workspace goes on waits for your person.")
+    if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:question":
+        raise Refused("Another workspace asks your person this. Only they answer it.")
     if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
         # ORCH-4404: a held webhook call is released or dropped only by the person
         raise Refused("This held webhook call waits for your person's Release or Drop. Only they answer it.")

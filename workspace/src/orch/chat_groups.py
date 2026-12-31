@@ -4185,9 +4185,11 @@ def leave(root: Path, host: str, gid: str) -> dict:
     return {"group": gid, "host": host, "left": True}
 
 
-def answer(root: Path, message_id: str, text: str) -> dict:
-    """Member: answer an information question of a group (existing `answer`). R5.2: an answer with a secret
-    is refused (the person is told the kind), not sent with the secret hidden; redact stays a second net."""
+def answer(root: Path, message_id: str, text: str, mid: str | None = None, person: bool = False) -> dict:
+    """Member: answer an information question of a group (existing `answer`). person: its person wrote it on
+    the question's ticket (groupquestions.py), so the group's page here shows it as theirs. R5.2: an answer
+    with a secret is refused (the person is told the kind), not sent with the secret hidden; redact stays a
+    second net."""
     from orch import relay, secretscan
 
     secretscan.refuse_if_secret_in(root, {"answer": text}, "answer")
@@ -4210,8 +4212,16 @@ def answer(root: Path, message_id: str, text: str) -> dict:
         }
         if not body["answer"].strip():
             raise Refused("An answer needs text.")
-        msg = relay._message(root, q["from"], "answer", body, q.get("ticket"), message_id)
+        msg = relay._message(root, q["from"], "answer", body, q.get("ticket"), message_id, mid)
         _own_sent(j, msg)  # an applied answer is fanned out with a seq of its own
+        mine = {"id": msg["id"], "seq": None, "type": "answer", "at": tickets.now(), "by": me}
+        mine |= {
+            "shown": _own_name(root, st) or me,
+            "authority": False,
+            "text": body["answer"],
+            "you": person,
+        }
+        j["log"] = [*j["log"], mine][-LOG_KEEP:]  # the host sends us only its number, never the words again
         return msg
 
 
@@ -4313,8 +4323,12 @@ def connectable(root: Path, g: dict) -> list[dict]:
 
 
 def view(root: Path) -> dict:
-    """Read-only data for the dashboard and `orch relay group list --json`: hosted and joined groups."""
+    """Read-only data for the dashboard and `orch relay group list --json`: hosted and joined groups. A joined
+    group whose question waits for this person names it (`asks`, ORCH-6913)."""
+    from orch import groupquestions
+
     st = _load(root)
+    asks = groupquestions.waiting(root) if st["joined"] else {}
     hosted = []
     for g in st["hosted"].values():
         hosted.append(
@@ -4362,6 +4376,7 @@ def view(root: Path) -> dict:
                 "chat_before": j.get("chat_before"),
                 "seq_max": j.get("seq_max", 0),
                 "log": j["log"][-50:],
+                "asks": asks.get((j["host"], j["id"])),
             }
         )
     return {"hosted": hosted, "joined": joined}

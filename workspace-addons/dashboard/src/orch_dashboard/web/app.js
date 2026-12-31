@@ -597,6 +597,8 @@ function pageRoute() {
   if (/^#chat\/ws_[a-z0-9]{10}$/.test(hash) && !snapshot) return {kind:'chat', hash};
   // a ticket's chat on the Chats page (pages/ticketchat.js, ORCH-1168)
   if (/^#chat\/t_[a-z0-9]{6,16}$/.test(hash) && !snapshot && (state?.chat || state?.general || Array.isArray(state?.ticket_chats))) return {kind:'chat', hash};
+  // a group's chat (pages/chat.js, ORCH-6913): Answer on Home opens the group that asks
+  if (/^#chat\/grp_t_[a-z0-9]{6,16}$/.test(hash) && !snapshot && state?.groups) return {kind:'chat', hash};
   // one chat with your helper (pages/helperchats.js, ORCH-4585)
   if (/^#chat\/m_[a-z0-9]{10,64}$/.test(hash) && !snapshot && state?.chat) return {kind:'chat', hash};
   if (['#chat', '#general'].includes(hash) && (state?.chat || state?.general)) return {kind:'chat', hash:'#chat'};

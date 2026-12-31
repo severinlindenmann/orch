@@ -2194,6 +2194,8 @@ function ticketIdeasShown(t, q, ideas) {
 const ticketCardLink = (t, q) => h('a', {className:'btn outline sm', href:'#review?card=' + encodeURIComponent('core:q:' + t.id + ':' + q.id), 'data-key':'card-go-' + q.id}, 'Look and answer');
 // ORCH-2140 W3: what happens after the answer, true with and without a running helper.
 function ticketAfterAnswer(t) {
+  // ORCH-6913: another workspace's question says itself where the answer goes; no helper gets it, nothing to undo
+  if (array(t.questions).some(q => q.kind === 'relay:question' && q.answer == null)) return null;
   const next = array(t.checklist).find(c => !c.done && !c.wont_do);
   const run = state?.runs?.[t.id], live = !!window.DashHelpers.helperAlive(t, run);
   const goes = next ? ' goes on with “' + taskTitle(next) + '”' : ' goes on';

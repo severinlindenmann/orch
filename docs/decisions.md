@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-31 (ORCH-6913, owner yes to points 1 and 12 of the Friday proposals): **a person's Do it starts the helper at
+  once, also without Automation, and a workspace that is asked in a group is asked under Needs you.** Its person answers
+  there, no helper starts for it, and the workspace that asked no longer lists that question as its own.
 - 2026-12-31 (ORCH-6806, owner on q1: "Only after the merge"): **the macOS CLI smoke runs after the merge only**, no
   longer on pull requests into develop. The Windows half stays on them. This replaces the macOS part of the
   2026-11-15 line on the CLI smoke; a pull request into main keeps both.

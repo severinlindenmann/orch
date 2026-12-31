@@ -232,12 +232,18 @@ Commands of the host (the ticket's workspace):
 | `orch relay group share <id> <file>` | Shares a file with the group | you or a helper; pictures only you |
 | `orch relay group remove <id> <workspace>` | Removes a member | only you |
 
+**A group asks your workspace something** (ORCH-6913), for example when a connected workspace uses "Ask another workspace"
+at a Factory stop: the question stands under **Needs you** with who asks and about what. **Answer** opens the group's page
+with one line to write in; your answer goes to that workspace once, and no helper starts. If it could not go out, the page
+says why and asks again. When the group is closed the question goes away by itself. In the workspace that asked, the
+question is not under Needs you; its own decision says "Printshop was asked, no answer yet".
+
 Commands of a member (you were added). `<host>` is the workspace that owns the ticket:
 
 | Command | What it does | Who runs it |
 |---|---|---|
 | `orch relay group reply <host> <group id> "<text>"` | Writes into the group | you or a helper |
-| `orch relay group answer <message id> "<text>"` | Answers a question the group asked you | you or a helper |
+| `orch relay group answer <message id> "<text>"` | Answers a question the group asked you (you find it under Needs you too) | only you |
 | `orch relay group send-file <host> <group id> <file> --click` | Shares a file with the group | only you |
 | `orch relay group leave <host> <group id>` | Leaves the group | you or a helper |
 | `orch relay group list` | Groups you host or were added to, with their ids (host or member) | you or a helper |

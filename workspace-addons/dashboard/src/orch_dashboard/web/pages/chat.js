@@ -45,11 +45,11 @@ function chatHostedGroup(g) {
 }
 function chatJoinedGroup(g) {
   const members = chatGroupMembers(g.members), nameOf = ws => clean(members.find(m => m.ws === ws)?.name);
-  const messages = chatObjects(g.log).map(x => ({id:x.id, at:x.at, by:'ws', name:clean(x.shown), text:x.text || '',
+  const messages = chatObjects(g.log).map(x => ({id:x.id, at:x.at, by:x.you === true ? 'you' : 'ws', name:clean(x.shown), text:x.text || '',
     group_event:x.event ? {...x.event, name:x.event.name || nameOf(x.event.ws)} : null, task:x.task ? {...x.task, name:nameOf(x.task.ws) || 'Workspace'} : null,
     share:x.file ? {kind:'file', title:x.file.title || x.file.name, name:x.file.name} : null}));
   const last = messages.filter(m => m.text).pop(), card = g.card, times = chatTimes([...chatObjects(g.members).map(m => m.joined_at), ...messages.map(m => m.at)]);
-  return {id:g.id, host:g.host, title:g.title, key:'', closed:g.closed || g.left, done:g.closed || g.left, readOnly:true, members, messages, last:last?.text || '', last_at:last?.at, unread:0,
+  return {id:g.id, host:g.host, title:g.title, key:'', closed:g.closed || g.left, done:g.closed || g.left, readOnly:true, asks:g.asks?.ticket && !g.closed && !g.left ? g.asks : null, members, messages, last:last?.text || '', last_at:last?.at, unread:0,
     shared_ticket:card && typeof card === 'object' ? card : null, started:times[0], finished:times.at(-1)};
 }
 // let: the Chats page's ticket chats (pages/ticketchat.js) show a ticket's own group inside its ticket chat.
@@ -781,7 +781,7 @@ function chatThread(g) {
     rows.push(chatMessage(m, prev, g, i, readOnly, lastMine, i === lastMine ? said : null));
   });
   return fragment(g ? chatSharedTicket(g) : null,
-    g?.done || g?.closed ? chatText('div', 'chat-archive-banner', 'Finished · you can read, not reply') : g?.readOnly ? chatText('div', 'chat-archive-banner', 'You can read here. Write in ' + chatHost(g) + '.') : null,
+    g?.done || g?.closed ? chatText('div', 'chat-archive-banner', 'Finished · you can read, not reply') : g?.readOnly && !g.asks ? chatText('div', 'chat-archive-banner', 'You can read here. Write in ' + chatHost(g) + '.') : null,
     h('div', {className:'chat-log', 'data-key':logKey, role:'log', 'aria-live':'polite', 'aria-label':g ? 'Group messages' : 'Chat messages'},
       !g && !phoneOnly && !earlierInWelcome && !chatHelperChats() ? chatPast() : null,
       g || chatHelperChats() ? null : chatDayLine('Today', 'today'),
@@ -792,7 +792,16 @@ function chatThread(g) {
         chatState('failed', 'Not sent. Check the connection.', f.id))),
       chatOutgoing(g?.id || 'chat', all),
       thinking.map(w => chatThinking(w)), g ? null : chatThreadEnd(g)),
-    readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
+    readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : g?.asks ? chatAnswerBox(g) : null : chatComposer(g));
+}
+// ORCH-6913: the group asks this workspace: one line to answer it, nothing else to write in a group of somebody else.
+// The question stands in the thread; its words come again only when it is not the last thing said there.
+function chatAnswerBox(g) {
+  const last = chatObjects(g.messages).filter(m => m.text).pop();
+  return h('div', {className:'chat-composer-area', 'data-key':'answer-' + g.asks.question},
+    clean(last?.text) === clean(g.asks.text) ? null : chatText('p', 'chat-context', g.asks.text),
+    g.asks.note ? h('p', {className:'chat-context', role:'status'}, clean(g.asks.note)) : null,
+    chatBox(g.id, {label:'Your answer to ' + chatHost(g), attach:false, max:2000, layout:'row'}));
 }
 const chatHelperBlocked = () => window.DashHelpers?.helperStartReason?.(state?.logins) || '';
 const chatHelperNever = () => (window.DashHelpers?.needItems?.(state?.logins) || []).some(i => i.helper && i.chosen && window.DashHelpers.needNever?.(i));
@@ -908,6 +917,17 @@ function chatSelect(id) {
   chatUi.open = id; chatUi.day = null; chatUi.listOpen = false; chatUi.sheet = null; chatUi.menu = false;
   render(); chatFocus('[data-key="chat-title"]');
 }
+// #chat/<group id> opens that group once (Answer on Home, a shared link); picking another chat after it stays picked.
+let chatGroupAt = '';
+function chatGroupRoute(event) {
+  if (typeof route !== 'function') return;  // app.js not run yet: DOMContentLoaded calls this again (ORCH-3519)
+  const id = (/^#chat\/(grp_t_[a-z0-9]{6,16})$/.exec(String(location.hash || '')) || [])[1] || '';
+  if (event?.type === 'hashchange' || !id) chatGroupAt = '';
+  if (!id || snapshot || chatGroupAt === id || !chatGroups().some(g => g.id === id)) return;
+  chatGroupAt = id; chatUi.open = id; chatUi.listOpen = false; chatUi.day = null; chatUi.sheet = null;
+  if (route().kind === 'chat') render();
+}
+for (const name of ['hashchange', 'orch:state', 'DOMContentLoaded']) window.addEventListener(name, chatGroupRoute);
 async function chatLoad(day) {
   const cache = day ? chatArchive.get(day) : chatDays;
   if (cache?.status === 'loading' || cache?.status === 'ready') return;
@@ -945,7 +965,8 @@ async function chatSend() {
   if (!text && !files.length) return {ok:false, text:''};
   const chat = chatOpenOne();  // before it goes out: another chat may be open when the answer comes
   chatUi.sending.add(id); chatUi.outgoing.set(id, {id:'out-' + Date.now().toString(36), text, files, at:new Date().toISOString()}); render();
-  const ok = g ? await chatOperation('group.say', {ticket:g.ticket, text}, 'Could not send to the group.') : await chatSay(text, files);
+  const ok = g?.asks ? await chatOperation('answer', {ticket:g.asks.ticket, question:g.asks.question, answer:text, digest:g.asks.digest}, 'Could not send your answer.')
+    : g ? await chatOperation('group.say', {ticket:g.ticket, text}, 'Could not send to the group.') : await chatSay(text, files);
   chatUi.sending.delete(id);
   // sent: the row stays (Sent) until the thread lists the message itself, at most 15 s; not sent: it goes
   const out = chatUi.outgoing.get(id);

@@ -820,8 +820,12 @@ def start_answered(root: Path, tid: str, q: dict, by: str) -> dict | None:
     Nothing here decides who may: the answer counts by the same checks as on the automation's pass
     (apply_answers, relay.apply_allow_answers), and only what those let go is on the list (toread.rows).
     What stays (a full line, a refused start) waits there as before; the automation is woken for it."""
-    from orch import runs_live, startrule, toread
+    from orch import groupquestions, runs_live, startrule, toread
 
+    if q.get("kind") == groupquestions.KIND:
+        with contextlib.suppress(Refused, OSError):
+            groupquestions.apply(root)
+        return None
     try:
         for settle in (relay.apply_allow_answers, apply_answers):
             with contextlib.suppress(Refused, OSError):

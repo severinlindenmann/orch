@@ -172,6 +172,7 @@ def needs_you_items(
     ticket order. hidden: `quiet` (the Check cards not shown)."""
     skip = set((hidden or {}).get("queue") or ()) | set((hidden or {}).get("folded") or ())
     from orch import parked
+    from orch import tickets as core
 
     awake = {t["id"] for t in parked.without([t for t in tickets if isinstance(t, dict) and _counts(t)])}
     by_ticket: dict[str, list[dict]] = {}
@@ -185,6 +186,8 @@ def needs_you_items(
         asked = 0
         if t.get("status") not in OPEN_DONE:
             for q in t.get("questions") or []:
+                if core.asked_elsewhere(q):
+                    continue
                 if isinstance(q, dict) and q.get("answer") is None and isinstance(q.get("id"), str):
                     out.append({"ticket": t["id"], "question": q["id"]})
                     asked += 1

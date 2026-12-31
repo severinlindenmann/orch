@@ -1624,6 +1624,13 @@ def _group_step(root: Path, m: dict) -> dict | None:
         # its number is used up: the later lines do not wait (ORCH-6807). An own_seq stub is only a number:
         # the line itself may still come
         group_authors.put_aside(root, m)
+    if res and m.get("type") == "question" and res.get("handled") and not res.get("auto"):
+        from orch import groupquestions
+
+        # ORCH-6913: it stands under Needs you now, so no helper has to find it in the inbox
+        with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
+            if tid := groupquestions.came_in(root, m):
+                res = {**res, "auto": True, "note": f"{res['note']} (waits for your person on {tid})"}
     return None if res is None or res.get("pass") else res
 
 

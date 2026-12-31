@@ -3920,7 +3920,7 @@ def sync_cards(root: Path) -> list[str]:
 
 
 # another workspace asks to have work done here, or an answer to one waits for Send
-REQUEST_KINDS = ("relay:request", "relay:allow", "relay:answer", "relay:loop")
+REQUEST_KINDS = ("relay:request", "relay:allow", "relay:answer", "relay:loop", "relay:question")
 
 
 def sync_requests(root: Path) -> list[str]:
