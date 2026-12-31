@@ -342,6 +342,15 @@ def test_a_later_child_is_the_persons_when_one_of_its_parents_is(env):
         assert [r["by"] for r in st["lowered"].values() if r["pid"] == 13] == ["human:me"]
 
 
+def test_orch_takes_the_add_on_with_its_documentation_page():
+    """orch leaves out an add-on whose docs file breaks a limit, without a word (six lines did, 31 Dec)."""
+    from pathlib import Path
+
+    from orch import addons
+
+    assert addons.parse_manifest(Path(lower.__file__).with_name("orch-addon.toml"))["name"] == "monitor"
+
+
 def test_a_wider_rule_puts_its_card_and_a_rule_elsewhere_offers_nothing_here(env, capsys):
     from orch_monitor import trycard, words
 

@@ -2869,6 +2869,10 @@ window.DOCS_SAMPLE = {
       {
        "if": "Programs a helper left behind",
        "then": "A card on Home: Stop them"
+      },
+      {
+       "if": "The processor is full for 5 minutes",
+       "then": "A card on Home: Slow down the busiest helper programs (on a Mac)"
       }
      ]
     },
@@ -2885,9 +2889,9 @@ window.DOCS_SAMPLE = {
    "good": [
     "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
     "Only programs helpers started are ever stopped, unless you allow one rule wider.",
-    "orch pause stops every stop and clean.",
-    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn.",
-    "One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
+    "A slowed program goes on running and gets the processor when others leave some. Full speed again gives it back. For a whole workspace: Settings, Limits, Helpers give way to other programs.",
+    "orch pause stops every stop, slow down and clean.",
+    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn. One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
    ],
    "related": [
     "helper-run"
