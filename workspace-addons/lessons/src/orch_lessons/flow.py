@@ -187,22 +187,45 @@ def send_refusals(root: Path) -> None:
 
 
 def send_waiting(root: Path, lessons: list[dict]) -> int:
-    """Lessons about orch that nobody was told of yet, each once. A failed one is tried with the next lesson."""
+    """Lessons about orch that nobody was told of yet, each once. A failed one is tried with the next lesson:
+    the report it already saved is shared then, never a second one made."""
     sent = 0
     with contextlib.suppress(Exception):  # a report never stops a lesson from being saved
         todo = [r for r in lessons if r.get("target") == "orch" and not r.get("sent")]
         if not todo or not _may_report(root):
             return 0
-        from orch import cli_report
+        from orch import cli_report, relay_problems
+        from orch.errors import Refused as ShareRefused
 
-        for r in reversed(todo[-SEND_MAX:]):
-            res = cli_report.report(root, "problem", f"Lesson about orch: {r['text']}", content=False)
-            if res.get("share_error"):
-                break
-            store.mark_sent(root, r["id"], res["ref"])  # on the lesson itself: the log turns over
+        for r, ref in _to_try(root, todo)[:SEND_MAX]:
+            if ref:
+                try:
+                    relay_problems.share(root, ref)
+                except ShareRefused:  # one that never goes out holds back no other
+                    continue
+            else:
+                res = cli_report.report(root, "problem", f"Lesson about orch: {r['text']}", content=False)
+                ref = res["ref"]
+                if res.get("share_error"):
+                    store.mark(root, r["id"], "report", ref)
+                    break
+            store.mark(root, r["id"], "sent", ref)  # on the lesson itself: the log turns over
             journal.write(root, "sent", store.now(), id=r["id"])
             sent += 1
     return sent
+
+
+def _to_try(root: Path, todo: list[dict]) -> list[tuple[dict, str | None]]:
+    """(lesson, the report an earlier try saved), those never tried first, then oldest first. A saved report
+    waits while the relay is off; one the person deleted is not made again."""
+    from orch import cli_report, diag_report
+
+    ready, out = cli_report._relay_ready(root), []
+    for r in reversed(todo):
+        ref = store.get(root, r["id"]).get("report")
+        if not ref or (ready and diag_report.is_kept(diag_report.reports_dir(root) / ref)):
+            out.append((r, ref))
+    return sorted(out, key=lambda row: bool(row[1]))
 
 
 # --- what a ticket gets ------------------------------------------------
