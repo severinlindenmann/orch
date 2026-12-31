@@ -1459,7 +1459,8 @@ function refreshAllowed(){
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }
-async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,partners:partnersPage,problems:problemsPage}[key])(v);}
+// ORCH-6917: what every page needs is asked for in one go: on a slow line each question after another is a wait.
+async function loadPage(v){const key=lastRoute;const [ws,ph,gs,subs]=await Promise.all([all('/workspaces'),all('/phones'),api('/groups'),api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e}),loadVersion()]);if(v!==epoch)return;workspaces=ws;phoneList=ph;groupList=gs.items||[];subList=subs.items||[];await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,partners:partnersPage,problems:problemsPage}[key])(v);}
 async function refreshVisible(){
  if(refreshRunning||!refreshAllowed())return;
  const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;
