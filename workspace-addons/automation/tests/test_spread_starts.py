@@ -10,7 +10,7 @@ from conftest import add_ticket
 
 from orch_automation import fixcheck, loop, spread
 from orch_automation.loop import Scheduler
-from orch_automation.runner import load_state
+from orch_automation.runner import load_state, update_state
 
 START = datetime(2026, 11, 4, 8, 58, 56, tzinfo=UTC)
 CREATED = "2026-11-04T08:58:50Z"
@@ -138,3 +138,12 @@ def test_a_repeat_of_every_5_minutes_goes_first_and_never_waits(ws, loop_from):
     repeat(ws, "t_ahalf001", "*/30 * * * *", script="keeper")
     repeat(ws, "t_btend001", "*/5 * * * *", script="tend")
     assert [(int(s), n) for s, _, n in loop_from(7)] == [(64, "tend"), (124, "keeper"), (364, "tend")]
+
+
+def test_what_a_former_group_left_waiting_never_starts_a_script_whose_card_is_open(
+    ws, loop_from, monkeypatch
+):
+    repeat(ws, "t_wasgroup", "*/5 * * * *", script="keeper")
+    update_state(ws, "t_wasgroup", group_left=["b"])
+    monkeypatch.setattr(fixcheck, "waits_for_answer", lambda root, t: True)
+    assert loop_from(12) == []
