@@ -1242,7 +1242,8 @@ def check_file(
     """The mime of a file that may go, else Refused with the plain line. A group takes the kinds a single
     workspace takes (ORCH-6914): one that is not in FILE_TYPES is read by the same scan as there, also what is
     packed inside it (xlsx, docx, zip). Unchecked when the file can't be scanned; allow_unchecked is only for
-    a person's click that saw the warning."""
+    a person's click that saw the warning. `root`: also compare with the keys saved here, only for a file of
+    our own (an answer to another workspace would tell it whether it guessed one)."""
     if len(data) > FILE_MAX:
         raise Refused("The file is bigger than 25 MB, so it was not shared. Share a smaller file.")
     mime = sniff(data, name)
@@ -1635,7 +1636,7 @@ def refuse_task_of_other_chat(root: Path, tid: str) -> None:
     gt = r.get("group_task") if isinstance(r, dict) else None
     if isinstance(gt, dict) and "grp_" + t["id"] not in _load(root)["hosted"]:
         j = _load(root)["joined"].get(_jkey(gt.get("host"), gt.get("group")))
-        host = _host_name(j) if j else "the other workspace"
+        host = group_authors.known_names(root).get(j["host"], _host_name(j)) if j else "the other workspace"
         raise Refused(f"This task came from {host}'s chat. Only {host} adds or removes workspaces there.")
 
 
@@ -2915,6 +2916,7 @@ def receive(root: Path, m: dict) -> dict | None:
             res = _member_receive(root, st, m)
             if m.get("refused") and not res.get("dropped"):
                 group_authors.tell_refused(root, st, m)
+            group_authors.own_note(root, st["joined"].get(_jkey(g_wire["host"], g_wire["id"])), m, res)
         if res.get("pass"):
             st["processed"][_pkey(m)] = {"pass": True}
         elif res.get("handled") and not res.get("dropped"):
@@ -3694,7 +3696,8 @@ def _reduce(m: dict) -> dict:
         body["update"] = {k: v for k, v in body["update"].items() if k in ("kind", "title")}
     g = b["group"]
     body["group"] = {k: g[k] for k in ("id", "host", "title", "members", "seq") if k in g}
-    return {k: m[k] for k in ("id", "from", "to", "type", "created_at", "ticket") if k in m} | {"body": body}
+    keep = ("id", "from", "to", "type", "created_at", "ticket", "refused")  # refused: our own mark only
+    return {k: m[k] for k in keep if k in m} | {"body": body}
 
 
 def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guessed: bool = False) -> dict:
@@ -3751,6 +3754,8 @@ def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guess
         item["was_not_own"] = True  # rule 2 had taken this seq for one of our own messages
     if ev:
         item["event"] = _c_event(ev)
+    if names := group_authors.names_in_line(j, m, item):
+        item["names"] = names
     if isinstance(b.get("task"), dict):
         item["task"] = _c_task(b["task"])
     if typ == "file" and isinstance(b.get("share"), dict):
@@ -4243,7 +4248,7 @@ def say_member(
         if j is None or j["left"] or j["closed"]:
             raise Refused("That group is closed or not known here.")
         _refuse_helper(root, None)  # their group's ticket id is not one of ours: this run's ticket counts
-        named = resolve_mentions(mentions, [x for x in j["members"] if isinstance(x, dict)], writer=me)
+        named = resolve_mentions(mentions, group_authors.named_both_ways(root, j), writer=me)
         body = {"text": phone_view.redact(text)[:TEXT_MAX], "group": _wire_joined(j), "by": me, "via": via}
         if named:
             body["mentions"] = named
@@ -4362,6 +4367,7 @@ def view(root: Path) -> dict:
             }
         )
     joined = []
+    known = group_authors.known_names(root)
     for j in st["joined"].values():
         joined.append(
             {
@@ -4369,13 +4375,13 @@ def view(root: Path) -> dict:
                 "id": j["id"],
                 "ticket": j.get("ticket"),
                 "title": j["title"],
-                "members": j["members"],
+                "members": group_authors.shown_members(known, j["members"]),
                 "closed": j["closed"],
                 "left": j["left"],
                 "card": j.get("card"),
-                "chat_before": j.get("chat_before"),
+                "chat_before": group_authors.shown_before(known, j),
                 "seq_max": j.get("seq_max", 0),
-                "log": j["log"][-50:],
+                "log": [group_authors.shown_line(known, j, x) for x in j["log"][-50:]],
             }
         )
     return {"hosted": hosted, "joined": joined}

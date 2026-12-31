@@ -9,6 +9,7 @@ numbering, the state and the sends stay in chat_groups."""
 from __future__ import annotations
 
 import contextlib
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +18,108 @@ from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
 REFUSED_TOLD_S = 3600  # the group hears at most once an hour that something of one member is not taken here
+
+
+# ---- our own names ----------------------------------------------------------------------------------------
+# In a group of another workspace a workspace we know shows under the name WE have for it (ORCH-6914). Only
+# where a line is shown: what is stored, and with it everything that is sent, keeps the names the owner gave.
+
+
+def known_names(root: Path) -> dict[str, str]:
+    """{ws id: our name for it}, from this workspace's own list."""
+    rows = relay._read_dir(root).get("workspaces", [])
+    named = {
+        w["id"]: " ".join(clean_untrusted(str(w.get("name") or ""), 60).split())
+        for w in (rows if isinstance(rows, list) else [])
+        if isinstance(w, dict) and isinstance(w.get("id"), str)
+    }
+    return {ws: name for ws, name in named.items() if name}
+
+
+def names_in_line(j: dict, m: dict, item: dict) -> dict:
+    """{ws: the owner's name for it} for the workspaces that a line written by orch speaks of: our own note
+    about a refused copy, and the group's news. {} for what somebody wrote: words are never changed."""
+    if isinstance(own := m.get("refused"), dict):
+        return dict(own.get("names") or {})
+    ev = item.get("event") or {}
+    if not ev.get("ws"):
+        return {}
+    said = {x["ws"]: x["name"] for x in j["members"] if isinstance(x, dict) and x.get("name")}
+    if ev.get("name"):
+        said[ev["ws"]] = ev["name"]
+    return {ws: said[ws] for ws in (ev["ws"], j["host"]) if ws in said}
+
+
+def _renamed(text: str, names: dict, known: dict[str, str]) -> str:
+    """`text` with each name in `names` as we call that workspace; all in one pass, the longest first."""
+    swap = {said: known[ws] for ws, said in names.items() if ws in known and said}
+    if not swap:
+        return text
+    words = "|".join(re.escape(s) for s in sorted(swap, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{words})(?!\w)", lambda hit: swap[hit.group()], text)
+
+
+def shown_members(known: dict[str, str], members: list) -> list:
+    return [{**x, "name": known.get(x["ws"], x.get("name"))} for x in members if isinstance(x, dict)]
+
+
+def shown_line(known: dict[str, str], j: dict, item: dict) -> dict:
+    """One kept line of a group as it is shown here."""
+    out = {k: v for k, v in item.items() if k != "names"}
+    by = item.get("by")
+    if by == "you" and j["host"] in known:
+        out["shown"] = f"{known[j['host']]} (person)"
+    elif by in known:
+        out["shown"] = known[by]
+    if item.get("names"):
+        out["text"] = _renamed(str(item.get("text") or ""), item["names"], known)
+    if (ev := item.get("event")) and ev.get("ws") in known:
+        out["event"] = {**ev, "name": known[ev["ws"]]}
+    return out
+
+
+def shown_before(known: dict[str, str], j: dict) -> dict | None:
+    """The chat before we came: a member's line there has a name only, so it is ours when that name is the
+    one of a single member."""
+    before = j.get("chat_before")
+    if not isinstance(before, dict):
+        return before
+    said = [x.get("name") for x in j["members"] if isinstance(x, dict)]
+    ours = {
+        x["name"]: known[x["ws"]]
+        for x in j["members"]
+        if isinstance(x, dict) and x["ws"] in known and said.count(x.get("name")) == 1
+    }
+    lines = [
+        {**x, "name": ours[x["name"]]} if x.get("who") == "member" and x.get("name") in ours else x
+        for x in before.get("lines") or []
+    ]
+    return {**before, "lines": lines}
+
+
+def named_both_ways(root: Path, j: dict) -> list[dict]:
+    """The members for an @ in our own words: by our name; by the owner's name too where that is nobody
+    else's."""
+    known = known_names(root)
+    rows = shown_members(known, j["members"])
+    taken = {str(x.get("name") or "").casefold() for x in rows}
+    more = [
+        {"ws": x["ws"], "name": x["name"]}
+        for x in j["members"]
+        if isinstance(x, dict) and x.get("name") and x["name"].casefold() not in taken
+    ]
+    return rows + more
+
+
+def own_note(root: Path, j: dict | None, m: dict, res: dict) -> None:
+    """What the inbox says about a group line ("group Studio - Archive: ...") with our own names in front;
+    the words after them stay."""
+    head, colon, words = str(res.get("note") or "").partition(": ")
+    if j is None or not head.startswith(("group ", "ticket card from ")):
+        return
+    by = m["body"].get("by")
+    names = {x["ws"]: x.get("name") for x in j["members"] if x.get("ws") in (by, j["host"])}
+    res["note"] = _renamed(head, names, known_names(root)) + colon + words
 
 
 def no_secret(root: Path, body: dict, what: str) -> None:
@@ -143,7 +246,12 @@ def refused_notice(m: dict, code: str, kept: dict | None = None) -> dict | None:
     # the rules are for what is kept: news the copy should not carry must not hold the later lines back
     if chat_groups.message_errors(note):
         return None
-    told = {"from": frm, "text": f"did not take {what} from {who}. {why}"}
+    # names: whom our line speaks of, as the owner calls them; the page shows our own names (shown_line)
+    told = {
+        "from": frm,
+        "text": f"did not take {what} from {who}. {why}",
+        "names": {frm: who, gw["host"]: host},
+    }
     return {**note, "refused": told}
 
 

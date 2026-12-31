@@ -54,7 +54,11 @@ no `ticket`) and its own History index by `day`; the workspace stays the source 
 - `members` = `[{ws, name, look?}]` (**NEW** from messenger review: name and look from the host's directory, so a phone
   not paired with Bank can still draw "Bank helper" and its badge), host included, **≤ 8**, each `ws` once. The person
   and their phones are always in every group and are not listed. Members copy the latest list they got from the host;
-  the host ignores lists from members. Receivers show the list as "per <host name>".
+  the host ignores lists from members. Receivers show the list as "per <host name>". **Shown names**
+  (ORCH-6914, replaces only how a name is shown): where the receiver knows a workspace (its own list), it shows its OWN
+  name for it everywhere in the group: on its lines, in the member list, in the group's news and in orch's own notes. A
+  workspace it does not know keeps the host's name. The own name is only shown: it is never put into a stored header or
+  into anything that is sent, and nobody's words are changed.
 - `seq` = **host only, group-wide messages only** (copies every member and the phones get): +1 each. **Targeted**
   messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. The host's own quiet
   note for one member alone (a `text` with `update.kind: note`, `by` = the host, no `origin`, no `to_person`, no
