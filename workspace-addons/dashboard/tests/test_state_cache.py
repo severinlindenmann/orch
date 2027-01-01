@@ -1206,3 +1206,31 @@ def _wait(ok, seconds=5):
             return True
         time.sleep(0.01)
     return False
+
+
+def test_a_copy_made_before_monitor_started_does_not_say_it_stopped(ws, monkeypatch):
+    """ORCH-6950: `orch start` starts the dashboard first, so its first copy says Monitor is not running. Served
+    once Monitor runs (also as the saved copy of the next start), that copy must not say so any more."""
+    from orch import services
+
+    up: list[dict] = []
+    monkeypatch.setattr(services, "running", lambda strict=False: up)
+    stopped = {"addon": "monitor", "running": False, "last_seen": "2027-01-01T00:00:00Z"}
+    held = {
+        "rev": "1.a",
+        "tickets": [],
+        "runs": {},
+        "services": [stopped],
+        "needs": [{"id": "core:down:monitor", "kind": "addon:not-running", "ticket": None}],
+    }
+    cache = state_cache.StateCache(ws, "orch")
+
+    before, _age = cache._served(held, time.monotonic())
+    assert before["services"] == [stopped] and before["rev"] == "1.a"  # really stopped: it says so
+
+    up.append({"workspace": str(ws.resolve()), "addon": "monitor", "pid": 4242})
+    after, _age = cache._served(held, time.monotonic())
+    assert [s["running"] for s in after["services"]] == [True]
+    assert after["needs"] == []
+    assert state_cache.state_delta.base_rev(after["rev"]) != "1.a"  # the page takes it, also as a delta
+    assert held["services"] == [stopped]  # the stored copy is never changed
