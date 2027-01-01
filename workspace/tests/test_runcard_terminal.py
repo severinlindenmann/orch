@@ -6,6 +6,7 @@ answers the card "I ran it" with the output kept on the ticket when it ended wit
 
 import json
 import os
+import venv
 from pathlib import Path
 
 import pytest
@@ -454,3 +455,39 @@ def test_a_sign_in_link_is_never_kept(tk):
         assert runcard.masked(Path(root), f"before\n{line}\nafter") == (
             "before\n(hidden: looks like a secret)\nafter"
         )
+
+
+@POSIX
+def test_a_tools_own_python_finds_its_packages(tk, run, here):
+    """ORCH-6976: a virtual environment's python is a shortcut; started by the program it points to, it
+    loses the environment's packages."""
+    root, tid = tk
+    env = Path(root) / "tools" / "env"
+    venv.create(env, symlinks=True, with_pip=False)
+    site = next(env.glob("lib/python*/site-packages"))
+    (site / "only_here.py").write_text("print('found the package')\n")
+    q = _card(run, tid, "./tools/env/bin/python -m only_here")
+    _open(root, tid, q["id"])
+    rc = runcard.termrun(Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "")
+    got = _q(root, tid, q["id"])
+    assert rc == 0, tickets.load(root, tid)["run_attempts"][q["id"]]
+    assert "found the package" in got["decision"]["ran"]["output"]
+
+
+@POSIX
+def test_a_shortcut_pointed_elsewhere_after_the_click_does_not_run(tk, run, here):
+    root, tid = tk
+    _script(root, "exit 0\n", "one.sh")
+    _script(root, "exit 0\n", "two.sh")
+    link = Path(root) / "tools" / "go"
+    link.symlink_to("one.sh")
+    q = _card(run, tid, "./tools/go")
+    _open(root, tid, q["id"])
+    link.unlink()
+    link.symlink_to("two.sh")
+    run_argv, seen = _fake(0, b"")
+    with pytest.raises(Refused, match="program changed"):
+        runcard.termrun(
+            Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "", run_argv=run_argv
+        )
+    assert not seen and _q(root, tid, q["id"])["answer"] is None

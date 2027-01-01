@@ -1137,6 +1137,7 @@ def _start_signin(
     # the proof of the click lives in the guarded orch home (never the ticket file a helper may write);
     # the ticket only says what the card shows
     claim = {"ticket": tid, "question": qid, "by": by, "digest": digest, "exe": exe,
+             "real": cardrun_real(exe) if cardrun else None,
              "check": check["name"] if check else None, "kind": kind}  # fmt: skip
     _put_claim(root, nonce, {**claim, "terminal": term["id"], "at": attempt["at"]})
     row = {"at": attempt["at"], "by": by, "ok": None, "state": "starting",
@@ -1368,9 +1369,10 @@ def cardrun_blocked(root: Path | None) -> str | None:
 
 def cardrun_exe(spec: dict) -> str:
     """The program the card's command starts, by absolute path: a path is taken in the card's folder, a name
-    is looked up in the system and tool folders (never the PATH a helper may have changed). Bound at the
-    click and checked again in the window. orch itself is always this orch (cardrun_argv), never one found in
-    a folder."""
+    is looked up in the system and tool folders (never the PATH a helper may have changed). A shortcut stays a
+    shortcut (ORCH-6976: a tool's own python started by what it points to loses its packages); it and where
+    it leads (cardrun_real) are bound at the click and checked again in the window. orch itself is always this
+    orch (cardrun_argv), never one found in a folder."""
     from orch import runonce
 
     if is_orch(spec["argv"]):
@@ -1385,7 +1387,12 @@ def cardrun_exe(spec: dict) -> str:
         found = shutil.which(prog, path=os.pathsep.join(runonce._path_dirs()))  # noqa: SLF001
     if not found:
         _refuse(f"{prog} was not found on this computer. Copy the command and run it in your own terminal.")
-    return os.path.realpath(found)
+    return found if os.path.isabs(found) else os.path.abspath(found)
+
+
+def cardrun_real(exe: str) -> str:
+    """The file a card's program leads to: a shortcut pointed elsewhere after the click does not run."""
+    return os.path.realpath(exe)
 
 
 def cardrun_argv(spec: dict, exe: str) -> list[str]:
@@ -1613,7 +1620,8 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         spec = check_spec(root, card_of(q).get("run"))
         if spec["class"] != "copy":
             _refuse("That card's command is not one to run in the terminal.")
-        if cardrun_exe(spec) != taken.get("exe"):
+        exe = cardrun_exe(spec)
+        if exe != taken.get("exe") or cardrun_real(exe) != taken.get("real"):
             _refuse("The program changed since you clicked. Click Run in terminal again.")
         return spec
 
