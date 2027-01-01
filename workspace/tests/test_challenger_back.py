@@ -166,8 +166,30 @@ def test_the_points_decide_instead_of_a_second_look(proj, run, new_ticket, on):
     assert lookreview.by_points(t, {"code"}, big) is None
     t["challenge"]["cut"] = False
     assert lookreview.by_points({**t, "done_when": DW + "; a third part"}, {"code"}, big) is None
+    edited = {**t, "done_when": DW.replace("midnight", "noon")}
+    assert lookreview.by_points(edited, {"code"}, big) is None  # as many parts, other words
     t["challenge"]["move"] = "older"
     assert lookreview.by_points(t, {"code"}, big) is None
+
+
+def test_a_move_that_is_not_checked_again_says_so(proj, run, new_ticket, monkeypatch):
+    assert run("config", "set", "workflow.evidence_challenger", "on", "--by", "human:tester")[0] == 0
+    spawned, real = [], challenger.subprocess.Popen
+
+    def popen(cmd, *a, **k):  # the paid call's process only; ps and git run for real
+        return spawned.append(cmd) if "orch.challenger" in cmd else real(cmd, *a, **k)
+
+    monkeypatch.setattr(challenger.subprocess, "Popen", popen)
+    tid = _ticket(proj, run, new_ticket, "Water the plants", "The plants are watered")
+    run("check", "done", tid, "c1", "--note", "watered", "--by", "human:tester")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    tickets.apply_op(proj, tid, lambda t: t.update(proof_check={"at": "now"}), by="human:tester")
+    lock = runs.run_dir(proj) / f"challenger.{tid}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("an earlier move")
+    assert challenger.start(proj, tid) is False and spawned == []
+    t = tickets.load(proj, tid)
+    assert t["challenge"]["state"] == "not checked" and "within 15 minutes" in t["history"][-1]["text"]
 
 
 def test_on_is_a_persons_choice(proj, run):
