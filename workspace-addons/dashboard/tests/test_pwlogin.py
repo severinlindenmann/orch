@@ -488,7 +488,7 @@ def shared_screen(monkeypatch):
 
     fake = types.SimpleNamespace(views=[], asked=[], slow=False, waiting=threading.Event(), left=False)
 
-    def connect(_root, control=None, gone=lambda: False):
+    def connect(_root, control=None, gone=lambda: False, ticket=None):
         if fake.slow:
             fake.waiting.set()
             end = time.monotonic() + 10
@@ -506,9 +506,11 @@ def shared_screen(monkeypatch):
 
     parts = {
         "screen": types.SimpleNamespace(connect=connect, ask=ask),
-        "shared": types.SimpleNamespace(Refused=Refused),
+        "shared": types.SimpleNamespace(Refused=Refused, home=lambda r: r, asks=lambda _f: {}),
     }
     monkeypatch.setattr(browseview, "_part", parts.get)
+    # the VNC view's bytes on a Mac too; who may see it is the same rule for both (test_screenview.py has the Mac's)
+    monkeypatch.setattr("orch_dashboard.screenview.filmed", lambda: False)
     yield fake
     for far in fake.views:
         far.close()

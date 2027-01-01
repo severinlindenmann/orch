@@ -404,7 +404,8 @@ Chat, `orch relay move`, or landing there by itself), nothing goes back by itsel
 (ORCH-5543): what one workspace sent is never told to another.
 The same holds for a task another workspace handed over (ORCH-5594): send them the result yourself with `orch relay send`.
 A message that only closes a finished piece of work ("no reply needed", a bare acknowledgement such as "Received, all
-good.", or the result of a task you gave) is noted on its ticket and does not open it again (ORCH-5846). The helper
+good.", or their finished report, also one that comes after they already answered your message, ORCH-7017) is noted on
+its ticket and does not open it again (ORCH-5846). A result you still wait for opens it. The helper
 that reads any other message is told that one which only confirms or thanks needs no reply. When this computer's clock is more than 5 minutes ahead, a message
 to a workspace is not sent and orch says to set the clock (ORCH-5859).
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch

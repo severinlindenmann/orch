@@ -8,7 +8,8 @@ asks one question, {"do": "state"|"renew"|"give"|"stop", "page", "epoch"}, and h
 caller; it has the sign-in.
 
 On a Mac there is no screen of the browser's own: the same socket and the same questions, but the pictures come from
-the browser itself (screencast.py), a viewer only watches, and it says so with {"mode": "watch", "ticket"}.
+the browser itself (screencast.py, which also says what a viewer in control sends), and a watcher names its ticket with
+{"mode": "watch", "ticket"}.
 
 A watcher sends no input, stopped twice: x11vnc runs with -viewonly, and WatchFilter reads what the viewer says and
 passes on only whole messages that ask for pictures. The one view in control also passes keys and the mouse, each
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import os
 import shutil
@@ -269,11 +271,11 @@ class Views:
         hold=None,
         stop: Callable[[], Awaitable[None]] | None = None,
         signins: Callable[[dict], Awaitable[dict]] | None = None,
-        film: Callable[[str, asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]] | None = None,
+        film: Callable[..., Awaitable[None]] | None = None,
     ):
         self.where, self.program, self.hold, self.stop_browser = where, program, hold, stop
         self.signins = signins
-        self.film = film  # a Mac: watch only, no screen program
+        self.film = film  # a Mac: no screen program, screencast.py instead
         self.address = paths.socket_path(folder)
         self.server: asyncio.Server | None = None
         self.tasks: set[asyncio.Task] = set()
@@ -342,16 +344,10 @@ class Views:
                 if self.signins is None:
                     raise NoView("That request could not be read.")
                 return say(await self.signins(asked))
-            if self.film and (asked.get("mode") == "control" or asked.get("do") in ("give", "stop")):
-                raise NoView("On a Mac the live view only watches. Use the browser window on that computer.")
             if "do" in asked:
                 return say(await self.hold.answer(asked, self.stop_browser))
-            if self.film:
-                self.where()  # why there is no picture, else go on
-                self._count(me)
-                say({"ok": True})
-                return await self.film(asked.get("ticket", ""), reader, writer)
-            self._ready()
+            ready = self.where if self.film else self._ready
+            ready()  # why there is no picture, else go on
             if asked["mode"] == "control":
                 self.tasks.add(me)
                 page = asked["page"]
@@ -359,8 +355,12 @@ class Views:
                 self.hold.view = me
             else:
                 self._count(me)
-            program, display, xauth = self._ready()  # again: taking control takes a moment
+            ready()  # again: taking control takes a moment
             say({"ok": True})
+            if self.film:
+                may = functools.partial(self.hold.may, page) if page else None
+                return await self.film(asked.get("ticket", ""), reader, writer, may)
+            program, display, xauth = self._ready()
             await self._show(command(program, display, xauth, bool(page)), reader, writer, page)
         except NoView as e:
             say({"ok": False, "why": str(e)})
