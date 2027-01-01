@@ -780,3 +780,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   that waited while the workspace was linked again go out under the new link, sealed again only if our own key sealed them.
   A ticket that waits on a removed workspace asks its person at once. A new device reads the questions still open. An
   invited workspace sees its own group lines as "You".
+- 2027-01-02 (ORCH-7015, owner): **one terminal per command.** Run in terminal on a card, and Run here in a chat, open a
+  terminal of their own that closes when the command ends; the person's plain terminal is never used for them. A run card
+  may also be answered by the person's own word (I ran it, It worked anyway), saved as such; a helper never answers one.

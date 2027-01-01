@@ -89,7 +89,10 @@ otherwise one line waits for the helper's next run. The ticket can move on. A he
 A step only a person can do (a sign-in, a command with your rights) is asked as a run card:
 `orch ask <id> "<text>" --run "<command>" --then "<what happens next>"`. The card shows the command; when it ran, the
 card answers itself and keeps the output on the ticket. An `orch` command on a run card (one that orch refuses to a
-helper) never runs by a click alone: **Run in terminal** types it into the terminal on the card and you press Enter.
+helper) never runs by a click alone: **Run in terminal** opens a terminal with it on the card and you press Enter.
+Every card has a terminal of its own, shared with no other card; it closes when the command ends. The card says how it
+went and stays until you press **Next card**. When orch cannot see the result you say it: **I ran it** or
+**It did not work**.
 One-time sign-in links are left out of the kept output.
 
 `orch needs` is one list of everything that waits for a person: open questions first, then failed runs and add-on

@@ -744,9 +744,7 @@ def signin_here(monkeypatch):
     monkeypatch.setattr(config, "focus_terminal_typing", lambda root: True)
     monkeypatch.setattr(runcard, "login_check", lambda root, argv: {"name": "codex", "label": "Codex"})
     monkeypatch.setattr(runcard, "_resolve", lambda root, prog, dirs=runcard.SAFE_DIRS: "/usr/bin/true")
-    monkeypatch.setattr(
-        sessions, "new", lambda root, kind, by: {"id": "t_term01", "kind": kind, "shell": True}
-    )
+    monkeypatch.setattr(sessions, "shell_on", lambda root, tid: True)
 
     class Done:
         returncode = 0
@@ -760,7 +758,7 @@ def signin_here(monkeypatch):
 
 
 def _nonce(calls) -> str:
-    args = next(c for c in calls if c[0] == "new-window")
+    args = next(c for c in calls if c[0] == "new-session")
     return next(a for a in args if a.startswith("ORCH_SIGNIN=")).split("=", 1)[1]
 
 
@@ -803,9 +801,10 @@ def test_run_it_now_opens_the_terminal_with_the_sign_in_started_directly(tk, run
     q = _card(run, tid, "codex login")
     res = _start(root, tid, q["id"])
     assert res == {"ok": True, "exit": None, "output": "", "answered": False, "in_terminal": True,
-                   "terminal": "t_term01"}  # fmt: skip
-    win = next(c for c in signin_here if c[0] == "new-window")
-    assert win[win.index("-t") + 1] == "=t_term01:" and win[win.index("-c") + 1] == str(Path(root).resolve())
+                   "terminal": res["terminal"]}  # fmt: skip
+    assert tickets.load(root, res["terminal"])["bound_to"] == tid  # a terminal of its own (ORCH-7015)
+    win = next(c for c in signin_here if c[0] == "new-session")
+    assert win[win.index("-s") + 1] == res["terminal"] and win[win.index("-c") + 1] == str(Path(root).resolve())
     cmd = win[win.index("--") + 1 :]  # orch itself by its absolute path, never a shell or a typed line
     assert Path(cmd[0]).is_absolute() and cmd[-4:] == ["review", "signin", tid, q["id"]]
     assert not any(Path(c).name in ("sh", "bash", "zsh") for c in cmd)
@@ -831,7 +830,7 @@ def test_a_sign_in_card_is_not_started_by_a_helper(tk, run, signin_here):
         runcard.run(Path(root), tid, q["id"], _digest(root, tid, q["id"]), by=ME, person=False)
     with pytest.raises(Refused, match="Only the signed-in person"):
         runcard.run(Path(root), tid, q["id"], _digest(root, tid, q["id"]), by="agent:x", person=True)
-    assert not any(c[0] == "new-window" for c in signin_here)
+    assert not any(c[0] == "new-session" for c in signin_here)
 
 
 @POSIX
@@ -983,7 +982,7 @@ def test_a_second_click_while_it_signs_in_is_refused(tk, run, signin_here, monke
     tickets.apply_op(Path(root), tid, running, by=ME)
     with pytest.raises(Refused, match="runs in the terminal already"):
         _start(root, tid, q["id"])
-    assert sum(c[0] == "new-window" for c in signin_here) == 1
+    assert sum(c[0] == "new-session" for c in signin_here) == 1
 
 
 def test_the_signin_command_without_its_code_is_refused(tk, run, monkeypatch):

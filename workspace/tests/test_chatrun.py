@@ -33,9 +33,7 @@ def here(monkeypatch):
 
     calls: list[list[str]] = []
     monkeypatch.setattr(runcard, "_tmux_here", lambda: True)
-    monkeypatch.setattr(
-        sessions, "new", lambda root, kind, by: {"id": "t_term01", "kind": kind, "shell": True}
-    )
+    monkeypatch.setattr(sessions, "shell_on", lambda root, tid: True)
 
     class Done:
         returncode = 0
@@ -58,7 +56,7 @@ def told(monkeypatch):
 
 
 def _nonce(calls) -> str:
-    args = next(c for c in calls if c[0] == "new-window")
+    args = next(c for c in calls if c[0] == "new-session")
     return next(a for a in args if a.startswith(runcard.CARDRUN_ENV + "=")).split("=", 1)[1]
 
 
@@ -81,14 +79,14 @@ def test_the_click_opens_a_window_with_the_command_waiting(tk, here):
     root, tid = tk
     res = chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
     assert (
-        res["ok"] is True and res["terminal"] == "t_term01" and res["command"] == "brew upgrade --cask codex"
+        res["ok"] is True and tickets.load(root, res["terminal"])["bound_to"] == tid and res["command"] == "brew upgrade --cask codex"
     )
-    win = next(c for c in here if c[0] == "new-window")
+    win = next(c for c in here if c[0] == "new-session")
     assert win[win.index("-n") + 1] == "card-run" and win[win.index("-c") + 1] == str(root.resolve())
     cmd = win[win.index("--") + 1 :]
     assert Path(cmd[0]).is_absolute() and cmd[-4:] == ["run", "here-window", tid, res["job"]]
     row = _job(root, tid, res["job"])
-    assert row["kind"] == "here" and row["state"] == "waiting" and row["terminal"] == "t_term01"
+    assert row["kind"] == "here" and row["state"] == "waiting" and row["terminal"] == res["terminal"]
     assert _nonce(here) not in json.dumps(tickets.load(root, tid))  # only its hash, in the orch home
     assert "Opened a chat command in the terminal" in json.dumps(
         tickets.load(root, tid)["history"], ensure_ascii=False
@@ -105,7 +103,7 @@ def test_only_the_signed_in_person_opens_it(tk, here, monkeypatch):
     monkeypatch.setenv(BROWSER_ENV, "human:sam")  # a token-login browser: another person's profile
     with pytest.raises(Refused, match="Only you can run"):
         chatrun.open_window(root, tid, ME, "codex --version", person=True)
-    assert not any(c[0] == "new-window" for c in here)
+    assert not any(c[0] == "new-session" for c in here)
 
 
 def test_a_bad_line_never_opens_it(tk, here):
@@ -115,7 +113,7 @@ def test_a_bad_line_never_opens_it(tk, here):
                       ("echo a\u200bb", "hidden character")):  # fmt: skip
         with pytest.raises(Refused, match=why):
             chatrun.open_window(root, tid, ME, line, person=True)
-    assert not any(c[0] == "new-window" for c in here)
+    assert not any(c[0] == "new-session" for c in here)
 
 
 @POSIX
@@ -131,7 +129,7 @@ def test_on_windows_it_says_copy_it(tk, here):
     root, tid = tk
     with pytest.raises(Refused, match="On Windows"):
         chatrun.open_window(root, tid, ME, "codex --version", person=True)
-    assert not any(c[0] == "new-window" for c in here)
+    assert not any(c[0] == "new-session" for c in here)
 
 
 @POSIX

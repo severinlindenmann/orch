@@ -2740,6 +2740,8 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
     for op, args in (("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}),
                      ("card.term", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64}),
+                     ("card.said", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "worked": True}),
+                     ("card.stop", {"ticket": "t_abcdef", "key": "q1"}),
                      ("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}),
                      ("run.allow.remove", {"entry": "a_0123456789"})):  # fmt: skip
         with pytest.raises(actions.NeedsPerson):
@@ -2757,6 +2759,13 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
         argv[:4] == ["review", "run", "t_abcdef", "q1"] and "--terminal" in argv and "--confirmed" not in argv
     )
     assert "card.term" in actions.PERSON_GRANT_OPS
+    # ORCH-7015: how it went, in the person's words, and Stop
+    argv = actions.build_argv("card.said", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "worked": False})
+    assert argv[:4] == ["review", "ran", "t_abcdef", "q1"] and "--failed" in argv and "--worked" not in argv
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("card.said", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "worked": "yes"})
+    assert actions.build_argv("card.stop", {"ticket": "t_abcdef", "key": "q1"})[:5] == [
+        "review", "ran", "t_abcdef", "q1", "--stop"]  # fmt: skip
     assert actions.build_argv("run.allow.remove", {"entry": "a_0123456789"})[:3] == [
         "run",
         "allow-remove",

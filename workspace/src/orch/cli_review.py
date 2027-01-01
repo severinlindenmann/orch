@@ -120,6 +120,17 @@ def add_parsers(sub, common) -> None:
     x.add_argument("ticket")
     x.add_argument("key")
 
+    # ORCH-7015: the person says how a card's command went, or stops it (the page's click only)
+    x = s.add_parser("ran", parents=[common], help=argparse.SUPPRESS)
+    x.add_argument("ticket")
+    x.add_argument("key")
+    x.add_argument("--digest")
+    x.add_argument("--via")
+    g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("--worked", action="store_true")
+    g.add_argument("--failed", action="store_true")
+    g.add_argument("--stop", action="store_true")
+
     # ORCH-865: what the terminal window Run it now opened runs (its one-time code is in ORCH_SIGNIN)
     x = s.add_parser("signin", parents=[common], help=argparse.SUPPRESS)
     x.add_argument("ticket")
@@ -1132,8 +1143,6 @@ def _run(args, root: Path) -> None:
 def _signin(args, root: Path) -> None:
     """`orch review signin TICKET q3` (ORCH-865), only in the terminal window a sign-in card's Run it now
     opened: starts the sign-in program on this terminal and answers the card once it worked."""
-    import select
-
     from orch import runcard
 
     t = _ticket(root, args)
@@ -1141,12 +1150,7 @@ def _signin(args, root: Path) -> None:
         raise ReviewError("not_found", f"'{args.key[:20]}' is not a question of {t['id']}.")
     nonce = os.environ.pop("ORCH_SIGNIN", None)  # the program it starts never sees it
 
-    def wait() -> None:  # the window stays until Enter (or 2 minutes), so the person reads how it went
-        print("\nPress Enter to close this window.", flush=True)
-        with contextlib.suppress(OSError, ValueError):
-            select.select([sys.stdin], [], [], 120)
-
-    rc = runcard.signin(root, t["id"], args.key, nonce, say=lambda s: print(s, flush=True), wait=wait)
+    rc = runcard.signin(root, t["id"], args.key, nonce, say=lambda s: print(s, flush=True))
     args._exit = rc
 
 
@@ -1154,8 +1158,6 @@ def _termrun(args, root: Path) -> None:
     """`orch review termrun TICKET q3` (ORCH-3600), only in the terminal window a card's Run in terminal
     opened: shows the command, waits for Enter, runs it here and answers the card when it ends with exit
     0."""
-    import select
-
     from orch import runcard
 
     t = _ticket(root, args)
@@ -1163,14 +1165,32 @@ def _termrun(args, root: Path) -> None:
         raise ReviewError("not_found", f"'{args.key[:20]}' is not a question of {t['id']}.")
     nonce = os.environ.pop(runcard.CARDRUN_ENV, None)  # the command it runs never sees it
 
-    def wait() -> None:  # the window stays until Enter (or 2 minutes), so the person reads how it went
-        print("\nPress Enter to close this window.", flush=True)
-        with contextlib.suppress(OSError, ValueError):
-            select.select([sys.stdin], [], [], 120)
+    args._exit = runcard.termrun(root, t["id"], args.key, nonce, say=lambda s: print(s, flush=True))
 
-    args._exit = runcard.termrun(
-        root, t["id"], args.key, nonce, say=lambda s: print(s, flush=True), wait=wait
-    )
+
+def _ran(args, root: Path) -> None:
+    """`orch review ran TICKET q3 --digest D --worked|--failed|--stop` (ORCH-7015): the signed-in person says how
+    a run card's command went, or stops it (Cancel before Enter). The page's one-time grant, as `run`."""
+    from orch import runcard
+
+    t = _ticket(root, args)
+    if not KEY_RE.fullmatch(args.key) or args.key == "review":
+        raise ReviewError("not_found", f"'{args.key[:20]}' is not a question of {t['id']}.")
+    who = tickets.current_actor(args.by)
+    granted = ownerpick.person_granted(root, who)
+    if args.stop:
+        res = _guard(runcard.stop_run, root, t["id"], args.key, by=who, person=granted)
+        return _out(args, res, "Stopped." if res["stopped"] else "Nothing was running.")
+    if not re.fullmatch(r"[0-9a-f]{64}", args.digest or ""):
+        raise ReviewError("changed", runcard.CHANGED)
+    via = args.via if re.fullmatch(r"[a-z][a-z0-9-]{0,19}", args.via or "") else "cli"
+    res = _guard(runcard.said, root, t["id"], args.key, args.digest, by=who, person=granted,
+                 worked=args.worked, via=via)  # fmt: skip
+    if res["answered"]:
+        with contextlib.suppress(Refused, KeyError, StopIteration):
+            q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
+            runs_live.pass_answer(root, t["id"], q, who, wait=False)
+    _out(args, res, "Saved: it worked." if args.worked else "Saved: it did not work. The card stays open.")
 
 
 # ------------------------------------------------------------------ show, wait, link
@@ -1356,6 +1376,7 @@ def dispatch(args, root: Path) -> bool:
         "run": _run,
         "signin": _signin,
         "termrun": _termrun,
+        "ran": _ran,
         "wait": _wait,
         "link": _link,
         "tend": _tend,

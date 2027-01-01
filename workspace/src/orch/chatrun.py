@@ -1,8 +1,8 @@
 """Run here in the Live chat (ORCH-4307, owner picked draft A on ORCH-4303): a command in a helper's chat
 message runs in a small terminal right under it, after the person's Enter there.
 
-`orch run here <ticket> -- "<command>"` (dashboard op `chat.term`, the person's click) opens a new window in
-the workspace's plain terminal, as a card's Run in terminal does (runcard, ORCH-3600): the window starts
+`orch run here <ticket> -- "<command>"` (dashboard op `chat.term`, the person's click) opens a terminal of
+its own (ORCH-7015), as a card's Run in terminal does (runcard, ORCH-3600): the window starts
 `orch run here-window <ticket> <job>`, which shows the folder and the command and waits for Enter. The command
 then runs through the person's shell (`-c`, one line) on its own pseudo terminal, so a password prompt (sudo)
 is answered in the terminal line and never passes through the chat, the ticket or the helper.
@@ -74,7 +74,7 @@ def _shell(line: str) -> list[str]:
 def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
     """The person's Run here click: check, then open the window with the command waiting for Enter.
     Returns {ok, terminal, job, command}; Refused with one plain line otherwise."""
-    from orch import runs_live, sessions, tickets
+    from orch import sessions, tickets
 
     if not person or not history.is_person_line(by) or localrun._token_browser():  # noqa: SLF001
         raise Refused(PERSON_REFUSAL)
@@ -93,9 +93,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
                 "A command of this chat still waits or runs in its terminal. Finish or stop it first."
             )
         localrun._prune(root, tid)  # noqa: SLF001
-        term = sessions.new(root, "terminal", by)
-        if not term.get("shell"):
-            raise Refused("The terminal could not start. Copy the command and run it in your own terminal.")
+        term = sessions.reserve_command(root, by, tid)  # its own terminal (ORCH-7015)
         job = _job_id()
         d = localrun.jobs_dir(root, tid) / job
         d.mkdir(parents=True, mode=0o700)
@@ -104,34 +102,31 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
 
         doc = {"id": job, "ticket": tid, "command": line, "by": by, "state": "waiting", "at": at,
                "t0": time.time(), "folder": cwd, "computer": runs.host(), "kind": KIND,
-               "terminal": term["id"]}  # fmt: skip
+               "terminal": term}  # fmt: skip
         nonce = secrets.token_urlsafe(24)
-        guard = {"ticket": tid, "job": job, "by": by, "command": line, "terminal": term["id"], "at": at,
+        guard = {"ticket": tid, "job": job, "by": by, "command": line, "terminal": term, "at": at,
                  "state": "waiting", "t0": time.time()}  # fmt: skip
         try:
             localrun._write(d, doc)  # noqa: SLF001
             _guard_write(root, tid, job, guard)
             claim = {"ticket": tid, "job": job, "by": by, "command": line, "kind": CLAIM_KIND,
-                     "terminal": term["id"], "at": at}  # fmt: skip
+                     "terminal": term, "at": at}  # fmt: skip
             runcard._put_claim(root, nonce, claim)  # noqa: SLF001
             env = ["-e", f"{runcard.CARDRUN_ENV}={nonce}", "-e", f"ORCH_ROOT={root}"]
             for k in ("ORCH_HOME", "ORCH_HOME_STRICT"):  # the same orch home as this orch
                 if os.environ.get(k):
                     env += ["-e", f"{k}={os.environ[k]}"]
-            r = runs_live.tmux(
-                root, "new-window", "-P", "-F", "#{window_id}", "-t", f"={term['id']}:", "-n",
-                sessions.CARDRUN_WINDOW, "-c", cwd, *env,
-                "--", *runcard._orch_argv(), "run", "here-window", tid, job,  # noqa: SLF001
-            )  # fmt: skip
-            if r.returncode != 0:
+            argv = [*runcard._orch_argv(), "run", "here-window", tid, job]  # noqa: SLF001
+            win = sessions.start_command(root, term, sessions.CARDRUN_WINDOW, cwd, env, argv)
+            if win is None:
                 raise Refused(
                     "The terminal could not open the command. Copy it and run it in your own terminal."
                 )
-            win = str(getattr(r, "stdout", "") or "").strip()
             if re.fullmatch(r"@\d{1,9}", win):
                 _guard_write(root, tid, job, {**guard, "window": win})
         except BaseException:
             runcard._take_claim(root, nonce)  # noqa: SLF001
+            sessions.end_command(root, term, kill=True)
             _drop(d)
             with contextlib.suppress(OSError):
                 _guard(root, tid, job).unlink()
@@ -141,7 +136,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         tickets.note_history(
             root, tid, by, f"Opened a chat command in the terminal: {shown}", tickets.env_via()
         )
-    return {"ok": True, "terminal": term["id"], "job": job, "command": line}
+    return {"ok": True, "terminal": term, "job": job, "command": line}
 
 
 def _guard(root: Path, tid: str, job: str) -> Path:
@@ -201,7 +196,7 @@ def vouched(root: Path, tid: str, row: dict) -> dict | None:
 
 
 def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
-    """Stop in the terminal's header: Ctrl+C into this job's own window (never another window of the plain
+    """Stop in the terminal's header: Ctrl+C into this job's own window (never another
     terminal). Waiting for Enter it leaves without running; running, the command gets the interrupt."""
     from orch import runs_live, termserver, tickets
 
@@ -245,6 +240,18 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
            timeout: float = runcard.CARDRUN_TIMEOUT, run_argv=None) -> int:  # fmt: skip
     """`orch run here-window` in the window Run here opened: check the click's claim, show the command,
     wait for Enter, run it on this terminal, keep how it ended and tell the helper. 0: it ended well."""
+    from orch import sessions
+
+    term: list[str] = []
+    try:
+        return _window(root, tid, job, nonce, term, say=say, ask=ask, wait=wait, timeout=timeout,
+                       run_argv=run_argv)  # fmt: skip
+    finally:
+        for x in term:
+            sessions.end_command(root, x)
+
+
+def _window(root, tid, job, nonce, term, *, say, ask, wait, timeout, run_argv) -> int:
     from orch import tickets
 
     tid = tickets.load(root, tid)["id"]
@@ -259,6 +266,7 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
         or not history.is_person_line(str(taken.get("by") or ""))
     ):
         raise Refused(PERSON_REFUSAL)
+    term.append(str(taken.get("terminal") or ""))
     d = localrun.jobs_dir(root, tid) / job
     rec = localrun._read(d)  # noqa: SLF001
     line = str(taken.get("command") or "")

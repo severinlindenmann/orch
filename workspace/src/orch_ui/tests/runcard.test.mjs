@@ -27,7 +27,7 @@ function load() {
   const toasts = [], innerSets = [];
   const document = {createElement: t => new N(t), createElementNS: (_, t) => { const n = new N(t); innerSets.push(n); return n; }};
   const UI = {toast: (m, u, k) => toasts.push({m, k}), copyText: async () => true};
-  vm.runInNewContext(read('widgets.js'), {window: {UI}, document, setTimeout, clearTimeout, console});
+  vm.runInNewContext(read('widgets.js'), {window: {UI}, document, setTimeout, clearTimeout, setInterval, clearInterval, console});
   return {UI, toasts, document};
 }
 const item = (cls = 'orch', extra = {}) => ({kind: 'run', no_label: 'Leave it off for now', ok_label: 'I ran it',
@@ -355,7 +355,7 @@ test('draft A: a copy card with termRun shows the terminal box, Changes, Undo an
   assert.match(text, /Runs in ~\/workspace-demo/);
   assert.match(text, /Changes.*Makes one key/);
   assert.match(text, /Undo.*Delete newsletter-key/);
-  assert.match(text, /Terminal on this page · ~\/workspace-demo/);
+  assert.match(text, /Own terminal · ~\/workspace-demo/);
   assert.match(text, /\$ bash tools\/add-newsletter-key\.sh/);
   assert.match(text, /orch did not check this command/);
   assert.deepEqual(c.btns().filter(b => b !== 'Copy'), ['Run in terminal', "Don't make the key"]);
@@ -371,7 +371,7 @@ test('draft A: the click opens the terminal in the card, typed and waiting for E
   await tick(); await tick();
   assert.equal(c.dataset.state, 'live');
   assert.deepEqual(mounted, ['t_term01']);
-  assert.match(c.textContent, /Typed into the terminal on this page\. Press Enter there and type your password when it asks\. The card answers itself when it ends well\./);
+  assert.match(c.textContent, /Press Enter in the terminal to run it, and type your password when it asks\./);
   assert.match(c.textContent, /Waiting for your Enter/);
   assert.equal(c.byClass('is-waiting').length, 1);
 });
@@ -394,7 +394,7 @@ test('draft A: running, failed with its output, and done with the evidence line'
   assert.equal(failed.dataset.state, 'failed');
   assert.match(failed.textContent, /Exit 1/);
   assert.match(failed.textContent, /Wrong password\./);
-  assert.ok(failed.btns().includes('Run it again'));
+  assert.ok(failed.btns().includes('Run again'));
   const done = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), ticket: 'DT-72', ran: {at: new Date(2026, 11, 10, 9, 41).toISOString(), output: 'Key made.\nStored in the shared vault as newsletter-key.'}});
   assert.equal(done.dataset.state, 'done');
   assert.match(done.textContent, /Exit 0/);
@@ -473,4 +473,91 @@ test('an orch command orch did not check: Run in terminal only, never Run once',
   const plain = UI.runCard(orchItem(), {typeIn: once, once});
   assert.ok(plain.btns().includes('Run in terminal') && !plain.btns().includes('Run once'));
   assert.doesNotMatch(plain.textContent, /Run once/);
+});
+
+// ORCH-7015: the card follows its command in place.
+const termCard = (o = {}) => load().UI.runCard(draftAItem(), {now: NOW, termRun: async () => ({ok: true, terminal: 't_term02'}), no: async () => ({ok: true}), ...o});
+const buttons = c => c.btns().filter(b => b !== 'Copy');
+const AT = '2026-11-19T14:30:00+00:00';
+
+test('ORCH-7015: one card goes from waiting to running to It worked; its terminal is mounted once', () => {
+  let mounted = 0, next = 0;
+  const c = termCard({mount: () => { mounted++; return true; }, stop: async () => ({ok: true}), next: () => { next++; }, underway: {state: 'waiting', terminal: 't_term02'}});
+  assert.deepEqual(buttons(c), ['Cancel']);
+  c.runUpdate({underway: {state: 'running', terminal: 't_term02', started: new Date(+NOW - 65000).toISOString()}});
+  assert.match(c.textContent, /Running · 1:05/);
+  assert.deepEqual(buttons(c), ['Stop']);
+  assert.equal(mounted, 1, 'the terminal was torn down');
+  c.runUpdate({ran: {at: AT, exit: 0, output: 'Key made.'}});
+  assert.equal(c.dataset.state, 'done');
+  assert.match(c.textContent, /It worked/);
+  assert.match(c.textContent, /Key made\./);
+  assert.deepEqual(buttons(c), ['Next card']);
+  c.runUpdate({});
+  assert.equal(c.dataset.state, 'done', 'it stays until Next card');
+  c.byAct('next').click();
+  assert.equal(next, 1);
+});
+
+test('ORCH-7015: an older answer of the page never takes back a click', async () => {
+  const c = termCard({mount: () => true});
+  c.byAct('term').click(); await tick(); await tick();
+  assert.equal(c.dataset.state, 'live');
+  c.runUpdate({});  // a poll that started before the click
+  assert.equal(c.dataset.state, 'live');
+});
+
+test('ORCH-7015: stopped, interrupted, closed before Enter and the word of the person', async () => {
+  const said = [];
+  const o = {said: async x => { said.push(x.worked); return {ok: true}; }, next() {}};
+  const s = termCard({...o, last: {at: AT, exit: 130, why: 'stopped', error: 'You stopped it.'}});
+  assert.match(s.textContent, /Stopped/);
+  assert.deepEqual(buttons(s), ['Run again', 'It worked anyway', "Don't make the key"]);
+  const i = termCard({...o, last: {at: AT, exit: null, why: 'interrupted', error: 'Result unknown. Check before you run it again.'}});
+  assert.match(i.textContent, /Result unknown/);
+  assert.deepEqual(buttons(i), ['Run again', 'It worked', "Don't make the key"]);
+  const l = termCard({...o, left: {at: AT}});
+  assert.match(l.textContent, /Nothing was run\./);
+  assert.deepEqual(buttons(l), ['Run in terminal', "Don't make the key"]);
+  i.byAct('worked').click(); await tick();
+  assert.deepEqual(said, [true]);
+  assert.equal(i.dataset.state, 'done');
+  assert.match(i.textContent, /You said so at 14:32/);
+  assert.doesNotMatch(i.textContent, /orch saw it end well/, 'orch did not see it');
+});
+
+test('ORCH-7015: Stop that fails says so and can be pressed again', async () => {
+  const {UI, toasts} = load();
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), mount: () => true, underway: {state: 'running', terminal: 't_term02', started: AT}, stop: async () => ({ok: false, error: 'It did not stop.'})});
+  c.byAct('stop').click();
+  assert.equal(c.byAct('stop').disabled, true);
+  await tick();
+  assert.equal(c.byAct('stop').disabled, false);
+  assert.equal(toasts[0].m, 'It did not stop.');
+});
+
+test('ORCH-7015: a card with no terminal here: Copy, I ran it, It did not work', async () => {
+  const {UI} = load();
+  const said = [], said1 = async x => { said.push(x.worked); return {ok: true}; };
+  const c = UI.runCard(copyItem(), {said: said1, now: NOW});
+  assert.deepEqual(buttons(c), ['I ran it', 'It did not work', 'Leave it off for now']);
+  c.byAct('not-worked').click(); await tick();
+  assert.equal(c.dataset.state, 'copy', 'the card stays open');
+  assert.match(c.textContent, /The helper was told/);
+  c.byAct('worked').click(); await tick();
+  assert.deepEqual(said, [false, true]);
+  assert.equal(c.dataset.state, 'done');
+  assert.ok(!UI.runCard(copyItem(), {phone: true, said: said1}).btns().includes('I ran it'));
+});
+
+test('ORCH-7015: runTake keeps the card on screen and gives it the new handlers; another kind of card is refused', async () => {
+  const {UI} = load();
+  let used = '';
+  const mk = (name, extra = {}) => UI.runCard(draftAItem(), {termRun: async () => { used = name; return {ok: true, terminal: 't_term02'}; }, mount: () => true, ...extra});
+  const a = mk('old'), b = mk('new', {last: {at: AT, exit: 1, error: 'It ended with exit code 1.'}});
+  assert.equal(UI.runTake(a, b), true);
+  assert.equal(a.dataset.state, 'failed');
+  a.byAct('term').click(); await tick();
+  assert.equal(used, 'new');
+  assert.equal(UI.runTake(a, UI.runCard(item(), {})), false);
 });

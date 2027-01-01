@@ -46,8 +46,9 @@ window.SWIPE_ITEMS=[
   run:{v:1,command:'az login',cwd:'~/workspace-orch',class:'login',exe:null,changes:'Sign in again'}},
  /* Run in terminal on the card (ORCH-3600, owner picked draft A on ORCH-3255): a command orch did not check. The card
     shows the terminal box with the command; Run in terminal opens it on the page, waiting for Enter; a password prompt
-    works there and exit 0 answers the card with what it printed kept as evidence. */
- {id:'r1c',kind:'run',kindLabel:'Run',icon:'code',ticket:'DT-72',ticketId:'DT-72',ticketTitle:'Make the newsletter key',when:'today 09:38',title:'Please run this once: it asks for your admin password and puts the newsletter key into the shared vault.',
+    works there and exit 0 answers the card with what it printed kept as evidence. The terminal is the card's own and
+    closes when the command ends; the card stays on "It worked" until Next card (ORCH-7015). */
+ {id:'r1c',kind:'run',kindLabel:'Run',icon:'code',ticket:'DT-72',ticketId:'DT-72',ticketTitle:'Make the newsletter key',when:'today 09:38',runHere:true,title:'Please run this once: it asks for your admin password and puts the newsletter key into the shared vault.',
   text:'Please run this once: it asks for your admin password and puts the newsletter key into the shared vault.',okLabel:'I ran it',noLabel:'Not now',then:'The helper goes on once it ran.',runTerminal:true,
   run:{v:1,command:'bash tools/add-newsletter-key.sh',cwd:'~/workspace-demo',class:'copy',exe:null,changes:'Makes one key and stores it in the shared vault',undo:'Delete newsletter-key in the shared vault'}},
  /* A CI workflow change the owner merges (ORCH-305, ORCH-429): the changed lines with the risky ones red, the check's words

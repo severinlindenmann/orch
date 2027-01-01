@@ -1200,3 +1200,40 @@ test('ORCH-6431: the card on screen was answered elsewhere: the one after it com
   assert.equal(decks[1].items[decks[1].o.start].id, 'c');
   page.destroy();
 });
+
+// ORCH-7015: a run card follows its command without a new deck, and one that worked stays until Next card.
+const runCardRow = (id, extra = {}) => card(id, {run_here: true, run_terminal: true, ...extra, card: {kind: 'run', title: 'Run ' + id, ok_label: 'I ran it', run: {command: 'sh x.sh', cwd: '~/w', class: 'copy'}}});
+const runDeck = async (stacks, more = {}) => {
+  const api = {...fakeApi(stacks), ...more}, env = await mount(api), d = env.decks[0], seen = [];
+  const node = {dataset: {state: 'live'}, runUpdate: x => { seen.push(x); if (x.ran) node.dataset.state = 'done'; }};
+  d.o.runNodes.set('a@d-a', node);
+  return {...env, d, node, seen, poll: async () => { env.page.tick(); await flush(); }};
+};
+
+test('ORCH-7015: the state of a run reaches the card on screen, with no new deck', async () => {
+  const {decks, seen, poll} = await runDeck([[runCardRow('a')], [runCardRow('a', {run_login: {state: 'running', terminal: 't_term02'}})], [runCardRow('a', {run_last: {exit: 1, error: 'x'}})]]);
+  await poll(); await poll();
+  assert.equal(decks.length, 1);
+  assert.equal(seen[0].underway.state, 'running');
+  assert.equal(seen[1].last.exit, 1);
+});
+
+test('ORCH-7015: a command that worked stays on screen until Next card, also when another card comes', async () => {
+  const {decks, d, seen, poll} = await runDeck([[runCardRow('a')], [], [card('b')]], {ranOf: async () => ({at: 'x', exit: 0, output: 'ok'})});
+  await poll(); await poll(); await poll();
+  assert.equal(seen.at(-1).ran.output, 'ok');
+  const now = decks.at(-1);
+  assert.deepEqual([...now.items.map(i => i.id)].sort(), ['a', 'b']);
+  assert.equal(now.items[now.index].id, 'a', 'the card being read moved away');
+  now.o.onDecide(now.items[now.index], 'ok', {ran: true});
+  now.answers = {a: {}};
+  await poll();
+  assert.ok(!decks.at(-1).items.some(i => i.id === 'a') || decks.at(-1).answers.a);
+  assert.ok(d);
+});
+
+test('ORCH-7015: a card answered another way while its terminal was open leaves', async () => {
+  const {decks, poll} = await runDeck([[runCardRow('a'), card('b')], [card('b')]], {ranOf: async () => null});
+  await poll(); await poll();
+  assert.deepEqual([...decks.at(-1).items.map(i => i.id)], ['b']);
+});

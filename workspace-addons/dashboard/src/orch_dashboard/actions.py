@@ -244,7 +244,7 @@ def _card_run(a):
 
 def _card_term(a):
     """Run in terminal on a card with a command orch did not check (ORCH-3600, draft A): `orch review run <ticket>
-    <q> --digest D --terminal --via dashboard`. The core opens the card's window in the plain terminal, the command
+    <q> --digest D --terminal --via dashboard`. The core opens a terminal of the card's own (ORCH-7015), the command
     waiting for the person's Enter there. A person-grant op, the owner's own sign-in only (as Run once)."""
     _only(a, ("ticket", "key", "digest"))
     key = a.get("key")
@@ -252,6 +252,29 @@ def _card_term(a):
         raise BadRequest("That is not a card.")
     return ["review", "run", _tid(a.get("ticket")), key], ["--digest", _question_digest(a), "--via", "dashboard",
                                                            "--terminal"], []  # fmt: skip
+
+
+def _card_said(a):
+    """The person says how a run card's command went (ORCH-7015): I ran it / It worked anyway, or It did not work:
+    `orch review ran <ticket> <q> --digest D --worked|--failed --via dashboard`. A person-grant op."""
+    _only(a, ("ticket", "key", "digest", "worked"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    if not isinstance(a.get("worked"), bool):
+        raise BadRequest("Say whether it worked.")
+    return ["review", "ran", _tid(a.get("ticket")), key], [
+        "--digest", _question_digest(a), "--via", "dashboard", "--worked" if a["worked"] else "--failed"], []  # fmt: skip
+
+
+def _card_stop(a):
+    """Stop (or Cancel before Enter) on a run card whose command is in its own terminal (ORCH-7015):
+    `orch review ran <ticket> <q> --stop`. The owner's own sign-in only, as the click that started it."""
+    _only(a, ("ticket", "key"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    return ["review", "ran", _tid(a.get("ticket")), key], ["--stop"], []
 
 
 def _review_answer(a):
@@ -2119,7 +2142,7 @@ def _run_local(a):
 
 def _chat_term(a):
     """Run here on a command in a helper's chat message (ORCH-4307, draft A of ORCH-4303): `orch run here
-    <ticket> -- <line>`. The core opens a window in the plain terminal with the line waiting for the person's Enter
+    <ticket> -- <line>`. The core opens a terminal of its own with the line waiting for the person's Enter
     there (a one-time code, the workspace folder), as a card's Run in terminal (card.term). A person-grant op, the
     owner's own sign-in only."""
     _only(a, ("ticket", "text"))
@@ -3194,6 +3217,8 @@ OPS = {
     "review.answer": _review_answer,
     "card.run": _card_run,
     "card.term": _card_term,
+    "card.said": _card_said,
+    "card.stop": _card_stop,
     "ticket.new": _ticket_new,
     "ticket.paste": _ticket_paste,
     "ticket.attach": _ticket_attach,
@@ -3384,6 +3409,7 @@ LOCAL_RUN_OPS = frozenset(
         "run.local.stop",
         "card.once",
         "card.term",
+        "card.stop",
         "chat.term",
         "chat.term.stop",
         "run.allow",
@@ -4654,6 +4680,8 @@ PERSON_GRANT_OPS = frozenset(
         "logins.replace",
         "card.run",
         "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
+        "card.said",  # ORCH-7015: how its command went, and Stop
+        "card.stop",
         "chat.term",  # ORCH-4307: Run here on a command in a helper's chat message (the person's click only)
         "chat.term.stop",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
