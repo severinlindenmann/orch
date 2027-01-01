@@ -27,7 +27,7 @@
       "type": "object",
       "required": ["metric"],
       "properties": {
-        "metric": { "enum": ["cpu_pct", "memory_pct", "load_per_core", "helpers", "swap_gb", "free_gb", "free_pct", "days_to_full", "size_gb", "count", "can_go_gb", "memory_gb", "oldest_min", "leftover", "down"] },
+        "metric": { "enum": ["cpu_pct", "memory_pct", "load_per_core", "helpers", "swap_gb", "file_events_gb", "free_gb", "free_pct", "days_to_full", "size_gb", "count", "can_go_gb", "memory_gb", "oldest_min", "leftover", "down"] },
         "over": { "type": "number", "minimum": 0 },
         "under": { "type": "number", "minimum": 0 },
         "for": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 604800 }, { "type": "string", "pattern": "^[0-9]{1,5}[smhd]$" }], "description": "How long the threshold must hold (seconds, or 30s / 10m / 2h / 1d)." },

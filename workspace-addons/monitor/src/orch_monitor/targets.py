@@ -113,6 +113,7 @@ def computer_values(ctx: Ctx) -> dict:
         "load_per_core": s.load_per_core,
         "helpers": ctx.helpers,
         "swap_gb": round(s.swap_used_gb, 2) if s.swap_used_gb is not None else None,
+        "file_events_gb": s.file_events_gb,
         "down": 0,
     }
 

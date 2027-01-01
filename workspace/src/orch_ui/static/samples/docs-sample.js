@@ -2902,7 +2902,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
-    "Only programs helpers started are ever stopped, unless you allow one rule wider.",
+    "Only programs helpers started are ever stopped, unless you allow one rule wider. A macOS service that holds over 1 GB is only told: restart when it suits you.",
     "A slowed program goes on running and gets the processor when others leave some. Full speed again gives it back. For a whole workspace: Settings, Limits, Helpers give way to other programs.",
     "orch pause stops every stop, slow down and clean.",
     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn. One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
