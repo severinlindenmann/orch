@@ -13,8 +13,10 @@ against what was made, one call in its own process (the move never waits):
   never a silent pass.
 
 Modes (`workflow.evidence_challenger`, only a person turns it on: it costs money): off (default); watch = the
-points go on the ticket and nothing is sent back (the first weeks, to learn its false alarms and cost); on =
-send-back (comes with the next step). The calls are the person's commands in
+points go on the ticket and nothing is sent back; on = a part that is not seen or contradicted also sends the
+work back to its helper (`send_back`), on the one counter all reviewers share (two rounds in all, then the
+ticket is the person's). The Reviewer waits for the answer (`pending`), and the second look starts no helper of
+its own then: the points decide (lookreview.by_points). The calls are the person's commands in
 `workflow.evidence_challenger_call` (like `github.security_review_call`): `{prompt}` is the prompt file,
 `{model}` the model, `{pictures}` the pictures (one argument each).
 """
@@ -23,7 +25,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
 import secrets
 import subprocess
@@ -36,7 +37,7 @@ from orch import adapters, pictures, tickets
 from orch.errors import Refused
 
 BY = "agent:evidence-challenger"
-MODES = ("off", "watch")
+MODES = ("off", "watch", "on")
 SMALL, BIG = adapters.EVIDENCE_MODELS
 DIFF_MAX = 120 * 1024  # all pull requests together
 FILE_MAX = 4096  # of each text file
@@ -62,6 +63,7 @@ TEXT_EXT = (
     ".toml",
 )
 WATCH_LINE = "Evidence challenger (watch mode, nothing sent back): "
+ON_LINE = "Evidence challenger: "
 NOT_CHECKED_LINE = "Not checked by the evidence challenger: "
 
 BRIEF = (
@@ -87,7 +89,7 @@ BRIEF = (
 
 
 def mode(root: Path | None) -> str:
-    """[workflow] evidence_challenger: off (default) | watch. A bad hand-edited value is off (it costs money:
+    """[workflow] evidence_challenger: off (default) | watch | on. A bad hand-edited value is off (it costs money:
     never on by mistake)."""
     from orch import config
 
@@ -428,7 +430,8 @@ def line(res: dict) -> str:
     if res.get("missing"):
         bits.append("could not read: " + ", ".join(str(m) for m in res["missing"][:3]))
     model = "big model" if res.get("model") == BIG else "small model"
-    return (WATCH_LINE + ". ".join(bits) + f" ({model}).")[:LINE_MAX]
+    lead = ON_LINE if res.get("mode") == "on" else WATCH_LINE
+    return (lead + ". ".join(bits) + f" ({model}).")[:LINE_MAX]
 
 
 def _picture_has_secret(path: Path, root: Path) -> bool:
@@ -478,7 +481,12 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
             cmds = seccall.commands(seccall.check_commands(call_setting(root))) if call_setting(root) else []
         except Refused:
             cmds = []
-    base = {"at": tickets.now(), "revision": ticket.get("revision")}
+    base = {
+        "at": tickets.now(),
+        "revision": ticket.get("revision"),
+        "mode": mode(root),
+        "move": _move(ticket),
+    }
     if not cmds:
         res = {**base, "state": "not checked", "why": "no call is set up (workflow.evidence_challenger_call)"}
         return {**res, "line": line(res)}
@@ -506,7 +514,7 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
 
 
 def record(root: Path, tid: str, res: dict) -> dict:
-    """The result on the ticket (`challenge`) and one history line. Watch mode: nothing else happens."""
+    """The result on the ticket (`challenge`) and one history line. Nothing is sent back here (send_back)."""
 
     from orch import secretscan
 
@@ -518,11 +526,101 @@ def record(root: Path, tid: str, res: dict) -> dict:
     def op(t):
         if t.get("status") != "review":
             raise Refused("The ticket left Review while the challenger ran: its points are not written.")
-        keep = ("at", "revision", "state", "why", "model", "parts", "cut", "missing")
+        keep = ("at", "revision", "state", "why", "model", "parts", "cut", "missing", "move")
+        was = t.get("challenge") if isinstance(t.get("challenge"), dict) else {}
         t["challenge"] = {k: res[k] for k in keep if k in res}
+        if isinstance(
+            was.get("asked"), list
+        ):  # what an earlier send-back asked for: the next round checks that
+            t["challenge"]["asked"] = was["asked"]
         tickets.add_history(t, BY, text)
 
     return tickets.apply_op(root, tid, op, by=BY)[0]
+
+
+def _move(ticket: dict) -> str:
+    """Which move to Review this is: the time of its program check ("" for a ticket that had none)."""
+    pc = ticket.get("proof_check")
+    return str(pc.get("at") or "") if isinstance(pc, dict) else ""
+
+
+def open_parts(ticket: dict) -> list[dict]:
+    """The parts that send the work back: not seen or contradicted. After an earlier send-back only the parts it
+    asked for count (round 1 lists everything, round 2 checks those): a new doubt goes to the person."""
+    ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
+    if ch.get("state") != "checked":
+        return []
+    bad = [p for p in ch.get("parts") or [] if isinstance(p, dict) and p.get("verdict") != "seen"]
+    asked = ch.get("asked")
+    return [p for p in bad if p.get("part") in asked] if isinstance(asked, list) else bad
+
+
+def send_back(root: Path, tid: str, move: str) -> bool:
+    """Mode on: the work goes back to its helper with every open part, one round on the shared counter. False
+    (it stays in Review with its points) when nothing is open, the rounds are used up, orch is paused, the
+    ticket moved on since this check began, the person took a Reviewer verdict back, or it holds a draft, an
+    open question or open sub-tickets: those are the person's."""
+    from orch import autoreview, brake, history, ownerpick, reviewer
+
+    if mode(root) != "on" or brake.paused(root) is not None:
+        return False
+    t = tickets.load(root, tid)
+    bad = open_parts(t)
+    if not bad or t.get("status") != "review" or _move(t) != move:
+        return False
+    if (
+        ownerpick.carries_draft(t)
+        or tickets.kind(t) == "draft"
+        or tickets.open_questions(t)
+        or tickets.kids_count(root, tid)["open"]
+        or autoreview.held(root, t)
+        or not history.status_here(root, t)
+    ):
+        return False
+    back = reviewer.rounds(root, tid)
+    if reviewer.out_of_rounds(back):
+        said = reviewer.sent_back_text(back)
+        tickets.log(root, tid, f"{said[:1].upper()}{said[1:]}: what is not seen is yours to judge.", BY)
+        return False
+    listed = "; ".join(
+        f"{p['verdict']}: “{str(p.get('part'))[:120]}”" + (f" ({p['quote'][:120]})" if p.get("quote") else "")
+        for p in bad[:5]
+    )
+    more = f"; and {len(bad) - 5} more on the ticket" if len(bad) > 5 else ""
+    # only the ticket as read above: anything that happened since (an answer, a click) wins
+    reviewer._send_back(root, tid, f"{listed}{more}. {HOW}", if_revision=t.get("revision"))
+    reviewer.add_round(root, tid)
+
+    def op(x):
+        if isinstance(x.get("challenge"), dict):
+            x["challenge"] |= {"asked": [str(p.get("part")) for p in bad], "sent": True}
+
+    tickets.apply_op(root, tid, op, by=BY)
+    return True
+
+
+HOW = (
+    "Only what was really made counts, not a note that says so: put the picture, the file or the output of the "
+    "check (orch check record --output) on its task. If it cannot be shown, say why on the task"
+)
+
+
+def pending(root: Path, ticket: dict) -> bool:
+    """Mode on and this move's check still runs: the Reviewer waits for it. Ends by itself after LOCK_S."""
+    from orch import runs
+
+    move = _move(ticket)
+    if mode(root) != "on" or not move:
+        return False
+    ch = ticket.get("challenge")
+    if isinstance(ch, dict) and ch.get("move") == move:
+        return False
+    lock = runs.run_dir(root) / f"challenger.{ticket['id']}.lock"
+    try:
+        fresh = time.time() - lock.stat().st_mtime < LOCK_S
+        return fresh and lock.read_text(encoding="utf-8") == move
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- the process
@@ -552,9 +650,10 @@ def start(root: Path, tid: str) -> bool:
     _sweep(log.parent)
     lock = runs.run_dir(root) / f"challenger.{tid}.lock"
     try:
-        if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S:
+        ticket = tickets.load(root, tid)
+        if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S and not _fixed(ticket):
             return False  # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice
-        lock.write_text(str(os.getpid()), encoding="utf-8")
+        lock.write_text(_move(ticket), encoding="utf-8")
     except OSError:
         return False
     argv = [sys.executable, "-I", "-P", "-m", "orch.challenger", str(root), tid]
@@ -571,6 +670,13 @@ def start(root: Path, tid: str) -> bool:
     return True
 
 
+def _fixed(ticket: dict) -> bool:
+    """Back in Review after this check sent it back: looked at again at once, also within the cooldown. Bounded:
+    the next answer takes `sent` away, and only a counted send-back sets it again."""
+    ch = ticket.get("challenge")
+    return isinstance(ch, dict) and ch.get("sent") is True and ch.get("move") != _move(ticket)
+
+
 LOCK_S = 900  # longer than one call's time limit; also the cooldown between two paid calls of one ticket
 
 
@@ -583,6 +689,8 @@ def main(root: Path, tid: str) -> int:
         res["line"] = line(res)
     try:
         record(root, tid, res)
+        if res["state"] == "checked":
+            send_back(root, tid, res.get("move") or "")
     except (Refused, OSError, ValueError) as ex:
         print(f"challenger {tid}: not written: {ex}", file=sys.stderr)  # goes to challenger.log
     return 0  # the lock stays: its time is the cooldown if res["state"] == "checked" else 1

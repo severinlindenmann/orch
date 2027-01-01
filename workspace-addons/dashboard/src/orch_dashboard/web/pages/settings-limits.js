@@ -241,6 +241,48 @@ function askWhenReset() {
   });
 }
 
+// ---- What finished work must show (ORCH-4329): one line per kind of work, checked by orch at the move to Review.
+// Only you edit it; the line under the list says what orch understood.
+let slProofEditing = false;
+function proofListCard(settings) {
+  const p = settings?.proof_list;
+  if (!p || !Array.isArray(p.lines)) return null;
+  const busy = snapshot || settingsBusy.has('prooflist'), bad = typeof p.unreadable === 'string' && p.unreadable;
+  const editing = slProofEditing && !snapshot && !bad;
+  const body = editing
+    ? h('div', {className:'stack', 'data-key':'set-proof-edit'},
+      h('textarea', {className:'input', rows:String(Math.max(6, p.lines.length + 1)), 'aria-label':'What finished work must show, one kind of work per line', 'data-key':'set-proof-text'}, p.lines.join('\n')),
+      settingsText('p', {className:'meta'}, 'One kind of work per line. Words you can use: ' + array(p.words).join(', ') + '. Add (welcome) after a word that is only nice to have.'),
+      h('div', {className:'acts'}, settingsText('button', {type:'button', className:'btn sm primary', 'data-action':'proof-list-save', 'data-key':'set-proof-save', disabled:busy}, 'Save'),
+        settingsText('button', {type:'button', className:'btn sm ghost', 'data-action':'proof-list-cancel', 'data-key':'set-proof-cancel'}, 'Cancel')))
+    : h('ul', {className:'stack', 'data-key':'set-proof-list'}, p.lines.map(l => settingsText('li', {}, l.slice(0, 1).toUpperCase() + l.slice(1))));
+  const said = !editing && typeof p.said === 'string' && p.said ? (bad || array(p.unknown).length
+    ? h('div', {className:'banner attn', 'data-key':'set-proof-said'}, settingsText('p', {}, p.said))
+    : settingsText('p', {className:'meta', 'data-key':'set-proof-said'}, p.said)) : null;
+  const reset = p.own && !p.by_hand ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'proof-list-reset', 'data-key':'set-proof-reset', disabled:busy}, 'Back to orch’s default list') : null;
+  return namedSection('proof-list', 'What finished work must show', h('div', {className:'card', 'data-key':'settings-card-proof-list'},
+    h('div', {className:'card-row'}, h('div', {className:'grow stack'},
+      settingsText('p', {className:'meta', 'data-key':'set-proof-whose'}, (p.own && !bad ? 'Your list.' : 'orch’s default list.') + ' orch checks it when a helper says its work is finished.'),
+      body, said,
+      settingsText('p', {className:'meta'}, 'Code, screen, security fix and visual work goes back to its helper when something is missing. Other work only gets a mark. Only you change this list.'), settingsSaving('prooflist'),
+      snapshot || editing ? null : h('div', {className:'acts'},
+        bad ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'proof-list-edit', 'data-key':'set-proof-open', disabled:busy}, 'Edit'), reset)))));
+}
+function proofListEdit(on) { slProofEditing = on; render(); document.querySelector(on ? '[data-key="set-proof-text"]' : '[data-key="set-proof-open"]')?.focus(); }
+async function proofListSave() {
+  const lines = String(document.querySelector('[data-key="set-proof-text"]')?.value || '').split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.length) { window.orch.toast('Write at least one line, or go back to orch’s default list.', 'error'); return; }
+  if (lines.length > 30 || lines.some(l => l.length > 200)) { window.orch.toast('Use at most 30 lines, each under 200 characters.', 'error'); return; }
+  const result = await settingsSend('prooflist.set', {lines}, 'prooflist');
+  if (result?.ok) { window.orch.toast('Saved.', 'ok'); proofListEdit(false); }
+}
+function proofListReset() {
+  settingsConfirm('Back to orch’s default list?', 'Finished work is then checked by orch’s own list. Your list is kept as a copy in the workspace, so it can be brought back.', '', 'Use the default list', async () => {
+    const result = await settingsSend('prooflist.reset', {}, 'prooflist');
+    if (result?.ok) return () => { window.orch.toast('Back to orch’s default list.', 'ok'); document.querySelector('[data-key="set-proof-open"]')?.focus(); };
+  });
+}
+
 // ---- Finishing and review (on What helpers may do), and Report a problem.
 function finishingReviewCard(settings) {
   return namedSection('finishing', 'Finishing and review', slCard('finishing', ['workflow.reviewer_answers', 'workflow.reviewer_look', 'workflow.decision_first', 'workflow.sort'].map(k => slRow(settings, k))));

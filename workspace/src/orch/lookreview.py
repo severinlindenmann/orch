@@ -16,6 +16,9 @@ small model, takes up to `BATCH` tickets; one is open at a time and at most `PER
 decides each ticket with `orch review verdict <ticket> accept|back|leave "<one line>" --point ...`. Look or
 words choices no answered card of the owner covers always stay with the owner (the brief says so).
 
+While the evidence challenger sends work back (`workflow.evidence_challenger on`, ORCH-4329) no helper starts:
+its points decide (`by_points`).
+
 Off until the owner turns it on (`orch config set workflow.reviewer_look on`; needs `workflow.reviewer`).
 """
 
@@ -81,10 +84,16 @@ def _pictures(ticket: dict, facts: list[dict], root: Path | None) -> dict:
 
 
 def triage(
-    ticket: dict, facts: list[dict], res: dict, sent_back: int, root: Path | None = None
+    ticket: dict,
+    facts: list[dict],
+    res: dict,
+    sent_back: int,
+    root: Path | None = None,
+    points: bool = False,
 ) -> dict | None:
     """What the second look does with a ticket the small Reviewer leaves (`res` = its leave verdict):
-    None (stays with the owner), {"verdict": "back", why} or {"verdict": "queue", why}. Pure."""
+    None (stays with the owner), {"verdict": "back", why} or {"verdict": "queue", why}. Pure.
+    points: the evidence challenger sends work back here, so its points decide instead of a helper."""
     from orch import reviewer
 
     if res.get("verdict") != "leave" or tickets.open_questions(ticket) or ownerpick.carries_draft(ticket):
@@ -113,7 +122,34 @@ def triage(
         if pics["left_over"]:
             why += "; " + pictures.left_over_line(pics)
         return {"verdict": "back", "why": why}
+    if points:
+        return by_points(ticket, kinds, str(res.get("why") or ""))
     return {"verdict": "queue", "why": str(res.get("why") or "").rstrip(".").removesuffix(SELF_CLAUSE)}
+
+
+def by_points(ticket: dict, kinds: set[str], left: str = "") -> dict | None:
+    """ORCH-4329: stage 2 without a helper. Accepted only when the evidence challenger saw every part of this
+    very move to Review, in full, and the change holds no look, words or new command (by its files, and by why the small Reviewer `left` it);
+    else None (the owner's)."""
+    from orch import challenger, reviewer
+
+    ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
+    parts = ch.get("parts") or []
+    if (
+        ch.get("state") != "checked"
+        or ch.get("move") != challenger._move(ticket)
+        or not ch.get("move")
+        or ch.get("cut")
+        or ch.get("missing")
+        or not parts
+        or any(p.get("verdict") != "seen" for p in parts)
+        or kinds - {"code", "test"}
+        or any(text in left for text in reviewer.KIND_TEXT.values())
+        or not str(ticket.get("done_when") or "").strip()
+    ):
+        return None
+    n = len(parts)
+    return {"verdict": "accept", "why": f"the evidence challenger saw every part of Done when ({n} of {n})"}
 
 
 # ------------------------------------------------------------------ state

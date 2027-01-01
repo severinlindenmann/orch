@@ -239,6 +239,7 @@ class Revisions:
             self.root / "workspace.toml",
             # When helpers ask you: a person writes it by hand too (ORCH-5451: the page showed the old list for 120 s)
             self.root / ".orch" / "ask-when.md",
+            self.root / ".orch" / "proof.md",  # What finished work must show (ORCH-4329), the same
             # written when the relay refuses this computer, gone when it accepts it again (ORCH-5547): Settings, Relay
             # and Home's row change at once
             self.root / ".orch" / "outbox" / ".key-refused",

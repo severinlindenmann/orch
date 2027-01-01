@@ -57,10 +57,10 @@ def path(root: Path) -> Path:
     return root / ".orch" / FILE
 
 
-def _load(root: Path) -> tuple[str | None, str]:
+def _load(root: Path, name: str = FILE) -> tuple[str | None, str]:
     """(text, why it cannot be read). (None, "") only when there is no file: a file that is there but cannot
     be read is never the same as no file, for helpers read it themselves (ORCH-5451)."""
-    p = path(root)
+    p = root / ".orch" / name
     try:
         if p.is_symlink():
             return None, "it is a link; put a plain text file there"

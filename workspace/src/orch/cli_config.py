@@ -147,6 +147,9 @@ def add_parsers(sub, common) -> None:
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
     aw.add_argument("lines", nargs="*", help="set: one rule per argument (after --)")
+    pl = c.add_parser("proof-list", parents=[common], help="what finished work must show, by kind of work")
+    pl.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
+    pl.add_argument("lines", nargs="*", help='set: one line per kind (after --): "code: pull request, tests"')
     a = c.add_parser("agent", parents=[common], help="choose the helper, or add your own command")
     a.add_argument("name_or_add", metavar="add|NAME")
     a.add_argument("name", nargs="?")
@@ -380,6 +383,41 @@ def _ask_when(args, root: Path) -> None:
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
 
 
+def _proof_list(args, root: Path) -> None:
+    """`orch config proof-list [show|set|reset]`: what finished work must show (ORCH-4329). Only a person
+    changes it; a helper proposes a line with a card."""
+    from orch import prooflist, rulelog
+
+    if args.action != "show" and not settingrules.is_person(_actor(args)):
+        raise Refused(
+            "Only a person changes what finished work must show. Propose a line with a card: orch ask <ticket> "
+            '"Add this to What finished work must show?" --option yes --option no'
+        )
+    before, changed, text = prooflist.read(root), False, ""
+    if args.action == "set":
+        changed = prooflist.save(root, list(args.lines))
+        text = (
+            "Saved. The next ticket that goes to Review is checked by this list." if changed else "No change."
+        )
+    elif args.action == "reset":
+        changed = prooflist.reset(root)
+        text = (
+            f"Back to orch's default list. Your list is kept in .orch/{prooflist.BACKUP}."
+            if changed
+            else "Already orch's default list."
+        )
+    now = prooflist.read(root)
+    if changed:
+        new = [ln for ln in now["lines"] if ln not in before["lines"]]
+        said = f"What finished work must show: {new[0]}" if len(new) == 1 else "What finished work must show"
+        said = "What finished work must show set back to orch's own list" if args.action == "reset" else said
+        rulelog.record(root, "review", said, _actor(args))
+    out = {k: v for k, v in now.items() if k != "kinds"} | {"changed": changed}
+    head = "Your list:" if now["own"] else "orch's default list:"
+    body = "\n".join(f"- {ln}" for ln in now["lines"])
+    _out(args, out, (text + "\n" if text else "") + f"{head}\n{body}\n{now['said']}")
+
+
 def _points(d: dict) -> str:
     if d.get("unreadable"):
         return "a list orch could not read"
@@ -443,6 +481,7 @@ def _rule_value(root: Path, key: str):
             "workflow.reviewer_kinds": config.reviewer_kinds,
             "workflow.reviewer_mode": config.reviewer_mode,
             "workflow.reviewer_look": config.reviewer_look_on,
+            "workflow.evidence_challenger": challenger.mode,
             "workspace.protected_machines": config.protected_machines,
         }[key](root)
     except Exception:  # noqa: BLE001 - an unreadable value is recorded as not set
@@ -501,6 +540,9 @@ def _config_rest(args, root: Path) -> None:
         settingrules.guard(root, args.key, args.value, _actor(args))
     if args.sub == "ask-when":
         _ask_when(args, root)
+        return
+    if args.sub == "proof-list":
+        _proof_list(args, root)
         return
     if args.sub == "propose":  # read-only: the person accepts or edits it in Settings, then it is saved
         from orch import profile_propose
@@ -789,13 +831,18 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.evidence_challenger": args.value},
             "Saved: work moved to Review gets a second check of each part of Done when; its points go on the "
-            "ticket and nothing is sent back."
+            "ticket and "
+            + (
+                "nothing is sent back."
+                if args.value == "watch"
+                else "a part it does not see sends the work back to its helper, twice at most in all."
+            )
             + (
                 ""
                 if challenger.call_setting(root)
                 else " Set the call too: workflow.evidence_challenger_call."
             )
-            if args.value == "watch"
+            if args.value != "off"
             else "Saved: no second check of finished work.",
         )
     elif args.sub == "set" and args.key == "workflow.evidence_challenger_call":
