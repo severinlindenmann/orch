@@ -161,12 +161,14 @@ def test_home_says_backup_as_the_backup_page_does(root, monkeypatch):
     assert not [t for t in said if re.search(r"\bsync", t, re.IGNORECASE)]
 
 
-def test_the_question_shows_for_a_ticket_in_backlog(root):
+@pytest.mark.parametrize("status, shown", [("open", None), ("active", "t_abc123")])  # "open" is Backlog
+def test_the_question_shows_for_a_ticket_in_backlog(root, status, shown):
     """ORCH-6972: a parked ticket gives no row, so the question about its missing file keeps no ticket."""
     configure(root)
-    save(root, TICKET, {**ticket(), "status": "backlog"})
+    save(root, TICKET, {**ticket(), "status": status})
+    save(root, "tickets/t_def456.json", {**ticket(), "id": "t_def456", "title": "Another"})
     success(root)
     repo.safe(root, TICKET).unlink()
     success(root)
     (r,) = [r for r in needs.rows(root) if r["kind"] == "sync:deleted"]
-    assert r["ticket"] is None and r["actions"][0]["target"] == "t_abc123"
+    assert r["ticket"] == shown and r["actions"][0]["target"] == "t_abc123"
