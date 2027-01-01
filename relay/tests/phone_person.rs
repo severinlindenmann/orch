@@ -2,7 +2,7 @@
 //! person's "Phones and browsers" switch is on (on by default).
 mod common;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::json;
 
 async fn reach(t: &T, p: &(String, String)) -> Vec<String> {
     let (s, l) = t.phone(p, "GET", "/v1/phone/workspaces", None).await;

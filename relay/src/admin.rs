@@ -1665,9 +1665,10 @@ async fn list_phones(
         .prepare("SELECT p.id,p.name,p.workspaces,p.token_hash IS NOT NULL,p.last_seen,p.kind,p.orch_version,pe.name FROM phones p LEFT JOIN people pe ON pe.id=p.person_id ORDER BY p.created_at, p.id")?
         .query_map([], |r| {
             let last: Option<i64> = r.get(4)?;
+            let paired: bool = r.get(3)?; // signed out a moment ago is not online
             Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(5)?,
-                "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": r.get::<_, bool>(3)?,
-                "online": store::online(last), "last_seen": last.map(fmt_time),
+                "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": paired,
+                "online": paired && store::online(last), "last_seen": last.map(fmt_time),
                 "orch_version": r.get::<_, Option<String>>(6)?, "person_name": r.get::<_, Option<String>>(7)?,
                 "_last": last}))
         })?
@@ -1694,7 +1695,7 @@ async fn list_phones(
         let long_ago = now() - 7 * 86400;
         let state_of = |p: &Value| {
             // listed only after its first sign-in: without a token it is signed out (ORCH-4851, ORCH-6954)
-            if p["online"] == true && p["paired"] == true {
+            if p["online"] == true {
                 "online"
             } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
                 "away"
