@@ -250,6 +250,7 @@ def _starter(rule: dict, target: dict) -> str | None:
 SAID = {  # a metric in a person's words: its inner name is never shown (ORCH-5390: "Main disk free_gb 9.9 GB")
     "cpu_pct": "{v}% processor use", "memory_pct": "{v}% memory used", "load_per_core": "processor load {v} per core",
     "helpers": "{v} helpers running", "swap_gb": "{v} GB swap in use", "down": "not answering",
+    "file_events_gb": "{v} GB held by the macOS service that notes file changes",
     "free_gb": "{v} GB free", "free_pct": "{v}% free", "days_to_full": "full in {v} days",
     "size_gb": "{v} GB in size", "count": "{v} found", "can_go_gb": "{v} GB can go", "memory_gb": "{v} GB of memory",
     "oldest_min": "oldest running {v} minutes", "leftover": "{v} left behind",
@@ -530,6 +531,8 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         if not speak:
             return _write(root, out)
         text = f"{target['label']}: {said(rule['when']['metric'], value)}"
+        if rule["when"]["metric"] == "file_events_gb":  # says what to do: only a restart ends it (ORCH-6815)
+            text += ". Restart it when it suits you: that frees the memory."
         if busy:
             starter = starter or busy["ticket"]
             text = f"{', '.join(busy['names'])} use{'s' if len(busy['names']) == 1 else ''} {busy['cpu_pct'] / 100:.0f} cores."

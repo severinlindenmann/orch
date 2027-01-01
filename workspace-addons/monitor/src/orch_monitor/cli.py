@@ -912,6 +912,11 @@ def needs_rows(root: Path) -> list[dict]:
             label = VERB_WORDS.get(a["verb"], "Clean up")
             row["actions"] = [{"label": label, "verb": a["verb"], "target": a["proposal"]}]
             row["cli"] = f"orch monitor {a['verb']} {a['proposal']}"
+        if a.get("metric") == "file_events_gb":  # only a person ends it: never folded into "nothing to do" (ORCH-6815)
+            row["title"] = (
+                f"A macOS service uses {words.gb(a['value'])} of memory. Restart this computer when it suits you"
+            )
+            row["own_line"] = True
         if "disk" in a.get("target", "") and not row["ticket"]:
             row["phone"] = True
         rows.append(row)

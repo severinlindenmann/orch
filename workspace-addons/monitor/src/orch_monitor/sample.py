@@ -26,6 +26,7 @@ GB = 1024**3
 WINDOWS = os.name == "nt"
 MAC = sys.platform == "darwin"
 MIN_DISK_GB = 1.0  # smaller volumes (system helpers, mounted images) are not disks a person thinks of
+FILE_EVENTS = re.compile(r"/System/Library/\S*/fseventsd$")  # the system's own, never a program of that name elsewhere
 _run = subprocess.run  # tests patch this name
 
 
@@ -89,6 +90,12 @@ class Sample:
         if not self.memory_total_gb or self.memory_available_gb is None:
             return None
         return round(max(0.0, min(100.0, 100.0 * (1 - self.memory_available_gb / self.memory_total_gb))), 1)
+
+    @property
+    def file_events_gb(self) -> float | None:
+        """Memory of fseventsd, the macOS service that notes file changes (ORCH-6815). None where there is none."""
+        held = [p.rss_mb for p in self.procs if FILE_EVENTS.match(p.args)]
+        return round(max(held) / 1024, 2) if held else None
 
     @property
     def load_per_core(self) -> float | None:
