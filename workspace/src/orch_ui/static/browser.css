@@ -107,3 +107,4 @@ button.bview-tab{display:flex;gap:var(--s2);max-width:none;border:0;background:n
 .bview-tab-title{max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
 button.bview-tab[aria-current=true]{background:var(--surface-2)}
 .bview[data-full=true] .bview-tabs{order:-1}
+.bview-tabs>li{flex:none;max-width:85%}
