@@ -192,13 +192,13 @@ def _named(v, name: str = ""):
     elif isinstance(v, list):
         for x in v:
             yield from _named(x, name)
-    elif type(v) in (str, int) and _secret_name(name):
+    elif type(v) in (str, int, float) and _secret_name(name):
         yield f"{name}: {v}"
 
 
 def _paired(v):
     """What _named cannot see: a secret whose name stands beside it, as in a list of headers or form fields
-    ({"name": "password", "value": ...}), and a number with a fraction under such a name."""
+    ({"name": "password", "value": ...})."""
     from orch import secretscan
 
     def secret(name: str) -> bool:
@@ -206,9 +206,7 @@ def _paired(v):
 
     if isinstance(v, dict):
         for k, x in v.items():
-            if type(x) is float and secret(str(k)):
-                yield f"{k}: {x}"
-            elif k in ("name", "key") and isinstance(x, str) and secret(x):
+            if k in ("name", "key") and isinstance(x, str) and secret(x):
                 yield from (f"{x}: {y}" for y in [v.get("value")] if type(y) in (str, int, float))
             yield from _paired(x)
     elif isinstance(v, list):

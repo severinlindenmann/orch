@@ -339,3 +339,17 @@ async fn an_old_admin_page_does_not_turn_a_tool_back_on() {
         .await;
     assert_eq!(s, 200);
 }
+
+#[tokio::test]
+async fn an_id_as_big_as_a_message_does_not_come_back() {
+    let c = Case::new("crm").await;
+    let ask =
+        |id: String| json!({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": {}});
+    let r = c.send(&c.a, &[], &ask("x".repeat(256))).go().await;
+    assert_eq!((r.status, r.v["id"].as_str().unwrap().len()), (200, 256));
+    for size in [257, 900_000] {
+        let r = c.send(&c.a, &[], &ask("x".repeat(size))).go().await;
+        assert_eq!(r.status, 400);
+        assert!(r.text.len() < 1000, "{}", r.text.len());
+    }
+}
