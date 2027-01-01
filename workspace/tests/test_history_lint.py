@@ -77,7 +77,7 @@ ALLOW = {
 PERSON_OK = {
     ("workspace/src/orch/people.py", "relay_person"): "the relay's phone record, not a ticket (ORCH-6954)",
     ("workspace/src/orch/people.py", "_relay_silent"): "the relay's phone record, not a ticket",
-    ("workspace/src/orch/people.py", "_relay_decides"): "a phone tie of the people list, not a ticket",
+    ("workspace/src/orch/people.py", "_old_tie"): "a device record of an old people file, not a ticket",
     ("workspace/src/orch/cli.py", "_who_answered"): "a question of _show's shown ticket",
     ("workspace/src/orch/startnote.py", "line_recorded"): "compares it with orch's note, shows nothing",
     ("workspace/src/orch/startnote.py", "lines_of"): "compares it with orch's note, shows nothing",
@@ -112,40 +112,12 @@ PERSON_OK = {
         "_promise_hint",
     ): "reads history.shown_ticket: an unproven name is no person; only words a refusal (ORCH-6471)",
     (
-        "workspace/src/orch/chatpick.py",
-        "_phones_of",
-    ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",
-    (
-        "workspace-addons/dashboard/src/orch_dashboard/data.py",
-        "people_waiting",
-    ): "a paired phone's or browser's person in the people list (ORCH-6737), not a ticket",
-    (
         "workspace/src/orch/dashlogin.py",
         "_alive_sessions",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
     (
         "workspace/src/orch/dashlogin.py",
         "end_person",
-    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
-    (
-        "workspace/src/orch/signin.py",
-        "setup_begin",
-    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
-    (
-        "workspace/src/orch/signin.py",
-        "setup_finish",
-    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
-    (
-        "workspace/src/orch/signin.py",
-        "_link",
-    ): "a sign-in link record's person (ORCH-3035, orch.signin), not a ticket",
-    (
-        "workspace/src/orch/signin.py",
-        "reset",
-    ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
-    (
-        "workspace/src/orch/signin.py",
-        "remove",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
     (
         "workspace-addons/dashboard/src/orch_dashboard/pwlogin.py",
@@ -183,14 +155,6 @@ PERSON_OK = {
         "workspace/src/orch/onesend.py",
         "up",
     ): "wire conversion v1 -> orch.msg/2 of an answer item (message-standard §12.8), not a ticket",
-    ("workspace/src/orch/people.py", "remove_from"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/people.py", "who_sent"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/people.py", "owner_phone"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/people.py", "phones_view"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/people.py", "answer_still_ok"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/people.py", "phones_of_writer"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/cli_people.py", "dispatch"): "a device record of the people list, not a ticket",
-    ("workspace/src/orch/cli_people.py", "_list_text"): "a phone row of the people list, not a ticket",
     ("workspace/src/orch/phone_inbox.py", "scope"): "a device record of the people list, not a ticket",
     (
         "workspace/src/orch/adapters.py",

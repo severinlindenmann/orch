@@ -1,4 +1,4 @@
-// The person block, look A (people.js, ORCH-1880): hidden without state.people, lists people with a tick on the chosen one, Add person asks for a name only.
+// The person block, look A (people.js, ORCH-1880): hidden without state.people, one name, which the person can change (ORCH-6954: nobody else is added).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,33 +23,30 @@ test('nothing shown without people state (snapshot, old server)', () => {
 });
 const find = (n, f) => typeof n === 'string' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(k => find(k, f))];
 const summary = c => find(c.root, n => n.tag === 'summary')[0];
-test('shows the name (the label says "You: <name>"), every person and Add person', () => {
+test('shows the name (the label says "You: <name>") and Change your name, never another person', () => {
   const c = load();
   c.state({me:'Anna', people:['Anna', 'Ben']});
   assert.equal(c.root.hidden, false);
   const t = c.texts(c.root);
   assert.match(t, /Anna/);
   assert.doesNotMatch(t, /You:/);
-  assert.equal(summary(c).attrs['aria-label'], 'You: Anna. Switch person');
-  assert.match(t, /Ben/);
-  assert.match(t, /Add person/);
+  assert.equal(summary(c).attrs['aria-label'], 'You: Anna. Your menu');
+  assert.doesNotMatch(t, /Ben|Add person/);
+  assert.match(t, /Change your name/);
 });
-test('no person chosen yet: says so plainly and still offers Add person', () => {
+test('no person chosen yet: says so plainly and offers to type it', () => {
   const c = load();
   c.state({me:null, people:[]});
   assert.match(c.texts(c.root), /Pick your name/);
   assert.doesNotMatch(c.texts(c.root), /Not set/);
-  assert.match(c.texts(c.root), /Add person/);
+  assert.match(c.texts(c.root), /Type your name/);
 });
-test('no person chosen and nobody listed: no lone initial and no empty "You are" heading (ORCH-3780)', () => {
+test('no name yet: no lone initial (ORCH-3780)', () => {
   const c = load();
   c.state({me:null, people:[]});
   const face = summary(c).children[0];
   assert.equal(face.attrs['data-testid'], 'person-face-none');
   assert.doesNotMatch(c.texts(face), /\bY\b/);
-  assert.doesNotMatch(c.texts(c.root), /You are/);
-  c.state({me:null, people:['Anna']});
-  assert.match(c.texts(c.root), /You are/);
 });
 
 for (const [st, word] of [['signed-in', /Signed in/], ['view-only', /View only/], ['helper', /A helper opened this page, so you can only look\. To make changes, open orch yourself/]]) {
@@ -60,7 +57,7 @@ for (const [st, word] of [['signed-in', /Signed in/], ['view-only', /View only/]
     assert.match(c.texts(c.root), word);
   });
 }
-for (const [st, cls, said] of [['signed-in', 'dot ok', 'You: Anna, signed in. Switch person'], ['view-only', 'dot', 'You: Anna, view only. Switch person']]) {
+for (const [st, cls, said] of [['signed-in', 'dot ok', 'You: Anna, signed in. Your menu'], ['view-only', 'dot', 'You: Anna, view only. Your menu']]) {
   test('one row: ' + st + ' is a dot on the avatar, its words in the label and tooltip (ORCH-1880)', async () => {
     const c = load(st);
     c.state({me:'Anna', people:['Anna']});

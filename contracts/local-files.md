@@ -691,12 +691,13 @@ source and address: another one of that name starts without a yes), `seen` (ever
 addresses a person said yes to), `by` and `time`. An app shows without asking only when each address it names is in
 `ok`. Only a person changes it: Chat's allow card or the Skills page. A damaged file is no yes.
 
-The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
-`people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,
-`tied_at`, `cut_at` and the phone's `name` on the relay when it was tied (shown once the relay forgets it); `log`).
+The owner and the phones cut off here live in `.orch/local/people.json` (`orch.people/1`: `revision`; `people` with a
+fixed `pr_` id, `name`, `owner`; `devices` with `id`, `cut_at`, `let_in_at` and the phone's `name` on the relay when it
+was cut; `log`). A workspace has only its owner (ORCH-6954): other people, rights and ties in a file from before give no
+access and are kept so that old history shows their names. The first cut makes the file.
 It is this machine's only and is written only by `orch people`, for the owner at this computer: refused from a
 helper's environment, while a phone's message is handled, for a `--by` that is a phone, a browser or a person id
 other than the owner's, and when `ORCH_BROWSER_PERSON` is set (the dashboard sets it on the orch it runs for a
-token-login browser; the dashboard also refuses `people.*` for anything but the sign-in link's session). Without the
-file the workspace has one person, as before; a damaged file stamps and shows nothing. Once it is on, new history
-lines of a person at this machine carry `person` and `device: "machine"`; older lines keep their old names.
+token-login browser; the dashboard also refuses `people.*` for anything but the sign-in link's session). A damaged file
+lets no phone in. While the file is there, new history lines of a person at this machine carry `person` and
+`device: "machine"`; older lines keep their old names.

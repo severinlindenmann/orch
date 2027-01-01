@@ -65,13 +65,14 @@ def _b64(b: bytes) -> str:
 class Device:
     """A device paired over the admin invitation, with its own key (§12.5), as the phone app does it."""
 
-    def __init__(self, e, ws_ids: list[str], name: str, kind: str = "phone"):
+    def __init__(self, e, ws_ids: list[str], name: str, kind: str = "phone", **who):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
         self.e = e
-        r = add_phone(e.rel.admin, name, ws_ids, kind)
+        r = add_phone(e.rel.admin, name, ws_ids, kind, **who)
         check(r.status == 201, f"add device {name}: {r}")
+        self.person = r.person
         code = r.json()["link"].split("code=")[1]
         self.sk = Ed25519PrivateKey.generate()
         raw = self.sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -139,9 +140,9 @@ def accept_device(e, ws: str, dev_id: str) -> None:
         e.person_at_terminal(ws, "relay", "contacts", "accept", dev_id, "--fingerprint", c["fingerprint"])
 
 
-def device(e, ws: str, ws_id: str, name: str) -> Device:
+def device(e, ws: str, ws_id: str, name: str, **who) -> Device:
     """A phone of `ws` with its own key, accepted there: what the phone app is since the cut-over (ORCH-2836)."""
-    d = Device(e, [ws_id], name)
+    d = Device(e, [ws_id], name, **who)  # who: the right, or a person made before
     accept_device(e, ws, d.id)
     return d
 

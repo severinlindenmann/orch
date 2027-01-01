@@ -29,7 +29,7 @@ const SH_PAGES = {
   safety:['Safety rules', 'What no helper may ever touch, whatever else you allow.'],
   notify:['Notifications', 'What your phone is told about, and quiet hours.'],
   copies:['Working copies', 'Several helpers at once, each in its own copy of your folder.'],
-  people:['People', 'Who works here and what each one may do.'],
+  people:['People', 'You, and the phones that reach this workspace.'],
   signin:['Sign-in', 'How you open this dashboard from other devices.'],
   problems:['Report a problem', 'A log that helps a helper find out what went wrong.'],
   general:['This workspace', 'Name, description, tags, icon and folder.'],
@@ -369,7 +369,7 @@ function shPageLine(id, settings) {
   if (id === 'home') { const list = shAddons(settings); return list.length + ' add-ons, ' + list.filter(r => r.state === 'on').length + ' on'; }
   if (id === 'rules') return PERMISSION_CHOICES.find(([v]) => v === shPermission(settings))?.[1] || '';
   if (id === 'copies' && settings?.copies_possible === false) return 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.';
-  if (id === 'people') return settings?.people_list?.state && settings.people_list.state !== 'off' ? SH_PAGES.people[1] : 'Only you work here';
+  if (id === 'people') return SH_PAGES.people[1];
   if (id === 'agent') { const chosen = array(settings?.agents).find(a => a.chosen); return chosen ? chosen.label : 'No helper chosen yet'; }
   return SH_PAGES[id][1];
 }

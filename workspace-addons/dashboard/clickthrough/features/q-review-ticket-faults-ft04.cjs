@@ -112,9 +112,10 @@ module.exports = {
       must(!/moved it to Won.t do/.test(await page.locator('main').innerText()), `the history of the replaced ticket says Won't do (${width} wide)`);
     }
 
-    // 4: people on, another person's browser: who made a ticket is still the person at the computer
+    // 4: the owner is known, another person's browser: who made a ticket is still the person at the computer
     orchAsPerson('ticket', 'new', 'Made at the computer');
-    orchAsPerson('people', 'on', '--name=Anna');
+    python('from pathlib import Path; from orch import people, whoami; root = Path.cwd(); whoami.choose(root, "Anna", add=True); '
+      + 'people._relay_phones = lambda r: [{"id": "ph_ctlost0001", "name": "Old phone"}]; people.cut(root, "ph_ctlost0001")');
     const made = python('from pathlib import Path; from orch import tickets; '
       + 'print([t["id"] for t in (tickets.load(Path.cwd(), p.stem) for p in Path(".orch/tickets").glob("t_*.json")) if t["title"] == "Made at the computer"][0])').trim();
     await until(st => st.machine_person === 'Anna' || (st.tickets || []).some(t => t.id === made), 'the people list');

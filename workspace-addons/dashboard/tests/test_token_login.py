@@ -325,13 +325,8 @@ def test_the_dashboard_start_removes_the_tokens_file_once_no_token_browser_is_le
 # ---- ORCH-1486: Settings, People is the owner's alone (review of #2269, Medium) ----
 
 PEOPLE_ACTS = {
-    "people.on": {},
-    "people.add": {"name": "Max", "rights": ["write", "decide", "start"], "revision": 1},
-    "people.rename": {"id": "pr_k3f9q2m1xa", "name": "Leana", "revision": 1},
-    "people.rights": {"id": "pr_k3f9q2m1xa", "rights": ["write", "decide", "start"], "revision": 1},
-    "people.remove": {"id": "pr_k3f9q2m1xa", "revision": 1},
-    "people.tie": {"phone": "ph_lea00000001", "id": "pr_k3f9q2m1xa", "revision": 1},
     "people.cut": {"phone": "ph_lea00000001", "revision": 1},
+    "people.let_in": {"phone": "ph_lea00000001", "revision": 1},
 }
 
 
@@ -348,7 +343,7 @@ def test_an_old_token_browser_is_refused_on_every_people_action(live, op):
     st, _, body = req(
         port, "POST", "/api/act", {"op": op, "args": PEOPLE_ACTS[op]}, cookie=s["cookie"], page=s["page"]
     )
-    assert st == 403 and b"Only the owner can change the people list" in body, (op, st, body)
+    assert st == 403 and b"Only the owner can do this" in body, (op, st, body)
     assert not _ran_people(calls)  # nothing ran
 
 
@@ -384,7 +379,7 @@ def test_the_sign_in_link_runs_every_people_action(live, op):
         page=page,
     )
     ran = _ran_people(calls)
-    assert ran and ran[0][ran[0].index("people") + 1] == op.split(".")[1], (op, calls)
+    assert ran and ran[0][ran[0].index("people") + 1] == op.split(".")[1].replace("_", "-"), (op, calls)
 
 
 def test_no_add_on_frame_pass_may_change_the_people_list():
@@ -404,7 +399,7 @@ def test_a_token_browser_child_carries_the_browser_marker_and_run_op_refuses(liv
         env = actions.human_env(root, pagesession.SELF)
         assert env[actions.BROWSER_ENV] == "Lea"
         for op, args in PEOPLE_ACTS.items():
-            with pytest.raises(actions.NeedsPerson, match="Only the owner can change the people list"):
+            with pytest.raises(actions.NeedsPerson, match="Only the owner can do this"):
                 actions.run_op(root, pagesession.SELF, op, args, session=True)
     finally:
         actions.REQUEST_PERSON.set(None)

@@ -1,4 +1,4 @@
-"""The "You: <name>" person switch: a name only, per workspace, used as the actor of dashboard actions."""
+"""The owner's name ("You: <name>"): a name only, per workspace, used as the actor of dashboard actions."""
 
 import pytest
 
@@ -10,34 +10,36 @@ def test_no_person_chosen_keeps_the_computer_user(tmp_path):
     assert actions.actor(tmp_path) == actions.actor()
 
 
-def test_add_person_chooses_them_and_becomes_the_actor(tmp_path):
-    out = actions.run_op(tmp_path, "/x/orch", "person.add", {"name": "Anna"}, session=True)
+def test_the_typed_name_becomes_the_actor(tmp_path):
+    out = actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "Anna"}, session=True)
     assert out[0] == 200 and out[2]["people"] == {"me": "Anna", "people": ["Anna"]}
     assert actions.actor(tmp_path) == "human:Anna"
     assert actions.build_argv("log", {"ticket": "t_abc123", "text": "x"}, tmp_path)[-3:-1] == [
         "--by",
         "human:Anna",
     ] or "human:Anna" in actions.build_argv("log", {"ticket": "t_abc123", "text": "x"}, tmp_path)
-    actions.run_op(tmp_path, "/x/orch", "person.add", {"name": "Ben"}, session=True)
-    actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "Anna"}, session=True)
-    assert people.load(tmp_path) == {"me": "Anna", "people": ["Anna", "Ben"]}
+    actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "Anna B"}, session=True)
+    assert people.load(tmp_path) == {
+        "me": "Anna B",
+        "people": ["Anna", "Anna B"],
+    }  # the earlier name stays taken
     other = tmp_path / "other"
     other.mkdir()
     assert people.current(other) is None  # per workspace
 
 
-def test_set_only_picks_a_known_person_and_names_are_clean(tmp_path):
+def test_names_are_clean_and_nobody_is_added(tmp_path):
     with pytest.raises(actions.BadRequest):
-        actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "Nobody"}, session=True)
+        actions.run_op(tmp_path, "/x/orch", "person.add", {"name": "Nobody"}, session=True)
     with pytest.raises(actions.BadRequest):
-        actions.run_op(tmp_path, "/x/orch", "person.add", {"name": "   "}, session=True)
-    out = actions.run_op(tmp_path, "/x/orch", "person.add", {"name": "Eve; rm -rf /\n"}, session=True)
+        actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "   "}, session=True)
+    out = actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "Eve; rm -rf /\n"}, session=True)
     assert out[2]["people"]["me"] == "Eve rm -rf"
 
 
 def test_watch_only_page_cannot_switch_person(tmp_path):
     with pytest.raises(actions.NeedsPerson):
-        actions.run_op(tmp_path, "/x/orch", "person.add", {"name": "Anna"}, session=False)
+        actions.run_op(tmp_path, "/x/orch", "person.set", {"name": "Anna"}, session=False)
     assert people.current(tmp_path) is None
 
 

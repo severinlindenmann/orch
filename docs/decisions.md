@@ -780,3 +780,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   that waited while the workspace was linked again go out under the new link, sealed again only if our own key sealed them.
   A ticket that waits on a removed workspace asks its person at once. A new device reads the questions still open. An
   invited workspace sees its own group lines as "You".
+- **1 Jan 2027, ORCH-6954: a workspace has only its owner.** Owner's pick: extra people in a workspace are removed
+  completely (`orch people on/add/rename/rights/remove/tie`, password invites). People, their rights and their phones are
+  managed on the relay only; the workspace takes the person from the relay's answer. What stays local is cutting off a lost
+  phone and letting it in again. People of an old file keep their name in the history and get no access.

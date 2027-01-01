@@ -542,15 +542,6 @@ function loginHow(item, key = 'login-how-' + item.name) {
   if (cmd && window.UI?.commandCopy) return window.UI.commandCopy(cmd, {lead:how, dataKey:key});
   return how ? h('p', {className:'meta', 'data-key':key}, how + (cmd ? ' ' + cmd : '')) : null;
 }
-// ORCH-6737: somebody wrote from a phone or browser the owner has not matched to a person: nothing they send is
-// accepted until then. Matched in Settings, People.
-function waitingPersonRow(dev) {
-  const what = dev.kind === 'browser' ? 'browser' : 'phone';
-  return h('div', {className:'card-row home-need need-acts', 'data-key':'people-waiting-' + dev.id, 'data-people-waiting':dev.id},
-    h('div', {className:'grow'}, h('p', {}, h('strong', {}, 'Somebody waits to be matched: ' + clean(dev.name) + '.')),
-      h('p', {className:'meta'}, 'What they send from this ' + what + ' is not accepted until you say whose it is.')),
-    h('div', {className:'acts'}, h('a', {className:'btn outline sm', href:'#settings/people', 'data-key':'people-waiting-open-' + dev.id}, 'Match')));
-}
 function loginSoonRow(item) {
   const key = 'login-soon-' + item.name, n = item.stops.length;
   return h('div', {className:'card-row', 'data-key':key, 'data-login':'soon'},
@@ -846,7 +837,7 @@ function home() {
   const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isAskRow(g.row) && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
   const parked = parkedList();
   const own = notices.filter(r => r.own_line === true), notes = notices.filter(r => r.own_line !== true);
-  const also = [...array(state.people_waiting).map(waitingPersonRow), ...own.map(ownLineRow), ...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
+  const also = [...own.map(ownLineRow), ...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notes.length ? [notesLine(notes), ...(notesOpen ? notes.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
   const banner = [addonRecordBanner(), typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];

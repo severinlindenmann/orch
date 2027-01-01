@@ -255,22 +255,9 @@ async function reviewerKindToggle(box) {
 async function reviewerSwitch() {
   await settingsSend('reviewer.set', {on:state.settings?.reviewer_on !== true}, 'reviewer');
 }
-// People (ORCH-1161, owner 21 Nov: its own tab, a bit nicer): the workspace's person list. Only here, only at this
-// computer (core refuses helpers). Off: the master empty state with Turn on. On: add a person first (the tab's one
-// main action), then one row per person: name, what they may do in plain words, the three rights as checkboxes
-// (saved on click), Rename and Remove (Remove asks once in the row; the owner has none). Below: what each right
-// means, and who was removed (their names stay in the history). A new person starts with Write.
-// The words People / Write / Decide / Start work wait for the owner's pick (R4.2, ORCH-1159).
-const PEOPLE_RIGHTS = [['write', 'Write', 'Chat, add steps and files.'], ['decide', 'Decide', 'Answer questions and accept drafts.'], ['start', 'Start work', 'Start a helper, which spends your budget, and merge finished work.']];
-let peopleRenaming = null, peopleRemoving = null, peopleCutting = null;
-function peopleCan(p) {
-  if (p.owner) return 'Owner: may do everything and manages the people.';
-  const words = {write:'write', decide:'decide', start:'start work'};
-  const can = PEOPLE_RIGHTS.map(([id]) => id).filter(id => p.rights.includes(id)).map(id => words[id]);
-  if (!can.length) return 'May only read.';
-  return 'May ' + (can.length > 1 ? can.slice(0, -1).join(', ') + ' and ' + can[can.length - 1] : can[0]) + '.';
-}
-const RIGHTS_CARD = () => h('div', {className:'card', 'data-key':'settings-people-rights'}, PEOPLE_RIGHTS.map(([id, label, what]) => h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, label), settingsText('p', {className:'grow meta'}, what))));
+// People (ORCH-6954): a workspace has its owner, nobody is added here. With a relay, people and their phones are
+// managed on the relay; here the owner only cuts a phone off or lets it in again.
+let peopleCutting = null;
 // The plain terminal's typing switch (ORCH-1684): a plain terminal is a shell with the owner's logins and keys, so its
 // switch sits in People, the owner's own tab, not on an add-on's page; the server refuses it from anyone else too.
 // Shown when an add-on with live sessions is on and the core has the setting.
@@ -285,141 +272,62 @@ function terminalTypingCard(settings) {
 }
 function peoplePanel(settings) {
   const list = settings.people_list || {state:'off', people:[]};
-  const busy = settingsBusy.has('people');
-  const intro = h('p', {className:'meta'}, 'Who works in ' + clean(state.workspace || 'this workspace') + ' and what each one may do. Only you can change this.');
-  if (list.state === 'broken') return [intro, h('div', {className:'card'}, h('div', {className:'card-row', 'data-key':'settings-people'},
-    h('div', {className:'grow'}, settingsText('h3', {}, 'The people list can’t be read'), settingsText('p', {className:'meta'}, 'Nobody but you can do anything until it is set up again. Move the file .orch/local/people.json away, then turn People on here.'))))];
-  if (list.state !== 'on') return [intro, h('div', {className:'empty', 'data-key':'settings-people'},
-    h('span', {className:'empty-mark', 'aria-hidden':'true'}, '+'), h('h3', {}, 'Only you work here'),
-    h('p', {}, 'Turn on People to add the people who work with you and choose what each one may do. You stay the owner.'),
-    snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'people-on', 'data-key':'settings-people-on', disabled:busy}, 'Turn on'))];
-  const active = array(list.people).filter(p => !p.removed), removed = array(list.people).filter(p => p.removed);
-  const row = p => {
-    const key = 'settings-people-row-' + p.id;
-    if (peopleRenaming === p.id) return h('div', {className:'card-row', 'data-key':key},
-      h('input', {type:'text', className:'input grow', maxLength:40, value:p.name, 'aria-label':'New name for ' + p.name, 'data-key':'settings-people-rename-name', 'data-people-enter':'people-rename-save', 'data-id':p.id, disabled:busy}),
-      h('button', {type:'button', className:'btn primary sm', 'data-action':'people-rename-save', 'data-id':p.id, 'data-key':'settings-people-rename-save', disabled:busy}, 'Save'),
-      h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-rename-cancel', 'data-key':'settings-people-rename-cancel'}, 'Cancel'));
-    if (peopleRemoving === p.id) return h('div', {className:'card-row', 'data-key':key, role:'alert'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Remove ' + p.name + '?'), settingsText('p', {className:'meta'}, 'They can’t write, decide or start work here any more. What they did stays in the history with their name.')),
-      h('button', {type:'button', className:'btn danger sm', 'data-action':'people-remove-yes', 'data-id':p.id, 'data-key':'settings-people-remove-yes', disabled:busy}, 'Remove'),
-      h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-remove-cancel', 'data-key':'settings-people-remove-cancel'}, 'Cancel'));
-    const rights = h('div', {className:'row', role:'group', 'aria-label':'Rights of ' + p.name}, PEOPLE_RIGHTS.map(([id, label]) =>
-      h('label', {className:'check-label'}, h('input', {type:'checkbox', 'data-people-right':id, 'data-id':p.id, 'data-key':'settings-people-' + p.id + '-' + id, ...(p.owner || p.rights.includes(id) ? {checked:''} : {}), disabled:snapshot || busy || p.owner}), label)));
-    // the actions sit under the rights, so the rights keep the whole width at phone size
-    const actions = snapshot ? null : h('div', {className:'row'},
-      h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-rename', 'data-id':p.id, 'data-key':'settings-people-rename-' + p.id, 'aria-label':'Rename ' + p.name, disabled:busy}, 'Rename'),
-      p.owner ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-remove', 'data-id':p.id, 'data-key':'settings-people-remove-' + p.id, 'aria-label':'Remove ' + p.name, disabled:busy}, 'Remove'));
-    return h('div', {className:'card-row', 'data-key':key},
-      h('span', {className:'avatar', 'aria-hidden':'true'}, (String(p.name).trim()[0] || '?').toUpperCase()),
-      h('div', {className:'grow'}, h('div', {}, h('h3', {}, String(p.name), p.owner ? ' ' : null, p.owner ? h('span', {className:'badge'}, 'Owner') : null), settingsText('p', {className:'meta'}, peopleCan(p))), rights, actions));
-  };
-  const add = snapshot ? null : h('div', {className:'card'}, h('div', {className:'card-row', 'data-key':'settings-people-add'},
-    h('input', {type:'text', className:'input grow', maxLength:40, placeholder:'Name', 'aria-label':'Name of the new person', autocomplete:'off', 'data-key':'settings-people-name', 'data-people-enter':'people-add', disabled:busy}),
-    h('button', {type:'button', className:'btn primary sm', 'data-action':'people-add', 'data-key':'settings-people-add-btn', disabled:busy}, 'Add person')));
-  const count = active.length === 1 ? '1 person' : active.length + ' people';
-  return [intro,
-    h('div', {className:'stack', 'data-key':'settings-people'},
-      h('h2', {className:'set-sub'}, 'Add a person'), h('p', {className:'meta'}, 'A new person starts with Write. Tick more below.'), add,
-      h('h2', {className:'set-sub'}, 'What the rights mean'), RIGHTS_CARD(),
-      h('h2', {className:'set-sub'}, count), h('div', {className:'card', 'data-key':'settings-people-list'}, active.map(row))),
-    peoplePhones(list, active, busy),
-    peopleRefusals(list),
-    removed.length ? h('div', {className:'stack', 'data-key':'settings-people-removed'}, h('h2', {className:'set-sub'}, 'Removed'),
-      h('div', {className:'card'}, h('div', {className:'card-row'}, settingsText('p', {className:'grow'}, removed.map(p => p.name).join(', ')), settingsText('p', {className:'meta'}, 'Their names stay in the history.')))) : null];
+  if (list.state === 'broken') return [h('div', {className:'card'}, h('div', {className:'card-row', 'data-key':'settings-people'},
+    h('div', {className:'grow'}, settingsText('h3', {}, 'The list of phones can’t be read'), settingsText('p', {className:'meta'}, 'No phone is let in until it is repaired. Move the file .orch/local/people.json away.'))))];
+  const me = clean(array(list.people)[0]?.name || state.people?.me || '');
+  const owner = h('div', {className:'stack', 'data-key':'settings-people'}, h('div', {className:'card'}, h('div', {className:'card-row', 'data-key':'settings-people-owner'},
+    me ? h('span', {className:'avatar', 'aria-hidden':'true'}, me[0].toUpperCase()) : null,
+    h('div', {className:'grow'}, h('div', {}, h('h3', {}, me || 'You', ' ', h('span', {className:'badge'}, 'Owner'))),
+      settingsText('p', {className:'meta'}, array(list.phones).length ? 'This workspace is yours. Your relay’s admin adds other people and their phones.' : 'Only you work here. To work with others, connect a relay: its admin adds people and their phones there.')))));
+  return [owner, peoplePhones(list, settingsBusy.has('people')), peopleRefusals(list)];
 }
 function peopleRefusals(list) {
   const rows = array(list.refused).slice().reverse();
   if (!rows.length) return null;
   return h('div', {className:'stack', 'data-key':'settings-people-refused'},
     h('h2', {className:'set-sub'}, 'Messages not accepted'),
-    h('p', {className:'meta'}, 'Check whose device it is and what that person may do, then ask them to try again.'),
+    h('p', {className:'meta'}, 'Check on the relay admin page whose device it is and what that person may do, then try again.'),
     h('div', {className:'card'}, rows.map((r, i) => h('div', {className:'card-row', 'data-key':'people-refused-' + i},
       h('div', {className:'grow'}, h('h3', {}, array(list.phones).find(p => p.id === r.device)?.name || 'Unlisted device'),
         settingsText('p', {className:'meta'}, String(r.why || 'This message was not accepted.')),
         settingsText('p', {className:'meta'}, window.UI.stamp(r.at)))))));
 }
-// Phones and browsers (step 4, ORCH-1197): every device paired on the relay, and whose it is. A device does nothing
-// until it is tied to a person; Cut stops one lost device at once (the relay admin page still lists it until it is
-// removed there). A browser signs in on the relay's own page and is tied, cut and checked exactly like a phone.
-function peoplePhones(list, active, busy) {
+// Phones and browsers (ORCH-1197): every device paired on the relay, and whose it is, as the relay says. Cut off stops
+// one lost device at once (the relay admin page still lists it until it is removed there).
+function peoplePhones(list, busy) {
   const phones = array(list.phones);
   if (!phones.length) return null;
-  const nameOf = id => (array(list.people).find(p => p.id === id) || {}).name;
   const row = ph => {
-    const key = 'settings-people-phone-' + ph.id, owner = nameOf(ph.person), kind = ph.kind === 'browser' ? 'browser' : 'phone';
+    const key = 'settings-people-phone-' + ph.id, kind = ph.kind === 'browser' ? 'browser' : 'phone';
     if (peopleCutting === ph.id) return h('div', {className:'card-row', 'data-key':key, role:'alert'},
       h('div', {className:'grow'}, settingsText('h3', {}, 'Cut off ' + ph.name + '?'), settingsText('p', {className:'meta'}, 'It can’t write, decide or start work here any more. What it already shows can’t be taken back. Also remove it on the relay admin page.')),
       h('button', {type:'button', className:'btn danger sm', 'data-action':'people-cut-yes', 'data-phone':ph.id, 'data-key':'settings-people-cut-yes', disabled:busy}, 'Cut off'),
       h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut-cancel', 'data-key':'settings-people-cut-cancel'}, 'Cancel'));
     const status = ph.cut ? 'Cut off. Also remove it on the relay admin page.'
-      : !ph.paired ? 'Not paired with this workspace any more.'
+      : ph.no_right ? 'It can’t do anything here. Change that on the relay admin page.'
       : ph.relay ? ph.relay.name + '’s ' + kind + '. The relay manages it.'
-      : owner ? owner + '’s ' + kind + '.' : 'Not tied to anyone yet, so it can’t do anything here.';
-    const pick = snapshot || ph.relay ? null : h('select', {'aria-label':'Whose ' + kind + ' is ' + ph.name, 'data-people-phone':ph.id, 'data-key':key + '-who', disabled:busy || !ph.paired},
-      h('option', {value:'', ...(owner && !ph.cut ? {} : {selected:''})}, 'Whose?'),
-      active.map(p => h('option', {value:p.id, ...(p.id === ph.person && !ph.cut ? {selected:''} : {})}, String(p.name))));
-    const fresh = !ph.person && !ph.relay && ph.paired;
+      : 'Your ' + kind + '.';
     return h('div', {className:'card-row', 'data-key':key},
-      h('div', {className:'grow'}, h('h3', {}, String(ph.name), fresh ? ' ' : null, fresh ? h('span', {className:'badge'}, 'New') : null), settingsText('p', {className:'meta'}, status)),
-      pick,
-      snapshot || !(ph.person || ph.relay) || ph.cut ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut', 'data-phone':ph.id, 'data-key':key + '-cut', 'aria-label':'Cut off ' + ph.name, disabled:busy}, 'Cut off'));
+      h('div', {className:'grow'}, settingsText('h3', {}, String(ph.name)), settingsText('p', {className:'meta'}, status)),
+      snapshot ? null : ph.cut
+        ? h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-let-in', 'data-phone':ph.id, 'data-key':key + '-let-in', 'aria-label':'Let ' + ph.name + ' in again', disabled:busy}, 'Let in again')
+        : h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut', 'data-phone':ph.id, 'data-key':key + '-cut', 'aria-label':'Cut off ' + ph.name, disabled:busy}, 'Cut off'));
   };
   return h('div', {className:'stack', 'data-key':'settings-people-phones'}, h('h2', {className:'set-sub'}, 'Phones and browsers'),
-    h('p', {className:'meta'}, phones.every(ph => ph.relay)
-      ? 'Phones and browsers are managed on the relay admin page: who they belong to and what that person may do.'
-      : 'Phones and browsers are connected on the relay admin page. Choose whose each one is: only then can it write, decide or start work, as that person may.'),
+    h('p', {className:'meta'}, 'Phones and browsers are managed on the relay admin page: who they belong to and what that person may do.'),
     h('div', {className:'card'}, phones.map(row)));
 }
-async function peopleTie(select) {
-  const list = state.settings?.people_list || {};
-  if (snapshot || !select.value) return;
-  const r = await settingsSend('people.tie', {phone:select.dataset.peoplePhone, id:select.value, revision:list.revision}, 'people');
-  const ph = array(list.phones).find(x => x.id === select.dataset.peoplePhone) || {};
-  if (r.ok) window.orch.toast('Saved. That ' + (ph.kind === 'browser' ? 'browser' : 'phone') + ' now acts as ' + (array(list.people).find(p => p.id === select.value) || {}).name + '.', 'ok');
-}
 async function peopleAction(action, control) {
-  const list = state.settings?.people_list || {}, revision = list.revision;
-  const person = array(list.people).find(p => p.id === control?.dataset.id);
-  const value = key => (document.querySelector('[data-key="' + key + '"]')?.value || '').trim();
-  if (action === 'people-on') {
-    const me = state.people?.me;
-    const r = await settingsSend('people.on', me ? {name:me} : {}, 'people');
-    if (r.ok) window.orch.toast('People is on. You are the owner.', 'ok');
-  } else if (action === 'people-add') {
-    const name = value('settings-people-name');
-    if (!name) { document.querySelector('[data-key="settings-people-name"]')?.focus(); return; }
-    const r = await settingsSend('people.add', {name, rights:['write'], revision}, 'people');
-    if (r.ok) {
-      window.orch.toast('Added ' + name + '.', 'ok');
-      const field = document.querySelector('[data-key="settings-people-name"]');
-      if (field) { field.value = ''; field.focus(); }
-    }
-  } else if (action === 'people-rename' && person) { peopleRenaming = person.id; peopleRemoving = null; render(); document.querySelector('[data-key="settings-people-rename-name"]')?.select();
-  } else if (action === 'people-rename-cancel') { peopleRenaming = null; render();
-  } else if (action === 'people-rename-save' && person) {
-    const name = value('settings-people-rename-name');
-    if (!name || name === person.name) { peopleRenaming = null; render(); return; }
-    const r = await settingsSend('people.rename', {id:person.id, name, revision}, 'people');
-    if (r.ok) { peopleRenaming = null; render(); }
-  } else if (action === 'people-remove' && person) { peopleRemoving = person.id; peopleRenaming = null; render(); document.querySelector('[data-key="settings-people-remove-cancel"]')?.focus();
-  } else if (action === 'people-cut') { peopleCutting = control.dataset.phone; render(); document.querySelector('[data-key="settings-people-cut-cancel"]')?.focus();
+  const revision = state.settings?.people_list?.revision, rev = revision ? {revision} : {};
+  if (action === 'people-cut') { peopleCutting = control.dataset.phone; render(); document.querySelector('[data-key="settings-people-cut-cancel"]')?.focus();
   } else if (action === 'people-cut-cancel') { peopleCutting = null; render();
   } else if (action === 'people-cut-yes') {
-    const r = await settingsSend('people.cut', {phone:control.dataset.phone, revision}, 'people');
+    const r = await settingsSend('people.cut', {phone:control.dataset.phone, ...rev}, 'people');
     if (r.ok) { peopleCutting = null; window.orch.toast('Cut off. Also remove it on the relay admin page.', 'ok'); render(); }
-  } else if (action === 'people-remove-cancel') { peopleRemoving = null; render();
-  } else if (action === 'people-remove-yes' && person) {
-    const r = await settingsSend('people.remove', {id:person.id, revision}, 'people');
-    if (r.ok) { peopleRemoving = null; window.orch.toast('Removed ' + person.name + '.', 'ok'); render(); }
+  } else if (action === 'people-let-in') {
+    const r = await settingsSend('people.let_in', {phone:control.dataset.phone, ...rev}, 'people');
+    if (r.ok) window.orch.toast('Let in again. If it stays silent, tick this workspace for it on the relay admin page.', 'ok');
   }
-}
-async function peopleRight(box) {
-  const list = state.settings?.people_list || {};
-  const person = array(list.people).find(p => p.id === box.dataset.id);
-  if (!person || person.owner || snapshot) return;
-  const rights = PEOPLE_RIGHTS.map(([id]) => id).filter(id => id === box.dataset.peopleRight ? box.checked : person.rights.includes(id));
-  await settingsSend('people.rights', {id:person.id, rights, revision:list.revision}, 'people');
 }
 const RELEASE_MERGE_WORDS = 'A release where all tests passed goes live by itself with your GitHub login. You get the short highlights afterwards. Off: you decide on the card.';
 function releaseMergeButton(settings, key = 'settings-switch-release-merge') {
@@ -3348,19 +3256,6 @@ function pwAskCode() {
     setTimeout(() => input.focus(), 0);
   });
 }
-function pwShowLink(title, text, fragment, hours) {
-  const url = new URL(location.origin); url.pathname = '/'; url.hash = fragment;
-  const {d, actions} = dialog(title, 'dialog dialog-fit', 'settings-other');
-  const copy = h('button', {type:'button', className:'btn primary'}, 'Copy link');
-  copy.onclick = () => window.UI.copy(url.href);
-  const body = h('div', {className:'dialog-body stack'}, settingsText('p', {}, text),
-    settingsText('p', {className:'meta'}, 'Works once, for ' + hours + '. Send it only to that person.'));
-  const svg = window.OrchQR?.svg(url.href);
-  if (svg) { const qr = h('div', {className:'device-qr', role:'img', 'aria-label':'Scan to open the link'}); qr.append(svg); body.append(qr); }
-  actions.append(copy);
-  d.append(body, actions);
-  window.orch.open(d);
-}
 function pwShowCodes(codes) {
   const {d, actions} = dialog('Your new recovery codes', 'dialog dialog-fit', 'settings-other');
   const list = h('ol', {className:'door-codes', 'aria-label':'Recovery codes'}, ...codes.map(c => h('li', {}, c)));
@@ -3385,75 +3280,26 @@ async function pwNewAuthenticator() {
   node.dataset.testid = 'new-authenticator';
   document.body.append(node);
 }
-function pwInvite() {
-  const {d, actions} = dialog('Invite someone', 'dialog', 'settings-other');
-  const name = h('input', {className:'input', id:'pw-invite-name', maxlength:'40', autocomplete:'off'});
-  const admin = h('input', {type:'checkbox', id:'pw-invite-admin'});
-  const ok = h('button', {type:'submit', className:'btn primary'}, 'Make invite link');
-  const form = h('form', {className:'stack'},
-    h('div', {className:'field'}, h('label', {htmlFor:'pw-invite-name'}, 'Their name'), name),
-    h('label', {className:'row'}, admin, 'Can manage people (invite, reset, remove)'), actions);
-  actions.append(ok);
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    const n = name.value.trim(); if (!n) { name.focus(); return; }
-    ok.disabled = true;
-    // ORCH-3709: the dialog stays open until the invite is made, so a refusal or a cancelled code keeps the name
-    const got = await pwPost('/signin/invite', {name:n, admin:admin.checked});
-    ok.disabled = false;
-    if (got) { await window.orch.close(d); pwShowLink('Invite link for ' + n, 'Send this link to ' + n + '. It sets up their sign-in with a password and an authenticator app.', got.fragment, '24 hours'); pwLoad(true); }
-  });
-  d.append(form);
-  window.orch.open(d);
-  setTimeout(() => name.focus(), 0);
-}
-function pwPersonRow(p, me) {
-  const tags = [p.owner ? h('span', {className:'chip'}, 'Owner') : p.admin ? h('span', {className:'chip'}, 'Manages people') : null,
-    p.ready ? null : h('span', {className:'chip warning'}, 'Not set up yet')].filter(Boolean);
-  const acts = [];
-  if (me?.admin && p.id !== me.id) {
-    const reset = button('Reset', 'outline sm', () => settingsConfirm('Reset the sign-in of ' + p.name + '?', p.name + ' is signed out everywhere and gets a new link to choose a password and an authenticator again.', '', 'Reset', async () => {
-      const got = await pwPost('/signin/reset', {id:p.id});
-      if (got) return () => { pwShowLink('Reset link for ' + p.name, 'Send this link to ' + p.name + '.', got.fragment, '10 minutes'); pwLoad(true); };
-      return null;
-    }));
-    reset.setAttribute('aria-label', 'Reset the sign-in of ' + p.name); reset.dataset.key = 'pw-reset-' + p.id;
-    acts.push(reset);
-    if (!p.owner) {
-      const rm = button('Remove', 'ghost sm', () => settingsConfirm('Remove ' + p.name + '?', p.name + ' is signed out everywhere and can no longer sign in here.', '', 'Remove', async () => {
-        const got = await pwPost('/signin/remove', {id:p.id});
-        if (got) return () => { window.orch.toast(p.name + ' was removed.', 'ok'); pwLoad(true); };
-        return null;
-      }));
-      rm.setAttribute('aria-label', 'Remove ' + p.name); rm.dataset.key = 'pw-remove-' + p.id;
-      acts.push(rm);
-    }
-  }
-  return h('div', {className:'card-row', 'data-key':'pw-person-' + p.id},
-    h('div', {className:'grow'}, h('p', {}, settingsText('strong', {}, p.name), ...tags.flatMap(t => [' ', t]))), ...acts);
-}
 const PW_WHAT = {signed_in:'signed in', signed_in_recovery:'signed in with a recovery code', wrong_password:'wrong password', wrong_code:'wrong code',
   wrong_recovery:'wrong recovery code', set_up:'set up sign-in', reset:'sign-in was reset', reset_done:'set up sign-in again', removed:'was removed',
   invited:'invited someone', new_authenticator:'new authenticator', new_recovery_codes:'new recovery codes'};
 function passwordCard() {
   if (snapshot) return null;
   if (settingsTab === 'signin') pwLoad();
-  const data = pwUi.data, me = data?.me, people = array(data?.people);
+  const data = pwUi.data, me = data?.me, owner = array(data?.people)[0];
   // not read: say so, once (when the devices above did not load either, their Try again asks for both)
   if (!data && pwUi.failed && signinUi.data) return h('section', {className:'stack', 'data-key':'pw-signin'}, h('h2', {className:'set-sub'}, 'Password sign-in'),
-    h('div', {className:'card'}, settingsLoadFailed('pw', 'The people who sign in with a password could not be loaded.', () => { pwLoad(true); render(); }, pwUi.loading)));
-  if (!data || (!me && !people.length)) return null;  // nobody signs in with a password here: nothing to show
+    h('div', {className:'card'}, settingsLoadFailed('pw', 'The password sign-in could not be loaded.', () => { pwLoad(true); render(); }, pwUi.loading)));
+  if (!data || (!me && !owner)) return null;  // no password sign-in set up here: nothing to show
   const mine = me ? h('div', {className:'card-row', 'data-key':'pw-me'},
     h('div', {className:'grow'}, settingsText('p', {}, 'You sign in as ' + me.name + ' with password and code.'),
       settingsText('p', {className:'meta'}, me.recovery_left + ' of 10 recovery codes left.')),
     button('New recovery codes', 'outline sm', async () => { const got = await pwPost('/signin/recovery-codes', {}); if (got?.recovery) { pwShowCodes(got.recovery); pwLoad(true); } }),
-    button('New authenticator', 'outline sm', pwNewAuthenticator)) : null;
-  const invite = me?.admin ? button('Invite someone', 'outline sm', pwInvite) : null;
-  if (invite) invite.dataset.key = 'pw-invite';
+    button('New authenticator', 'outline sm', pwNewAuthenticator))
+    : h('div', {className:'card-row', 'data-key':'pw-person-' + owner.id}, settingsText('p', {className:'grow'}, owner.name + ', the owner, signs in with password and code.'));
   const log = array(data.log).slice(0, 8);
-  return h('section', {className:'stack', 'data-key':'pw-signin'},
-    h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Password sign-in'), invite),
-    h('div', {className:'card'}, mine, ...people.map(p => pwPersonRow(p, me))),
+  return h('section', {className:'stack', 'data-key':'pw-signin'}, h('h2', {className:'set-sub'}, 'Password sign-in'),
+    h('div', {className:'card'}, mine),
     log.length ? h('details', {className:'meta', 'data-key':'pw-log'}, settingsText('summary', {}, 'Recent activity'),
       h('ul', {className:'stack-sm'}, ...log.map(e => settingsText('li', {}, signinDate(e.at) + ' \u00b7 ' + (e.name || 'Unknown name') + ' ' + (PW_WHAT[e.what] || e.what) + (e.by ? ' (by ' + e.by + ')' : ''))))) : null);
 }

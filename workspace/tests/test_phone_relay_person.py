@@ -21,10 +21,32 @@ def _phone(pid, person=None):
 
 @pytest.fixture
 def pair(proj, run, rel):
-    """People on (as in the report: only the owner, and the phone not tied), two phones the relay names."""
+    """Two phones the relay names."""
     rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA), _phone(OTHER, BEN)]
     connect(run, rel)
-    people.turn_on(proj, "Anna")
+
+
+def _old_file(proj, ties):
+    """A people list from before ORCH-6954: Anna owns it, Lea was added; `ties`: {phone: "anna" | "lea"}."""
+    ids = {"anna": "pr_annaaaaaaa", "lea": "pr_leaaaaaaaa"}
+    at = "2026-12-01T00:00:00Z"
+    old = {"rights": ["write"], "added_at": at, "removed_at": None}
+    doc = {
+        "schema": people.SCHEMA,
+        "revision": 7,
+        "people": [
+            {"id": ids["anna"], "name": "Anna", "owner": True, **old},
+            {"id": ids["lea"], "name": "Lea", "owner": False, **old},
+        ],
+        "devices": [
+            {"id": ph, "kind": "phone", "person": ids[who], "tied_at": at, "cut_at": None}
+            for ph, who in ties.items()
+        ],
+        "log": [],
+    }
+    people.path(proj).parent.mkdir(parents=True, exist_ok=True)
+    people.path(proj).write_text(json.dumps(doc), encoding="utf-8")
+    return ids
 
 
 def _ask(run, new_ticket, rel):
@@ -43,21 +65,13 @@ def _questions(rel):
     return sum(1 for m in rel.sent if m.get("type") == "question")
 
 
-def test_an_untied_phone_the_relay_names_answers(proj, run, rel, pair, new_ticket):
+def test_a_phone_the_relay_names_answers(proj, run, rel, pair, new_ticket):
     tid, qmid = _ask(run, new_ticket, rel)
     _answer(rel, run, "m_ans0000000000001", MINE, tid, qmid)
     q = tickets.load(proj, tid)["questions"][0]
     assert q["answer"] == "Tue" and q["answered_by"] == "human:relay." + ANNA["id"]
     assert people.names(proj)["relay." + ANNA["id"]] == "Anna"
     assert _questions(rel) == 1
-
-
-def test_with_the_list_off_the_answer_is_the_relay_person(proj, run, rel, new_ticket):
-    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA)]
-    connect(run, rel)
-    tid, qmid = _ask(run, new_ticket, rel)
-    _answer(rel, run, "m_ans0000000000002", MINE, tid, qmid)
-    assert tickets.load(proj, tid)["questions"][0]["answered_by"] == "human:relay." + ANNA["id"]
 
 
 def test_member_may_answer_but_not_allow(proj, run, rel, pair):
@@ -78,33 +92,60 @@ def test_no_right_and_cut_here_are_refused(proj, run, rel, pair):
         people.who_sent(proj, MINE, "answer")
 
 
-def test_a_tie_to_another_person_here_still_narrows(proj, run, rel, pair):
-    people.add(proj, "Lea")  # write only
-    people.tie(proj, OTHER, "Lea")
-    with pytest.raises(people.PhoneRefused, match="Lea may not decide"):
-        people.who_sent(proj, OTHER, "answer")
+def test_an_old_list_no_longer_decides_over_the_relay(proj, run, rel, pair, new_ticket):
+    """The report: the list was on, the phone not tied to anyone, and every answer came back."""
+    _old_file(proj, {OTHER: "lea"})
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000003", MINE, tid, qmid)
+    assert tickets.load(proj, tid)["questions"][0]["answered_by"] == "human:relay." + ANNA["id"]
+    assert people.who_sent(proj, OTHER, "answer") == ("relay." + BEN["id"], OTHER)
+
+
+def test_an_older_relay_with_an_old_list(proj, run, rel, new_ticket):
+    """The relay names nobody: a phone is the owner's, with or without a tie; one tied to someone who was
+    added here stays out, and the people added here may do nothing."""
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE), _phone(OTHER)]
+    connect(run, rel)
+    ids = _old_file(proj, {OTHER: "lea"})
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000004", OTHER, tid, qmid)
+    assert tickets.load(proj, tid)["questions"][0]["answer"] is None
+    assert "not in this workspace any more" in people.refused(proj)[-1]["why"]
+    assert _questions(rel) == 2  # the owner's phone may still answer: asked again once
+    qmid = next(m["id"] for m in reversed(rel.sent) if m.get("type") == "question")
+    _answer(rel, run, "m_ans0000000000005", MINE, tid, qmid)
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] == "Tue" and q["answered_by"] == "human:" + ids["anna"]
+    lea, anna = "human:" + ids["lea"], "human:" + ids["anna"]
+    assert not people.person_may(proj, lea, "write") and not people.start_allowed(proj, tid, lea)[0]
+    assert people.person_may(proj, anna, "start") and people.start_allowed(proj, tid, anna)[0]
+    assert not people.owner_phone(people.load(proj), OTHER, proj)
+    assert people.owner_phone(people.load(proj), MINE, proj)
+    view = people.view(proj)
+    assert [p["name"] for p in view["people"]] == ["Anna"]
+    assert [p.get("no_right") for p in view["phones"]] == [None, True]
+    assert people.names(proj)[ids["lea"]] == "Lea (removed)"  # old history still reads
 
 
 def test_a_refused_answer_is_not_asked_back_when_no_phone_may(proj, run, rel, new_ticket):
-    """The report: one untied phone, an older relay. It is told why and nothing is sent to it again."""
-    rel.snapshot["workspaces"]["phones"] = [_phone(MINE)]
+    """One phone without a right: it is told why and nothing is sent to it again."""
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, {**ANNA, "right": None})]
     connect(run, rel)
-    people.turn_on(proj, "Anna")
     tid, qmid = _ask(run, new_ticket, rel)
-    _answer(rel, run, "m_ans0000000000003", MINE, tid, qmid)
+    _answer(rel, run, "m_ans0000000000006", MINE, tid, qmid)
     assert tickets.load(proj, tid)["questions"][0]["answer"] is None
     assert _questions(rel) == 1
-    told = [m for m in rel.sent if m.get("reply_to") == "m_ans0000000000003"]
-    assert len(told) == 1 and "not tied" in told[0]["body"]["text"]
+    told = [m for m in rel.sent if m.get("reply_to") == "m_ans0000000000006"]
+    assert len(told) == 1 and "no access" in told[0]["body"]["text"]
 
 
-def test_settings_shows_the_relay_person_and_no_tie(proj, run, rel, pair):
+def test_settings_shows_the_relay_person(proj, run, rel, pair):
     phones = {p["id"]: p for p in people.view(proj)["phones"]}
     assert phones[MINE]["relay"] == {"name": "Anna", "right": "owner"}
     assert "Anna (from the relay)" in run("people")[1]
 
 
-def test_queued_work_is_checked_against_the_relay_also_with_the_list_off(proj, run, rel):
+def test_queued_work_is_checked_against_the_relay(proj, run, rel):
     rel.snapshot["workspaces"]["phones"] = [_phone(MINE, {**ANNA, "right": None})]
     connect(run, rel)
     assert not people.phone_may_start(proj, MINE, "2027-01-01T00:00:00Z")
@@ -152,7 +193,7 @@ def test_a_late_second_answer_keeps_the_record_of_the_first(proj, run, rel, pair
     assert people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
 
 
-def test_a_dropped_phone_is_nobody_with_the_list_off(proj, run, rel, new_ticket):
+def test_a_dropped_phone_is_nobody(proj, run, rel, new_ticket):
     from orch import phone_inbox
 
     rel.snapshot["workspaces"]["phones"] = [_phone(OTHER, BEN)]
@@ -172,10 +213,8 @@ def test_a_dropped_phone_is_nobody_with_the_list_off(proj, run, rel, new_ticket)
 
 def test_a_refused_phone_makes_a_question_come_back_once_at_most(proj, run, rel, new_ticket):
     """Another phone may answer, so the question goes out again, to the refused phone too: once."""
-    rel.snapshot["workspaces"]["phones"] = [_phone(MINE), _phone(OTHER)]
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, {**BEN, "right": None}), _phone(OTHER, ANNA)]
     connect(run, rel)
-    people.turn_on(proj, "Anna")
-    people.tie(proj, OTHER, "Anna")
     tid, qmid = _ask(run, new_ticket, rel)
     for i in (7, 8, 9):
         _answer(rel, run, f"m_ans000000000000{i}", MINE, tid, qmid)

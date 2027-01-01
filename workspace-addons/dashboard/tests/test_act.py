@@ -1261,79 +1261,29 @@ def test_prepare_switch_is_one_config_set_by_a_human():
 
 
 def test_people_ops_build_orch_people_commands():
-    """Settings, People (ORCH-1161): each click is one `orch people ...`; names travel after --."""
+    """Settings, People (ORCH-6954): cut a phone off, let it in again; nobody is added here."""
     from orch_dashboard.actions import build_argv
 
-    pid = "pr_k3f9q2m1xa"
-    argv = build_argv("people.on", {"name": "Sev"})
-    assert argv[:3] == ["people", "on", "--name=Sev"]
-    assert build_argv("people.on", {"name": "-Lea"})[:3] == ["people", "on", "--name=-Lea"]  # ORCH-3709
-    argv = build_argv("people.add", {"name": "-Lea", "rights": ["decide", "write"], "revision": 3})
-    assert argv[:6] == ["people", "add", "--rights", "write,decide", "--expect", "3"]
-    assert argv[-2:] == ["--", "-Lea"]
-    argv = build_argv("people.rename", {"id": pid, "name": "Leana", "revision": 4})
-    assert argv[:3] == ["people", "rename", pid] and argv[-2:] == ["--", "Leana"]
-    argv = build_argv("people.rights", {"id": pid, "rights": [], "revision": 4})
-    assert argv[:4] == ["people", "rights", pid, "none"]
-    argv = build_argv("people.remove", {"id": pid, "revision": 5})
-    assert argv[:5] == ["people", "remove", pid, "--expect", "5"]
+    ph = "ph_abcdefghij"
+    assert build_argv("people.cut", {"phone": ph, "revision": 5})[:5] == [
+        "people",
+        "cut",
+        ph,
+        "--expect",
+        "5",
+    ]
+    assert build_argv("people.let_in", {"phone": ph, "revision": 5})[:3] == ["people", "let-in", ph]
+    assert "--expect" not in build_argv("people.cut", {"phone": ph})  # the first cut: there is no list yet
     for op, bad in (
-        ("people.add", {"name": "Lea", "rights": ["admin"], "revision": 1}),
-        ("people.add", {"name": "Lea", "rights": ["write"]}),  # no revision: the page must say what it saw
-        ("people.rename", {"id": "human:max", "name": "x", "revision": 1}),
-        ("people.remove", {"id": pid, "revision": 1, "extra": 1}),
-        ("people.add", {"name": "a\nb", "rights": [], "revision": 1}),
+        ("people.cut", {"phone": "human:max", "revision": 1}),
+        ("people.cut", {"phone": ph, "revision": 0}),
+        ("people.let_in", {"phone": ph, "revision": 1, "extra": 1}),
+        ("people.on", {}),
+        ("people.add", {"name": "Lea", "rights": ["write"], "revision": 1}),
+        ("people.tie", {"phone": ph, "id": "pr_k3f9q2m1xa", "revision": 1}),
     ):
         with pytest.raises(actions.BadRequest):
             build_argv(op, bad)
-
-
-def test_people_click_through_core(ws, monkeypatch, capsys):
-    """The built commands run in core: add, rename, rights, remove; the last owner stays."""
-    import argparse
-
-    from orch import cli_people
-    from orch import people as orch_people
-    from orch.adapters import human_environ
-
-    from orch_dashboard import data
-    from orch_dashboard.actions import build_argv
-
-    monkeypatch.chdir(ws)
-    keep = human_environ(os.environ)
-    for k in [k for k in os.environ if k not in keep]:  # every helper variable (Claude, Codex, ORCH_AGENT)
-        monkeypatch.delenv(k)
-
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--by")
-    common.add_argument("--json", action="store_true")
-    parser = argparse.ArgumentParser()
-    cli_people.add_parsers(parser.add_subparsers(dest="cmd"), common)
-
-    def run(
-        op, args
-    ):  # core's own parser and dispatch for `orch people` (the dashboard's env has no full core)
-        try:
-            cli_people.dispatch(parser.parse_args(build_argv(op, args)), ws)
-            return 0
-        except orch_people.Refused:
-            return 2
-        finally:
-            capsys.readouterr()
-
-    assert data.person_list(ws)["state"] == "off"
-    assert run("people.on", {"name": "Sev"}) == 0
-    v = data.person_list(ws)
-    assert v["state"] == "on" and v["people"][0]["owner"]
-    assert run("people.add", {"name": "Lea", "rights": ["write"], "revision": v["revision"]}) == 0
-    v = data.person_list(ws)
-    lea = next(p for p in v["people"] if p["name"] == "Lea")
-    assert (
-        run("people.remove", {"id": v["people"][0]["id"], "revision": v["revision"]}) == 2
-    )  # the owner stays
-    assert run("people.remove", {"id": lea["id"], "revision": v["revision"]}) == 0
-    assert data.person_names(ws)[lea["id"]] == "Lea (removed)"
-    assert orch_people.owner(orch_people.load(ws))["name"] == "Sev"
 
 
 def test_auto_reviewer_and_away_switches_and_undo_are_orch_calls_by_a_human():
@@ -3405,19 +3355,3 @@ def test_ticket_new_space(value, want):
 def test_ticket_new_space_refuses_others(value):
     with pytest.raises(actions.BadRequest):
         actions._ticket_new({"title": "Fix the form", "space": value})
-
-
-def test_home_names_who_wrote_and_waits_to_be_matched(monkeypatch, tmp_path):
-    """ORCH-6737: a paired, untied device that wrote; not a tied one, a cut one or one that sent nothing."""
-    from orch_dashboard import data
-
-    def dev(n, **kw):
-        return {"id": n, "name": n, "kind": "browser", "paired": True, "person": None, "cut": False, **kw}
-
-    view = {
-        "state": "on",
-        "phones": [dev("new"), dev("tied", person="pr_1"), dev("cut", cut=True), dev("quiet")],
-        "refused": [{"device": d} for d in ("new", "tied", "cut")],
-    }
-    monkeypatch.setattr(data, "person_list", lambda root: view)
-    assert data.people_waiting(tmp_path) == [{"id": "new", "name": "new", "kind": "browser"}]

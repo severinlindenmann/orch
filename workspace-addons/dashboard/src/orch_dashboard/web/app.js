@@ -1514,10 +1514,6 @@ main.addEventListener('drop', event => {
   moveToLane(id, lane, col);
 });
 main.addEventListener('change', async event => {
-  const right = event.target.closest('[data-people-right]');
-  if (right) { await peopleRight(right); return; }
-  const whose = event.target.closest('[data-people-phone]');
-  if (whose) { await peopleTie(whose); return; }
   const cap = event.target.closest('[data-key="settings-copies-max"]');
   if (cap) { if (!snapshot && !settingsBusy.has('copies')) settingsSend('copies.set', {max:Number(cap.value)}, 'copies'); return; }
   const num = event.target.closest('[data-setting-num]');  // ORCH-4150: Limits (pages/settings-limits.js)
@@ -1544,8 +1540,6 @@ main.addEventListener('change', async event => {
   if (result.ok) window.orch.toast(agent.label + ' is now the default helper.', 'ok');
 });
 main.addEventListener('keydown', event => {
-  const enter = event.key === 'Enter' && event.target.closest('[data-people-enter]');
-  if (enter && !snapshot) { event.preventDefault(); peopleAction(enter.dataset.peopleEnter, enter); return; }
   if (event.key === 'Escape' && event.target.closest('.settings-review')) { event.preventDefault(); settingsReviewClose(); return; }
   const settingsTabControl = event.target.closest('[data-action="settings-tab"]');
   if (settingsTabControl && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {

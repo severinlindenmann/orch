@@ -334,20 +334,22 @@ def tool_python(bin_dir: Path) -> str:
     return first[2:].strip().split()[0]
 
 
-def add_phone(admin, name: str, ws_ids, kind: str | None = None):
+def add_phone(admin, name: str, ws_ids, kind: str | None = None, *, right: str = "owner", person: str | None = None):
     """ORCH-4504: a phone always belongs to a person and reaches what the person may. Add a person with a right on
     `ws_ids` (phone and web on, the default), then the phone for that person. Returns the add-phone response, with
-    the person's id in `.person`."""
+    the person's id in `.person`. `right`: "owner" or "member". `person`: one made before (their second phone)."""
     # A person's name is unique on the relay; scenarios pair several phones with the same label (M1-M5 all use
     # "Test iPhone"), so each phone gets its own person (ORCH-4558).
     import secrets as _s
 
-    p = admin.call("POST", "/admin/api/people",
-                   {"name": f"{name} person {_s.token_hex(3)}", "workspaces": {w: "owner" for w in ws_ids}})
-    check(p.status == 201, f"the admin adds the person of {name}: {p}")
-    body = {"name": name, "person": p.json()["id"]}
+    if person is None:
+        p = admin.call("POST", "/admin/api/people",
+                       {"name": f"{name} person {_s.token_hex(3)}", "workspaces": {w: right for w in ws_ids}})
+        check(p.status == 201, f"the admin adds the person of {name}: {p}")
+        person = p.json()["id"]
+    body = {"name": name, "person": person}
     if kind:
         body["kind"] = kind
     r = admin.call("POST", "/admin/api/phones", body)
-    r.person = p.json()["id"]  # the phone's person, for scenarios that give it more rights
+    r.person = person  # the phone's person, for scenarios that give it more rights
     return r

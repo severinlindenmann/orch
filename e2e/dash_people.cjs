@@ -1,6 +1,6 @@
 // V3-P9 browser half (ORCH-1164): after the two-person story, the owner's dashboard shows it like a person sees it.
 // usage: PW_DIR=<node_modules holding playwright> node dash_people.cjs <dashboard url> <sign-in link> <ticket id> [shots dir]
-//   Settings > People: Lea (write), Max (write, decide), Lea's phone cut off, Max's phone his.
+//   Settings > People: the owner, Lea's phone cut off, Max's phone his (the relay says whose).
 //   The ticket: Lea's texts and Max's answer under their names, never a person id.
 //   Pictures at 1280, 1920 and 390 wide when a shots folder is given.
 // Prints one JSON line with what it saw; exits 1 on a failed step (the message says which).
@@ -38,14 +38,10 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
 
     await p.goto(base + '/#settings/people');
     const box = p.locator('#settings-panel-people');
-    await box.getByText('Max', { exact: false }).first().waitFor({ timeout: T });
-    const row = name => box.locator('[data-key^="settings-people-row-"]').filter({ hasText: name });
-    check((await row('Lea').innerText()).includes('May write.'), 'Lea\'s row does not say she may write');
-    check(await row('Max').getByRole('checkbox', { name: 'Decide' }).isChecked(), 'Max has no Decide tick');
-    check(!(await row('Lea').getByRole('checkbox', { name: 'Decide' }).isChecked()), 'Lea has a Decide tick');
+    await box.getByText('Owner', { exact: true }).first().waitFor({ timeout: T });
     const phones = await p.locator('[data-key="settings-people-phones"]').innerText();
     check(phones.includes('Cut off'), `Lea's phone does not show as cut off: ${phones}`);
-    check(phones.includes('Max’s phone'), `Max's phone is not his: ${phones}`);
+    check(/Max phone person \w+’s phone/.test(phones), `Max's phone is not his: ${phones}`);
     out.steps.push('Settings > People');
     await pictures('settings');
 
@@ -57,10 +53,10 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
     const text = await p.locator('body').innerText();
     // each name on its own line: Max on the answer to the card, Lea on the line her text made
     const answer = await p.locator('#ticket-panel-activity .ticket-event').filter({ hasText: 'Answered a question' }).first().innerText();
-    check(/Max · Answered a question/.test(answer), `the answer does not name Max: ${answer}`);
+    check(/Max.* · Answered a question/.test(answer), `the answer does not name Max: ${answer}`);
     const made = await p.locator('#ticket-panel-activity .ticket-event').filter({ hasText: 'Ticket created' }).first().innerText();
-    check(/Lea · Ticket created/.test(made), `the line Lea's text made does not name her: ${made}`);
-    check(!/pr_[a-z0-9]{10}/.test(text), 'the ticket shows a person id instead of a name');
+    check(/Lea.* · Ticket created/.test(made), `the line Lea's text made does not name her: ${made}`);
+    check(!/(pr|rp)_[A-Za-z0-9_-]{10}/.test(text), 'the ticket shows a person id instead of a name');
     out.steps.push('ticket');
     await pictures('ticket');
   } catch (e) {

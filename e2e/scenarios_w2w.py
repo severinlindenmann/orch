@@ -567,33 +567,24 @@ def flow_d(e):
 
 @scenario("MSG-E", local_only=True)
 def flow_e(e):
-    """E. People: two people in Fernscout, Lea with a phone and a tablet, Max with a phone. Lea may only write:
-    her text starts no helper. Once she may start work, the waiting text is
-    answered to the person (every device of the workspace, D3), with her question (ORCH-2551: the helper's one way to answer in Chat,
-    orch chat reply); a question on a task from Management is refused from Lea (she may only write) and
-    counts from Max (he may decide); the task then finishes and its result goes back to Management."""
+    """E. People: two people of the relay in Fernscout, Lea (a member) with a phone and a tablet, Max (an owner) with a
+    phone. Her text is answered to the person (every device of hers, D3), with her question (ORCH-2551: the helper's one
+    way to answer in Chat, orch chat reply) and not to Max; a question on a task from Management counts from Max, by
+    name; the task then finishes and its result goes back to Management."""
     from scenarios_fanout import device, feed_texts
     from scenarios_phone_v3 import send
 
     n = net(e)
     i = n.ids
-    devs = {k: device(e, F, i[F], k) for k in ("Lea phone", "Max phone", "Lea tablet")}
+    devs = {"Lea phone": device(e, F, i[F], "Lea phone", right="member"), "Max phone": device(e, F, i[F], "Max phone")}
+    devs["Lea tablet"] = device(e, F, i[F], "Lea tablet", person=devs["Lea phone"].person)
     lea, mx, tab = ((devs[k].id, devs[k].token) for k in ("Lea phone", "Max phone", "Lea tablet"))
-    e.person(F, "people", "on", "--name", "Sev")
-    e.person(F, "people", "add", "Lea")
-    e.person(F, "people", "add", "Max", "--rights", "write,decide")
-    e.person(F, "people", "tie", lea[0], "Lea")
-    e.person(F, "people", "tie", mx[0], "Max")
-    e.person(F, "people", "tie", tab[0], "Lea")
-    people = {p["name"]: p["id"] for p in json.loads((e.ws(F) / ".orch/local/people.json").read_text())["people"]}
+    n.tick(F)  # the workspace learns whose phones they are
 
     def texts(ph):
         return [x["text"] for x in feed_texts(next(d for d in devs.values() if d.id == ph[0]))]
 
     check(send(e, lea, i[F], text="E1 Lea here: how many plants are checked?", general=True).status == 201, "Lea's text")
-    n.tick(F)
-    check(not any("E1 Lea here" in ln for ln in n.log(F, "prompt")), "Lea may only write, but a helper started")
-    e.person(F, "people", "rights", "Lea", "write,start")
     n.tick(F)
     check(any(x.startswith("Answer from Fernscout") and "E1 Lea here" in x for x in texts(lea)),
           f"Lea did not get the answer on her phone: {texts(lea)[:5]}")
@@ -605,8 +596,8 @@ def flow_e(e):
           f"the helper's prompt does not name the one way to answer in Chat: {said[-1][-400:] if said else said}")
     check(any(x.startswith('You asked: "E1 Lea here') and "Answer from Fernscout" in x for x in texts(tab)),
           f"Lea's tablet did not get the answer with her question: {texts(tab)[:5]}")
+    check(not any("E1 Lea here" in x for x in texts(mx)), f"Max got the answer to Lea's text: {texts(mx)[:5]}")
 
-    e.person(F, "people", "rights", "Lea", "write")
     t = e.orchj(M, "ticket", "new", "E: plant report")["id"]
     mid, ft = _hand_over(n, t, "E write the plant report", "Write it")
     fid = ft["id"]
@@ -614,23 +605,19 @@ def flow_e(e):
     e.orch(F, "ask", fid, "E2 include the sick plants?", "--option", "Yes", "--option", "No", "--recommend", "Yes",
            "--phone", by="agent:e2e")
 
-    lea_d, mx_d = devs["Lea phone"], devs["Max phone"]
-    a = _answer_on(lea_d, _request_on(lea_d, fid, "E2"), "No", i[F])
-    n.tick(F)
-    q = [x for x in n.ticket(F, fid)["questions"] if x["text"].startswith("E2")][0]
-    check(q.get("answer") is None, f"Lea may only write, but her answer was taken ({a}): {q}")
+    mx_d = devs["Max phone"]
     a = _answer_on(mx_d, _request_on(mx_d, fid, "E2"), "Yes", i[F])
     check(a.status in (200, 201), f"Max's answer: {a}")
     n.tick(F)
     q = [x for x in n.ticket(F, fid)["questions"] if x["text"].startswith("E2")][0]
-    check((q.get("answer"), q.get("answered_by"), q.get("via")) == ("Yes", "human:" + people["Max"], "phone"),
+    check((q.get("answer"), q.get("answered_by"), q.get("via")) == ("Yes", "human:relay." + mx_d.person, "phone"),
           f"Max's answer did not count as Max's: {q}")
     e.orch(F, "ticket", "status", fid, "review", by="agent:e2e")  # the helper finishes with the answer
     n.tick(F)
     n.tick(M)
     check(any(h.startswith("Message from Fernscout: Finished: E write the plant report") for h in _hist(n.ticket(M, t))),
           f"the result did not go back to Management: {_hist(n.ticket(M, t))[-5:]}")
-    return "Lea's text answered to the person (all devices, D3), with the question; her answer refused, Max's counts; the result went back to Management"
+    return "Lea's text answered to the person (all devices, D3), with the question, not to Max; Max's answer counts as his; the result went back to Management"
 
 
 @scenario("MSG-F", local_only=True)
