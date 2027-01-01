@@ -4,7 +4,9 @@
   in groups. The Gatekeeper (its switch and what it blocked: Let it through, Delete), Needs your click, With a space,
   Came in (per space: where each item went, Undo, Suggest, Sort or Sort and start (ORCH-6224)). A row has one main button and "Somewhere else"
   (spaces and tickets with one search, Make ticket and start, New ticket, Forward, Delete). After a give to a space the
-  row offers "Always for this sender"; Settings › Inbox lists those with Remove. The click-through `g-inbox-spaces.cjs`
+  row offers "Always for this sender"; Settings › Inbox lists those with Remove. A mail that says which of your addresses
+  it came to (ORCH-7007) is offered by that address ("Always for this address", "Only from this sender"), and Settings ›
+  Inbox has "Your mail addresses" with a picker per address. The click-through `g-inbox-spaces.cjs`
   takes the pictures of the open menu, the offer and the Gatekeeper switched off.
 - Put on tickets and Bin keep the drop cards of look M (ORCH-3997). The notes below that name "Other ticket", the "…"
   menu or a Forward button on the card are from before look B: they are in "Somewhere else" now.

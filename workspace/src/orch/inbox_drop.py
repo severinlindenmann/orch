@@ -34,6 +34,7 @@ import re
 import secrets
 import shutil
 from datetime import UTC, datetime, timedelta
+from email.utils import parseaddr
 from pathlib import Path
 
 from orch import history, inbox_sorted, startnote, startrule, tickets
@@ -76,6 +77,9 @@ VIA = "inbox"
 WORDS_MAX = 2000  # one item's words in the note on the ticket
 _MID = re.compile(r"m_[a-z0-9]{16}")
 _BATCH = re.compile(r"b_[a-z0-9]{6,32}")
+UNREADABLE = "?"  # mail_to of a mail whose own address was given but cannot be read: it waits for a person
+# plain letters only: no look-alikes and nothing hidden (an international domain comes as xn--...)
+_ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}")
 
 
 # ------------------------------------------------------------------ small parts
@@ -291,6 +295,12 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
+def address(value: str) -> str:
+    """The plain mail address of `value` ("Name <a@b>" too), lower case; "" when there is none."""
+    a = parseaddr(str(value or "")[:400])[1].lower()
+    return a if len(a) <= 254 and _ADDRESS.fullmatch(a) else ""
+
+
 def _own_file(
     rows: dict[str, dict], taken: dict[str, str], source: str, frm: str, data: bytes, name: str
 ) -> str:
@@ -344,6 +354,8 @@ def drop(
     source: str = "computer",
     frm: str = "",
     from_name: str = "",
+    mail_to: str = "",
+    mail_from: str = "",
     batch: str | None = None,
     ticket: str | None = None,
     by: str = "orch",
@@ -368,6 +380,14 @@ def drop(
     if source in OUTSIDE and not frm.strip():
         raise Refused("Say who it is from: --from <name>.")
     frm = " ".join(clean_untrusted(frm or ("you" if source == "computer" else source), 200).split())[:64]
+    if (mail_to or mail_from) and source != "mail":
+        raise Refused("Only a mail has addresses: --source mail.")
+    # the mail still arrives with an address that cannot be read, but no rule takes it (UNREADABLE)
+    mail = {k: a for k, v in (("mail_to", mail_to), ("mail_from", mail_from)) if (a := address(v))}
+    if mail_to.strip() and "mail_to" not in mail:
+        mail["mail_to"] = UNREADABLE
+    # part of the id too: the Gatekeeper's verdict is kept by id and must never cover another address
+    idf = "\x00".join([frm, *(f"{k}={a}" for k, a in mail.items())])
     if batch is not None and not _BATCH.fullmatch(batch):
         raise Refused("A group id is b_ and 6 to 32 letters or digits.")
     words = clean_untrusted(str(text or ""), TEXT_MAX * 2).strip()[:TEXT_MAX]
@@ -386,12 +406,12 @@ def drop(
     rows = _rows(root)
     parts: list[tuple[str, dict, str, bytes | None]] = []  # (id, line, name, data)
     if words:
-        mid = _own_again(rows, source, frm, "text", words.encode("utf-8"), batch)
+        mid = _own_again(rows, source, idf, "text", words.encode("utf-8"), batch)
         parts.append((mid, {"summary_text": words}, "", None))
     taken: dict[str, str] = {}
     for name, data in files:
         nm = _safe_name(name) if source in KEEPS_GUIDE_NAMES else adapters.outside_name(_safe_name(name))
-        mid = _own_again(rows, source, _own_file(rows, taken, source, frm, data, nm), "file", data, batch)
+        mid = _own_again(rows, source, _own_file(rows, taken, source, idf, data, nm), "file", data, batch)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
     named = batch is not None
@@ -421,6 +441,7 @@ def drop(
             "type": "drop",
             "batch": batch,
             "by": by,
+            **mail,
         }
         if _sent_for and source == "webhook":
             line["sent_for"] = _sent_for
@@ -1245,6 +1266,7 @@ def _view_item(root: Path, e: dict, now: datetime, sent: dict) -> dict:
     }
     if e.get("secret"):
         out["secret"] = True
+    out |= {k: e[k] for k in ("mail_to", "mail_from") if e.get(k)}  # ORCH-7007
     from orch import inbox_keeper
 
     if g := e.get("keeper"):  # ORCH-6223: blocked, with the reason in plain words
@@ -1331,6 +1353,8 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     cfg = inbox_space.settings(root)
     open_spaces = spaces.list_all(root, include_finished=False)
     known = {s["id"]: s for s in spaces.list_all(root)}
+    own, more = inbox_space.addresses(rows, cfg)
+    addressed = {("mail", e.get("from")) for e in rows if e.get("mail_to")}
     for g in out:
         for it in g["items"]:
             row = next(e for e in keep if e["id"] == it["id"])
@@ -1352,8 +1376,17 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             for s in open_spaces
         ],
         "rules": [
-            {**r, "name": (known.get(r["space"]) or {}).get("name") or r["space"]} for r in cfg["rules"]
+            {
+                **r,
+                "name": (known.get(r["space"]) or {}).get("name") or r["space"],
+                # ORCH-7007: its mail says the address by now, so this rule takes only what does not
+                **({"bare_only": True} if (r["source"], r["from"]) in addressed else {}),
+            }
+            for r in cfg["rules"]
         ],
+        "addresses": own,
+        "addresses_more": more,
+        "unreadable_to": sum(waits(e) and e.get("mail_to") == UNREADABLE for e in rows),
         "view": view,
         "forward_to": inbox_forward.offered(root),
         "groups": out,
@@ -1414,7 +1447,13 @@ def hide_blocked(d: dict) -> dict:
         "bin_until",
         "keeper",
     )
-    d.pop("rules", None)  # the senders are words from outside too
+    for k in (
+        "rules",
+        "addresses",
+        "addresses_more",
+        "unreadable_to",
+    ):  # senders and addresses are words from outside too
+        d.pop(k, None)
     for g in d["groups"]:
         hit = False
         for n, it in enumerate(g["items"]):
