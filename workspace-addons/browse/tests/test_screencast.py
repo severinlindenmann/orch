@@ -112,7 +112,9 @@ def test_a_watcher_gets_pictures_and_needs_no_screen_program(tmp_path):
 
 
 @unix
-@pytest.mark.parametrize("asked", [{"mode": "watch", "ticket": 1}, {"mode": "watch", "ticket": "t_abc123", "more": 1}])
+@pytest.mark.parametrize(
+    "asked", [{"mode": "watch", "ticket": 1}, {"mode": "watch", "ticket": "t_abc123", "more": 1}]
+)
 def test_an_unknown_request_shows_nothing(tmp_path, asked):
     async def ask(views, filmed):
         _reader, writer, said = await say(views, asked)
@@ -376,7 +378,9 @@ def test_in_control_the_person_types_picks_from_a_list_and_is_followed_to_a_new_
                     put(front, {"t": "pick", "id": pick["id"], "index": 1})
                     await _until_value(value, front, "document.title", "picked Japan")
 
-                    put(front, *click(50, 175, scale))  # a pop-up box would freeze the page: closed, with Cancel
+                    put(
+                        front, *click(50, 175, scale)
+                    )  # a pop-up box would freeze the page: closed, with Cancel
                     await _until_value(value, front, "document.title", "asked false")
                     assert seen["closed"] == "dialog" and seen["shown"] == front
 

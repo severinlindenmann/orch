@@ -47,10 +47,10 @@ LIST_AT = """function () {
   if (!s || s.disabled || s.multiple || s.size > 1) return null;
   s.focus();
   const words = o => String(o.label || o.text || '').slice(0, 200);
-  return {selected: s.selectedIndex, options: Array.from(s.options).slice(0, %d).map(o => ({
+  return {selected: s.selectedIndex, options: Array.from(s.options).slice(0, OPTIONS_MAX).map(o => ({
     label: words(o), off: o.disabled || o.parentElement.disabled === true,
     group: o.parentElement.tagName === 'OPTGROUP' ? String(o.parentElement.label).slice(0, 200) : ''}))};
-}""" % OPTIONS_MAX
+}""".replace("OPTIONS_MAX", str(OPTIONS_MAX))
 PICK = """function (i) {
   const s = this.nodeType === 1 ? this.closest('select') : this.parentElement.closest('select');
   const o = s && s.options[i];
@@ -262,7 +262,11 @@ def _list(got) -> dict | None:
     if not isinstance(got, dict) or not isinstance(got.get("options"), list):
         return None
     options = [
-        {"label": str(o.get("label", ""))[:200], "group": str(o.get("group", ""))[:200], "off": bool(o.get("off"))}
+        {
+            "label": str(o.get("label", ""))[:200],
+            "group": str(o.get("group", ""))[:200],
+            "off": bool(o.get("off")),
+        }
         for o in got["options"][:OPTIONS_MAX]
         if isinstance(o, dict)
     ]
