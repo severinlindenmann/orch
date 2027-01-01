@@ -94,3 +94,17 @@
 .bview-say.wrap{white-space:normal}
 .bview[data-full=true] .bview-vnc{height:100%;max-height:none;aspect-ratio:auto}
 @media (max-width:720px){.bview[data-full=true] .bview-ctl{order:9;border-top:1px solid var(--border);border-bottom:0}.bview-ctl-acts{width:100%}.bview-ctl-acts .btn{flex:1 1 auto}}
+/* A Mac in control (ORCH-7004): the picture is ours, so a finger scrolls the page, not the dashboard; a drop-down list
+   of the page is drawn over it. */
+.bview[data-control=person] .bview-screen{touch-action:none}
+.bview-pick{position:absolute;top:var(--s2);z-index:5;width:256px;max-width:100%;max-height:calc(100% - var(--s4));overflow-y:auto;line-height:1.5;display:flex;flex-direction:column}
+.bview-pick[hidden]{display:none}
+.bview-pick .menu-item{flex:none;justify-content:flex-start;text-align:left;white-space:normal}
+.bview-pick .menu-item[aria-selected=true]{background:var(--surface);font-weight:600}
+.bview-pick .menu-title{padding:var(--s1) var(--s2)}
+button.bview-tab{display:flex;align-items:center;gap:var(--s2);max-width:none;border:0;background:none;cursor:pointer;font:inherit;font-size:var(--fs-meta);white-space:normal;text-align:left}
+.bview-tab-site{overflow-wrap:anywhere}
+.bview-tab-title{max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
+button.bview-tab[aria-current=true]{background:var(--surface-2)}
+.bview[data-full=true] .bview-tabs{order:-1}
+.bview-tabs>li{flex:none;max-width:85%}

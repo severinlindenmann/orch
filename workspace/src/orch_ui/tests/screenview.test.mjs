@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url);
 
 // Just enough of a page for screenview.js; innerHTML would show site or helper text used as markup.
 class Node_ {
-  constructor(tag) { this.tag = tag; this.children = []; this.l = {}; this.attrs = {}; this.dataset = {}; this.className = ''; this.hidden = false; this._t = ''; this.classList = {toggle() {}}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.l = {}; this.attrs = {}; this.dataset = {}; this.className = ''; this.style = {}; this.hidden = false; this._t = ''; this.classList = {toggle() {}}; }
   set innerHTML(v) { throw new Error('markup: ' + v); }
   set textContent(v) { this._t = String(v); this.children = []; }
   get textContent() { return this._t + this.children.map(c => typeof c === 'string' ? c : c.textContent).join(''); }
@@ -142,18 +142,18 @@ test('a helper that asks shows its words as text', () => {
   assert.deepEqual(p.acts, [['Take control', 'primary', 'control']]);
 });
 
-test('watch only (a Mac): no Control, no noVNC, nothing is sent, pictures are drawn and go with the view', async () => {
+test('a Mac watching: no noVNC, nothing is sent, pictures are drawn and go with the view', async () => {
   const drawn = [];
   globalThis.createImageBitmap = async () => ({width: 640, height: 400, close() {}});
   Node_.prototype.getContext = () => ({drawImage: (...a) => drawn.push(a)});
   const links = [];
-  const v = screenView({watchOnly: true, load: async () => { throw new Error('noVNC is not loaded'); }, connect: (mode, move, on) => {
+  const v = screenView({pictures: true, load: async () => { throw new Error('noVNC is not loaded'); }, connect: (mode, move, on) => {
     const link = {mode, on, sent: [], send: b => link.sent.push(b), act: async () => ({ok: true}), close() { link.closed = true; }};
     links.push(link); return link;
   }});
   await settle();
   assert.equal(links[0].mode, 'watch');
-  assert.equal(all(v.el, 'button').length, 0, 'nothing to press');
+  assert.deepEqual(all(v.el, 'button').map(b => b.textContent), ['Watch', 'Control']);
   links[0].on.picture(new Uint8Array([0xff, 0xd8]));
   await settle();
   const pic = v.el.children[1].children[0];
@@ -182,5 +182,88 @@ test('watch only (a Mac): no Control, no noVNC, nothing is sent, pictures are dr
   late({width: 640, height: 400, close() {}});
   await settle();
   assert.equal(pic.children[0].width, 320);
+  v.dispose();
+});
+
+test('a Mac in control: clicks and keys go up as lines of JSON for the page shown; a list is drawn and picked', async () => {
+  globalThis.createImageBitmap = async () => ({width: 1000, height: 500, close() {}});
+  Node_.prototype.getContext = () => ({drawImage() {}});
+  Node_.prototype.getBoundingClientRect = () => ({left: 0, top: 0, width: 500, height: 250});
+  const links = [];
+  const v = screenView({pictures: true, connect: (mode, move, on) => {
+    const link = {mode, on, sent: [], send: b => link.sent.push(JSON.parse(new TextDecoder().decode(b))), act: async () => ({ok: true}), close() {}};
+    links.push(link); return link;
+  }});
+  await settle();
+  press(v, 'Control');
+  await settle();
+  const l = links.at(-1), screen = v.el.children[1], pic = screen.children[0], field = screen.children[1], list = screen.children[2];
+  assert.equal(l.mode, 'control');
+  l.on.page({tabs: [{id: 'A', site: 'example.com', title: 'Sign in'}], front: 'A'});
+  l.on.page({shown: 'A'});
+  l.on.picture(new Uint8Array([1]));
+  await settle();
+  l.on.control({state: 'person', epoch: 2, mine: true});
+  assert.equal(v.el.dataset.full, 'true');
+  assert.match(v.el.textContent, /example\.comSign in/);
+  const ev = more => ({button: 0, detail: 1, clientX: 100, clientY: 50, preventDefault() {}, stopImmediatePropagation() {}, ...more});
+  pic.emit('mousedown', ev()); pic.emit('mouseup', ev());
+  assert.deepEqual(l.sent.map(b => [b.at, b.w, b.h]), [['A', 1000, 500], ['A', 1000, 500]]);
+  assert.deepEqual(l.sent.flatMap(b => b.events).map(e => [e.t, e.x, e.y, e.button]), [['down', 200, 100, 'left'], ['up', 200, 100, 'left']]);
+  l.sent.length = 0;
+  v.el.emit('keydown', ev({key: 'Enter', target: field}));
+  v.el.emit('keydown', ev({key: 'a', metaKey: true, target: field}));
+  v.el.emit('keydown', ev({key: 'q', target: field}));  // a letter arrives as the text it makes
+  field.value = 'q'; field.emit('input', {});
+  v.el.emit('paste', {preventDefault() {}, target: field, clipboardData: {getData: () => 'pä€'}});
+  assert.deepEqual(l.sent.flatMap(b => b.events).map(e => [e.t, e.type || '', e.key || e.text]),
+    [['key', 'down', 'Enter'], ['key', 'up', 'Enter'], ['key', 'down', 'a'], ['key', 'up', 'a'], ['text', '', 'q'], ['paste', '', 'pä€']]);
+  assert.equal(field.value.includes('q'), false, 'what was typed does not stay in the page');
+  l.sent.length = 0;
+  l.on.page({pick: {id: 7, selected: 0, options: [{label: '<i>CH</i>', group: 'Europe'}, {label: 'Japan', off: true}]}});
+  assert.equal(list.hidden, false);
+  assert.match(list.textContent, /Europe<i>CH<\/i>Japan/);
+  all(list, 'button')[0].emit('click', {});
+  assert.deepEqual(l.sent.map(b => b.events), [[{t: 'pick', id: 7, index: 0}]]);
+  assert.equal(list.hidden, true);
+  // another page in front: nothing goes to it, or follows from before, until its own picture is drawn
+  let clock = 1000;
+  const realNow = Date.now;
+  Date.now = () => clock;
+  l.sent.length = 0;
+  pic.emit('mousemove', ev());
+  l.on.page({tabs: [{id: 'A', site: 'example.com', title: 'Sign in'}, {id: 'B', site: '', title: ''}], front: 'B'});
+  timers.at(-1).f();
+  const enter = () => v.el.emit('keydown', ev({key: 'Enter', target: field}));
+  clock += 5000;
+  enter();
+  l.on.picture(new Uint8Array([2]));  // still a picture of A, on its way
+  await settle();
+  enter();
+  assert.deepEqual(l.sent, []);
+  assert.match(v.el.textContent, /No web address/);
+  l.on.page({shown: 'B'});
+  l.on.picture(new Uint8Array([3]));
+  await settle();
+  enter();
+  assert.deepEqual(l.sent, []);  // it came up by itself
+  clock += 800;
+  enter();
+  assert.equal(l.sent[0].at, 'B');
+  // one that comes up by itself also waits a moment after its picture
+  l.sent.length = 0;
+  l.on.page({tabs: [{id: 'B', site: '', title: ''}, {id: 'C', site: 'accounts.example', title: ''}], front: 'C'});
+  l.on.page({shown: 'C'});
+  clock += 5000;  // a slow picture: the moment counts from when it is drawn, not from when it was announced
+  l.on.picture(new Uint8Array([4]));
+  await settle();
+  enter();
+  assert.deepEqual(l.sent, []);
+  clock += 800;
+  enter();
+  assert.equal(l.sent[0].at, 'C');
+  Date.now = realNow;
+  l.on.page({closed: 'dialog'});
+  assert.match(v.el.textContent, /The site showed a pop-up box\. It was closed\./);
   v.dispose();
 });
