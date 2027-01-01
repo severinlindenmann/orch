@@ -35,6 +35,12 @@ _POLITE = re.compile(
     r"|have a (?:nice|good|great) (?:day|evening|weekend)|(?:best|kind) regards|cheers|bye"
     r"|(?:liebe|viele|beste|freundliche) grüsse|schönen (?:tag|abend)"
 )
+# the phrases that say "it reached me": one of them makes a text of nothing but these phrases an
+# acknowledgement. A bare "ok" or "great" is none: it may be a yes
+_ACK = re.compile(
+    r"understood|noted|got it|(?:all |well |everything )?(?:received|arrived)"
+    r"|(?:alles |gut )?(?:erhalten|angekommen)|all good|all clear|alles gut|alles klar|verstanden"
+)
 _PARTS = re.compile(r"[.!,;:\n]+| [-–—] ")
 _GREETING = (
     r"(?:hello|hi|hey|hallo|hoi|sali|grüezi|grüss gott|moin|servus|salut|bonjour|bonsoir"
@@ -74,6 +80,18 @@ def only_thanks(text) -> bool:
         return False
     parts = _phrases(raw)
     return any(_THANKS.fullmatch(p) for p in parts) and all(
+        _THANKS.fullmatch(p) or _POLITE.fullmatch(p) for p in parts
+    )
+
+
+def only_ack(text) -> bool:
+    """True when the text only confirms that something reached them ("Received, all good."). Used where the
+    ticket is finished already: anywhere else such a text may be the go-ahead a helper waits for."""
+    raw = unicodedata.normalize("NFC", str(text or ""))
+    if len(raw) > MAX or "?" in raw or "¿" in raw:
+        return False
+    parts = _phrases(raw)
+    return any(_ACK.fullmatch(p) for p in parts) and all(
         _THANKS.fullmatch(p) or _POLITE.fullmatch(p) for p in parts
     )
 

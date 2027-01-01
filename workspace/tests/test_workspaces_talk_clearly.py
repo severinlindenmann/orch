@@ -300,3 +300,40 @@ def test_the_sender_sees_not_sent_and_why(proj, run, rel, monkeypatch):
     assert "envelope" in rel.sent[-1]
     assert code != 0 and "minutes ahead" in out + err and "Set the clock" in out + err
     assert relay.outbox_list(proj) == [] and [e["id"] for e in relay_view._not_sent(proj)]
+
+
+# ------------------------------------------------------------------ a bare acknowledgement
+
+
+@pytest.mark.parametrize("words", ["Received, all good.", "Got it.", "OK, noted. Have a nice day!"])
+def test_a_bare_acknowledgement_leaves_a_finished_ticket_finished(proj, run, rel, words):
+    tid = _done_request(proj, run, rel)
+    _text(rel, "m_asks000000000002", words)
+    run("relay", "inbox")
+    _quiet(proj, tid, "m_asks000000000002", "done")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "OK",
+        "Great, bye",
+        "Received, but row 3 is wrong.",
+        "Received, all good?",
+        "Got it, please delete yours too.",
+    ],
+)
+def test_more_than_an_acknowledgement_still_reaches_the_helper(proj, run, rel, words):
+    tid = _done_request(proj, run, rel)
+    _text(rel, "m_asks000000000002", words)
+    run("relay", "inbox")
+    assert tickets.load(proj, tid)["status"] == "open" and len(runs.undelivered(proj, tid)) == 1
+
+
+def test_the_helper_is_told_that_an_acknowledgement_needs_no_reply(proj, run, rel):
+    tid = _done_request(proj, run, rel)
+    _text(rel, "m_asks000000000002", "The second number is wrong.")
+    run("relay", "inbox")
+    told = runs.undelivered(proj, tid)[0]["text"]
+    assert "only confirms or thanks needs no reply" in told
+    assert f"--ticket {tid} --update ack" in told
