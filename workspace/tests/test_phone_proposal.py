@@ -10,7 +10,7 @@ import pytest
 from fakes import WS
 from test_relay_client import msg
 
-from orch import chat, diag, relay, tickets
+from orch import chat, chatlist, diag, relay, tickets
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 PHONE = "ph_iphone0001"
@@ -444,3 +444,17 @@ def test_a_ticket_id_that_is_not_text_is_refused(proj):
     for bad in (None, 7, {"id": "t_abcdef"}):
         with pytest.raises(Refused):
             tickets.ticket_path(proj, bad)
+
+
+def test_reply_to_that_is_not_a_message_is_refused_first(proj, run, conn):
+    """A helper once gave a person's id: the relay refused the proposal and only the log said so."""
+    propose(proj)
+    n = len(conn.sent)
+    kept = len(chatlist._all(proj))
+    for wrong in ("rp_izbfifun6yfi7gj9", "t_abc123", "PIL-12"):
+        with pytest.raises(relay.Refused, match="id of the message"):
+            chat.reply(proj, SENTENCE, tickets.general_id(proj), wrong, [{"kind": "proposal", "title": "T"}])
+        with pytest.raises(relay.Refused, match="id of the message"):
+            relay.send_text(proj, "phones", "hello", None, None, wrong, general=True)
+    assert len(conn.sent) == n
+    assert len(chatlist._all(proj)) == kept, "nothing saved"
