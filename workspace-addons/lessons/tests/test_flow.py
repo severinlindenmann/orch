@@ -300,6 +300,16 @@ def test_a_skill_orch_links_into_a_workspace_never_loses_the_lesson(cli, ws):
     assert (real / "SKILL.md").read_text(encoding="utf-8") == "orch\n"
 
 
+def test_a_skill_only_in_an_agent_tools_folder_is_found_by_name(cli, ws):
+    from orch.adapters import folder_switches
+
+    links = [tool["skills_link"] for tool in folder_switches().values() if tool["skills_link"]]
+    (ws / links[0] / "mail").mkdir(parents=True)
+    (ws / links[0] / "mail" / "SKILL.md").write_text("x\n", encoding="utf-8")
+    _, got = jrun(cli, "add", PLACES[0], "--target", "mail")
+    assert got["lesson"]["target"] == f"{links[0]}/mail/SKILL.md"
+
+
 def test_a_repeat_says_nothing_of_a_place_it_did_not_store(cli, ws):
     jrun(cli, "add", PLACES[0], "--target", "rules")
     _, got = jrun(cli, "add", PLACES[0], "--target", "none")

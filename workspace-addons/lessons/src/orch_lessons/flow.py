@@ -57,7 +57,7 @@ def clean_target(root: Path, target: str | None) -> tuple[str | None, str]:
         if typed.suffix.lower() != ".md" and typed.is_file():
             places.append(typed.parent / "README.md")  # a script: the readme next to it
     if Path(t).name == t:  # a bare skill name
-        places += [root / d / "skills" / t / "SKILL.md" for d in (".agents", ".claude")]
+        places += [root / d / t / "SKILL.md" for d in _skill_folders()]
     for p in places:
         if name := _text_file(root, p):
             return name, "" if p == typed else f"Filed under {name}."
@@ -69,6 +69,14 @@ def clean_target(root: Path, target: str | None) -> tuple[str | None, str]:
     return None, (
         "Saved without a place: --target takes orch, rules, or a skill or readme file (.md) of this workspace."
     )
+
+
+def _skill_folders() -> list[str]:
+    """The folders of a workspace that hold skills: the shared one, then the ones agent tools read."""
+    from orch.adapters import folder_switches
+
+    own = (tool["skills_link"] for tool in folder_switches().values())
+    return [".agents/skills", *dict.fromkeys(d for d in own if d)]
 
 
 def _text_file(root: Path, p: Path) -> str | None:
