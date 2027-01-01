@@ -56,7 +56,7 @@ def test_the_bundle_puts_artifacts_first_and_marks_the_builders_claims(proj, run
     run("check", "done", tid, "c1", "--file", after, "--title", "After: hint", "--pr", PR,
         "--command", "node --test menu.test.js", "--note", "I added the hint and it works everywhere",
         "--by", "human:tester")  # fmt: skip
-    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF, head_of=lambda url: "aaa")
     text = b["text"].split("=====TICKET-DATA-")[2]  # the data part (the brief names the marker once)
     assert text.index("ARTIFACTS") < text.index("hint.textContent") < text.index("BUILDER'S CLAIMS")
     assert text.index("BUILDER'S CLAIMS") < text.index("I added the hint and it works everywhere")
@@ -70,7 +70,9 @@ def test_a_cut_diff_says_so_and_code_work_gets_the_small_model(proj, run, new_ti
     monkeypatch.setattr(challenger, "DIFF_MAX", 40)
     tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
     run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
-    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF * 5)
+    b = challenger.bundle(
+        proj, tickets.load(proj, tid), diff_of=lambda url: DIFF * 5, head_of=lambda url: "aaa"
+    )
     assert (
         b["cut"]
         and "[CUT: the rest of" in b["text"]
@@ -100,7 +102,9 @@ def test_watch_mode_writes_the_points_and_sends_nothing_back(proj, run, new_tick
     tickets.set_status(proj, tid, "done", AGENT)
     cmds = _stand_in(tmp_path, _answer(("The counter counts", "seen", "+ count += 1"),
                                        ("it resets at midnight", "not seen", "")))  # fmt: skip
-    res = challenger.challenge(proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF)
+    res = challenger.challenge(
+        proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF, head_of=lambda url: "aaa"
+    )
     assert res["state"] == "checked"
     assert [p["verdict"] for p in res["parts"]] == ["seen", "not seen"]
     argv = json.loads((tmp_path / "argv.json").read_text())
@@ -185,7 +189,9 @@ def test_a_line_that_looks_like_a_secret_is_held_back_not_the_whole_check(proj, 
     run("check", "done", tid, "c1", "--pr", PR, "--command", "pytest", "--by", "human:tester")
     fake = '+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig12345"\n'
     cmds = _stand_in(tmp_path, _answer(("The counter counts", "seen", "+ count += 1")))
-    res = challenger.challenge(proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF + fake)
+    res = challenger.challenge(
+        proj, tickets.load(proj, tid), cmds, diff_of=lambda url: DIFF + fake, head_of=lambda url: "aaa"
+    )
     assert res["state"] == "checked" and res["held_back"] == 1
     sent = json.loads((tmp_path / "argv.json").read_text())[3]
     assert (
@@ -206,7 +212,7 @@ def test_the_bundle_says_what_orch_knows_of_a_linked_pull_request(proj, run, new
     t = tickets.load(proj, tid)
     t["refs"][0].update(kind="github-pr", status="merged")
     tickets.save(proj, t)
-    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF, head_of=lambda url: "aaa")
     data = b["text"].split("=====TICKET-DATA-")[2]
     assert f"linked, as orch recorded it: {PR} (merged)" in data.split("BUILDER'S CLAIMS")[0]
 
@@ -301,7 +307,7 @@ def test_the_picked_draft_is_shown_as_the_look_to_match_not_the_result(proj, run
     t = tickets.load(proj, tid)
     t["parent"] = parent
     tickets.save(proj, t)
-    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF)
+    b = challenger.bundle(proj, tickets.load(proj, tid), diff_of=lambda url: DIFF, head_of=lambda url: "aaa")
     assert [Path(p).name for p in b["pictures"]] == ["draft-b.png"]
     assert "the draft the person picked on" in b["text"] and "bigger hint" in b["text"]
     assert "NOT the result" in b["text"]

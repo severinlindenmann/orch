@@ -28,6 +28,7 @@ import hashlib
 import json
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -138,8 +139,6 @@ def _evidence(ticket: dict) -> list[tuple[dict, dict]]:
 
 def _gh_diff(url: str) -> str | None:
     """The pull request's diff from GitHub, read-only; None when it cannot be read."""
-    import shutil
-
     gh = shutil.which("gh")
     if gh is None:
         return None
@@ -205,9 +204,58 @@ def picked_drafts(root: Path, ticket: dict) -> list[dict]:
     return found
 
 
-def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
+def _gh_head(url: str) -> str | None:
+    """The newest commit of a pull request, read-only; None when it cannot be read."""
+    gh = shutil.which("gh")
+    if gh is None:
+        return None
+    try:
+        r = subprocess.run(  # noqa: S603 - fixed argv, the url matched ghmerge.PR_URL
+            [gh, "pr", "view", url, "--json", "headRefOid", "--jq", ".headRefOid"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (r.stdout.strip() or None) if r.returncode == 0 else None
+
+
+def _file_hash(path: Path) -> str:
+    """The hash of a file; empty when it cannot be read: never equal to what was judged."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _place(root: Path, path: Path) -> str:
+    """A file's place as the ticket may keep it: from the workspace, not this computer's full path."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def same_work(root: Path, ticket: dict, facts: list[dict]) -> bool:
+    """The commits and files are still the ones the challenger read. `facts`: reviewer.pr_facts per linked
+    pull request. One it did not read (a fourth, or GitHub did not answer) is not the same."""
+    ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
+    heads, files = ch.get("heads"), ch.get("files")
+    if not isinstance(heads, dict) or not isinstance(files, dict):
+        return False
+    return all(f.get("head") and heads.get(f.get("url")) == f["head"] for f in facts) and all(
+        h and _file_hash(root / p) == h for p, h in files.items()
+    )
+
+
+def bundle(root: Path, ticket: dict, diff_of=_gh_diff, head_of=_gh_head) -> dict:
     """{text (the prompt), pictures: [paths], model, parts, cut: bool, prs: [urls], missing: [what could not
-    be read]}. Reads files and GitHub only; writes nothing."""
+    be read], heads: {url: the commit whose diff was read}, files: {place: hash of what was read}}. Reads
+    files and GitHub only; writes nothing."""
     from orch import proofcheck
 
     pics = pictures.check(root, ticket)
@@ -255,8 +303,12 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
         if url and state and refs_mod.STATUS_RE.fullmatch(state) and ghmerge.PR_URL.fullmatch(url):
             art.append(f"- linked, as orch recorded it: {url} ({state})")
     diff, cut = "", False
+    heads: dict[str, str] = {}
     for url in prs[:3]:
+        head = head_of(url)
         d = diff_of(url)
+        if d is not None and head and head_of(url) == head:  # no commit came in while it was read
+            heads[url] = head
         if d is None:
             missing.append(f"the diff of {url}")
             continue
@@ -266,6 +318,7 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
         diff += f"\n--- pull request {url} ---\n{d}"
     runs: list[str] = []
     files: list[str] = []
+    read = {_place(root, Path(p)): _file_hash(Path(p)) for p in paths}
     for _c, e in _evidence(ticket):
         t = e.get("type")
         if t == "command":
@@ -280,7 +333,9 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
             if path is None or not path.is_file():
                 continue
             with contextlib.suppress(OSError):
-                body = path.read_text(encoding="utf-8", errors="replace")
+                raw = path.read_bytes()
+                read[_place(root, path)] = hashlib.sha256(raw).hexdigest()
+                body = raw.decode("utf-8", errors="replace")
                 more = "\n[CUT]" if len(body) > FILE_MAX else ""
                 files.append(f"- file {path.name}:\n{body[:FILE_MAX]}{more}")
         elif t in ("url", "pr", "commit"):
@@ -326,6 +381,8 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
         "cut": cut,
         "prs": prs,
         "missing": missing,
+        "heads": heads,
+        "files": read,
         "visual": pics["visual"],
     }
 
@@ -471,7 +528,9 @@ def hold_back(b: dict, root: Path) -> int:
     return -1 if secretscan.find(b["text"], root, code=True) else len({h["line"] for h in hits})
 
 
-def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, diff_of=_gh_diff) -> dict:
+def challenge(
+    root: Path, ticket: dict, cmds: list[list[str]] | None = None, diff_of=_gh_diff, head_of=_gh_head
+) -> dict:
     """One challenge of the ticket as it is now. {state: checked | not checked, why, parts, model, line, ...}.
     Writes nothing."""
     from orch import seccall
@@ -496,7 +555,7 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
     if not parts_of(ticket):
         res = {**base, "state": "not checked", "why": "the ticket has no Done when and no tasks"}
         return {**res, "line": line(res)}
-    b = bundle(root, ticket, diff_of)
+    b = bundle(root, ticket, diff_of, head_of)
     base.update(model=b["model"], cut=b["cut"], pictures=len(b["pictures"]), size=len(b["text"]))
     held = hold_back(b, root)
     base["held_back"] = held
@@ -512,7 +571,7 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
         res = {**base, "state": "not checked", "why": "; ".join(failed)[:300] or "no answer"}
         return {**res, "line": line(res)}
     res = {**base, "state": "checked", "by": name, "parts": v["parts"], "said": v["line"],
-           "missing": b["missing"]}  # fmt: skip
+           "missing": b["missing"], "heads": b["heads"], "files": b["files"]}  # fmt: skip
     return {**res, "line": line(res)}
 
 
@@ -531,7 +590,20 @@ def record(root: Path, tid: str, res: dict) -> dict:
             raise Refused("The ticket left Review while the challenger ran: its points are not written.")
         if "move" in res and res["move"] != _move(t):
             raise Refused("The ticket went to Review again meanwhile: these points are not about that.")
-        keep = ("at", "revision", "state", "why", "model", "parts", "cut", "missing", "move", "judged")
+        keep = (
+            "at",
+            "revision",
+            "state",
+            "why",
+            "model",
+            "parts",
+            "cut",
+            "missing",
+            "move",
+            "judged",
+            "heads",
+            "files",
+        )
         was = t.get("challenge") if isinstance(t.get("challenge"), dict) else {}
         t["challenge"] = {k: res[k] for k in keep if k in res}
         if isinstance(

@@ -179,6 +179,45 @@ def test_the_points_decide_instead_of_a_second_look(proj, run, new_ticket, on):
     assert lookreview.by_points(t, {"code"}, big) is None
 
 
+def test_an_accept_needs_the_commit_and_the_files_it_read(proj, run, new_ticket, on, tmp_path):
+    """New commits, or a file written over, after the check read them: the person's."""
+    url = "https://github.com/acme/shop/pull/7"
+    tid = _review(proj, run, new_ticket)["id"]
+    human = "human:tester"
+    note = proj / ".orch/tickets" / tid / "artifacts/export.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("The export runs every night.")
+    tickets.apply_op(proj, tid, lambda t: t["checklist"][0]["evidence"].extend(
+        [{"type": "file", "ref": "artifacts/export.md"}, {"type": "pr", "ref": url}]), by=human)  # fmt: skip
+    t = tickets.load(proj, tid)
+    b = challenger.bundle(proj, t, diff_of=lambda u: "+ code", head_of=lambda u: "aaa")
+    assert b["heads"][url] == "aaa" and list(b["files"]) == [note.relative_to(proj).as_posix()]
+    t["challenge"] = {"heads": b["heads"], "files": b["files"]}
+    fact = {"url": url, "head": "aaa"}
+    assert challenger.same_work(proj, t, [fact]) is True
+    assert challenger.same_work(proj, t, [{**fact, "head": "bbb"}]) is False
+    assert challenger.same_work(proj, t, [{**fact, "head": None}]) is False
+    assert challenger.same_work(proj, t, [fact, {"url": url + "8", "head": "ccc"}]) is False  # never read
+    note.write_text("Something else.")
+    assert challenger.same_work(proj, t, [fact]) is False
+    assert challenger.same_work(proj, {**t, "challenge": {}}, [fact]) is False
+    moving = iter("abcd")  # a commit came in while the diff was read
+    assert challenger.bundle(proj, t, lambda u: "+ code", lambda u: next(moving))["heads"] == {}
+
+
+def test_triage_with_points_leaves_changed_work_to_the_person(proj, run, new_ticket, on):
+    tid = _review(proj, run, new_ticket)["id"]
+    _say(proj, tid, "seen", "seen")
+    t = tickets.load(proj, tid)
+    url = "https://github.com/acme/shop/pull/7"
+    t["challenge"] |= {"heads": {url: "aaa"}, "files": {}}
+    fact = {"url": url, "state": "MERGED", "green": True, "merged_at": "2099-01-01T00:00:00+00:00",
+            "files": [{"path": "src/export.py"}], "head": "aaa"}  # fmt: skip
+    res = {"verdict": "leave", "why": "too big for a small fix (12 files, 900 lines)."}
+    assert lookreview.triage(t, [fact], res, 0, proj, True)["verdict"] == "accept"
+    assert lookreview.triage(t, [{**fact, "head": "bbb"}], res, 0, proj, True) is None
+
+
 def test_a_move_that_is_not_checked_again_says_so(proj, run, new_ticket, monkeypatch):
     assert run("config", "set", "workflow.evidence_challenger", "on", "--by", "human:tester")[0] == 0
     spawned, real = [], challenger.subprocess.Popen

@@ -123,6 +123,10 @@ def triage(
             why += "; " + pictures.left_over_line(pics)
         return {"verdict": "back", "why": why}
     if points:
+        from orch import challenger
+
+        if root is None or not challenger.same_work(root, ticket, facts):
+            return None  # a commit or a file changed after the check read it: the owner's
         return by_points(ticket, kinds, str(res.get("why") or ""))
     return {"verdict": "queue", "why": str(res.get("why") or "").rstrip(".").removesuffix(SELF_CLAUSE)}
 

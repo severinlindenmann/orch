@@ -260,6 +260,7 @@ def pr_facts(url: str) -> dict | None:
         "files": files,
         "merged_at": data.get("mergedAt") if isinstance(data.get("mergedAt"), str) else None,
         "added": None,
+        "head": data.get("headRefOid") if isinstance(data.get("headRefOid"), str) else None,
         # ORCH-1835: a release from develop into main, which only the owner merges: never this ticket's change
         "release": data.get("baseRefName") == ghmerge.RELEASE_INTO
         and str(data.get("headRefName") or "").startswith(ghmerge.RELEASE_PREFIX),
