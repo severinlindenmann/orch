@@ -1183,8 +1183,8 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
             if people.someone_else_may(root, str(msg.get("from", "")), action):
                 _ask_again(root, asked, str(msg.get("reply_to") or ""))
             return f"refused: {e}", None
-        # a relay person's phone is remembered for every answer: what takes effect later is checked against it.
-        # Only while the question is open: a late second answer never replaces the record of the one that counts
+        # a relay person's phone is remembered for every answer, to check what takes effect later. Only while
+        # the question is open: a late second answer never replaces the record of the one that counts
         if who is not None and (action == "allow" or who[0].startswith("relay.")) and _open(root, asked):
             people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
         with people.acting(who), tickets.answered_on(_device_name(root, msg)):
