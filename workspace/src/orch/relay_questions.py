@@ -1147,6 +1147,28 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             relay.send_question(root, t, q)
 
 
+def _first_refusal(root: Path, asked: dict | None, phone: str, mid: str) -> bool:
+    """True the first time `phone` is refused on this question (any review round of a ticket counts as one).
+    A question goes to every phone, the refused one too, so it is asked again once per phone at most."""
+
+    def same(rec) -> bool:
+        return (
+            isinstance(rec, dict)
+            and rec.get("ticket") == asked.get("ticket")
+            and bool(rec.get("review")) == bool(asked.get("review"))
+            and (bool(asked.get("review")) or rec.get("question_id") == asked.get("question_id"))
+        )
+
+    def edit(sent) -> bool:
+        if any(same(rec) and phone in (rec.get("refused") or []) for rec in sent.values()):
+            return False
+        if isinstance(rec := sent.get(mid), dict):
+            rec["refused"] = [*(rec.get("refused") or []), phone]
+        return True
+
+    return isinstance(asked, dict) and _asked_edit(root, edit)
+
+
 def _open(root: Path, asked: dict | None) -> bool:
     try:
         t = tickets.load(root, str((asked or {}).get("ticket")))
@@ -1180,8 +1202,9 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
         except people.PhoneRefused as e:
             # only when another paired phone may do it (ORCH-6954): sent back to the refused phone alone, the
             # question came back unanswered for ever
-            if people.someone_else_may(root, str(msg.get("from", "")), action):
-                _ask_again(root, asked, str(msg.get("reply_to") or ""))
+            frm, mid = str(msg.get("from", "")), str(msg.get("reply_to") or "")
+            if people.someone_else_may(root, frm, action) and _first_refusal(root, asked, frm, mid):
+                _ask_again(root, asked, mid)
             return f"refused: {e}", None
         # a relay person's phone is remembered for every answer, to check what takes effect later. Only while
         # the question is open: a late second answer never replaces the record of the one that counts

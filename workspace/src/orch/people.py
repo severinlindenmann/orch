@@ -619,10 +619,14 @@ def relay_person(root: Path, phone: str) -> dict | None:
 
 
 def _relay_silent(root: Path, phone: str) -> bool:
-    """The relay does not say whose `phone` is: it is listed without a person, or it is gone and no listed
-    phone has one (an older relay). A phone gone from a relay that names people is not silent."""
+    """The relay does not say whose `phone` is: it is listed without a person, or it is gone while the other
+    listed phones have none either (an older relay). A phone gone from a relay that names people is not
+    silent, and neither is any phone when none is listed (or the list can't be read): fail closed."""
     p = _relay_phone(root, phone)
-    return "person" not in p if p is not None else not any("person" in x for x in _relay_phones(root))
+    if p is not None:
+        return "person" not in p
+    phones = _relay_phones(root)
+    return bool(phones) and not any("person" in x for x in phones)
 
 
 def _relay_decides(root: Path, doc: dict | None, phone: str) -> dict | None:
@@ -656,7 +660,7 @@ def owner_phone(doc: dict | None, phone: str, root: Path | None = None) -> bool:
     if root is not None and (rp := _relay_decides(root, doc, phone)) is not None:
         return rp["right"] == "owner" and not (_device(doc or {}, phone) or {}).get("cut_at")
     if doc is None:
-        return True
+        return root is None or _relay_silent(root, phone)
     d = _device(doc, phone)
     if d is None or d.get("cut_at") or not d.get("person"):
         return False
@@ -692,7 +696,9 @@ def who_sent(root: Path, phone: str, action: str, *, paired: bool = True) -> tup
         raise PhoneRefused("the people list is damaged, so no phone is let in") from None
     rp = _relay_decides(root, doc, phone)
     if doc is None and rp is None:
-        return None
+        if not (isinstance(phone, str) and PHONE_RE.fullmatch(phone)) or _relay_silent(root, phone):
+            return None
+        raise PhoneRefused("this phone is not paired with this workspace any more")
     if not isinstance(phone, str) or not PHONE_RE.fullmatch(phone):
         raise PhoneRefused("not a phone")
     if not paired:
@@ -983,11 +989,12 @@ def start_allowed(root: Path, tid: str, by: str) -> tuple[bool, str | None]:
     their Start work right; a start by orch itself (automation, a slot opening) of a ticket a phone text made
     needs that phone's person to have it, now. The person at this computer, and the list off: as before."""
     try:
-        if load(root) is None:
-            return True, None
+        off = load(root) is None
     except Broken:
         return False, "the people list is damaged"
     if isinstance(by, str) and by.startswith("human:"):
+        if off:
+            return True, None
         if person_may(root, by, "start"):
             return True, None
         return False, f"{show(root, by)} may not start work here"

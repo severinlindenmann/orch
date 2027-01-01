@@ -2,6 +2,8 @@
 ever. A relay owner's phone does everything, a member's everything but allow another workspace; a refused
 answer goes to the phones again only when another phone may give it."""
 
+import json
+
 import pytest
 from test_relay_client import connect, msg
 
@@ -148,3 +150,37 @@ def test_a_late_second_answer_keeps_the_record_of_the_first(proj, run, rel, pair
     _answer(rel, run, "m_ans0000000000006", OTHER, tid, qmid)
     by = "human:relay." + ANNA["id"]
     assert people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
+
+
+def test_a_dropped_phone_is_nobody_with_the_list_off(proj, run, rel, new_ticket):
+    from orch import phone_inbox
+
+    for listed in ([_phone(OTHER, BEN)], []):
+        rel.snapshot["workspaces"]["phones"] = listed
+        connect(run, rel) if listed else run("relay", "refresh")
+        with pytest.raises(people.PhoneRefused, match="not paired"):
+            people.who_sent(proj, MINE, "answer")
+        assert phone_inbox.scope(proj, MINE) == {MINE}
+    tid = new_ticket()
+    tickets_dir = proj / ".orch" / "tickets"
+    f = next(tickets_dir.glob(tid + "*.json"))
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    doc.setdefault("ext", {})["relay"] = {"origin": "phone", "from": MINE}
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    assert not people.start_allowed(proj, tid, "agent:automation")[0]
+    assert people.start_allowed(proj, tid, "human:sam")[0]
+
+
+def test_a_refused_phone_makes_a_question_come_back_once_at_most(proj, run, rel, new_ticket):
+    """Another phone may answer, so the question goes out again, to the refused phone too: once."""
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE), _phone(OTHER)]
+    connect(run, rel)
+    people.turn_on(proj, "Anna")
+    people.tie(proj, OTHER, "Anna")
+    tid, qmid = _ask(run, new_ticket, rel)
+    for i in (7, 8, 9):
+        _answer(rel, run, f"m_ans000000000000{i}", MINE, tid, qmid)
+        qmid = next(m["id"] for m in reversed(rel.sent) if m.get("type") == "question")
+        assert _questions(rel) == 2
+    _answer(rel, run, "m_ans0000000000010", OTHER, tid, qmid)
+    assert tickets.load(proj, tid)["questions"][0]["answer"] == "Tue"
