@@ -630,6 +630,7 @@ def test_the_sigterm_path_waits_for_the_watchers_check(proj, run, monkeypatch):
     tid, rn, _, _, _ = _stuck(proj, run, monkeypatch)
     current = {"guard": threading.Lock(), "stop": threading.Event()}
     current["guard"].acquire()  # a check is under way
+    monkeypatch.setattr(runs, "_terminating", False)  # term_release sets it for good: put back after the test
     t = threading.Thread(target=runs.term_release, args=(proj, tid, rn, current))
     t.start()
     time.sleep(0.2)
@@ -638,7 +639,6 @@ def test_the_sigterm_path_waits_for_the_watchers_check(proj, run, monkeypatch):
     current["guard"].release()
     t.join(10)
     assert runs.read(proj, tid) is None
-    runs._terminating = False
 
 
 def _start_modes(proj, tid, monkeypatch):
