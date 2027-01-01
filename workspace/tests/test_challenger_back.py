@@ -41,7 +41,8 @@ def _say(proj, tid, first, second):
         for p, v in zip(challenger.parts_of(t), (first, second), strict=True)
     ]
     res = {"at": tickets.now(), "state": "checked", "model": challenger.SMALL, "parts": parts, "cut": False,
-           "missing": [], "mode": challenger.mode(proj), "move": challenger._move(t)}  # fmt: skip
+           "missing": [], "mode": challenger.mode(proj), "move": challenger._move(t),
+           "judged": challenger.fingerprint(t)}  # fmt: skip
     res["line"] = challenger.line(res)
     challenger.record(proj, tid, res)
     return challenger.send_back(proj, tid, res["move"])
@@ -166,6 +167,12 @@ def test_the_points_decide_instead_of_a_second_look(proj, run, new_ticket, on):
     assert lookreview.by_points(t, {"code"}, big) is None
     t["challenge"]["cut"] = False
     assert lookreview.by_points({**t, "done_when": DW + "; a third part"}, {"code"}, big) is None
+    for word in ("not seen", "contradicted"):
+        doubt = [t["challenge"]["parts"][0], {**t["challenge"]["parts"][1], "verdict": word}]
+        unsure = {**t, "challenge": {**t["challenge"], "parts": doubt}}
+        assert lookreview.by_points(unsure, {"code"}, big) is None
+    more = {**t, "checklist": [{**t["checklist"][0], "evidence": []}, *t["checklist"][1:]]}
+    assert lookreview.by_points(more, {"code"}, big) is None  # the evidence changed since
     edited = {**t, "done_when": DW.replace("midnight", "noon")}
     assert lookreview.by_points(edited, {"code"}, big) is None  # as many parts, other words
     t["challenge"]["move"] = "older"

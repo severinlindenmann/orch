@@ -1117,7 +1117,7 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
                 if res["verdict"] == "back":
                     mine["back"] = back + 1
             elif res["verdict"] == "accept":
-                after = tickets.accept_for_owner(root, tid, res["why"], if_revision=res.get("rev"))
+                after = tickets.accept_for_owner(root, tid, res["why"], if_revision=t.get("revision"))
             elif res["verdict"] == "back":
                 after = _send_back(root, tid, res["why"])
                 mine["back"] = int(mine.get("back") or 0) + 1

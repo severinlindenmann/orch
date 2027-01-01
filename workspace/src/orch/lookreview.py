@@ -135,14 +135,15 @@ def by_points(ticket: dict, kinds: set[str], left: str = "") -> dict | None:
 
     ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
     parts = ch.get("parts") or []
-    asked = [p[:300] for p in tickets.done_when_parts(str(ticket.get("done_when") or ""))]
     if (
         ch.get("state") != "checked"
         or ch.get("move") != challenger._move(ticket)
         or not ch.get("move")
         or ch.get("cut")
         or ch.get("missing")
-        or [p.get("part") for p in parts] != asked  # the words now, not only how many: it may have changed
+        # the whole words, tasks, evidence and pull requests it judged, unchanged since
+        or ch.get("judged") != challenger.fingerprint(ticket)
+        or len(parts) != len(tickets.done_when_parts(str(ticket.get("done_when") or "")))
         or any(p.get("verdict") != "seen" for p in parts)
         or kinds - {"code", "test"}
         or any(text in left for text in reviewer.KIND_TEXT.values())
@@ -153,7 +154,6 @@ def by_points(ticket: dict, kinds: set[str], left: str = "") -> dict | None:
     return {
         "verdict": "accept",
         "why": f"the evidence challenger saw every part of Done when ({n} of {n})",
-        "rev": ticket.get("revision"),
     }
 
 

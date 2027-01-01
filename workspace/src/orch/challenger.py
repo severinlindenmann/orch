@@ -24,6 +24,7 @@ starts no helper then: the points decide (lookreview.by_points). The calls are t
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import secrets
@@ -488,6 +489,7 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
         "mode": mode(root),
         "move": _move(ticket),
     }
+    base["judged"] = fingerprint(ticket)
     if not cmds:
         res = {**base, "state": "not checked", "why": "no call is set up (workflow.evidence_challenger_call)"}
         return {**res, "line": line(res)}
@@ -529,7 +531,7 @@ def record(root: Path, tid: str, res: dict) -> dict:
             raise Refused("The ticket left Review while the challenger ran: its points are not written.")
         if "move" in res and res["move"] != _move(t):
             raise Refused("The ticket went to Review again meanwhile: these points are not about that.")
-        keep = ("at", "revision", "state", "why", "model", "parts", "cut", "missing", "move")
+        keep = ("at", "revision", "state", "why", "model", "parts", "cut", "missing", "move", "judged")
         was = t.get("challenge") if isinstance(t.get("challenge"), dict) else {}
         t["challenge"] = {k: res[k] for k in keep if k in res}
         if isinstance(
@@ -539,6 +541,14 @@ def record(root: Path, tid: str, res: dict) -> dict:
         tickets.add_history(t, BY, text)
 
     return tickets.apply_op(root, tid, op, by=BY)[0]
+
+
+def fingerprint(ticket: dict) -> str:
+    """What the challenger judges, as one hash: Done when, the tasks with their evidence, the linked addresses
+    (not their state: a merge changes nothing it saw). An accept counts only while this is the same."""
+    links = [r.get("url") or r.get("path") for r in ticket.get("refs") or [] if isinstance(r, dict)]
+    what = [ticket.get("done_when"), ticket.get("checklist"), links]
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
 
 
 def _move(ticket: dict) -> str:
