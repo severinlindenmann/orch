@@ -65,6 +65,23 @@ def test_a_waiting_text_goes_out_under_the_new_link_with_the_same_id_and_words(p
     assert out["id"] not in relay.not_sent(proj)
 
 
+def test_a_link_that_stands_is_not_called_failed_when_its_note_cannot_be_kept(
+    proj, run, rel, studio, monkeypatch
+):
+    real = net.write_json
+
+    def full(path, *a, **k):
+        if path.name == relay_relink.EARLIER:
+            raise OSError("No space left on device")
+        return real(path, *a, **k)
+
+    out = json.loads(run("relay", "send", PEER, "Please check the lamps", "--json")[1])
+    monkeypatch.setattr(net, "write_json", full)
+    studio()
+    assert relay._cfg(proj)["workspace"] == WS
+    assert relay.not_sent(proj)[out["id"]]  # the person reads that it did not go, and why
+
+
 def test_a_task_that_waited_past_its_hour_goes_out_with_a_new_hour(proj, run, rel, studio):
     old = signed_msg(
         SEED_EVIL, frm=OLD, to=PEER, type_="delegate", created_ms=int(time.time() * 1000) - 3 * 3600_000

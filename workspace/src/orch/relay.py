@@ -172,7 +172,8 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
         _away_path(root).unlink(missing_ok=True)  # what the last relay did not answer says nothing here
         from orch import relay_relink
 
-        relay_relink.note(root, before)  # what still waits names the id from before (ORCH-6634)
+        with contextlib.suppress(OSError):  # the link stands: without the note, Chat says what did not go
+            relay_relink.note(root, before)  # what still waits names the id from before (ORCH-6634)
     finally:
         if connected or net.read_json(secrets / "relay.json", None) != before:
             (secrets / "policy.json").unlink(missing_ok=True)
