@@ -86,6 +86,19 @@ test('a view that closes takes its last request with it: no refusal in the brows
   assert.equal(signal.aborted, true);
 });
 
+test('a Mac’s pictures come one to a part, apart from the VNC bytes', async () => {
+  const p = page();
+  const got = [];
+  const link = ls.screenConnect('t_abc123', 'watch', false, {data: () => got.push('vnc'), picture: b => got.push(new TextDecoder().decode(b)), control() {}, end() {}});
+  await tick(); await tick();
+  p.down(part(1, '{"type":"hello","stream":"s3","mode":"watch"}'));
+  p.down(part(2, 'one'));
+  p.down(part(2, ''));
+  await tick();
+  assert.deepEqual(got, ['one', '']);
+  link.close();
+});
+
 test('a refusal comes back in its own words', async () => {
   page({refuse: '/api/browse/screen/pass'});
   let why = '';
