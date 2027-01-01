@@ -34,7 +34,14 @@ module.exports = {
       'give(two, mk, "unsure", "it fits two of its tickets", maybe=[{"id": t["id"], "key": t["key"]} for t in (fly, ad)])',
       'new = mail("New kitchen in Kriens, visit in January?", "Reto Amstutz")',
       'give(new, cu, "suggested", "no open ticket names Amstutz", title="Kitchen enquiry Amstutz")',
-      'print(json.dumps({"mk": mk, "cu": cu, "fly": fly["key"], "bad": bad, "fits": fits, "names": names, "two": two, "new": new}))',
+      'inbox_space.set_rule(root, "mail", "", cu, to="kitchen@you.example", sender="news@paper.example", by=ME)',
+      'def own(text, to, frm):',
+      '    d = inbox_drop.drop(root, text=text, source="mail", frm="Mail script", mail_to=to, mail_from=frm)',
+      '    inbox_sorted.keeper(root, row(d["items"][0]["id"]), "safe", [], by="orch")',
+      '    return {"batch": d["batch"], "id": d["items"][0]["id"]}',
+      'trip = own(f"Your booking for {ad[\'key\']} is confirmed", "trips@you.example", "booking@tours.example")',
+      'other = own("Your invoice for December", "bills@you.example", "billing@shop.example")',
+      'print(json.dumps({"trip": trip, "other": other, "mk": mk, "cu": cu, "fly": fly["key"], "bad": bad, "fits": fits, "names": names, "two": two, "new": new}))',
     ].join('\n')).trim().split('\n').pop());
     const row = x => page.locator(`article[data-drop="${x.batch}"]`), keeper = page.locator('.keeper-card');
     await open('#inbox');
@@ -81,6 +88,18 @@ module.exports = {
     await reload();
     await row(s.names).waitFor();
 
+    // ORCH-7007: one script hands in the mail of every address: the offer names the address, or its sender there
+    await row(s.trip).getByText('to trips@you.example').waitFor();
+    await row(s.trip).getByText('Somewhere else', { exact: true }).click();
+    await row(s.trip).getByRole('searchbox').fill('market');
+    await act('inbox.space', () => row(s.trip).locator('.ib-else-list').getByRole('button', { name: 'Marketing' }).click());
+    await offer.getByText('trips@you.example').waitFor();
+    must(!/Mail script/.test(await offer.innerText()), 'the offer names the script, not the address');
+    await shot('inbox-address-offer', offer);
+    await act('inbox.rule', () => offer.getByRole('button', { name: 'Only from this sender' }).click());
+    await page.getByText('From now on').waitFor();
+    await reload();
+
     // the suggested new ticket, with the title the space gave it, in that space
     await act('inbox.new', () => row(s.new).getByRole('button', { name: 'Make this ticket' }).click());
     await reload();
@@ -105,11 +124,18 @@ module.exports = {
     await open('#settings/inbox');
     const rules = page.locator('[data-key="inbox-rules"]');
     await rules.getByText('Druckerei Keller').waitFor();
+    const mine = page.locator('[data-key="inbox-addresses"]');
+    must(/booking@tours\.example/.test(await mine.innerText()) && /bills@you\.example/.test(await mine.innerText()), 'an address or the sender rule is missing in Settings');
+    await shot('settings-inbox-addresses', mine);
+    await mine.getByRole('button', { name: /^Where mail to bills@you\.example goes/ }).click();
+    await act('inbox.rule', () => page.getByRole('option', { name: 'Customers' }).click());
+    await reload();
+    must(/Customers/.test(await mine.getByRole('button', { name: /^Where mail to bills@you\.example goes/ }).innerText()), 'the choice for the address is not kept');
     await shot('settings-inbox-rules');
     await act('inbox.rule', () => rules.getByRole('button', { name: 'Remove' }).click());
     await reload();
     await page.locator('[data-key="inbox-settings"]').waitFor();
     must(await rules.count() === 0, 'the rule is still there');
-    orchAsPerson('inbox', 'delete', s.bad.batch, s.fits.batch, s.names.batch, s.two.batch);  // the Inbox click-through counts what waits
+    orchAsPerson('inbox', 'delete', s.bad.batch, s.fits.batch, s.names.batch, s.two.batch, s.other.batch);  // the Inbox click-through counts what waits
   },
 };

@@ -640,11 +640,16 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   keeps `reason: "drop"` and gets `space: {id, via: person|rule, state, why?, to?, title?, tries?, day}`; states:
   `waiting`, `suggested`, `nothing`, `unsure`, `limit` (again the next day), `error`, `undone` (never sorted again),
   `done` (on a ticket, reason `space`). `.orch/inbox/spaces.json` is a person's file: `{gatekeeper, levels: {space:
-  sort|suggest|start}, rules: [{source, from, space, by?}]}`; damaged = Gatekeeper on, suggest only, no rules. `orch chat sort`
+  sort|suggest|start}, rules: [{source, from, space, by?, to?, sender?}]}`; damaged = Gatekeeper on, suggest only, no rules. `orch chat sort`
   runs the pass: rules, Gatekeeper, then one group at a time. The model may only answer a ticket of that space, a new
   ticket, nothing or unsure; a program carries it out. Per space and day 50 sorts and 10 new tickets, all spaces
   together 1 dollar (`space-day.json`). Its new tickets carry `ext.relay.outside`
   and `inbox_batch` (a retry finds them). Gatekeeper off: what came from outside is only suggested.
+- **Mail by address** (ORCH-7007): a mail's line may hold `mail_to` (the own address it was delivered to, from the envelope)
+  and `mail_from` (who sent it), from `orch inbox drop --source mail --mail-to --mail-from`: plain, lower case, part of the
+  item id and read by the Gatekeeper; `mail_to: "?"` = an address that cannot be read, which no rule takes. A rule with `to`
+  (`from` is then empty) takes mail to that address, with `sender` too only that sender's; the narrower one wins. Such a rule
+  never starts a helper. A rule without `to` takes no mail that has `mail_to`.
 - **Sort and start** (ORCH-6224, level `start`, off until a person sets it; `sort` and `suggest` start nothing): the
   space's line also gets `start: waits|started|woke|no` with `start_why` (the helper of the ticket it went on), or, with
   state `unsure`, `lead: waits|has|no` with `lead_why` (the space's lead helper, which may put it on a ticket of the space or

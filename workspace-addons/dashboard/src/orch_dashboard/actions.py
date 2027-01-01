@@ -1789,16 +1789,28 @@ def _sender(v) -> str:
 def _inbox_rule(a):
     """ORCH-6223: Always for this sender (the sender of `item`); `space` null takes it back. `forget`
     [source, sender] drops a rule from the list in Settings, where its item may be long gone."""
-    _only(a, ("item", "space", "forget"))
+    _only(a, ("item", "space", "forget", "address", "sender", "only_sender"))
     if a.get("forget") is not None:
         f = a["forget"]
         if set(a) != {"forget"} or not isinstance(f, list) or len(f) != 2 or f[0] not in INBOX_RULE_SOURCES:
             raise BadRequest("Pick the sender.")
         return ["inbox", "rules"], ["--forget", f[0], _sender(f[1])], []
+    if a.get("address") is not None:
+        # ORCH-7007: one own mail address (there only one `sender`) from the list in Settings
+        if "item" in a or "only_sender" in a:
+            raise BadRequest("Pick the address.")
+        to = _sender(a["address"])
+        who = ["--sender", _sender(a["sender"])] if a.get("sender") is not None else []
+        if a.get("space") is None:
+            return ["inbox", "rules"], ["--forget-address", to, *who], []
+        return ["inbox", "rules"], ["--address", to, _inbox_sid(a["space"]), *who], []
+    if "sender" in a or a.get("only_sender", False) not in (True, False):
+        raise BadRequest("Pick the sender.")
     item = _inbox_items({"items": [a.get("item")]}, groups=False)[0]
+    who = ["--only-sender"] if a.get("only_sender") else []
     if a.get("space") is None:
-        return ["inbox", "rules"], ["--not-always", item], []
-    return ["inbox", "rules"], ["--always", item, _inbox_sid(a["space"])], []
+        return ["inbox", "rules"], ["--not-always", item, *who], []
+    return ["inbox", "rules"], ["--always", item, _inbox_sid(a["space"]), *who], []
 
 
 INBOX_WS = re.compile(r"ws_[a-z0-9]{10}")
