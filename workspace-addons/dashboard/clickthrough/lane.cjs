@@ -9,13 +9,15 @@ const run = require('./run.cjs');
 
 const o = run.args(process.argv.slice(2));
 let browser = null, srv = null, ctx = null, seed = null, savedLogin = null;
-const spent = [];   // the fresh servers of the second tries, stopped at the end
+const up = new Set();   // the servers to stop: this lane's own, and the fresh ones of its second tries
+const stop = () => { for (const one of up) { up.delete(one); one.stop(); } };
 
 const does = {
   /** the browser, the server and the sign-in */
   async start() {
     browser = await run.launch();
     ({ srv, ctx } = await run.startLane(browser));
+    up.add(srv);
     savedLogin = await ctx.storageState();   // for its next contexts
     seed = run.seedState(srv);
   },
@@ -37,8 +39,7 @@ const does = {
   /** the first round is over */
   async rest() {
     await ctx.close().catch(() => {});
-    srv.stop();
-    srv = null;
+    stop();
   },
   /** the second try: a new throw-away home and server and a new browser context. Its server start and sign-in count
    *  toward the time it got, so it still ends in time; its server is stopped at the end (that takes seconds, and the
@@ -49,7 +50,7 @@ const does = {
     let one = null;
     try {
       one = await run.withTimeout(starting, limitMs, 'starting a fresh server');
-      spent.push(one);
+      up.add(one);
       const fctx = await run.withTimeout(run.signIn(browser, one), Math.max(1000, limitMs - (Date.now() - t0)), 'the sign-in');
       const left = Math.min(run.STEP_LIMIT_MS, limitMs - (Date.now() - t0));
       try {
@@ -58,13 +59,13 @@ const does = {
         return { problems: r.problems, secs: r.secs };
       } finally { await fctx.close().catch(() => {}); }
     } catch (e) {
-      if (!one) starting.then(late => spent.push(late), () => {});   // a server that came up too late is stopped too
+      if (!one) starting.then(late => up.add(late), () => {});   // a server that came up too late is stopped too
       return { problems: [`the second try did not start: ${String(e.message).split('\n')[0]}`] };
     }
   },
   async end() {
     if (browser) await browser.close();
-    for (const one of [srv, ...spent]) if (one) one.stop();
+    stop();
   },
 };
 
@@ -77,5 +78,6 @@ process.on('message', async ({ n, what, more }) => {
   try { answer = { n, got: await does[what](...more) }; } catch (e) { answer = { n, error: String(e && e.stack || e) }; }
   if (process.connected) process.send(answer);
 });
-// run.cjs let go, or is gone: the server's stdin closes with this process, and the server ends by itself
+// run.cjs let go, or is gone. However this process ends, its servers and their throw-away homes go too
 process.on('disconnect', () => process.exit());
+process.on('exit', stop);
