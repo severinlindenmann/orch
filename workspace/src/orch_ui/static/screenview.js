@@ -1,11 +1,13 @@
 /* The workspace's one browser, live: Watch or Control (ORCH-4536, owner pick A: Control fills the window). The whole
    screen comes as VNC, drawn by noVNC (novnc.js, loaded with the first view; licence in LICENSE-novnc.txt). The looks are
    the helper's browser's own (browser.css .bview*).
-     UI.screenView({label, connect, onHide, load})  -> {el, state(), dispose()}
+     UI.screenView({label, connect, onHide, load, watchOnly})  -> {el, state(), dispose()}
        connect(mode, move, on) -> {send(bytes), act(action, epoch) -> Promise<{ok, text}>, close()}   the page's connection.
             mode 'watch' | 'control'; move: take control from the person's other page. It calls on.data(Uint8Array),
             on.control({state: 'helper'|'finishing'|'person'|'paused', epoch, mine, asking?}) and once on.end({why}).
        load() -> Promise<{RFB, keysyms}>   novnc.js
+       watchOnly (a Mac, ORCH-7003): no Control, nothing is sent, no noVNC. Pictures come as on.picture(Uint8Array),
+            one JPEG each, drawn on a canvas; an empty one: no page is open.
    The server decides what a view may do; this only draws it. A view that ends is opened again to watch, after 1, 2, 4, 8,
    then every 15 s. In control every key goes to the site; F6 moves to the buttons. Pasted text is typed; nothing is copied
    back. On a touch screen Keyboard opens the phone's keyboard. Pure part for tests: UI.screenView.paint, typed. */
@@ -16,9 +18,10 @@
   const ENTER = 0xFF0D, TAB = 0xFF09, BACKSPACE = 0xFF08, HELD = [0xFFE3, 0xFFE4, 0xFFE7, 0xFFE8, 0xFFEB, 0xFFEC];
 
   /* What the box says: {say, pick, off, lead, line, more, kind, acts, end}. acts: [words, look, what it does]. */
-  function paint(mode, phase, c, why) {
+  function paint(mode, phase, c, why, only) {
     if (phase === 'ended') return {end: why || 'The browser is stopped. It starts again when a helper needs it.'};
     if (phase === 'connecting') return {say: 'Connecting to the browser…', spin: true, off: true, pick: mode};
+    if (only) return {say: only.empty ? 'No page is open in the browser right now.' : 'You are watching. Nothing you press reaches the browser.', pick: 'watch'};
     const st = c || {state: 'helper'};
     if (mode === 'control') return {say: 'You are in control', pick: 'control', kind: 'person', lead: 'You are in control.', line: 'Helpers wait. What you type goes to the site, not to orch.',
       more: 'When you give back, the pages you used close. Your sign-in stays, and helpers can use it.', acts: [['Give back', 'primary', 'give'], ['Stop browser', 'ghost', 'stop']]};
@@ -49,7 +52,8 @@
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Watch or control');
     const watch = button('Watch', '', () => { if (mode === 'control') act('give'); }), control = button('Control', '', () => { if (mode !== 'control') open('control', !!ctl && ctl.state === 'person'); });
     seg.append(watch, control);
-    bar.append(say, seg);
+    bar.append(say);
+    if (!o.watchOnly) bar.append(seg);
     const hide = o.onHide ? button('Hide', 'ghost', () => o.onHide()) : null;
     if (hide) bar.append(hide);
     const screen = make('div', 'bview-screen'), pic = make('div', 'bview-vnc');
@@ -63,9 +67,11 @@
     el.append(bar, screen, box);
 
     let mode = 'watch', phase = 'connecting', why = '', ctl = null, link = null, rfb = null, channel = null, run = 0, tries = 0, timer = 0, disposed = false, drawn = '';
+    let empty = false, decoding = false, next = null;  // watch only: no page; one picture is decoded at a time
 
     function show() {
-      const p = paint(mode, phase, ctl, why), sig = JSON.stringify(p);
+      const p = paint(mode, phase, ctl, why, o.watchOnly ? {empty} : null), sig = JSON.stringify(p);
+      screen.hidden = !!o.watchOnly && empty && phase === 'live';  // no page: no empty box
       el.dataset.state = phase; el.dataset.control = mode === 'control' && phase === 'live' ? 'person' : 'helper';
       if (mode === 'control' && phase === 'live') el.dataset.full = 'true'; else delete el.dataset.full;
       if (sig === drawn) return;
@@ -96,18 +102,53 @@
       clearTimeout(timer);
       if (rfb) { try { rfb.disconnect(); } catch (e) { /* it ended already */ } }
       if (link) link.close();
-      rfb = link = channel = null; ctl = null;
+      rfb = link = channel = null; ctl = null; next = null; empty = false; decoding = false;
+      if (o.watchOnly) pic.replaceChildren();  // no picture stays after the view ends
+    }
+
+    /* A picture of a watch-only view. Only the newest waits while one is decoded. */
+    function picture(bytes, here) {
+      if (!bytes.length) { empty = true; phase = 'live'; tries = 0; next = null; pic.replaceChildren(); show(); return; }
+      next = bytes;
+      if (!decoding) decode(here);
+    }
+    async function decode(here) {
+      decoding = true;
+      while (next && here()) {
+        const bytes = next;
+        next = null;
+        let img = null;
+        try { img = await createImageBitmap(new Blob([bytes], {type: 'image/jpeg'})); } catch (e) { continue; }
+        if (!here() || (next && !next.length)) break;
+        let canvas = pic.querySelector('canvas');
+        if (!canvas) { canvas = make('canvas'); pic.replaceChildren(canvas); pic.setAttribute('aria-label', 'Picture of the shared browser.'); }
+        if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; }
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        img.close();
+        empty = false; phase = 'live'; tries = 0;
+        show();
+      }
+      if (here()) decoding = false;  // else the view changed: drop() reset it, and a newer loop may be running
     }
 
     /* A new view in this mode; the old one ends first. Always ends in 'live', or in watching again. */
-    async function open(next, move) {
+    async function open(want, move) {
       drop();
       const mine = run;
       const here = () => !disposed && mine === run;
-      mode = next; phase = 'connecting'; note.textContent = '';
+      mode = want; phase = 'connecting'; note.textContent = '';
       show();
+      if (o.watchOnly) {
+        link = o.connect('watch', false, {
+          data: () => {},
+          picture: bytes => { if (here()) picture(bytes, here); },
+          control: () => {},
+          end: d => { if (here()) ended(d || {}, 'watch'); },
+        });
+        return;
+      }
       let kit = null;
-      try { kit = await o.load(); } catch (e) { if (here()) ended({why: 'The live view did not load. Try again.'}, next); return; }
+      try { kit = await o.load(); } catch (e) { if (here()) ended({why: 'The live view did not load. Try again.'}, want); return; }
       if (!here()) return;
       channel = {binaryType: 'arraybuffer', protocol: '', readyState: 'open', onopen: null, onmessage: null, onerror: null, onclose: null,
         send: d => { if (here() && link) link.send(d instanceof Uint8Array ? d.slice() : new Uint8Array(d.slice(0))); }, close() {
@@ -116,14 +157,14 @@
           Promise.resolve().then(() => { if (this.onclose) this.onclose({code: 1000, reason: '', wasClean: true}); });  // noVNC waits for it
         }};
       const mineChannel = channel;
-      link = o.connect(next, !!move, {
+      link = o.connect(want, !!move, {
         data: bytes => {
           if (!here()) return;
           if (!rfb) start(kit, mineChannel, here);
           if (mineChannel.onmessage) mineChannel.onmessage({data: bytes.buffer.byteLength === bytes.length ? bytes.buffer : bytes.slice().buffer});
         },
         control: c => { if (here()) { ctl = c; show(); } },
-        end: d => { if (here()) ended(d || {}, next); },
+        end: d => { if (here()) ended(d || {}, want); },
       });
     }
     function start(kit, ch, here) {

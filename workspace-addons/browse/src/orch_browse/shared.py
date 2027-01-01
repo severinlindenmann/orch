@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -32,7 +33,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import hold, netcheck, paths, realbrowser, screen, signins
+from . import hold, netcheck, paths, realbrowser, screen, screencast, signins
 from .door import Refuse
 from .proxy import OpenFilter
 
@@ -397,7 +398,12 @@ class Server:
         self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
         self.hold.asked = lambda t: asks(folder).get(t, {}).get("tab", "")
         self.views = screen.Views(
-            folder, self.shown, hold=self.hold, stop=self._stopped_by_person, signins=self.about_signins
+            folder,
+            self.shown,
+            hold=self.hold,
+            stop=self._stopped_by_person,
+            signins=self.about_signins,
+            film=functools.partial(screencast.show, self.door) if realbrowser.mac() else None,
         )
         self.said: tuple = ()
 
@@ -407,9 +413,7 @@ class Server:
         """The screen to show, or why there is none."""
         if self.stopping.is_set() or not self.browser.running() or not self.gone or self.gone.done():
             raise screen.NoView("No browser is open.")
-        if realbrowser.mac():
-            raise screen.NoView("On a Mac the browser is a window on that computer: click it in the Dock.")
-        if not self.browser.display:
+        if not realbrowser.mac() and not self.browser.display:
             raise screen.NoView("The browser has no screen here (Xvfb is missing). A person installs xvfb.")
         if not self.blocked:
             raise screen.NoView(
@@ -423,7 +427,7 @@ class Server:
             self.shown()
         except screen.NoView:
             return False
-        return bool(self.views.program())
+        return realbrowser.mac() or bool(self.views.program())
 
     # -- what the door asks
 

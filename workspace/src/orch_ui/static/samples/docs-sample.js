@@ -2340,7 +2340,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
-    "On a Mac the browser is a minimised window on that computer, and you use it there; a page that opens a tab by itself brings it to the front.",
+    "On a Mac you can watch the browser on the ticket and the Browser page. To use it, go to its minimised window on that computer.",
     "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
     "No AI call in any of this: a program decides who has the browser."
    ],
