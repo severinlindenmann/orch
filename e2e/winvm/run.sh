@@ -179,6 +179,15 @@ get_ready() {  # get_ready <what> <log> <winvm command...>
   return $rc
 }
 git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
+# git archive stamps the commit into built.txt (export-subst, for GitHub's source zip), so the tests would think they
+# run a downloaded release (ORCH-6951): put the file back as committed, as GitHub's own checkout has it.
+built=workspace/src/orch/built.txt
+if git -C "$REPO" cat-file -e "$COMMIT:$built" 2>/dev/null; then
+  mkdir -p "$OUT/plain/${built%/*}"
+  git -C "$REPO" show "$COMMIT:$built" > "$OUT/plain/$built"
+  zipfile="$(cd "$OUT" && pwd)/src.zip"
+  (cd "$OUT/plain" && zip -q "$zipfile" "$built")
+fi
 # The golden image reads the VM's hardware clock (UTC) as local time (W. Europe) and its time service is stopped,
 # so a clone runs 1 h behind and https to PyPI fails ("not valid yet") when its key changed in that hour
 # (ORCH-4198). Set the clone's clock from this Mac's before anything downloads.
