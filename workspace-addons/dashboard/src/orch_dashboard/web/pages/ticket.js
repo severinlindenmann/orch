@@ -1317,7 +1317,7 @@ function addTaskRow(t, scope) {
     }
     if (!input.value.trim() && addTaskWaits === 1) locks.delete(key);  // nothing typed since, no other in line
     render();
-    window.orch.toast('Added: ' + (text.length > 40 ? text.slice(0, 40) + '…' : text), 'ok');
+    window.orch.toast('Added: ' + text, 'ok', undefined, {name:text});
   };
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -1790,7 +1790,7 @@ function conversationPane(t) {
     ? h('a', {className:'btn ghost sm', href:tcHash(t.id), 'data-key':'conversation-chat'}, iconEl('chat'), 'Write in Ticket chat') : null;
   const body = list.length ? conversationDays(t, list) : [emptyRow('Nothing said or done on this ticket yet.')];
   if (snapshot) return h('section', {className:'history-list', 'aria-label':'Conversation', 'data-key':'conversation-' + t.id}, body);
-  if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id, list.length), 0);
+  if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id), 0);
   return h('section', {className:'stack conversation', 'data-key':'conversation-wrap-' + t.id},
     h('div', {className:'history-list history-scroll fill', role:'log', tabindex:'0', 'aria-label':'Conversation, newest at the bottom', 'data-key':'conversation-' + t.id}, body),
     chat ? h('div', {className:'history-foot', 'data-key':'conversation-foot'}, h('span', {className:'meta'}, 'Newest at the bottom.'), chat) : null);
@@ -1799,7 +1799,7 @@ function conversationPane(t) {
 // .history-scroll.fill takes the rest of the window (--conv-top on the body, which no redraw replaces; the Live bar's
 // room is --live-pad). Measured again when the window changes size.
 function conversationFit(box) {
-  const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.nextElementSibling?.offsetHeight || 0;
+  const top = box.getBoundingClientRect().top + (window.scrollY || 0), foot = box.parentNode?.querySelector('.history-foot')?.offsetHeight || 0;
   // a phone has the tab bar under the Live bar (--live-pad is the Live bar alone): its height is left free too
   const tabs = document.querySelector('.tabbar'), under = tabs && tabs.getClientRects().length ? tabs.offsetHeight : 0;
   document.body.style.setProperty('--conv-top', Math.round(top + foot + 40 + under) + 'px');
@@ -1808,19 +1808,12 @@ function conversationFit(box) {
     window.addEventListener('resize', () => { const b = document.querySelector('.history-scroll.fill'); if (b && b.getClientRects().length) conversationFit(b); }, {passive:true});
   }
 }
-// It opens at the newest line, and stays there when a new entry arrives, unless the person scrolled up to read.
-const convSeen = new Map();  // ticket id -> {n, up}
-function conversationStick(tid, n) {
+// It opens at the newest line and stays there (the kit's UI.stayAtEnd, ORCH-6874), unless the person scrolled up to read.
+function conversationStick(tid) {
   const box = typeof document === 'object' && document.querySelector('[data-key="conversation-' + CSS.escape(tid) + '"].history-scroll');
   if (!box || !box.getClientRects().length) return;
   conversationFit(box);
-  const seen = convSeen.get(tid) || {n:0, up:false};
-  if (!box._convBound) {
-    box._convBound = true;
-    box.addEventListener('scroll', () => { const s = convSeen.get(tid); if (s) s.up = box.scrollHeight - box.scrollTop - box.clientHeight > 24; }, {passive:true});
-  }
-  if (!box._convPlaced || seen.n !== n && !seen.up) { box.scrollTop = box.scrollHeight; box._convPlaced = true; }
-  convSeen.set(tid, {n, up:seen.up});
+  window.UI?.stayAtEnd?.(box);
 }
 // ORCH-777's Overview history moved to the Conversation (above); what stays here is the rule for the files that came
 // with the request.
@@ -2037,7 +2030,7 @@ function ticketAskedThere(t) {
   const rows = array(t.ext?.relay?.sent_states).filter(x => x && typeof x === 'object' && x.state).slice(-3).reverse();
   return rows.length ? h('section', {className:'card stack', 'data-key':'asked-there'}, rows.map(x => h('div', {className:'row between'},
     h('span', {}, 'Asked ' + clean(x.to) + (x.said ? ': ' + cutLine(x.said, 100) : '')),
-    h('span', {className:'badge ' + (x.state === 'Declined' ? 'paused' : x.state === 'Working' ? 'working' : x.tone === 'warn' ? 'needs' : 'done')}, clean(x.state))))) : null;
+    h('span', {className:'badge ' + (x.state === 'Declined' ? 'paused' : /^Working( in |$)/.test(x.state) ? 'working' : x.tone === 'warn' ? 'needs' : 'done')}, clean(x.state))))) : null;
 }
 const reasonOpen = new Set();  // ticket ids whose "Add a reason" was opened
 // The other side of it: a request declined here says what they were told, and takes one line as the reason.
@@ -2083,7 +2076,7 @@ function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
-  const facts = q.kind === 'factory:start' ? window.DashHelpers.factoryStartFacts?.(clean(q.text)) : null;  // ORCH-6599
+  const facts = q.kind === 'factory:start' ? window.DashHelpers.factoryStartFacts?.(clean(q.text)) : q.kind === 'factory:stop' ? window.DashHelpers.factoryStopFacts?.(clean(q.text)) : null;  // ORCH-6599, ORCH-6916
   const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
@@ -2194,6 +2187,8 @@ function ticketIdeasShown(t, q, ideas) {
 const ticketCardLink = (t, q) => h('a', {className:'btn outline sm', href:'#review?card=' + encodeURIComponent('core:q:' + t.id + ':' + q.id), 'data-key':'card-go-' + q.id}, 'Look and answer');
 // ORCH-2140 W3: what happens after the answer, true with and without a running helper.
 function ticketAfterAnswer(t) {
+  // ORCH-6913: another workspace's question says itself where the answer goes; no helper gets it, nothing to undo
+  if (array(t.questions).some(q => q.kind === 'relay:question' && q.answer == null)) return null;
   const next = array(t.checklist).find(c => !c.done && !c.wont_do);
   const run = state?.runs?.[t.id], live = !!window.DashHelpers.helperAlive(t, run);
   const goes = next ? ' goes on with “' + taskTitle(next) + '”' : ' goes on';
@@ -3777,7 +3772,7 @@ async function saveField(t, field, value) {
     const mine = () => actRetry('ticket.edit', () => ({ticket:t.id, [field]:value, if_revision:(ticketOf(t.id) || t).revision}), () => true)
       .then(r => { if (!r.ok) window.orch.toast(changeError(r), 'error'); });
     mine.label = 'Use mine';
-    window.orch.toast('Someone just changed ' + FIELD_LABEL[field] + ' to "' + shown(theirs) + '". You typed "' + shown(value) + '".', 'error', mine);
+    window.orch.toast('Someone just changed ' + FIELD_LABEL[field] + ' to “' + shown(theirs) + '”', 'error', mine, {name:shown(theirs), detail:'You typed “' + shown(value) + '”.'});
     return;
   }
   window.orch.toast(changeError(result), 'error');
@@ -4043,7 +4038,11 @@ function mountQuestion(host, q, context = {}) {
   // ORCH-6599: the Start of a Factory order as a short list of facts, Start filled; Home's one-line row stays as it is
   const facts = q.kind === 'factory:start' && context.compact !== true ? window.DashHelpers.factoryStartFacts?.(clean(q.title)) : null;
   const start = facts ? {facts, title:facts.title, options:array(q.options).map(o => ({...o, primary:o.text === 'Start'}))} : {};
-  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start}, {
+  // ORCH-6916: a Factory stop is a short list too, and its Send back asks what should change (Home's rows do not say the kind,
+  // the ticket does)
+  const isStop = (q.kind || raw?.kind) === 'factory:stop', list = isStop && context.compact !== true ? window.DashHelpers.factoryStopFacts(clean(q.title)) : null;
+  const stop = isStop ? {options:window.DashHelpers.factoryStopOptions(q.options), ...(list ? {facts:list, title:list.title} : {})} : {};
+  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start, ...stop}, {
     plain:context.plain === true,
     compact:context.compact === true,
     fill:context.fill === true,

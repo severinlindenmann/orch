@@ -391,6 +391,9 @@ When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **shor
 install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. A failure there is red
 and says `SHORT SET only`; a pass is yellow, see below. A small clone means a busy host, so the short set runs on one
 worker, gives a test 900 seconds instead of 300 and waits an hour for the whole set (ORCH-6728).
+Before setup, `no-updates.ps1` stops the clone from updating itself (Windows Update since ORCH-4421; Edge's updater too
+since ORCH-6923) and keeps Defender from scanning `C:\ci` and `C:\Users`. A fresh clone of an older golden image
+otherwise installs updates and scans on all cores while the tests run (a full run took 6 hours instead of about 70 minutes).
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
@@ -401,6 +404,13 @@ pending status "host full, try later", gets no re-run, and the dispatcher picks 
 (`WINVM_HOST_FULL_PAUSE`) before it runs the commit again. A shutdown inside Windows also looks like 77, so the
 fourth 77 on one commit (`WINVM_HOST_FULL_MAX`) counts as failed, and a real failure whose re-run finds the host
 full stays a failure.
+Getting the clone ready has time limits too (ORCH-6848: a setup that hung held the only clone slot without end):
+each create, start or remove gets 30 minutes (`WINVM_CLONE_MAX`), copy and setup together 3 hours
+(`WINVM_SETUP_MAX`), `winvm ls` 60 seconds. Past a limit the clone is removed and `run.sh` ends with exit 78
+"host busy, try later", counted like 77. The steps after that have them too (ORCH-6899): stopping stuck tests and
+pulling the results 30 minutes each, the smoke 1 hour (`WINVM_SMOKE_MAX`), the standard-user install 2 hours
+(`WINVM_STANDARD_USER_MAX`), and a wait for the tests that does not come back after 15 minutes
+(`WINVM_WAIT_CALL_MAX`) is tried again like a dropped connection.
 The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Windows run.
 **Switch back:** delete the variable or set it to `github`. GitHub runs the Windows parts again on the next push,
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
@@ -548,7 +558,7 @@ Actions > Runners.
 ## Linux jobs on the orch edge test server (ORCH-1126)
 
 The clock tests (fake wall clock; quarantined from 27 Nov to 4 Dec: ORCH-2363, ORCH-2427), relay, publish, the short
-e2e set and the Services add-on with its real Linux run can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 8 GB) instead of GitHub's machines.
+e2e set and the Services add-on with its real Linux run can run on a GitHub runner on the orch edge test server (Debian, ARM64, 8 cores, 4 GB) instead of GitHub's machines.
 Never on a production server. There the jobs use uv's own Python builds (`UV_PYTHON_PREFERENCE=only-managed`), and
 the clock tests keep real file times as on GitHub (`NO_FAKE_STAT=1`: libfaketime would shift the file times a
 program reads but not the ones it sets).
@@ -620,9 +630,16 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   minutes. With it off, three runs right after the switch still had a stall of some minutes each (10-12 minutes per
   shard); shorter ones can still happen, cause not proven. **Capacity at GitHub speed: ONE workspace shard at a
   time** (4 workers, 4.0 minutes); two at once are about 10 % slower than GitHub, three at once 25-45 % slower.
-  Never turn a runner off to get there: the queue setting above picks orch edge only when EVERY runner is online and free.
-- **Several runners, a develop push only when all are idle**: orch edge runs 3 runners side by side (each one job at
-  a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
+  These times are from the 8 GB machine; since 31 Dec 2026 it has 4 GB and one runner (below).
+- **One runner since 31 Dec 2026** (ORCH-6860): orch edge was shrunk from 8 to 4 GB, which does not hold three. Its
+  runner gets about 1.3 GB, its job services 1 GB and each job 2 test workers. The relay and publish builds do not
+  fit (one rustc takes 1.6 GB): do not set `EDGE_RUNNER` to `orch-edge`, `orch-edge-long` or `orch-edge-manual`
+  there. `orch-edge-queue` builds no Rust; its jobs have not been measured at 4 GB. That setting needs EVERY
+  signed-up runner online, so remove the two switched-off runners under Settings > Actions > Runners first (GitHub
+  also drops them by itself after 14 days offline). Before raising the count again, delete their folders
+  `/usr/local/orch-edge-runner/creds-2` and `creds-3`, so `register` adds them again.
+- **Several runners, a develop push only when all are idle**: a bigger machine can run several runners side by side
+  (each one job at a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
   one busy runner means an earlier run is still there and the push goes to GitHub's machines, which run its jobs
   side by side (manager 22 Nov: with one runner a develop run took 40+ minutes). `EDGE_RUNNER_WHEN_BUSY=wait`
   queues it instead. The nightly run, manual runs and release pull requests always wait for orch edge. Two pushes
@@ -638,7 +655,8 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   `/dev/shm` (and every other file of `orch-ci` anywhere). Each job gets a throwaway home with its own download caches, Rust included
   (`.github/actions/edge-job-home`; on disk, Debian keeps `/tmp` in memory), test workers and build jobs = cores /
   (runners + 1), 2 to 4; the runners share one memory pool (`orch-edge-runners.slice`): the machine's memory minus
-  1.5 GB and minus 1 GB for the user services of the one Services job per run (about 5.3 GB with 8 GB), each
+  1.5 GB and minus 1 GB for the user services of the one Services job per run (1.5 GB for a single runner on a
+  machine of 6 GB or more; about 5.3 GB for three runners with 8 GB), each
   runner at most 5 GB of it, so one heavy job (the relay build) can use most of it while the others run light
   tests, and the test copies of relay, publish and hub keep running. An even split (1.8 GB each) killed rustc.
   Nothing a job changes or leaves reaches the next job. No owner secrets on orch edge.
@@ -664,6 +682,7 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
 Set up (done; `sudo bash scripts/edge-runner/setup.sh` again is safe): packages (faketime, build tools, tmux,
 Chromium's libraries, nftables), the users, the runner copy, its hooks, the clean bash, the network rule and the loops.
 Another number of runners: `sudo ORCH_RUNNER_COUNT=<1-9> bash setup.sh` (kept for later runs), then register.
+The 4 GB orch edge takes `ORCH_RUNNER_COUNT=1`; a first install there needs it, the default is 3.
 Register (manager, with the owner's login; the token is used once and never stored). First make sure Settings >
 Actions > General > "Fork pull request workflows from outside collaborators" is the strictest choice (the same
 setting `scripts/mac-runner/setup.sh` checks in its step 5; the manager's command on ticket ORCH-1126 checks it and

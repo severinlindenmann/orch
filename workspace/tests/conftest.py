@@ -207,6 +207,14 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
+def _computer_started_long_ago(monkeypatch):
+    """A test machine that just started would make every dead helper one that a restart cut (ORCH-6868)."""
+    from orch import boot
+
+    monkeypatch.setattr(boot, "boot_time", lambda: 1)
+
+
+@pytest.fixture(autouse=True)
 def _no_source_catalog(monkeypatch):
     """orch update asks the source which add-ons the new orch ships (addons._fetch_source_catalog, a network
     read for a GitHub source): never from a test. None = unknown, the running orch's own catalog is used."""
@@ -755,7 +763,9 @@ def stray_tmux(under: str) -> list[str]:
     Windows has neither tmux nor /bin/ps: nothing can be left behind there."""
     if sys.platform == "win32" or not os.path.exists("/bin/ps"):
         return []
-    out = subprocess.run(["/bin/ps", "-axo", "command="], check=False, capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["/bin/ps", "-axo", "command="], check=False, capture_output=True, text=True, errors="replace"
+    ).stdout
     return sorted(
         {
             m.group(1)

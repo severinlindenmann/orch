@@ -610,7 +610,7 @@ def _file_sha(root: Path, path: str) -> str:
 
     data = cg.read_shared(Path(path), root, confined=False)  # path rule (secret name, hidden folder, size)
     try:
-        cg.check_file(data, Path(path).name)  # a secret / wrong type / too big: refused BEFORE any click card
+        cg.check_file(data, Path(path).name, root=root)  # a secret or too big: refused BEFORE any click card
     except cg.Unchecked:
         pass  # unreadable content: the person's own confirm comes later inside share_file
     return hashlib.sha256(data).hexdigest()
@@ -624,6 +624,7 @@ def _said_line(r: dict) -> str:
 
 def run_group(args, root: Path, out) -> None:
     from orch import chat_groups as cg
+    from orch import groupquestions
 
     by, sub = tickets.acting_by(args), args.gsub
     tid = tickets.resolve_cli(root, args.ticket, json_output=args.json) if hasattr(args, "ticket") else None
@@ -702,7 +703,11 @@ def run_group(args, root: Path, out) -> None:
         )
         out(args, m, "Written into the group." if args.to else f"Written into the group. {cg.QUIET_HINT}")
     elif sub == "answer":
-        m = cg.answer(root, args.message, args.text)
+        who = _proven_person(args)
+        if who is None:  # ORCH-6913: it waits under Needs you, a helper does not answer past the person
+            raise Refused("Another workspace asks your person this. Only they answer it, under Needs you.")
+        m = cg.answer(root, args.message, args.text, person=True)
+        groupquestions.answered_elsewhere(root, args.message)  # its ticket does not ask it again (ORCH-6913)
         out(args, m, "Answer sent.")
     elif sub == "send-file":
         click, sha = False, None  # an agent claim: no click, so share_member refuses in words
@@ -850,7 +855,14 @@ def _run_publish(args, root: Path, out) -> None:
         )
     elif sub == "extend":
         r = publish.extend(root, args.id, args.days)
-        out(args, r, f"{r.get('name') or args.id} now {_exp(r['expires_at'])}. Same link.")
+        ends = r["expires_at"]
+        if r["changed"]:
+            text = f"{r.get('name') or args.id} now {_exp(ends)}. Same link."
+        elif ends:  # the day is enough here
+            text = f"Nothing changed: the link lasts until {net.when(ends).rsplit(' ', 1)[0]} already."
+        else:
+            text = "Nothing changed: the link has no end date."
+        out(args, r, text)
     elif sub == "view":
         v = publish.view(root)
         rows = [

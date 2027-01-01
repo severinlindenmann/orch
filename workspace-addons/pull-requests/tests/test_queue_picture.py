@@ -67,7 +67,8 @@ def test_no_runner_comes_before_every_other_reason(line, monkeypatch, capsys):
     store.change(line, lambda rows: [r.update(added="2026-11-20T08:00:00Z") for r in rows])
     got = _all(line, capsys, alive=False)
     for p, listed, page in got.values():
-        assert p["state"] == picture.NO_RUNNER and picture.STOPPED in listed and picture.STOPPED in page
+        assert p["state"] == picture.NO_RUNNER and picture.STOPPED in listed
+        assert page.endswith(" " + picture.STOPPED_PAGE)  # the page has "Start it again" (ORCH-6915)
     assert cli.main(["queue", "list", "--json"]) == 0
     waits = json.loads(capsys.readouterr().out)["waits"]
     assert [w["state"] for w in waits] == [picture.NO_RUNNER] * 3

@@ -390,15 +390,16 @@ def found(args: argparse.Namespace, root: Path, by) -> None:
 def model_up(args: argparse.Namespace, root: Path, by) -> None:
     """orch ticket model up"""
     from orch import modelpick, runs
-    from orch import runs_live as _live
 
     tid = tickets.resolve(root, args.id)
     mine = os.environ.get("ORCH_TICKET")
     helper = os.environ.get("ORCH_RUN") or tickets.agent_tool()
     if helper and mine and tickets.resolve(root, mine) != tid:
         raise Refused(f"This run works on {mine}, not on {args.id}: a helper moves up only its own ticket.")
+    from orch import runs_switch
+
     t, moved = tickets.move_up(root, tid, args.why or "", by())
-    live = _live.switch_model(root, t["id"], "opus", by()) if moved else False
+    live = runs_switch.switch_model(root, t["id"], "opus", by()) if moved else False
     step = moved and not live and bool((runs.read(root, t["id"]) or {}).get("model_switch"))
     cli._out(
         args,
@@ -454,11 +455,14 @@ def model(args: argparse.Namespace, root: Path, by) -> None:
 
     if args.why:
         raise Refused("--why goes with up only.")
-    from orch import runs_live as _live
+
+    from orch import runs_switch
 
     t = tickets.set_model(root, args.id, args.name, by())
     # a person's choice reaches a running helper at its next turn end (owner 17 Nov: no /model by hand)
-    live = args.name in modelpick.MODELS and _live.switch_model(root, t["id"], args.name, by(), up=False)
+    live = args.name in modelpick.MODELS and runs_switch.switch_model(
+        root, t["id"], args.name, by(), up=False
+    )
     cli._out(
         args,
         t,

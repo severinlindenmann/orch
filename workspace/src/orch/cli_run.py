@@ -25,6 +25,7 @@ from orch import (
     services,
     session_history,
     startnote,
+    stopstep,
     tend,
     term,
     ticketindex,
@@ -318,6 +319,7 @@ def _wrap_cmd(root: Path, rest: list[str]) -> None:
     from orch import normalprio
 
     normalprio.lift_self()
+    normalprio.step_back(root)  # ORCH-6863: helpers_priority = low; the agent and all it starts inherit it
     if "--" not in rest:
         raise Refused("orch run _wrap is internal.")
     i = rest.index("--")
@@ -913,15 +915,20 @@ def dispatch(args, root: Path) -> bool:
             else f"Nothing is running on {_name(root, tid)}.",
         )
     elif sub == "interrupt":
-        if not runs_live.interrupt(root, tid):
+        done = stopstep.stop(root, tid)
+        if done is None:
             name = _name(root, tid)
             if name == tid:  # a raw id (the chat's own ticket, or one that is gone) says nothing to a person
                 raise Refused("Nothing is running right now, so there is nothing to stop.")
             raise Refused(f"No live session on {name}, so there is no step to stop.")
+        ended = done == "ended"
         _out(
             args,
-            {"interrupted": True},
-            f"Stopped the current step of {_name(root, tid)}. The session stays; send it a message to go on.",
+            {"interrupted": True, "ended": ended},
+            f"Stopped {_name(root, tid)}. The work done so far is kept; send it a message to go on."
+            if ended
+            else f"Stopped the current step of {_name(root, tid)}. "
+            "The session stays; send it a message to go on.",
         )
     elif sub == "claim":
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
@@ -968,7 +975,14 @@ def dispatch(args, root: Path) -> bool:
         if args.mode != "oneshot":
             raise Refused("Only --mode oneshot is available here.")
         p = runs.plan(
-            root, tid, fresh=args.fresh, mode=args.mode, allow=args.allow, prompt=prompt, agent=args.agent
+            root,
+            tid,
+            fresh=args.fresh,
+            mode=args.mode,
+            allow=args.allow,
+            prompt=prompt,
+            agent=args.agent,
+            tell=False,
         )
         p = {k: v for k, v in p.items() if k not in ("stdin", "item_ids")}
         _out(args, p, "\n".join(p["argv"]))

@@ -300,6 +300,38 @@ def _api(root: Path, method: str, path: str, body=None, timeout: float = 120, re
         raise
 
 
+class _Body(bytes):
+    """Bytes to upload. Their `size` has orch.net send them like a big file: an answer that comes before all
+    of it is sent ("another deploy is still running", no room left) is read, or over TLS at least noticed
+    (ORCH-6137)."""
+
+    @property
+    def size(self) -> int:
+        return len(self)
+
+
+def _upload(root: Path, method: str, path: str, body, stopped: str, **kw):
+    """`_api` for a body the server may refuse while it is still arriving. When its words are lost on the way,
+    `stopped` is said instead of "can't be reached": publish was reached (ORCH-6941, ORCH-6942)."""
+    try:
+        return _api(root, method, path, body, **kw)
+    except Refused as e:
+        if not getattr(e, "cut_off", False):
+            raise
+        # A small request brings out a refusal that stands (a token that was taken back) or that publish is
+        # down; only then is `stopped` true
+        _api(root, "GET", "/v1/whoami", timeout=30)
+        err = Refused(stopped)
+        err.status = None
+        raise err from None
+
+
+_FILE_STOPPED = (
+    "Publish stopped taking the file before all of it was sent. It may be busy or have no room left: try "
+    "again in a few minutes."
+)
+
+
 def whoami(root: Path) -> dict:
     who = _api(root, "GET", "/v1/whoami")
     from orch import skillrender
@@ -1017,11 +1049,12 @@ def share_file(
     if replace:
         # same link key, so the link keeps working; a fresh inner key for the new content
         blob = _seal(root, content, name, mime, key, note)
-        res = _api(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob)
+        res = _upload(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob, _FILE_STOPPED)
     else:
         q = _life(days, permanent)
         blob = _seal(root, content, name, mime, None, note)
-        res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
+        url = "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}"
+        res = _upload(root, "POST", url, blob, _FILE_STOPPED)
     k = b64u(blob.key)
     try:
         _keep(_keys_path(root), res["id"], k)
@@ -1117,7 +1150,7 @@ def share_raw(
     _must_be_free(root, _names_path, _ledger_path)  # before anything is uploaded
     q = urllib.parse.urlencode({"name": name, "hours": hours})
     # the server answers after it stored the whole file: more time than a small call
-    res = _api(root, "POST", f"/v1/files/raw?{q}", content, timeout=600)
+    res = _upload(root, "POST", f"/v1/files/raw?{q}", _Body(content), _FILE_STOPPED, timeout=600)
     try:  # the link works without them (no key): the name and the record never fail the share
         _keep(_names_path(root), res["id"], name)
         _remember(
@@ -1159,8 +1192,10 @@ def preview_off(root: Path, ident: str) -> dict:
 
 
 def extend(root: Path, ident: str, days: int) -> dict:
-    """PATCH /v1/files/<id> {days}. The link stays the same; an expired file is never revived."""
+    """PATCH /v1/files/<id> {days}. The link stays the same; an expired file is never revived. The server
+    never makes a link end sooner: `changed` is False when it ended later than that already (ORCH-6918)."""
     _file_id(ident)
+    before = _ledger(root)["files"].get(ident, {}).get("expires_at")
     try:
         res = _api(root, "PATCH", f"/v1/files/{ident}", {"days": days})
     except Refused as e:
@@ -1168,9 +1203,23 @@ def extend(root: Path, ident: str, days: int) -> dict:
             raise Refused("This link has expired.") from None
         raise
     res["name"] = net.read_json(_names_path(root), {}).get(ident)
-    if res.get("expires_at"):
-        _remember(root, ident, expires_at=res["expires_at"])
+    ends = res.get("expires_at")
+    res["changed"] = bool(ends) and ends != before and not _ends_after(ends, days)
+    if ends:
+        _remember(root, ident, expires_at=ends)
     return res
+
+
+def _ends_after(ends: str, days: int) -> bool:
+    """Does it end later than `days` from now? An hour is left for two clocks that differ. For a link that
+    this computer's record does not know (or knows with an old date)."""
+    from datetime import UTC, datetime, timedelta
+
+    try:
+        at = datetime.fromisoformat(ends.replace("Z", "+00:00"))
+        return at > datetime.now(UTC) + timedelta(days=days, hours=1)
+    except (ValueError, TypeError):
+        return False
 
 
 def _all_files(root: Path, timeout: float = 120, retry: bool = True) -> list:
@@ -1421,9 +1470,10 @@ def view(root: Path) -> dict:
         pinned = ("app", a["name"]) in marks
         # Copy link and Settings act on the app's name; the link itself (with its key) never enters the view.
         # Open is a page op too: no plain link in a row action (ORCH-2465); the page opens it with its key
+        # the first action is the row's button: Open for a running app, else Copy link
         acts = [{"label": "Copy link", "action": {"op": "app.copy", "args": {"name": a["name"]}}}]
         if a.get("status") == "running":
-            acts.append({"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
+            acts.insert(0, {"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
         acts += [
             {"label": "Settings", "action": {"op": "app.settings", "args": {"name": a["name"]}}},
             _pin_action("app", "name", a["name"], pinned),
@@ -2155,38 +2205,23 @@ APP_WAIT = 900
 APPS_TURN = "publish:apps"
 
 
-class _Bundle(bytes):
-    """The app archive. Its `size` has orch.net send it like a big file: an answer that comes before all of it
-    is sent ("another deploy is still running") is read, or over TLS at least noticed (ORCH-6137)."""
-
-    @property
-    def size(self) -> int:
-        return len(self)
-
-
 def _send_app(root: Path, path: str, bundle: bytes) -> dict:
     busy = "Another app deploy of this workspace is still running. Try again when it is done."
     with locks.during(root, APPS_TURN, say=lambda line: print(line, file=sys.stderr, flush=True), busy=busy):
+        stopped = (
+            "Publish stopped taking the app before all of it was sent. It may still be busy with another "
+            "app deploy of this workspace: try again in a few minutes."
+        )
         try:
-            return _api(root, "PUT", path, _Bundle(bundle), timeout=APP_WAIT)
+            return _upload(root, "PUT", path, _Body(bundle), stopped, timeout=APP_WAIT)
         except Refused as e:
-            if getattr(e, "timed_out", False):
-                said = (
-                    "The app was sent, but publish did not answer in time. It may still be setting it up: "
-                    "look at the list of apps (orch publish list) in a few minutes, before you publish it "
-                    "again."
-                )
-            elif getattr(e, "cut_off", False):
-                # the server's words were lost. A small request brings out a refusal that stands (a token that
-                # was taken back) or that publish is down; only then is a running deploy the likely reason
-                _api(root, "GET", "/v1/whoami", timeout=30)
-                said = (
-                    "Publish stopped taking the app before all of it was sent. It may still be busy with "
-                    "another app deploy of this workspace: try again in a few minutes."
-                )
-            else:
+            if not getattr(e, "timed_out", False):
                 raise
-            err = Refused(said)
+            err = Refused(
+                "The app was sent, but publish did not answer in time. It may still be setting it up: "
+                "look at the list of apps (orch publish list) in a few minutes, before you publish it "
+                "again."
+            )
             err.status = None
             raise err from None
 

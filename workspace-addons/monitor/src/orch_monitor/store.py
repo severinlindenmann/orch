@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from .rules import BUILTIN_IDS, RuleError, content_hash, validate
+from .rules import ACTS, BUILTIN_IDS, RuleError, content_hash, validate
 
 MINUTES_KEEP = 1440
 QUARTERS_KEEP = 2880
@@ -66,7 +66,7 @@ def write_json(p: Path, data) -> None:
 def state(root: Path) -> dict:
     s = read_json(base(root) / "state.json", {}, STATE_READ_MAX)
     s = s if isinstance(s, dict) else {}
-    for k in ("rules", "owned", "proposals", "actions", "pending_stops"):
+    for k in ("rules", "owned", "proposals", "actions", "pending_stops", "lowered", "kept_up"):
         if not isinstance(s.get(k), dict if k != "actions" else list):
             s[k] = {} if k != "actions" else []
     # a key the loop reads when it is there (a file fixed by hand, R1.3): the wrong shape counts as not there
@@ -300,7 +300,7 @@ def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
             r = validate(read_json(f))
             if r["id"] != f.stem:
                 raise RuleError("The file name and the rule id differ.")
-            if r["state"] == "on" and r["then"]["do"] in ("stop", "clean") and r.get("allowed_hash") != content_hash(r):
+            if r["state"] == "on" and r["then"]["do"] in ACTS and r.get("allowed_hash") != content_hash(r):
                 r["state"] = "trying"  # changed after the yes (or never had one): back to a try run
             good.append(r)
         except RuleError as e:

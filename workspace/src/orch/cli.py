@@ -901,6 +901,9 @@ def _ticket_texts_stdin(root: Path, edit: bool = False) -> dict:
         raise Refused(f"--texts-stdin takes only texts for title, note and done_when: {shape}")
     if len(data.get("long_text") or "") > tickets.LONG_TEXT_MAX:
         raise Refused(f"A long text is at most {tickets.LONG_TEXT_MAX} characters. Nothing was saved.")
+    from orch import linkkeys
+
+    linkkeys.check_texts(root, data)
     if edit:
         return dict(data)
     return {k: v for k, v in data.items() if k == "title" or v}
@@ -1400,6 +1403,9 @@ def _remaining_parsers(sub, common):
     x.add_argument("text")
     x.add_argument("--option", action="append", default=[])
     x.add_argument("--recommend", "--recommended", dest="recommend")
+    # an add-on puts its person's question to another workspace (orch relay group ask, ORCH-6913): never in
+    # the help
+    x.add_argument("--for-workspace", dest="for_workspace", help=argparse.SUPPRESS)
     x.add_argument(
         "--because",
         help="with --recommend: the reason for the answer you suggest, one line (shown under the question)",
@@ -2094,6 +2100,21 @@ def _run_ask_in_conversation(args: argparse.Namespace, root: Path, by) -> None:
     _out(args, q, f"Closed {q['id']}: answered in the conversation.")
 
 
+def _asked_of(args: argparse.Namespace, root: Path, by: str, card: bool) -> dict:
+    """`orch ask --for-workspace <ws>`: {ws, name} of the workspace that answers this question. Only a person
+    puts a question to somebody else: with a helper's it would leave the person's list unseen."""
+    if tickets.agent_actor(by):
+        raise Refused(
+            "Only a person's click puts a question to another workspace. Ask without --for-workspace."
+        )
+    if card or args.phone or args.option or args.kind or args.action or args.idea:
+        raise Refused("--for-workspace goes with a plain question only.")
+    if "relay" not in addons.active(root):
+        raise Refused(addons.not_on_message(root, "relay"))
+    ws = relay.resolve(root, args.for_workspace)
+    return {"ws": ws, "name": relay._shown_name(root, ws, ws)}
+
+
 def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
     """orch ask"""
     if args.phone and "relay" not in addons.active(root):
@@ -2101,6 +2122,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
     if (args.preview or args.scope) and not args.phone:
         raise Refused("--preview and --scope go with --phone.")
     card = cli_review.has_card_flags(args)
+    asked_of = _asked_of(args, root, by(), card) if args.for_workspace else None
     place = args.folder is not None or args.address is not None  # ORCH-4383: a closed folder or address
     if place and (
         card or args.option or args.recommend or args.because or args.kind or args.action or args.idea
@@ -2185,6 +2207,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
             from_ticket=_asking_ticket(root),
             reuse_answer=not args.kind and not args.action and tickets.agent_actor(by()),
             previewed=bool(args.preview or args.scope),
+            asked_of=asked_of,
         )
         if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
             _out(
@@ -2205,6 +2228,8 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
 
             if isinstance(q.get("card"), dict):
                 pic_warn = phone_view.card_phone_problems(root, t["id"], q["card"], q.get("shown") or {})
+    elif tickets.asked_elsewhere(q):
+        pass  # ORCH-6913: another workspace answers it, so no phone of this person asks it
     elif not _questions_to_phone(root, t["id"], q):
         pass  # ORCH-4150: questions are off on the phone or it is quiet hours: sent later (orch.notify)
     elif args.phone:
@@ -2282,6 +2307,8 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
     if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:loop":
         # ORCH-6254: a helper never carries its own talk with another workspace on
         raise Refused("Whether this talk with another workspace goes on waits for your person.")
+    if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:question":
+        raise Refused("Another workspace asks your person this. Only they answer it.")
     if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
         # ORCH-4404: a held webhook call is released or dropped only by the person
         raise Refused("This held webhook call waits for your person's Release or Drop. Only they answer it.")
@@ -2304,6 +2331,13 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
         expected_question_digest=shown_digest,
         person=person,
     )
+    applied = False
+    if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
+        # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
+        # allow that goes back is theirs (a later pass has no terminal, and an allow it sends for a CLI
+        # answer is a helper's, which the other workspace refuses). First, for pass_answer starts such a pass.
+        with contextlib.suppress(Refused, OSError):
+            applied = bool(relay.apply_allow_answers(root))
     with contextlib.suppress(Refused):  # the answer is saved; a busy run only delays it reaching the agent
         runs_live.pass_answer(root, t["id"], q, who, wait=False)
     if q.get("kind") == "relay:answer" or (
@@ -2332,14 +2366,8 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
         )
         if line:
             note = f"{line}\n{note}" if note else line
-    if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
-        # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
-        # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends
-        # for a CLI answer is a helper's, which the other workspace refuses). Answers from the dashboard
-        # or a phone are applied by the next relay pass, as before.
-        with contextlib.suppress(Refused, OSError):
-            if relay.apply_allow_answers(root):
-                note = None
+    if applied:
+        note = None
     _out(
         args,
         history.shown_item(root, t, "questions", q),
@@ -2507,11 +2535,9 @@ def run(args: argparse.Namespace) -> None:
         cli_ticket.attach(args, root, by)
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
-        # the short form only where it resolves: a helper in its ticket copy (or a sub-folder) gets the full
-        # folder of the real ticket, else its files land in the copy and never reach the ticket (ORCH-3547)
-        here = Path.cwd().resolve() == Path(root).resolve()
-        shown = d.relative_to(root).as_posix() if here else str(d)
-        _out(args, {"path": shown}, shown)
+        # always the full path, also at the workspace root: a short one gets reused after a `cd` into a ticket
+        # copy, and the files land there and never reach the ticket (ORCH-3547, ORCH-6862)
+        _out(args, {"path": str(d)}, str(d))
     elif cmd == "ticket" and sub == "changes":
         who = tickets.acting_by(args)
         t = tickets.ask_for_changes(root, args.id, args.text, who)
@@ -3189,6 +3215,12 @@ def _main(argv: list[str] | None, watchdog) -> int:
             "cli.command", "info", root=root, command=argv[0] if argv else "", sub=_sub_word(argv)
         ):
             _resolve_keys(args, root)  # inside: a ticket that is not found is in the debug log too
+            if any("/f/" in a or "/a/" in a for a in argv):  # a publish link may be in it
+                from orch import linkkeys
+
+                linkkeys.check_command(
+                    root, typed
+                )  # ORCH-6867: a helper never writes a link that cannot open
             run(args)
         if not want_json:
             line = nextstep.hint(nextstep.leaf_path(parser, args), getattr(args, "_next_data", None), args)

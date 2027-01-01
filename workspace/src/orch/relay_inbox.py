@@ -1170,6 +1170,7 @@ def apply_allow_answers(root: Path) -> list[str]:
                         relay.give_allow(root, mid, choice, by, via, name=who, proven=True)
                 except Refused as e:
                     notes.append(f"could not allow {mid}: {e}")
+                    skip(f"{q['answer']} could not take effect: {e}")  # never a yes with nothing after it
                     continue
                 label, status = f"Allowed by {who} ({via})", None  # give_allow wrote the history line
 
@@ -1506,8 +1507,9 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 note = f"waiting for your answer on {applied}"
                 auto = True
                 if not relay.msg_group(m) and str(m.get("from", "")).startswith("ws_"):
+                    asks = "waiting" if relay._from_workspace(root, m) and "v2" not in m else None
                     relay._give_receipt(
-                        root, m, applied, False, passed=False
+                        root, m, applied, False, passed=False, state=asks
                     )  # it is here and waits for the person
             elif typ in ("delegate", "start") and not relay.msg_group(m) and relay._from_workspace(root, m):
                 # ORCH-2549: allowed already (a standing allow): no card, so no receipt was given and the
@@ -1622,6 +1624,13 @@ def _group_step(root: Path, m: dict) -> dict | None:
         # its number is used up: the later lines do not wait (ORCH-6807). An own_seq stub is only a number:
         # the line itself may still come
         group_authors.put_aside(root, m)
+    if res and m.get("type") == "question" and res.get("handled") and not res.get("auto"):
+        from orch import groupquestions
+
+        # ORCH-6913: it stands under Needs you now, so no helper has to find it in the inbox
+        with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
+            if tid := groupquestions.came_in(root, m):
+                res = {**res, "auto": True, "note": f"{res['note']} (waits for your person on {tid})"}
     return None if res is None or res.get("pass") else res
 
 

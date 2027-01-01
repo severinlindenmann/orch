@@ -21,7 +21,15 @@ from . import page, store, words
 HOURS = 24
 DAYS = 30
 ACTIONS_SHOWN = 8
-DID = ("tell", "suggest", "hold_starts", "stop", "clean")  # what a rule did; rule edits and checks are left out
+DID = (
+    "tell",
+    "suggest",
+    "hold_starts",
+    "lower",
+    "raise",
+    "stop",
+    "clean",
+)  # what a rule did; rule edits and checks are left out
 
 
 def _num(v) -> float | None:
@@ -157,6 +165,8 @@ def _row_text(a: dict, titles: dict) -> str:
     """The rule's title and only what it adds: rule titles already say what happens ('... new helpers wait')."""
     if a.get("try") or a.get("skipped") or a.get("do") == "stop":
         return page._action_text(a, titles)
+    if a.get("do") in ("lower", "raise"):
+        return page._action_text({**a, "target": a.get("other")}, titles)
     title = titles.get(a.get("rule")) or a.get("title") or page.RULE_GONE
     tail = f" ({a['other']})" if a.get("other") else ""  # only another computer's name, never an internal id
     if a.get("do") == "clean":

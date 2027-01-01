@@ -74,7 +74,7 @@ def samples(e, ws: str) -> dict:
 
     def output(ticket: str) -> Path:
         """The folder for the files a ticket made; orch takes a file as a result only from there."""
-        d = e.ws(ws) / e.orch(ws, "ticket", "artifacts-dir", ticket)[1].strip().splitlines()[0]  # printed relative to it
+        d = e.ws(ws) / e.orch(ws, "ticket", "artifacts-dir", ticket)[1].strip().splitlines()[0]
         d.mkdir(parents=True, exist_ok=True)
         return d
 

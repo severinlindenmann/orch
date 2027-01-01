@@ -842,17 +842,20 @@ def _drop_in_text(text: str, own: tuple | list = ()) -> str:
     return text
 
 
-def drop_link_keys(obj, own: tuple | list = ()):
+def drop_link_keys(obj, own: tuple | list = (), cut: list | None = None):
     """`obj` with the key of every shared link (`#k=<key>`, also percent-encoded) replaced by `#k=…` and every
     app view token (`apv_…`) and every value in `own` (this workspace's own link keys and tokens) replaced by
-    `…`, changed in place."""
+    `…`, changed in place. `cut` gets every text as it was before something was taken out of it."""
     if isinstance(obj, str):
-        return _drop_in_text(obj, own)
+        out = _drop_in_text(obj, own)
+        if cut is not None and out != obj:
+            cut.append(obj)
+        return out
     if isinstance(obj, dict):
         for k, v in obj.items():
-            obj[k] = drop_link_keys(v, own)
+            obj[k] = drop_link_keys(v, own, cut)
     elif isinstance(obj, list):
-        obj[:] = [drop_link_keys(v, own) for v in obj]
+        obj[:] = [drop_link_keys(v, own, cut) for v in obj]
     return obj
 
 
@@ -862,7 +865,12 @@ def write(root: Path, ticket: dict, done_stands: str = "") -> None:
     it came to be done, for startnote.accepted ("": the file said so before, not orch)."""
     from orch import startnote
 
-    drop_link_keys(ticket, own_link_secrets(root))
+    own, cut = own_link_secrets(root), []
+    drop_link_keys(ticket, own, cut)
+    if cut:  # ORCH-6867: a link another workspace shared still opens here: its key is kept with the secrets
+        from orch import linkkeys
+
+        linkkeys.learn(root, cut, own)
     settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
@@ -2067,7 +2075,6 @@ from orch.tickets_questions import (  # noqa: E402, F401
     _release_wait,
     _reviewer_answer_stored,
     _same_words,
-    _settle_taken_back,
     _stale_question_wait,
     _start_when_again,
     _step_names,
@@ -2078,6 +2085,7 @@ from orch.tickets_questions import (  # noqa: E402, F401
     answered_in_conversation,
     answered_on,
     ask,
+    asked_elsewhere,
     asks_for_secret,
     clean_ideas,
     did_itself,
@@ -2096,6 +2104,7 @@ from orch.tickets_questions import (  # noqa: E402, F401
     record_answered,
     refuse_if_taken_back,
     reopen_question,
+    settle_taken_back,
     space_report,
     standing_answer,
     take_back,

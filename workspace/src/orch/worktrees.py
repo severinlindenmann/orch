@@ -1163,15 +1163,23 @@ def make_project_copy(
     """ORCH-3008 `orch copy make`: the ticket's copy of one project of a several-projects workspace, made when
     it is not there: (its folder, made now, notes of the setup command). Refused with a plain reason
     otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off.
-    `spare`: for a helper on a spare computer (sandbox_copies._copy_due). `start`: see _add_copy."""
-    from orch import sandbox_copies, sandbox_door
+    `spare`: for a helper on a spare computer (sandbox_copies._copy_due). `start`: see _add_copy. Without
+    `spare` a new copy starts from origin's newest version (copy_start); a spare computer brings its own."""
+    from orch import copy_start, sandbox_copies, sandbox_door
 
     if sandbox_door.inside():
         return sandbox_copies._make_inside(root, ticket, project)
+    said: list[str] = []
+    if not spare:
+        there, start, said = copy_start.before(root, ticket, project)
+        if there:
+            return there, False, []
     with _scoped(root), start_lock(root):
         dest, top, head = sandbox_copies._copy_due(root, ticket, project, spare=spare)
         if top is None:
             return dest, False, []
+        if start and not spare:
+            said += copy_start.catch_up(top, project, ticket, dest, start)
         entry, why = _add_copy(root, ticket, top, "", head, dest, bring_back=False, start=start)
         if entry is None:
             raise Refused(f"{project}: {why}")
@@ -1187,7 +1195,7 @@ def make_project_copy(
         _record_on_ticket(root, ticket, entry)
     with _scoped(root):  # the person's setup command, in the new project copy (outside the lock: slow)
         notes = _setup(root, ticket, {"path": str(dest), "sub": ""})
-    return dest, True, notes
+    return dest, True, said + notes
 
 
 def _own_names(root: Path) -> set[str]:

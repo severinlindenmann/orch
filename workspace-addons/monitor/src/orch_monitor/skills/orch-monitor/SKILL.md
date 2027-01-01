@@ -1,6 +1,6 @@
 ---
 name: orch-monitor
-description: Use when the computer is slow, memory or disk is short, a helper start was refused with "Monitor:", too many programs run (Simulators, test runs, browsers, servers), or when you start something heavy and should add a rule for it. Monitor watches this computer's processor, memory, disks and the programs helpers start, and its rules tell, suggest, hold new helper starts, stop programs or clean known throwaway folders inside guard rails. Not for the person's own programs or files.
+description: Use when the computer is slow, memory or disk is short, a helper start was refused with "Monitor:", too many programs run (Simulators, test runs, browsers, servers), or when you start something heavy and should add a rule for it. Monitor watches this computer's processor, memory, disks and the programs helpers start, and its rules tell, suggest, hold new helper starts, slow down or stop programs or clean known throwaway folders inside guard rails. Not for the person's own programs or files.
 metadata:
   owner: "orch"
   status: "active"
@@ -36,6 +36,12 @@ your ticket.
     orch monitor log --rule <rule id> # what it did
     orch monitor rule off|on|remove <rule id>   # your own ticket's rules only
 
+**A job that needs many cores** (a simulation, a big conversion): use at most a quarter of the cores (`--jobs`, a worker
+count), and on a Mac let Monitor slow it down instead of stopping it. It goes on running and gives way to others.
+
+    orch monitor rule add --watch "programs:node" --when "cpu_pct>600 for 1m" --then lower
+    orch monitor raise <ticket>       # full speed again (your own ticket's programs)
+
 **A wider rule** (programs of other runs: `--any-ticket`; a clean beyond test-homes, pytest-temp, vm-run-logs) starts
 as a try run: it only records what it would do. After 3 try runs (or one and a day) Monitor puts one card on your
 ticket; only the person turns it on there. Never answer that card yourself, never `rule on` it, never `rule wide`.
@@ -45,7 +51,7 @@ ticket; only the person turns it on there. Never answer that card yourself, neve
 Watch kinds: `programs:<pattern>` (programs helpers started; `count`, `memory_gb`, `cpu_pct`, `oldest_min`,
 `leftover`), `disk:orch|main|external|*` (`free_gb`, `free_pct`, `days_to_full`), `folders:<entry>` (`size_gb`,
 `count`), `service:<name>` (`down`), `computer` (`cpu_pct`, `memory_pct`, `load_per_core`, `helpers`).
-Then: `tell`, `suggest`, `stop` (programs) or `clean` (a known entry: `orch monitor clean --list`).
+Then: `tell`, `suggest`, `lower` (programs, on a Mac), `stop` (programs) or `clean` (a known entry: `orch monitor clean --list`).
 
 **Other computers** (servers, VMs you reach with SSH, Windows clones over winvm): Monitor reads them once a minute,
 read only, with the person's own ssh config and keys (never a password, never stored). Each shows its own numbers

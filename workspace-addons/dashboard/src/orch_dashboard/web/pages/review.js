@@ -1291,6 +1291,18 @@ function reviewMoreItems(it) {
   if (reviewHelperLive(ticketOf(id))) out.push({label:'Watch the helper', icon:'code', key:'review-watch-' + id, href:reviewTicketHref(id, 'helper')});
   return out;
 }
+// ORCH-6882: one click from a card to its ticket's live view, full screen on the chat (before: Open ticket, Open in
+// Live, Full screen). The same pane the ticket page opens; a stopped helper shows its kept chat.
+function reviewLiveButton(it) {
+  const id = String(it?.ticketId || '');
+  if (!REVIEW_TICKET.test(id) || !liveFocusOn() || !liveLayerPage()) return null;
+  return {label:'Open in ' + liveLayerName(), onClick:() => {
+    const from = window.LiveLayer.mode;  // leaving full screen goes back to this
+    liveViewSet(id, 'chat');
+    window.LiveLayer.open(id, true);
+    window.LiveLayer.place('full', from);
+  }};
+}
 // Ask about this: the panel's message box starts with "About: <the decision>" (never over words already typed)
 function reviewAsk(it) {
   const id = it.ticketId, q = clean(it.text || it.title || '').replace(/\s+/g, ' ').trim();
@@ -1450,7 +1462,7 @@ function mountReview(main) {
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId, group:(reviewQuery().find(p => p.startsWith('group=')) || '').slice(6), onGroup:reviewKeepGroup, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId, group:(reviewQuery().find(p => p.startsWith('group=')) || '').slice(6), onGroup:reviewKeepGroup, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems, liveButton:snapshot ? undefined : reviewLiveButton});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListShut = ''; reviewListHeld = false; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   main.querySelectorAll('[data-review-host]').forEach(host => mounts.get(host)?.page?.syncBar?.());  // the phone's row and its sheet follow each paint (a switch saved)
@@ -1552,7 +1564,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || typeof route !== 'function' || !reviewOnPage() || !reviewTicketId()) return;
     // Esc first closes what is open on top (a dialog, a menu, a sheet of the card) and leaves a text field alone
-    if (document.querySelector('dialog[open]') || e.target.closest?.('textarea,input,select,[contenteditable],details[open],[role="menu"],[role="listbox"],.swipe-viewer,.swipe-sheet')) return;
+    if (window.LiveLayer?.mode === 'full' || document.querySelector('dialog[open]') || e.target.closest?.('textarea,input,select,[contenteditable],details[open],[role="menu"],[role="listbox"],.swipe-viewer,.swipe-sheet')) return;
     if (reviewCloseTicket()) e.preventDefault();
   });
 }

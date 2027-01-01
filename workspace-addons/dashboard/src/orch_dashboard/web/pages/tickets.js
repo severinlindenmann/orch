@@ -1186,9 +1186,7 @@ function confirmOpenKids(t, open, unmerged = '') {
 // Dismiss carries its word, the older one an aria-label; with neither the button goes last. It was looked up by
 // the aria-label only, so 'Moved to Done' had no Undo.
 function toastAction(toast, button) {
-  const all = toast?.querySelectorAll ? [...toast.querySelectorAll('button')] : [];
-  const dismiss = all.find(b => b.getAttribute?.('aria-label') === 'Dismiss notification' || b.textContent === 'Dismiss');
-  if (dismiss) dismiss.before(button); else toast?.append?.(button);
+  toast?.addAction?.(button);  // kit/components.js: next to the words, before its x
 }
 function moveTicket(id, status, undoing = false, extra = {}) {
   if (status === 'done' && !undoing && extra.quiet !== true && !extra.kids_ok) {

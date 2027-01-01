@@ -116,9 +116,10 @@ def chat_poke_path(root: Path) -> Path:
 
 
 def wake_path(root: Path) -> Path:
-    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on
-    another workspace's request or task, Go on, ORCH-6311) or a ticket another workspace asked for is finished
-    (its result goes back, ORCH-6418): the loop makes that pass now, not a minute later.
+    """Touched when a person's answer to another workspace took effect (Do it, Go on: relayask.start_answered
+    starts the helper itself, ORCH-6913; what it could not start is left for the loop) or a ticket another
+    workspace asked for is finished (its result goes back, ORCH-6418): the loop makes that pass now, not a
+    minute later.
     Only a nudge, as above: the pass decides everything as always, and finds the answer without it too."""
     return run_dir(root) / "wake"
 
@@ -1120,6 +1121,9 @@ def claim(
             _write(root, rec)
         startnote.ran(root, tid, rec["run"], rec)
         runs_live.note_ran(root, tid)
+        from orch import restartcut
+
+        restartcut.forget(root, tid)
     if cur:
         _say_ended(root, tid, cur)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
@@ -1244,6 +1248,7 @@ def _end_locked(
     new: dict | None = None,
     sessions: bool = False,
     failed: bool = False,
+    cut: bool = False,
 ) -> None:
     """This run is over (the caller holds the run lock). ended: when it ended, when that is not now. new: the
     claim that takes its place, written over the old one: nobody ever sees the ticket free in between, and
@@ -1252,7 +1257,10 @@ def _end_locked(
     claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own lock and
     nothing that holds that lock waits for this one.
     sessions: the helper itself ended the run (release); on a finished ticket its conversations are over too
-    (ORCH-4721)."""
+    (ORCH-4721).
+    cut: a signal nobody asked for ended it, maybe the computer shutting down (restartcut, ORCH-6868)."""
+    if not cut:
+        startnote.ended(root, tid, rec["run"])
     with contextlib.suppress(Exception):
         tickets.run_ended(root, tid, rec["run"], None if ended is None else _iso(ended), failed)
     if sessions:
@@ -1323,20 +1331,34 @@ def release(
     keep_if_pending: bool = False,
     failed: bool = False,
     stopped: bool = False,
+    signalled: bool = False,
 ) -> dict:
     """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more).
     `failed`: the run ended with an error; its record on the ticket says so (tickets.run_ended). `stopped`:
-    it was ended from outside, not by itself."""
+    it was ended from outside, not by itself. `signalled`: a signal ended it, as when the computer shuts down:
+    noted, so it goes on after a restart (restartcut, ORCH-6868)."""
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
+            if run:
+                startnote.ended(root, tid, run)  # its record is gone or another's: it ended all the same
             return {"released": False, "pending": bool(undelivered(root, tid))}
         waiting = bool(undelivered(root, tid))
         if keep_if_pending and waiting:
             return {"released": False, "pending": True}
-        _end_locked(root, tid, rec, sessions=True, failed=failed)
+        if signalled:
+            from orch import restartcut
+
+            restartcut.note(root, rec)
+        cut = signalled and not (rec.get("stop_requested") or rec.get("closing"))
+        _end_locked(root, tid, rec, sessions=True, failed=failed, cut=cut)
     _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
-    from orch import worktrees
+    from orch import spacefolder, worktrees
+
+    if spacefolder.of_ticket(root, tid):  # its helper may have changed the space's rules or skills
+        t = tickets.load(root, tid)
+        key = t.get("key") or tid
+        spacefolder.note_change(root, t["space"], f"when the helper on {key} ended")
 
     worktrees.on_run_ended(root, tid)  # B12: a closed ticket's copy goes once its last run is over
     return {"released": True, "pending": waiting}
@@ -1474,6 +1496,7 @@ def _ps_names() -> dict[int, tuple[int, str]] | None:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            errors="replace",
         ) as p:
             try:
                 out, _ = p.communicate(timeout=10)
@@ -2164,6 +2187,7 @@ from orch.runs_prompt import (  # noqa: E402, F401
     PLAN_START,
     PREPARE_MODEL,
     THEIRS,
+    _add_space,
     _changes_text,
     _clip,
     _description_plan,
@@ -2242,6 +2266,7 @@ from orch.runs_start import (  # noqa: E402, F401
     plan,
     refuse_if_held,
     set_process_fields,
+    space_access,
     start,
     start_prepare,
     store_access,

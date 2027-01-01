@@ -24,6 +24,7 @@ VIEW_FRESH = 5.0  # seconds a good view is served without pulling again
 # big workspace (ORCH-3584). An action still forgets every view (pulled again before answering).
 VIEW_KEEP = 15 * 60.0
 MAX_BYTES = 256 * 1024
+REFUSAL_MAX = 200  # characters of an add-on's own sentence on its card or panel
 MAX_PAGED_KEPT = 40  # pages above 1 held at once (ORCH-3614)
 MAX_PAGE = 10_000  # the highest list page a view may name or the page may ask for (ORCH-3614)
 # ORCH-4320: a Home card or a ticket panel of an add-on is a view too (`orch <name> <args>`), held under its own key
@@ -481,7 +482,19 @@ def _flow_item_ok(it):
 
 
 def _flow_stage_ok(s):
-    keys = ("label", "value", "text", "tone", "active", "items", "more", "progress", "bars", "bars_label")
+    keys = (
+        "label",
+        "value",
+        "text",
+        "tone",
+        "active",
+        "button",
+        "items",
+        "more",
+        "progress",
+        "bars",
+        "bars_label",
+    )
     return (
         _keys_only(s, keys)
         and _display(s, "label", 30)
@@ -489,6 +502,7 @@ def _flow_stage_ok(s):
         and _opt_text(s, "text")
         and _opt(s, "tone", _tone)
         and _opt(s, "active", lambda v: isinstance(v, bool))
+        and _opt(s, "button", _row_button)
         and _opt(s, "items", lambda v: isinstance(v, list) and len(v) <= 30 and all(map(_flow_item_ok, v)))
         and _opt(s, "more", _int)
         and _opt(
@@ -1183,6 +1197,18 @@ def place_view(v: dict) -> dict:
     return {**out, "blocks": blocks}
 
 
+def refusal(out: bytes) -> str:
+    """An add-on's own sentence for why not (exit 2, `{"error": "<plain words>"}`), as one plain line; "" without."""
+    try:
+        said = json.loads(out)["error"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    if not isinstance(said, str):
+        return ""
+    said = " ".join("".join(c if c.isprintable() else " " for c in said).split())
+    return said if len(said) <= REFUSAL_MAX else said[: REFUSAL_MAX - 1] + "…"
+
+
 class ViewPuller:
     """One per server. `pull(name[, page])` -> {"state": "ok"|"stale"|"error", "view", "as_of", "message"}.
     ORCH-3614: page k > 1 of a list the add-on keeps is its own view (`orch <name> view --json --page k`), held apart
@@ -1249,7 +1275,9 @@ class ViewPuller:
         if timed_out:
             return None, "It took too long to answer."
         if p.returncode != 0:
-            return None, "It could not be read right now."
+            # ORCH-6918: a Home card or a ticket panel shows the add-on's own reason
+            said = refusal(b"".join(chunks)) if argv and p.returncode == 2 else ""
+            return None, said or "It could not be read right now."
         try:
             view = check_view(json.loads(b"".join(chunks)))
         except ValueError:

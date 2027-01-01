@@ -161,6 +161,11 @@ test('ORCH-2140 W3: Needs you shows the question once (in its card); the strip s
   const after = nodes(tree).find(n => n.attrs?.['data-key'] === 'after-answer-t_one');
   assert.match(text(after), /One click answers, and you can undo it\. A helper picks your answer up on its next run and goes on with “Draw the card”\./);
 });
+test('ORCH-6913: a question another workspace asks promises no undo and no helper: the answer goes out', () => {
+  const tree = ctx({state:{runs:{}}}).detail({...base, status:'waiting', questions:[{id:'q1', kind:'relay:question', text:'What would you change? Kitchen asks. Your answer goes to Kitchen.', asked_at:'2026-11-14T10:00:00Z'}]});
+  assert.ok(!nodes(tree).some(n => n.attrs?.['data-key'] === 'after-answer-t_one'));
+  assert.match(text(tree), /Your answer goes to Kitchen/);
+});
 // ORCH-235 (bug hunt 17 Nov): one word per state, a move by a person never says a helper ran, an epic offers Done.
 const stripOf = (c, t) => nodes(c.detail({...base, ...t})).find(n => /(^| )strip( |$)/.test(n.attrs.className || ''));
 test('a wait for a date reads Waiting with its date and reason, never Needs you', () => {

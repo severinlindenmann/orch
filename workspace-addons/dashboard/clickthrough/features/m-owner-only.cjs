@@ -26,7 +26,12 @@ module.exports = {
   LEGACY,  // the sandbox card's click-through signs in the same person (ORCH-6767)
   name: 'Another person: tickets yes, the setup only the owner',
   covers: ['session:me'],
-  async run({ page, open, reload, python, workspace, must }) {
+  async run({ page, open, reload, python, workspace, must, orchAsPerson, addonOn, addonOff, shot }) {
+    await addonOn('automation');
+    orchAsPerson('automation', 'repeat', JSON.parse(orchAsPerson('ticket', 'new', 'Check the price list', '--json')).id, 'monthly 1 03:00');
+    await open('#addon/automation');
+    await page.getByText('Check the price list').first().waitFor({ timeout: 30000 });
+    must(!(await page.locator('[data-key="repeats-owner-only"]').count()), 'the owner reads that only the owner can change Automation');
     await open('#settings/helper');
     const base = new URL(page.url()).origin, box = page.locator('.settings-content');
     must(await box.locator('[data-key="settings-add-agent"]').isEnabled(), 'the owner cannot add a helper');
@@ -51,6 +56,14 @@ module.exports = {
           .filter(x => !x.disabled).map(x => x.dataset.key || x.outerHTML.slice(0, 80)));
         must(!on.length, `another person can still click in Settings ${tab}: ${on.join(', ')}`);
       }
+      // ORCH-6915: Automation says on top why its buttons are grey, in view also on a phone
+      await open('#addon/automation');
+      const line = page.locator('[data-key="repeats-owner-only"]');
+      await line.waitFor({ timeout: 20000 });
+      await page.getByText('Check the price list').first().waitFor({ timeout: 30000 });
+      must((await line.innerText()).trim() === 'Only the owner can change this page. Ask the owner.', 'the line reads: ' + await line.innerText());
+      must(await page.getByRole('button', { name: 'New repeat' }).isDisabled(), 'New repeat is not grey for another person');
+      await shot('automation-not-owner');
       // the server: refused in plain words, nothing saved
       const send = (path, data) => ctx.request.post(base + path, { data, headers: { Origin: base, 'X-Orch-Page': old.page } });
       for (const [op, args] of [['config.agent.add', { name: 'mine', command: 'sh -c id' }], ['copies.set', { setup: 'id' }], ['setting.set', { key: 'workspace.auto_max', value: 9 }]]) {
@@ -67,6 +80,7 @@ module.exports = {
       await ctx.addCookies(cookies);
       await page.evaluate(v => localStorage.setItem('orch_page_secret', v || ''), secret);
       await reload();
+      await addonOff('automation');
     }
   },
 };

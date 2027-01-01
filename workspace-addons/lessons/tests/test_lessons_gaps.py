@@ -123,7 +123,7 @@ def test_view_item_without_a_ticket_has_no_link(cli, ws):
         _lesson(extra="not a key value line\n"),
         _lesson(text=""),
         _lesson(text="x" * 201),
-        _lesson(text="use a > b"),  # ORCH-3807: add refuses < and >, a hand edit must not slip one in
+        _lesson(text="use a > b"),  # ORCH-3807: add never saves < or >, a hand edit must not slip one in
         _lesson(text="see <b>"),
     ],
 )
@@ -311,14 +311,14 @@ def test_edit_review_and_remove_wait_for_the_lessons_lock(cli, ws, monkeypatch, 
 
 
 def test_the_lesson_limit_is_named_in_help_and_skill(capsys):
-    # ORCH-3557: 26 refusals in a week for a lesson too long or with < >: the limit is named before it is hit
+    # ORCH-3557: the limit is named before it is hit; ORCH-6861: and what happens to < and >
     from pathlib import Path
 
     from orch_lessons import cli
 
     skill = (Path(cli.__file__).parent / "skills" / "orch-lessons" / "SKILL.md").read_text(encoding="utf-8")
     assert cli.LIMIT_LINE in skill
-    assert str(store.MAX_TEXT) in cli.LIMIT_LINE and "< or >" in cli.LIMIT_LINE
+    assert str(store.MAX_TEXT) in cli.LIMIT_LINE and "< and >" in cli.LIMIT_LINE
     for cmd in ("add", "edit"):
         with pytest.raises(SystemExit):
             cli.main([cmd, "--help"])
@@ -326,5 +326,4 @@ def test_the_lesson_limit_is_named_in_help_and_skill(capsys):
     with pytest.raises(store.Refused, match=f"at most {store.MAX_TEXT} characters"):
         store.clean_text("x" * (store.MAX_TEXT + 1))
     assert store.clean_text("x" * store.MAX_TEXT)
-    with pytest.raises(store.Refused, match="< and >"):
-        store.clean_text("a <b> c")
+    assert store.clean_text("a <b> c") == "a ‹b› c"

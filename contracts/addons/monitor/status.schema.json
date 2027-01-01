@@ -98,7 +98,7 @@
           "title": { "type": "string" },
           "target": { "type": "string", "description": "computer:this, disk:<id>, folders:<entry>, programs:<rule>[:<ticket>], service:<name>; other computers: computer:<name>, disk:<name>/<id>." },
           "label": { "type": "string" },
-          "do": { "enum": ["tell", "suggest", "hold_starts", "stop", "clean"] },
+          "do": { "enum": ["tell", "suggest", "hold_starts", "lower", "stop", "clean"] },
           "metric": { "type": "string", "description": "What the rule watches (ORCH-4922), e.g. down, free_gb." },
           "value": { "$ref": "#/$defs/num" },
           "since": { "$ref": "#/$defs/time" },
@@ -106,9 +106,23 @@
           "ticket_key": { "type": ["string", "null"] },
           "ticket_title": { "type": "string" },
           "proposal": { "type": "string", "pattern": "^s_[a-f0-9]{8}$" },
-          "verb": { "enum": ["stop", "clean"] },
+          "verb": { "enum": ["stop", "lower", "clean"] },
           "text": { "type": "string" },
           "phone": { "type": "boolean" }
+        }
+      }
+    },
+    "lowered": {
+      "type": "array",
+      "description": "Programs Monitor slowed down (less processor, still running), by ticket.",
+      "items": {
+        "type": "object",
+        "required": ["ticket", "names", "count", "since"],
+        "properties": {
+          "ticket": { "type": ["string", "null"] },
+          "names": { "type": "array", "items": { "type": "string" } },
+          "count": { "type": "integer", "minimum": 1 },
+          "since": { "$ref": "#/$defs/time" }
         }
       }
     },

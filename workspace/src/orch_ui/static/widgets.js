@@ -501,6 +501,8 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
        note.picks = {n: words} (ORCH-4983). Nothing sorted: Save asks to sort one first
        With it (ORCH-2185, Focused review D), o.moreItems(item) gives the page's own rows for the More menu
        ([{label, icon, href, onClick(item, event), key}]; the Review page: Ask about this, Watch the helper)
+   o.liveButton(item) -> {label, onClick} or null (ORCH-6882): one button on the card itself, with or without
+       decisionFirst, never in More (the Review page: Open in Live, the ticket's chat full screen)
    Answers are buttons and keys only, no swipe (owner 16 Nov: "we already have the arrows or buttons to click"):
    → approve (the button names the action: it.okLabel, "Use C"), ← Don't do / Send back / None of these,
    ↓ comment sheet whose buttons name the outcome ("Send back for changes" / "Use C with these changes"),
@@ -802,6 +804,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    d.addEventListener('pointerdown',e=>e.stopPropagation());d.onclick=e=>{e.stopPropagation();discardIt(it)};row.append(d)}
   if(!layer&&it.jointAll>1&&typeof o.onTogether==='function'){const b=btn('btn ghost sm swipe-together',['Answer all '+it.jointAll+' together']);b.addEventListener('pointerdown',e=>e.stopPropagation());b.onclick=e=>{e.stopPropagation();if(!overlay&&!busy)o.onTogether(it)};row.append(b)}
   /* ORCH-1804: o.ticketLink(item) gives the address that shows the card's ticket beside the deck (the Review page's side panel); it takes the place of the plain Open */
+  /* ORCH-6882: o.liveButton(item) -> {label, onClick} or null: a button of its own on the card (a button, so More never takes it) */
+  const lv=!layer&&typeof o.liveButton==='function'?o.liveButton(it):null;
+  if(lv){const b=btn('btn outline sm swipe-live',[ic('target',14),lv.label],lv.label);b.addEventListener('pointerdown',e=>e.stopPropagation());b.onclick=e=>{e.stopPropagation();lv.onClick(it)};row.append(b)}
   const tl=!layer&&typeof o.ticketLink==='function'?o.ticketLink(it):'';
   if(tl){const a=el('a','btn outline sm swipe-here swipe-ticket');a.href=tl;a.append(ic('ticket',14),'Open ticket');if(it.ticket)a.setAttribute('aria-label','Open ticket '+it.ticket+' beside this card');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}
   else if(it.href&&!it.open){const a=el('a','btn outline sm swipe-here');a.href=it.href;a.append(ic('ticket',14),'Open');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}/* a page of this site (the ticket): same tab */

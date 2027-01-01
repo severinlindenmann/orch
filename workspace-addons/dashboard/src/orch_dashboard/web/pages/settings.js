@@ -1011,6 +1011,9 @@ function copyOnBody(copy) {
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
     copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,
+    copy.back && copy.last_ok ? h('div', {className:'card-row set-item', 'data-key':'copy-back'}, h('div', {className:'grow'}, h('h3', {}, 'Get it back on a new computer'),
+      h('p', {className:'meta'}, 'Install orch, open an empty folder, run this line and type the recovery code.'), h('p', {className:'mono', 'data-key':'copy-back-line'}, copy.back)),
+      h('button', {type:'button', className:'btn outline sm', 'aria-label':'Copy the line that gets it back', 'data-copy-text':copy.back}, 'Copy')) : null,
     row('copy-not', 'Not in the copy', 'Settings, passwords and keys. On a new computer you set these up again.'),
     row('copy-off', 'Stop the daily copy', 'What was copied stays in its folder, and your code still opens it.',
       copyButton('Turn off', 'outline sm', 'copy-turn-off', () => copyClick('copy-off', 'The encrypted copy is off. What was copied stays in its folder.')))];
@@ -2141,7 +2144,8 @@ function addonTab(id) {
   if (panelOf(id) === 'repeats') {
     const add = snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-native':'repeat'}, iconEl('plus'), 'New repeat');
     if (add) add.onclick = () => repeatsDialog(null, id);
-    return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || 'Repeat work on a plan you choose.', {settings, actions:h('div', {className:'row'}, slot, add)}), id), addonHost(id));
+    return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || 'Repeat work on a plan you choose.', {settings, actions:h('div', {className:'row'}, slot, add)}), id),
+      typeof ownerRepeatsNote === 'function' ? ownerRepeatsNote() : null, addonHost(id));
   }
   return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings, actions:slot}), id), addonHost(id));
 }
@@ -2578,6 +2582,9 @@ function repeatsDialog(only = null, addonName = null) {
   const {d, actions} = dialog(had ? 'Edit repeat' : 'New repeat', 'dialog repeat-dialog');
   const ticket = h('select', {className:'input', name:'ticket', id:'repeat-ticket'});
   tickets().filter(t => only ? t.id === only : !['done', 'dropped'].includes(t.status)).forEach(t => ticket.append(new Option(repeatTicketName(t) + (!only && repeatOf(t.id) ? ' · already repeats' : ''), t.id)));
+  const none = !ticket.options.length;
+  // ORCH-6918: a new repeat starts with no ticket chosen, so one quick press never replaces a plan that works
+  if (!only && !none) { ticket.prepend(new Option('Choose a ticket', '')); ticket.value = ''; }
   const nameOf = id => { const t = tickets().find(t => t.id === id) || {id}; return t.title || t.id; };  // as its row says it (ORCH-1697: no key)
   const choice = had || {freq:'weekly', days:[1], monthday:1, every:2, time:'08:00', unit:'minutes'};
   const outside = !had && saved?.recurring === true && saved.cron ? cronWords(saved.cron) : null;  // set by the helper: shown, never overwritten silently
@@ -2609,11 +2616,11 @@ function repeatsDialog(only = null, addonName = null) {
     save.textContent = old ? 'Replace repeat' : 'Save repeat';
     showZone();
   };
-  ticket.onchange = refreshReplace;
+  ticket.onchange = () => { refreshReplace(); refreshSummary(); };
   const refreshSummary = () => {
     const plan = repeatPlan(choice);
     summary.textContent = plan.summary; hint.textContent = plan.hint;
-    hint.hidden = !plan.hint; save.disabled = !plan.phrase || !ticket.options.length;
+    hint.hidden = !plan.hint; save.disabled = !plan.phrase || !ticket.value; once.disabled = !ticket.value;
   };
   const draw = () => {
     const plan = repeatPlan(choice), kids = [];
@@ -2661,7 +2668,7 @@ function repeatsDialog(only = null, addonName = null) {
   const fields = h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Ticket', ticket), replaces,
     h('fieldset', {className:'repeat-block'}, h('legend', {}, 'How often'), freq, rowsHost, summary,
       outside ? h('p', {className:'meta', 'data-key':'repeat-set-by-helper'}, 'Set by your helper: ' + outside + '. Change it with the options above.') : null));
-  if (!ticket.options.length) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
+  if (none) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
   // ORCH-6418: Start now, as on the page of the repeats and on the ticket, and it does the same (before: Run once now, a copy)
   const once = button('Start now', 'ghost', async () => {
     if (!ticket.value) return;
@@ -2778,7 +2785,8 @@ async function appAction(control) {
     return;
   }
   if (control.dataset.native === 'app-open') {
-    if (app.link) window.open(app.link, '_blank', 'noopener,noreferrer');
+    if (!app.link) { window.orch.toast('This app has no link saved on this computer.', 'error'); return; }
+    window.open(app.link, '_blank', 'noopener,noreferrer');
     return;
   }
   appSettings(app);
@@ -3174,7 +3182,7 @@ async function sharedLinkAction(control) {
     return;
   }
   if (control.dataset.native === 'link-open') {
-    if (!link.link) return;
+    if (!link.link) { window.orch.toast('This file has no link saved on this computer.', 'error'); return; }
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }

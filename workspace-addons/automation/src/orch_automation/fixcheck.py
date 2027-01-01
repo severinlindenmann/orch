@@ -33,6 +33,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from orch.text import plain
+
 from . import orchcli, scripts, startwaits
 from .runner import file_lock, load_config, load_state, sdir, update_state
 
@@ -77,9 +79,7 @@ def _parse(s: object) -> datetime | None:
 
 
 def _clip(s: object, n: int) -> str:
-    from .loop import _plain
-
-    text = " ".join(_plain(str(s or "")).split())
+    text = " ".join(plain(str(s or "")).split())
     return text if len(text) <= n else text[: n - 1].rstrip() + "\u2026"
 
 
@@ -210,9 +210,9 @@ def _git(root: Path, *args: str, data: bytes | None = None) -> subprocess.Comple
             return None
         if drivers and safegit.version(root, root) < (2, 31):  # an older git would not hear the overrides
             return None
-        plain = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if args[0] == "diff" else []
+        flat = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if args[0] == "diff" else []
         return subprocess.run(
-            [exe, *safegit.base_args(true, read_only=args[0] != "apply"), args[0], *plain, *args[1:]],
+            [exe, *safegit.base_args(true, read_only=args[0] != "apply"), args[0], *flat, *args[1:]],
             cwd=root,
             env={
                 **safegit.env(root, root, true, drivers),

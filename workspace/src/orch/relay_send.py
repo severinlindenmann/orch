@@ -38,7 +38,8 @@ def _with_push_copy(root: Path, raw: bytes) -> bytes:
         msg = json.loads(raw)
     except ValueError:
         return raw
-    env = msgtrust.push_copy(root, msg) if isinstance(msg, dict) else None
+    names = onesend.serves(root, onesend.PUSH_GROUP)
+    env = msgtrust.push_copy(root, msg, names) if isinstance(msg, dict) else None
     return raw if env is None else json.dumps({**msg, "push_envelope": env}).encode("utf-8")
 
 
@@ -214,7 +215,7 @@ def _message(
 
     out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
     if out is not msg:
-        relay.scan_outgoing(root, _for_scan(root, out, to))
+        relay.scan_outgoing(root, _for_scan(root, out, out.get("to")))
         sealed = onesend.signed(root, out)
     else:
         sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)

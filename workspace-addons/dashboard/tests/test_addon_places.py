@@ -171,3 +171,26 @@ def test_a_place_shows_five_rows_of_a_board_without_buttons_and_never_an_own_pie
     (b,) = out["blocks"]
     assert "own_page" not in out and "data" not in out
     assert len(b["items"]) == 5 and b["more"] == 3 and not any("actions" in i for i in b["items"])
+
+
+def test_a_place_that_refuses_shows_the_sentence_of_its_add_on(ws, tmp_path):
+    """ORCH-6918: exit 2 with {"error": "<plain words>"} is the add-on's own reason; anything else stays general."""
+    import sys
+
+    from orch_dashboard.views import ViewPuller
+
+    def said(code, out, args=("panel", "t_abc123")):
+        f = tmp_path / "orch-refuses"
+        f.write_text(f"#!{sys.executable}\nimport sys\nprint({out!r})\nsys.exit({code})\n")
+        f.chmod(0o755)
+        return ViewPuller(ws, str(f))._run("printer", 1, list(args) or None)
+
+    general = (None, "It could not be read right now.")
+    why = "The delivery service does not answer. Try again in a minute."
+    assert said(2, json.dumps({"error": why})) == (None, why)
+    assert said(2, json.dumps({"error": " a\n\x1b b "})) == (None, "a b")
+    assert len(said(2, json.dumps({"error": "x" * 900}))[1]) == 200
+    for out in ("", "no json", "[]", json.dumps({"error": 3}), json.dumps({"error": " "})):
+        assert said(2, out) == general, out
+    assert said(1, json.dumps({"error": why})) == general  # a crash is no refusal
+    assert said(2, json.dumps({"error": why}), ()) == general  # the add-on's page keeps its own words

@@ -252,6 +252,7 @@
           "text": { "$ref": "#/$defs/text", "description": "A quiet line under the headline." },
           "tone": { "$ref": "#/$defs/tone" },
           "active": { "type": "boolean", "description": "Optional: the stage where work happens now; drawn with a coloured edge." },
+          "button": { "type": "object", "required": ["label", "action"], "additionalProperties": false, "description": "Optional: one button below the quiet line, e.g. 'Start it again' where the work has stopped.", "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 30 }, "action": { "$ref": "#/$defs/action" } } },
           "items": { "type": "array", "maxItems": 30, "items": { "type": "object", "required": ["label"], "additionalProperties": false, "properties": {
             "label": { "$ref": "#/$defs/text", "maxLength": 24 },
             "place": { "type": "integer", "minimum": 1, "maximum": 999, "description": "Optional: a small number in front (a place in line)." },

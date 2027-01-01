@@ -35,6 +35,7 @@ SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
 CHAT_SEQ = "chat_seq"  # the relay keeps the host's `seq` on top of the signed bytes (§12.11, ORCH-3186)
+PUSH_GROUP = "push_group"  # that copy may name who wrote in which group (ORCH-6914)
 PUSH_COPY = "push_copy"  # the relay takes `push_envelope`, the signed words of a push (ORCH-5809)
 CHAT_ITEMS = ("message", "request", "command")  # the kinds that are lines of a chat and take a `seq` (§12.11)
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
@@ -543,8 +544,36 @@ def wire(root: Path, msg: dict) -> dict:
         # no chat item (ORCH-5946): made for this one phone (another person's shows only their own drops), and
         # the Inbox tab reads it from the phone's own list, never from the feed every device gets
         return msg
-    m = to_person(root, msg)
+    m = to_person(root, _with_whole_links(root, msg))
     return msg if m is None else _ready(root, m)
+
+
+_LINE_MAX = 200  # message.schema.json: because, if_wait and each fact
+
+
+def _with_whole_links(root: Path, msg: dict) -> dict:
+    """ORCH-6867: every link of a message for the person's own devices carries its key, also in the words of a
+    question, its "What matters" lines and the ticket's page (they came from the ticket file, which keeps
+    links cut). Only here: an item to `person` reaches the person's own devices, a subscriber gets it without
+    any key (message-standard.md §12.7, ORCH-5632). The options stay: an answer is matched by them."""
+    from orch import phone_view
+
+    body = msg.get("body")
+    if not isinstance(body, dict):
+        return msg
+    as_is = ("options", "recommended", "previews", "ticket_view")
+    out = phone_view.whole_links(root, {k: v for k, v in body.items() if k not in as_is})
+    for k in ("because", "if_wait"):
+        if isinstance(out.get(k), str) and len(out[k]) > _LINE_MAX:
+            out[k] = body[k]  # the relay refuses a longer line, and with it the question
+    if isinstance(out.get("facts"), list):
+        out["facts"] = [
+            w if len(w) <= _LINE_MAX else o for w, o in zip(out["facts"], body["facts"], strict=True)
+        ]
+    out.update({k: body[k] for k in as_is if k in body})
+    if isinstance(body.get("ticket_view"), dict):
+        out["ticket_view"] = phone_view.with_link_keys(root, body["ticket_view"])
+    return {**msg, "body": out}
 
 
 # ---- sending -----------------------------------------------------------------------------------------------

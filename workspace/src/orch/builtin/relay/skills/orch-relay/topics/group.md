@@ -14,7 +14,7 @@ anything, or to put your name or key to it.
     orch relay group ask-add <ticket> <workspace>             # ask the human to add a workspace (Add / Not now card)
     orch relay group share <ticket> <file> [--title "<name>"] # pdf, picture or text file, max 25 MB, no secrets
     orch relay group reply <host> <group id> "<text>" [--to <workspace>]   # you were invited: write into the group
-    orch relay group answer <message id> "<text>"             # you were asked an information question
+    orch relay group answer <message id> "<text>"             # your human's step: the question waits for them on its own ticket
     orch relay group send-file <host> <group id> <file> --click  # the human's click shares a file with the group
     orch relay group leave <host> <group id>
 

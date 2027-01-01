@@ -783,7 +783,8 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
         nxt = (
             f"{rec['name']} starts by itself after this computer restarts."
             if want
-            else f"{rec['name']} no longer starts by itself after this computer restarts; after a crash it still starts again."
+            else f"{rec['name']} no longer starts at every sign-in. After a crash, or when this computer restarts while it"
+            " runs, it still starts again; stop it to keep it off."
         )
         return _emit(args, {"service": _state(root, drv, rec, wid), "next": nxt}, nxt)
     if verb == "remove":

@@ -17,7 +17,7 @@ test('the chat box is as high as its words: the general rule gives a chat a base
 test('it opens at its end, but at the first words of a question that is higher than the box', () => {
   const c = vm.createContext({});
   vm.runInContext(role.match(/function roleThreadTop[\s\S]*?\n\}/)?.[0] || 'function roleThreadTop(box) { return box.scrollHeight; }', c);
-  assert.match(role, /box\.scrollTop = roleThreadTop\(box\)/);
+  assert.match(role, /stayAtEnd\?\.\(box, \{end:\(\) => Math\.min\(box\.scrollHeight - box\.clientHeight, roleThreadTop\(box\)\)\}\)/);
   const box = ask => ({scrollHeight:764, scrollTop:0, getBoundingClientRect:() => ({top:350}), querySelector:q => q === '.ticket-question' ? ask : null});
   assert.equal(c.roleThreadTop(box(null)), 764);
   assert.equal(c.roleThreadTop(box({getBoundingClientRect:() => ({top:652})})), 302);

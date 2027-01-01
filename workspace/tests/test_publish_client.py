@@ -1030,6 +1030,32 @@ def test_extend_keeps_the_link_and_expired_is_not_revived(proj, run, pub):
     assert run("publish", "extend", "not-an-id", "--days", "7")[0] == 2
 
 
+def test_extend_says_when_nothing_changed(proj, run, pub):
+    """ORCH-6918: the server never makes a link end sooner; the old date is not told as a new one."""
+    from datetime import UTC, datetime, timedelta
+
+    def at(days):
+        return (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    connect(run, pub)
+    (proj / "a.txt").write_text("x")
+    fid = json.loads(run("publish", "file", "a.txt", "--json")[1])["id"]
+    ends = [at(30)]
+    pub.route("PATCH", r"/v1/files/(f_[a-z0-9]+)", lambda m, q, b: (200, {"id": fid, "expires_at": ends[0]}))
+    day = publish.net.when(ends[0]).rsplit(" ", 1)[0]
+    # not known here with that date, then known: the same words
+    for _ in range(2):
+        code, out, _err = run("publish", "extend", fid, "--days", "3")
+        assert code == 0 and f"Nothing changed: the link lasts until {day} already." in out
+        assert "now expires" not in out
+    assert json.loads(run("publish", "extend", fid, "--days", "3", "--json")[1])["changed"] is False
+    ends[0] = at(60)
+    code, out, _err = run("publish", "extend", fid, "--days", "60")
+    assert code == 0 and "a.txt now expires" in out and "Nothing changed" not in out
+    ends[0] = None
+    assert "Nothing changed: the link has no end date." in run("publish", "extend", fid, "--days", "3")[1]
+
+
 def test_replace_swaps_content_and_keeps_the_link(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("one")
@@ -1167,7 +1193,7 @@ def test_view_counts_apps_and_gives_them_open(proj, run, pub, monkeypatch):
     opened = {"label": "Open", "action": {"op": "app.open", "args": {"name": "tracker"}}}
     pin = {"label": "Pin", "action": {"op": "app.pin", "args": {"name": "tracker"}}}
     tracker, old, napper = apps["items"]["tracker"], apps["items"]["old"], apps["items"]["napper"]
-    assert tracker["actions"] == [copy, opened, settings, pin]
+    assert tracker["actions"] == [opened, copy, settings, pin]
     assert tracker["meta"] == ["Kept"]
     assert tracker["chips"] == [{"label": "Anyone with the link", "tone": "warn"}]
     assert tracker["subtitle"].startswith("Running \u00b7 Docker app \u00b7 Published ")
@@ -1244,8 +1270,8 @@ def test_publish_view_with_a_running_app_passes_the_view_check(tmp_path, monkeyp
     assert checked is not None
     (app_row,) = rows(checked, "app")
     assert [a["action"]["op"] for a in app_row["actions"]] == [
-        "app.copy",
         "app.open",
+        "app.copy",
         "app.settings",
         "app.pin",
     ]

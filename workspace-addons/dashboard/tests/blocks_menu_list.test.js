@@ -42,8 +42,8 @@ const file = (i, extra = {}) => ({
 const app = (name, pinned) => ({
   title: name, subtitle: 'Running · Python app', meta: ['Kept'], tag: 'app', icon: 'globe',
   actions: [
-    {label: 'Copy link', action: {op: 'app.copy', args: {name}}},
     {label: 'Open', action: {op: 'app.open', args: {name}}},
+    {label: 'Copy link', action: {op: 'app.copy', args: {name}}},
     {label: pinned ? 'Unpin' : 'Pin', action: {op: pinned ? 'app.unpin' : 'app.pin', args: {name}}},
   ],
 });
@@ -69,8 +69,9 @@ test('a menu row: pin button, one visible action, the rest behind "…"', () => 
   assert.equal(pin.attrs['aria-pressed'], 'true');
   assert.equal(pin.attrs['aria-label'], 'Pin travel-budget', 'one name; aria-pressed carries the state');
   const visible = pinned.cls('mrow-acts')[0].kids.filter(k => k.tagName === 'BUTTON');
-  assert.deepEqual(visible.map(b => b.dataset.native || b.className.includes('mrow-more') && 'more'), ['app-copy', 'more']);
+  assert.deepEqual(visible.map(b => b.dataset.native || b.className.includes('mrow-more') && 'more'), ['app-open', 'more']);
   const f = rows(sections(draw())[1])[0];
+  assert.deepEqual(f.cls('mrow-main').map(b => [b.dataset.native, words(b)]), [['link-open', 'Open']], 'a file row opens its link, Copy link is in the menu');
   assert.equal(f.cls('mrow-pin')[0].dataset.native, 'link-pin');
   assert.equal(f.cls('mrow-pin')[0].dataset.linkId, 'f_0abc');
   assert.ok(!f.all().some(n => n.dataset.native === 'link-stop'), 'Stop sharing is never on the row');

@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -130,8 +131,8 @@ def test_artifacts_dir_and_list(proj, run):
     tid = _ticket(run)
     assert run("ticket", "artifacts", tid, "--json")[1].strip() == "[]"
     code, out, _ = run("ticket", "artifacts-dir", tid)
-    assert code == 0 and out.strip() == f".orch/tickets/{tid}/artifacts"
-    d = proj / out.strip()
+    d = Path(out.strip())
+    assert code == 0 and d == (proj / ".orch" / "tickets" / tid / "artifacts").resolve()
     assert d.is_dir()
     assert run("ticket", "artifacts-dir", tid)[0] == 0  # again: fine
     (d / "report.csv").write_bytes(b"a,b\n")  # 4 bytes on every system (text mode adds \r on Windows)
@@ -149,7 +150,8 @@ def test_artifacts_dir_and_list(proj, run):
 def test_artifacts_take_the_ticket_key(proj, run):
     tid = _ticket(run)
     key = json.loads(run("ticket", "show", tid, "--json")[1])["key"]
-    assert run("ticket", "artifacts-dir", key.lower())[1].strip() == f".orch/tickets/{tid}/artifacts"
+    shown = Path(run("ticket", "artifacts-dir", key.lower())[1].strip())
+    assert shown == (proj / ".orch" / "tickets" / tid / "artifacts").resolve()
 
 
 def test_artifacts_unknown_ticket_and_links(proj, run):

@@ -402,10 +402,10 @@ def test_the_same_refusal_twice_asks_once_for_a_lesson(cli, ws, monkeypatch):
 
 
 def test_repeated_refusals_are_reported_with_the_next_lesson(cli, ws, monkeypatch):
-    from orch import cli_report, refusals
+    from orch import cli_report, diag_report, refusals, relay_problems
 
     row = {"text": "Ticket … is closed.", "times": 7, "tickets": 4, "by_helpers": 5, "workspaces": 2}
-    answers, back, sent = [[row], [row], []], [], []
+    answers, back, sent, shared = [[row], [], []], [], [], []
     monkeypatch.setattr(refusals, "due", lambda: answers.pop(0))
     monkeypatch.setattr(refusals, "untold", back.extend)
     monkeypatch.setattr(refusals, "here", lambda root, days: 9)
@@ -417,13 +417,16 @@ def test_repeated_refusals_are_reported_with_the_next_lesson(cli, ws, monkeypatc
         return {"ref": "r-1", **({"share_error": "offline"} if fail.pop() else {})}
 
     monkeypatch.setattr(cli_report, "report", report)
+    monkeypatch.setattr(cli_report, "_relay_ready", lambda root: True)
+    monkeypatch.setattr(diag_report, "is_kept", lambda path: True)
+    monkeypatch.setattr(relay_problems, "share", lambda root, ref: shared.append(ref))
     jrun(cli, "add", "The coffee machine is on floor two.")
-    assert back == [row]  # not sent: it is told with a later lesson
+    assert back == [] and shared == []  # saved here: sent later, never made again (ORCH-6875)
     fail.append(False)
     jrun(cli, "add", "Parking tickets are paid at the desk.")
     jrun(cli, "add", "Plants get water on every Monday.")
     said = "Refused again and again on this computer: 7 times in 2 workspaces (5 by helpers, on 4 tickets)"
-    assert sent == [f"{said}: Ticket … is closed."] * 2 and back == [row]
+    assert sent == [f"{said}: Ticket … is closed."] and shared == ["r-1"] and back == []
     text = view.build(ws)["blocks"][-1]["text"]
     assert text == "Last 7 days: 3 new, 9 refused commands, 1 sent to orch."
 
@@ -491,3 +494,28 @@ def test_a_refusal_goes_to_the_count_with_its_words_and_command(cli, ws, tmp_pat
     said = json.loads(left.read_text(encoding="utf-8"))
     assert said["typed"] == "orch lessons restore …" and len(said["text"]) > 10
     assert "l_older1" not in str(said)
+
+
+def test_reports_that_never_go_out_hold_back_no_other(ws, monkeypatch):
+    from orch import cli_report, diag_report, relay_problems
+
+    from orch_lessons import journal
+
+    for n in range(5):
+        journal.write(ws, "unsent", store.now(), n=1, ref=f"r-{n}")
+    tried = []
+
+    def share(root, ref):
+        tried.append(ref)
+        if ref != "r-4":
+            raise RuntimeError("refused")
+
+    monkeypatch.setattr(cli_report, "_relay_ready", lambda root: True)
+    monkeypatch.setattr(diag_report, "is_kept", lambda path: not str(path).endswith("r-1"))  # deleted
+    monkeypatch.setattr(relay_problems, "share", share)
+    flow._share_saved(ws)
+    assert tried == ["r-0", "r-2", "r-3"]
+    flow._share_saved(ws)
+    assert tried[3:] == ["r-4", "r-0", "r-2"]  # the one tried longest ago comes first
+    flow._share_saved(ws)
+    assert "r-4" not in tried[6:]  # sent once

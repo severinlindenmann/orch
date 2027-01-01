@@ -442,7 +442,7 @@ test('an answer in the layer waits with Undo on its toast before it is sent (ORC
   const wait = fill.indexOf('if (undone) return;'), send = fill.indexOf("act('answer'");
   assert.ok(wait > 0 && send > wait, 'the answer is sent only after the Undo window');
   assert.match(fill, /if \(over\) return; over = true;/, 'an Undo after the window has ended does nothing');
-  assert.match(fill, /if \(b\.textContent === 'Undo'\) b\.remove\(\)/, 'and the toast loses its Undo once the answer goes out');
+  assert.match(fill, /toast\?\.endAction\?\.\(\)/, 'and the toast loses its Undo once the answer goes out');
   assert.match(source, /addEventListener\('pagehide', \(\) => \{ for \(const now of \[\.\.\.liveAskPending\.values\(\)\]\) now\(\); \}\)/, 'leaving the page sends it at once');
 });
 
@@ -887,4 +887,18 @@ test('the fixed line sits under the pane header of a ticket\'s session and is fi
   assert.match(source, /function livePane\([^]*?sess && !sess\.kind && sess\.id \? h\('div', \{className:'live-where'[^]*?hidden:true\}\)/, 'only a ticket\'s pane has the line');
   assert.match(source, /function liveLayerFill\(\) \{\n  liveWhereFill\(/);
   assert.match(source, /target:'_blank', rel:'noopener noreferrer'/);
+});
+
+test('ORCH-6882: full screen opened from a closed panel leaves back to the bar, on a computer and a phone', () => {
+  for (const phone of [false, true]) {
+    for (const from of ['bar', 'side']) {
+      const full = run(L.liveLayerFresh(), [{type:'open', key:'t_1'}, {type:'place', mode:'full', from}], phone);
+      assert.equal(full.mode, 'full');
+      assert.equal(run(full, [{type:'leave-full'}], phone).mode, from);
+      assert.equal(run(full, [{type:'escape'}], phone).mode, from);
+      const kept = store();
+      L.liveLayerWrite(kept, full, 'w');
+      assert.equal(L.liveLayerRead(kept, 'w').back, from, 'a reload keeps the way back');
+    }
+  }
 });

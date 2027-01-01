@@ -291,6 +291,34 @@ def test_the_job_home_keeps_temp_files_off_the_memory_disk_and_caps_workers():
     assert 'cache="$h/.cache"' in home and "ci-cache" not in home and "real_home" not in home
 
 
+@pytest.mark.parametrize("gb,workers", [(4, "2"), (8, "4")])
+def test_a_small_machine_gets_two_test_workers_even_with_one_runner(tmp_path, gb, workers):
+    """ORCH-6860: one runner on 8 cores would start 4 workers, more than a 4 GB machine holds."""
+    home = (ROOT / ".github" / "actions" / "edge-job-home" / "action.yml").read_text()
+    part = home[home.index("n=$(cat /usr/local/orch-edge-runner/count"):home.index('echo "PYTEST_XDIST_AUTO_NUM_WORKERS')]
+    mem = tmp_path / "meminfo"
+    mem.write_text(f"MemTotal:       {gb * 1000 * 1000} kB\n")
+    script = "set -eu\nnproc() { echo 8; }\n" + part.replace("/proc/meminfo", str(mem)).replace(
+        "/usr/local/orch-edge-runner/count", str(tmp_path / "count")) + 'echo "$w"\n'
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == 0 and r.stdout.strip() == workers, r.stderr
+
+
+@pytest.mark.parametrize("n,kb,out", [(1, 4016128, "1362M 1024M"), (1, 8100000, "4838M 1536M"), (3, 4016128, None)])
+def test_a_4_gb_machine_holds_one_runner_and_not_three(tmp_path, n, kb, out):
+    """ORCH-6860: orch edge was shrunk to 4 GB; one runner was refused too (its job services took 1.5 GB)."""
+    setup = (RUNNER / "setup.sh").read_text()
+    part = setup[setup.index("MEM_MB=$(awk"):setup.index("# a running job is never killed")]
+    mem = tmp_path / "meminfo"
+    mem.write_text(f"MemTotal:        {kb} kB\n")
+    script = f'set -euo pipefail\nN={n}\n' + part.replace("/proc/meminfo", str(mem)) + 'echo "$RUN_MAX $USER_MAX"\n'
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    if out is None:
+        assert r.returncode == 1 and "use a lower ORCH_RUNNER_COUNT" in r.stderr
+    else:
+        assert r.returncode == 0 and r.stdout.strip() == out, r.stderr
+
+
 def test_no_workflow_names_the_edge_runner_itself():
     for f in WF.glob("*.yml"):
         for line in f.read_text().splitlines():
@@ -638,11 +666,14 @@ def test_the_release_keepers_test_runs_always_run_on_github_machines():
 
 def test_clock_jobs_get_twice_the_time_on_orch_edge():
     wf = (ROOT / ".github" / "workflows" / "clock.yml").read_text()
-    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 15 || 24 }}" in wf
+    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 22 || 24 }}" in wf
     # the workspace part has 11 minutes on GitHub's machines (ORCH-2427: 4.5-7.2 of 8, one timeout at 8.2), and the
     # add-on suites too (ORCH-4628: 5.4-7.5 of 8, one timeout at 96% of the dashboard suite)
     assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 8 || 16 }}" not in wf
-    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}") == 2
+    # ORCH-6922: a slow GitHub machine ran every add-on suite 2-2.5x longer (about 13 minutes), so that step has 16
+    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}") == 1
+    step = wf.split("- name: Add-on suites", 1)[1].split("- name:", 1)[0]
+    assert "\n        timeout-minutes: 16\n" in step
     assert "timeout-minutes: 8\n" not in wf and "timeout-minutes: 12\n" not in wf
 
 

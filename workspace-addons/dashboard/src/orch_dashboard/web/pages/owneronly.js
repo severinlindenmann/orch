@@ -51,6 +51,7 @@ function ownerGrey(el) {
 // button makes room for one short sentence, a switch keeps showing on or off and gets the sentence behind it.
 const OWNER_SAYS = [
   ['[data-action="start"]', 'Ask the owner to start it.'],
+  ['[data-verb="start-queue"]', 'Ask the owner to start it again.'],  // ORCH-6915: the stopped merge queue
   ['[data-action="switch-here"], [data-key="review-paused-on"]', 'Ask the owner to turn it on.'],
   ['[data-action="queue-switch"], [data-key^="review-switch-"]', 'Only the owner can change this.'],
 ];
@@ -66,10 +67,10 @@ function ownerPaint() {
   if (!ownerOnly.may) return;
   const shown = typeof shownAddon === 'function' && typeof route === 'function' ? shownAddon() : null;  // route(): app.js, the last script (ORCH-5653)
   for (const [sel, op] of OWNER_CONTROLS) if (!ownerMay(ownerOnly.may, op)) document.querySelectorAll(sel).forEach(ownerGrey);
-  for (const [sel, words] of OWNER_SAYS) document.querySelectorAll(sel).forEach(el => ownerSay(el, words));
   document.querySelectorAll('[data-addon-act], [data-addon-prompt]').forEach(el => {
     if (!ownerMay(ownerOnly.may, 'addon.act', {addon:shown, verb:el.dataset.verb})) ownerGrey(el);
   });
+  for (const [sel, words] of OWNER_SAYS) document.querySelectorAll(sel).forEach(el => ownerSay(el, words));
   document.querySelectorAll(OWNER_SETTINGS).forEach(box => {
     box.querySelectorAll(OWNER_FIELDS).forEach(el => { if (!el.matches(OWNER_SETTINGS_OPEN)) ownerGrey(el); });
   });
@@ -102,5 +103,10 @@ function ownerAddonsNote() {
 function ownerSettingsNote() {
   if (!ownerOnly.may) return null;
   return pageNotice({tone:'info', what:'Only the owner can change these settings.', still:'You can look at them and change your own sign-in. Ask the owner for a change.', dataKey:'settings-owner-only'});
+}
+// ORCH-6915: the page of repeats has only the owner's buttons, so one line on top says why they are grey (as Usage and Monitor)
+function ownerRepeatsNote() {
+  if (!ownerOnly.may) return null;
+  return h('div', {className:'banner slim', role:'status', 'data-key':'repeats-owner-only'}, h('p', {}, 'Only the owner can change this page. Ask the owner.'));
 }
 if (typeof module === 'object' && module.exports) module.exports = {ownerMay, OWNER_CONTROLS, OWNER_SETTINGS_OPEN};

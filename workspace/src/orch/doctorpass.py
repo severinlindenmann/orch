@@ -298,7 +298,13 @@ class Probes:
             return list(self.sim["procs"])
         if os.name == "nt":
             return []
-        r = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(
+            ["ps", "-axo", "pid=,ppid=,command="],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
         return drop_forks(r.stdout.splitlines())
 
     def addon_runs(self, name: str) -> bool:

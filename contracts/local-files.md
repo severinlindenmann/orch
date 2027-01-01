@@ -91,7 +91,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   copy.json {folder, since, place}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
                                   §5); its recovery code is in .orch/secrets/sync-copy.json
                                   (run/copy-restoring.json is there only while a restore has not ended: what it put in place, so it can
-                                  be done again); answers.lock: held for the moment an answer is saved
+                                  be done again; run/copy-missing.json: the files it went on without); answers.lock: held for the moment an answer is saved
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
                                   workspace), resident.json {pid, started} (used only while that process started then) and
@@ -144,6 +144,7 @@ live_idle_minutes = 60      # default 60: a live session idle this long, or on a
 live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits > Never more than)
 auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
+helpers_priority = "low"    # default no line = normal: with low, helpers and all they start give way to other programs (macOS utility clamp, Linux nice 10; starts from then on; only a person changes it, ORCH-6863)
 background_load = 1.5       # default 1.5: orch starts no background task while the 1-minute load per processor core is over this
 
 [agents.my-agent]
@@ -194,6 +195,13 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
   open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
   `.orch/run/tend.lock`), with no repeat set up.
+- **A run a restart cut** (ORCH-6868, macOS and Linux): a helper run that began before the computer last started and
+  never ended goes on by itself (`orch run tend`, also `--wakes`), once per run and within 24 hours, also on a repeat and
+  on a ticket with no tasks yet. When the computer shuts down in order, the wrapper leaves
+  `.orch/run/cut/<ticket>.json` `{run, mode, at, idle}`; it counts only after the next start of the computer and goes when the
+  next run on the ticket begins. The next helper on the ticket, whoever starts it, is told to
+  look at what was already done before it repeats anything. Not after a person's Stop, with an open question or a wait, or cut again within 24
+  hours with no task finished since. `tend.json` keeps `cut:<ticket>` `{run, done, at}`.
 - **orch's own passes** (ORCH-5761): while `workflow.dispatcher` is on, `orch run tend` runs by itself (every 5 minutes,
   within a minute for a new ticket that can start), and while a Reviewer switch is on, `orch review tend` does (every
   15 minutes). The background service asks once a minute with `orch run own-passes --from <its name>`; `--repeat
@@ -659,7 +667,7 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 Ticket status display order: open (Backlog), ready (Ready), active (Working), waiting (Waiting), review (Review), done (Done), dropped (Dropped). Only done and dropped are closed.
 Agents requesting done must evidence every check and move to review by default. Humans may mark Done without checklist checks. A workspace can allow agents to finish with [workflow] agents_may_finish = true in .orch/config.toml (default false). With [workflow] reviewer = true (default false) the Reviewer (`orch review tend`, by `agent:reviewer`) moves a ticket in Review to Done for the owner when its linked pull requests are merged with green checks, every task has evidence, no question waits and the change is small by its files; the history line starts "Accepted for you by the Reviewer:" and the owner can send it back (`orch ticket changes`). State: `.orch/run/reviewer.json`.
 
-Separate copies (git worktrees): `<copies folder>/<first 8 of .orch/.local-id>/<ticket id>`, where the copies folder sits NEXT TO the orch home, never inside it (`~/.orch-tool` → `~/.orch-work`; another home `<parent>/.orch-work-<8 hex of its path>`): agents work in copies and are denied the whole orch home (secrets.md, Deny rules). A copy made before 14 Nov 2026 in `<orch home>/worktrees/` is moved there with `git worktree move` at its ticket's next start; branch `orch/<ticket>`, the ticket's `work.folders` names them; the registry `.orch/run/worktrees.json` and `<ws8>/.owner` are local files. The settings `workflow.copies` (off | together | always), `workflow.copies_max` (default: `workspace.auto_max`, at least 3; with the default, the copy of a ticket in waiting or review with no helper on it takes no place, ORCH-6786) and `workflow.copy_setup` (a command orch runs in a new copy) are kept per machine in `<orch home>/copies.json`, never in `.orch/config.toml` (a committed file must not choose a command orch runs). The copy leaves the tracked `.orch/` out (skip-worktree), so ticket files are never committed from a copy.
+Separate copies (git worktrees): `<copies folder>/<first 8 of .orch/.local-id>/<ticket id>`, where the copies folder sits NEXT TO the orch home, never inside it (`~/.orch-tool` → `~/.orch-work`; another home `<parent>/.orch-work-<8 hex of its path>`): agents work in copies and are denied the whole orch home (secrets.md, Deny rules). A copy made before 14 Nov 2026 in `<orch home>/worktrees/` is moved there with `git worktree move` at its ticket's next start; branch `orch/<ticket>`, the ticket's `work.folders` names them; the registry `.orch/run/worktrees.json` and `<ws8>/.owner` are local files. The settings `workflow.copies` (off | together | always), `workflow.copies_max` (default: `workspace.auto_max`, at least 3; with the default, the copy of a ticket in waiting or review with no helper on it takes no place, ORCH-6786; `orch config set workflow.copies_max auto` removes a set number) and `workflow.copy_setup` (a command orch runs in a new copy) are kept per machine in `<orch home>/copies.json`, never in `.orch/config.toml` (a committed file must not choose a command orch runs). The copy leaves the tracked `.orch/` out (skip-worktree), so ticket files are never committed from a copy.
 
 Ticket references live in `refs`. Local file references are stored only in `.orch/local/refs/<ticket id>.json`
 and marked `local: true`. `.orch/local/` is in `.orch/.gitignore` (the team's `.gitignore` is never edited).

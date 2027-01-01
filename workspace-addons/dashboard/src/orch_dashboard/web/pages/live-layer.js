@@ -195,7 +195,7 @@ function liveLayerRead(store, ws = '', first = 'bottom') {
   // ORCH-1661: full screen is kept after a reload too, as every other place; Esc still goes back to where it was
   if (['bar', 'side', 'bottom', 'right', 'full'].includes(saved.mode)) s.mode = saved.mode;
   if (LIVE_PLACES.includes(saved.last)) s.last = saved.last;
-  s.back = s.mode === 'full' && LIVE_PLACES.includes(saved.back) ? saved.back : s.last;
+  s.back = s.mode === 'full' && (LIVE_PLACES.includes(saved.back) || ['bar', 'side'].includes(saved.back)) ? saved.back : s.last;
   for (const k of ['height', 'width']) if (Number.isFinite(saved[k]) && saved[k] > 0) s[k] = Math.round(saved[k]);
   if (Array.isArray(saved.panes)) s.panes = saved.panes.filter((k, i, a) => typeof k === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !k.startsWith(LIVE_BOOT_PRE) && a.indexOf(k) === i).slice(0, LIVE_MAX);
   s.tree = liveTreeSync(saved.tree || liveTreeFrom(s.panes, s.last), s.panes, s.last);  // ORCH-2200: the layout survives a reload
@@ -286,7 +286,9 @@ function liveLayerStep1(s, act, phone = false) {
       return n;
     case 'place':
       if (act.mode === 'bar' || act.mode === 'side') { if (n.mode === 'full') n.back = n.back || n.last; n.mode = act.mode; return n; }
-      if (act.mode === 'full') { if (!n.panes.length) return s; if (n.mode !== 'full') n.back = LIVE_PLACES.includes(n.mode) ? n.mode : liveLayerOpenAt(n, phone); n.mode = 'full'; return n; }
+      if (act.mode === 'full') { if (!n.panes.length) return s; if (n.mode !== 'full') n.back = LIVE_PLACES.includes(n.mode) ? n.mode : liveLayerOpenAt(n, phone);
+        if (act.from === 'bar' || act.from === 'side') n.back = act.from;  // ORCH-6882: it was put away before, so it goes away again
+        n.mode = 'full'; return n; }
       if (!LIVE_PLACES.includes(act.mode)) return s;
       if (!n.panes.length) return s;
       n.mode = phone ? 'bottom' : act.mode;
@@ -299,7 +301,7 @@ function liveLayerStep1(s, act, phone = false) {
       return n;
     case 'leave-full':
       if (n.mode !== 'full') return s;
-      n.mode = phone ? 'bottom' : (LIVE_PLACES.includes(n.back) ? n.back : n.last);
+      n.mode = n.back === 'bar' || n.back === 'side' ? n.back : phone ? 'bottom' : (LIVE_PLACES.includes(n.back) ? n.back : n.last);
       return n;
     case 'min':
       if (n.mode === 'full') n.back = n.back || n.last;
@@ -1110,10 +1112,10 @@ function liveAskItem(box, id, q, i, started = false) {
       liveAskPending.set(slot, () => finish(false));
       liveLayerFill();
       if (had) { liveLayerWant = {id, until:Date.now() + 5000, ask:true}; liveLayerTake(); requestAnimationFrame(liveLayerTake); }
-      toast = window.orch?.toast?.('Answered: ' + text, 'ok', () => { finish(true); liveLayerFill(); });
+      toast = window.orch?.toast?.('Answered: ' + text, 'ok', () => { finish(true); liveLayerFill(); }, {name:text});
     });
     if (undone) return;
-    for (const b of toast?.isConnected ? toast.querySelectorAll('button') : []) if (b.textContent === 'Undo') b.remove();
+    toast?.endAction?.();  // sent: a late Undo would do nothing
     const r = q.lone ? await act('run.send', {ticket:id, text}) : await act('answer', {ticket:id, question:q.id, digest:q.digest, answer:text});
     if (r.ok && q.lone && typeof liveChatNote === 'function') liveChatNote(id, text);  // it shows in the chat at once
     if (r.ok && q.lone) liveAskSaid.set(id, q.text);  // answered: not shown again while the sessions answer still names it
@@ -1195,11 +1197,10 @@ function liveLayerFill() {
     if (!text) now.hidden = true;  // a sign-in in front: no line about the terminal (ORCH-865)
     const lines = live && Array.isArray(live.lines) ? live.lines.join('\n') : '';
     if (pre.textContent !== lines) {
-      const end = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;  // following the end: keep following it
       pre.textContent = lines;
-      if (end) pre.scrollTop = pre.scrollHeight;
     }
     pre.hidden = !lines;
+    window.UI?.stayAtEnd?.(pre);  // ORCH-6874: the last lines show at their newest
     if (typeof liveViewApply === 'function') liveViewApply(body);
     if (typeof liveTermApply === 'function') liveTermApply(body, live);  // the real screen (pages/liveterm.js)
   }
@@ -1348,6 +1349,7 @@ function liveLayerPaint() {
     const shelfFocus = shelves.some(el => el.contains(document.activeElement)) ? document.activeElement : null;
     // motion (draft D): where each pane and the panel were, so they can move from there (pages/live-layer.js liveLayerMove)
     const was = liveLayerMotionBefore(host, where);
+    if (typeof liveChatPlacesKeep === 'function') liveChatPlacesKeep(host);  // who scrolled up in a chat keeps their place (ORCH-6874)
     host.replaceChildren(...[liveLayerTree(s, where)].filter(Boolean), ...(keepBar ? [keepBar] : []));
     liveShelfKeep(shelves, host);
     if (typeof mountOneChat === 'function') mountOneChat(host);
@@ -1379,6 +1381,7 @@ function liveLayerPaint() {
   liveLayerPad();
   if (typeof mountOneChat === 'function') mountOneChat(host);
   liveLayerFill();
+  if (typeof liveChatPlacesDone === 'function') liveChatPlacesDone();
   if (typeof resultsFillAll === 'function') resultsFillAll(host);  // the Results shelf of each pane
   window.liveStartMount?.();  // the Start choice of a pane with no helper (pages/live-start.js)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse();  // the helper's browser, small and live (ORCH-1494)
@@ -1451,7 +1454,7 @@ function liveLayerInert(on) {
   const dock = document.getElementById('live-dock');
   for (const el of document.querySelectorAll('body > *, .shell > *, .shell-body > *')) {  // .shell > *: the side menu too (ORCH-1360)
     if (on) {
-      if (el.inert || (dock && el.contains(dock)) || el.matches('script, dialog, [aria-live], [role=status], [role=alert]')) continue;
+      if (el.inert || (dock && el.contains(dock)) || el.matches('script, dialog, #ui-toasts, #ui-toast-say, [aria-live], [role=status], [role=alert]')) continue;
       el.inert = true;
       el.dataset.liveInert = '';
     } else if (el.hasAttribute('data-live-inert')) {
@@ -1568,7 +1571,7 @@ window.LiveLayer = {
     if (liveLayerModel().panes.includes(key)) liveLayerPaint(); else this.open(key);
     document.querySelector('#live-dock ' + liveSel(key, 'pane-starting-again'))?.focus({preventScroll:true});
   },
-  place(mode) { liveLayerDo({type:'place', mode}); },
+  place(mode, from) { liveLayerDo({type:'place', mode, from}); },
   beside(key) { const id = liveLayerSession(key)?.id || key; liveLayerFromTile(id); liveLayerDo({type:liveLayerPhone() ? 'open' : 'beside', key:id}); },  // a wall tile's Add beside
   pin(key) { return liveLayerPin(liveLayerSession(key)?.id || key); },
   get mode() { return liveLayerAt(liveLayerModel()); },

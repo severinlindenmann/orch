@@ -13,6 +13,9 @@ name: clock
 # out once at 8.2 (run 46926419774), so it has 11 now.
 # The factory-dashboard part took 5.4-7.5 of its 8 minutes (16-20 Dec) and timed out at 96% of the dashboard suite
 # (run 50607936692, ORCH-4628), so the add-on suites have 11 too.
+# ORCH-6922: one slow GitHub machine ran every suite of the rest part 2-2.5x longer than usual (pull-requests 312 s for
+# 130 s) and the add-on suites hit 11 minutes with no test failing (run 53003533882); they need about 13 there, so the
+# step has 16 and the job 22.
 on:
   workflow_call:
     inputs:
@@ -48,7 +51,7 @@ jobs:
     runs-on: ${{ matrix.machine }}
     # orch edge gives each job 2 test workers (8 cores shared by 3 runners): about twice GitHub's time (22 Nov: the
     # workspace part took 6.5-7.6 of its 8 minutes there with orch edge to itself, and timed out under more load)
-    timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 15 || 24 }}
+    timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 22 || 24 }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/edge-job-home
@@ -97,7 +100,7 @@ jobs:
         run: ../../scripts/at-clock.sh "${{ matrix.at }}" node --test tests/*.test.js ../../workspace/src/orch_ui/tests/*.test.mjs
       - name: Add-on suites
         if: ${{ !cancelled() }}
-        timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}
+        timeout-minutes: 16
         run: |
           failed=""
           # Left out here only, each for a reason of the fake clock, not of the code (they run in addons.yml):

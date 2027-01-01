@@ -313,10 +313,10 @@ WAITING_NO_REASON = (
 
 
 PROMISED = (
-    "If your person promised to send you something: "
+    "Only if your person promised to send you something: "
     'orch ask {key} "Please send what you promised here" --option "I sent it" --option "I cannot send it" '
     '--recommend "I sent it" (it stays on their Home, and their answer starts you again; '
-    "name the thing in the question). "
+    "name the thing in the question)."
 )
 
 
@@ -340,11 +340,13 @@ def _check_waits_on_something(root: Path, ticket: dict) -> None:
     from orch import watch  # it imports tickets
 
     tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
-    raise Refused(
-        watch.waiting_hint(root, ticket)
-        + _promise_hint(root, ticket)
-        + WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>", time=tomorrow)
+    # the reason first: a helper acts on what it reads first, and problem reports keep only the start
+    said = (
+        WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>", time=tomorrow),
+        watch.waiting_hint(root, ticket),
+        _promise_hint(root, ticket),
     )
+    raise Refused(" ".join(part.strip() for part in said if part))
 
 
 AGENT_FINISH_TEXT = "finished by the helper (helpers may finish is on)"

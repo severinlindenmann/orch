@@ -2431,7 +2431,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 .composer-pill.composer-row .composer-line{align-items:center}
 .composer-pill.composer-row .composer-line textarea{min-height:40px;padding:9px 16px;border-radius:20px;resize:none;line-height:20px}
 .composer-pill.composer-row .composer-line>.btn{min-height:40px;border-radius:20px;padding:0 16px}
-.composer-pill.composer-row .composer-line>.btn:not([type=submit]){width:40px;padding:0;justify-content:center}
+.composer-pill.composer-row .composer-line>.btn:not([type=submit],[data-composer-stop]){width:40px;padding:0;justify-content:center}
 .status-word{white-space:nowrap;font-size:12px;line-height:16px;color:var(--text-muted)}
 .status-word.warn{color:var(--warning)}
 .info-row .btn.sm{margin-top:var(--s1)}
@@ -3192,6 +3192,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .flow-value{font-size:var(--fs-4);line-height:var(--s5);font-weight:600;font-variant-numeric:tabular-nums}
 .flow-stage.t-warn .flow-value{color:var(--warning)}.flow-stage.t-bad .flow-value{color:var(--danger)}.flow-stage.t-good .flow-value{color:var(--success)}
 .flow-text{font-size:var(--fs-1);line-height:var(--s4);color:var(--text-faint)}
+.flow-stage>.btn{justify-self:start}
 .flow-items{display:flex;flex-wrap:wrap;gap:var(--s1)}
 .flow-chip{min-height:var(--s5);font-family:var(--font-mono);text-decoration:none}
 a.flow-chip:hover{border-color:var(--border-strong);text-decoration:underline}
@@ -4212,6 +4213,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-ticket h3{margin:0;font-size:var(--fs-body);font-weight:500}
 .mon-ticket h3 a{display:inline-block;max-width:100%;padding-block:var(--s1);vertical-align:top}
 .mon-ticket p{margin:0}
+.mon-ticket>.btn{align-self:start}
 .mon-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);grid-column:1 / -1}
 .mon-feed{display:grid}
 .mon-feed .list-row{align-items:flex-start;gap:var(--s3)}

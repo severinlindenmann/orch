@@ -973,6 +973,7 @@ const OrchBlocks = (() => {
         const box = el('div', 'flow-stage' + (st.active ? ' active' : '') + (st.tone && st.tone !== 'neutral' ? ' t-' + tone(st.tone) : ''));
         const h = el('div', 'flow-head'); h.append(el('span', 'meta', st.label), el('strong', 'flow-value', st.value)); box.append(h);
         if (st.text) box.append(el('span', 'flow-text', st.text));
+        const go = st.button && rowButton(st.button); if (go) box.append(go);
         const items = arr(st.items);
         if (items.length) {
           const chips = el('div', 'flow-items');
@@ -1331,7 +1332,9 @@ const OrchBlocks = (() => {
     for (const m of metas) end.append(el('span', 'meta', m));
     line.append(sub, end); li.append(line);
     const box = el('span', 'mrow-acts');
-    const vis = first ? rowButton(first, 'mrow-main') : null;
+    let vis = first ? rowButton(first, 'mrow-main') : null;
+    // The row's button opens the link; Copy link is in the menu (ORCH-6888)
+    if (vis) { vis = openFirst(vis)[0]; if (/-open$/.test(String(vis.dataset.native))) vis.className = 'btn outline sm mrow-main'; }
     if (vis) { vis.dataset.fkey = keyOf(vis, 'main'); box.append(vis); }
     const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';

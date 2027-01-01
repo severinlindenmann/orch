@@ -111,3 +111,11 @@ test('the page part waits for chat.js and is wired after helperchats.js', () => 
   const server = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/server.py'), 'utf8');
   assert.match(server, /\|chatlive\|/);
 });
+
+test('ORCH-6911: a step cut off by Stop does not go on as Working', () => {
+  const msgs = [{id:'m1', by:'you', at:at(0)}], steps = [step('a', 1, 3), step('b', 3)];
+  assert.equal(W.clwWork(msgs, steps, false, T0 + 60000).live.state, 'live');
+  const work = W.clwWork(msgs, steps, false, T0 + 60000, true).live;
+  assert.equal(work.state, 'stopped');
+  assert.equal(work.steps[1].state, 'stopped');
+});

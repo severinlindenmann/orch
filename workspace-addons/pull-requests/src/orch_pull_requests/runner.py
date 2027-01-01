@@ -2721,7 +2721,7 @@ class Runner:
         made (ORCH-6264): it stays in line with `card_head` until make_cards gets the card made."""
         said = self.owner_card(e)
         if said is not None:
-            self.finish(e, OUT, line + said, "owner merges")
+            self.finish(e, OUT, line + said, "owner merges", for_card=True)
             return
         first = not e.get("card_head")
         why = "its queue group was green; GitHub did not answer for its Merge card, the queue tries again"
@@ -2760,7 +2760,7 @@ class Runner:
             made = _card_at(self.root, u, head)  # written although the call failed: never a second one
             if made:
                 line = f"{r['card_line']}a person merges it with the Merge card on {made}."
-                self.finish(e, OUT, line, "owner merges")
+                self.finish(e, OUT, line, "owner merges", for_card=True)
             else:
                 self.say_card(e, r["card_line"])
 
@@ -2885,11 +2885,11 @@ class Runner:
             store.back_to_front(self.root, back, f"waits again: {why}", not_before=self.clock() + PAUSE_SECS)
 
     # -- the ticket --------------------------------------------------------------------------------------
-    def finish(self, e: dict, state: str, line: str, status: str) -> None:
+    def finish(self, e: dict, state: str, line: str, status: str, for_card: bool = False) -> None:
         if state == OUT and self.asked_out(e["url"]):  # it leaves as asked: no helper is woken for it
             self.settle(e, ASKED, f"{e['url']} was taken out of the merge queue", "")
             return
-        extra = {}
+        extra = {"for_card": True} if for_card else {}  # left for its Merge card (click.put_back)
         if (
             state == OUT and status not in NO_WAKE and e.get("head")
         ):  # sent back: the page says so (ORCH-6599)
@@ -3572,7 +3572,7 @@ def _says_merge(q: dict) -> bool:
 
 
 def approved_merges(root: Path) -> dict[str, dict] | None:
-    """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
+    """{pull request key: {card, head, by, ticket, at}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
     a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge, and at the
@@ -3623,6 +3623,7 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
                     "head": str(head),
                     "by": by,
                     "ticket": str(t.get("id") or ""),
+                    "at": at,
                 }
             heard(k, at, said)
     return {k: said for k, (_, said) in newest.items() if said}
