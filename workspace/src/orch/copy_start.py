@@ -27,12 +27,22 @@ def before(root: Path, ticket: str, project: str) -> tuple[Path | None, str | No
     return None, start, [old] if old else []
 
 
+def current_branch(folder: Path) -> str | None:
+    """The branch the person's own folder is on, when origin has it. None: no branch, or one only here."""
+    rc, branch, _ = safegit.run(["symbolic-ref", "-q", "--short", "HEAD"], folder, read_only=True)
+    if rc != 0 or not branch:
+        return None
+    ref = f"refs/remotes/origin/{branch}"
+    return (
+        branch if safegit.run(["show-ref", "--verify", "-q", ref], folder, read_only=True)[0] == 0 else None
+    )
+
+
 def newest(top: Path, project: str) -> tuple[str | None, str]:
     """ORCH-6850: (the commit a new copy of the project at `top` starts from, "" or a note that it may be
-    old). The same rule as for a spare computer (spare_ticket.new_start): the newest of the branch the folder
-    is on, else of origin's default branch, so no commit that is only in the person's folder gets into a
-    copy. With origin out of reach the last fetched one is used. (None, ""): no origin, as the folder is."""
-    from orch import spare_ticket
+    old): the newest of the branch the folder is on, else of origin's default branch, so no commit that is
+    only in the person's folder gets into a copy. With origin out of reach the last fetched one is used.
+    (None, ""): no origin, as the folder is."""
 
     def git(*args: str) -> str:
         rc, out, _ = worktrees._git(list(args), top, read_only=True)
@@ -40,7 +50,7 @@ def newest(top: Path, project: str) -> tuple[str | None, str]:
 
     if not git("config", "--get", "remote.origin.url"):
         return None, ""
-    current = spare_ticket.current_branch(top)
+    current = current_branch(top)
     until = time.monotonic() + FETCH_S
     for branch in filter(None, (current, "HEAD")):
         left = until - time.monotonic()

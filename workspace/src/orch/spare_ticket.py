@@ -134,9 +134,9 @@ def _git(folder: Path, *args: str) -> str:
 
 def new_start(top: Path, tid: str, base: str | None) -> str | None:
     """The commit a new copy starts at, so that it never holds a commit that is only in the person's folder
-    (a push would publish it): the newest of `base`, else of the branch the folder is on, else of origin's
-    default branch. None: as the folder is (the ticket's branch is there from an earlier run, there is no
-    origin, or origin is out of reach and the folder has no commit of its own)."""
+    (a push would publish it): the newest of `base`, else of origin's default branch. None: as the folder is
+    (the ticket's branch is there from an earlier run, there is no origin, or origin is out of reach and the
+    folder has no commit of its own)."""
 
     def git(*args: str) -> tuple[int, str]:
         rc, out, _ = safegit.run(list(args), top, read_only=True)
@@ -146,15 +146,12 @@ def new_start(top: Path, tid: str, base: str | None) -> str | None:
         return None
     if git("config", "--get", "remote.origin.url")[0] != 0:
         return None  # nothing can be pushed from here
-    for branch in [base] if base else [current_branch(top), "HEAD"]:
-        if not branch:
-            continue
-        rc, err = safegit.origin("fetch", branch, top)
-        if rc == 0:
-            ref = safegit.ORIGIN_HEAD if branch == "HEAD" else f"refs/remotes/origin/{branch}"
-            return _git(top, "rev-parse", "--verify", ref).strip()
-        if base:
-            raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")
+    rc, err = safegit.origin("fetch", base or "HEAD", top)
+    if rc == 0:
+        ref = f"refs/remotes/origin/{base}" if base else safegit.ORIGIN_HEAD
+        return _git(top, "rev-parse", "--verify", ref).strip()
+    if base:
+        raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")
     if not _git(top, "log", "-n1", "--format=%H", "HEAD", "--not", "--remotes=origin").strip():
         return None
     raise Refused(
@@ -178,40 +175,25 @@ def own_copy(root: Path, tid: str, project: str | None, base: str | None = None)
     return worktrees.work_dir(entry)
 
 
-def current_branch(folder: Path) -> str | None:
-    """The branch the person's own folder is on, when origin has it: what an empty Branch means. None (no
-    branch, or one that is only here): the work starts from the folder's own commit."""
-    rc, branch, _ = safegit.run(["symbolic-ref", "-q", "--short", "HEAD"], folder, read_only=True)
-    if rc != 0 or not branch:
-        return None
-    ref = f"refs/remotes/origin/{branch}"
-    return (
-        branch if safegit.run(["show-ref", "--verify", "-q", ref], folder, read_only=True)[0] == 0 else None
-    )
-
-
-def from_current(root: Path, folder: Path, project: str | None) -> str | None:
-    """No branch was chosen: the copy starts from the newest commit of the one the person's folder is on,
-    and the pull request goes into it. None when that cannot be, or the copy has work from before (nobody
-    knows which branch that was for): it starts as it is, and it goes into the default branch."""
-    branch = current_branch(root / project if project and worktrees.several_projects(root) else root)
-    if branch:
-        with contextlib.suppress(Refused):  # gone from origin, say: the fetch does not work
-            if from_base(folder, branch):
-                return branch
-    say("no branch is chosen, and the current one could not be used: the work starts from the copy as it is.")
-    return None
+def from_default(folder: Path) -> None:
+    """No branch was chosen: the copy starts from the newest commit of origin's default branch, and the pull
+    request goes into that. A copy with work of its own, or no answer from origin: it starts as it is."""
+    with contextlib.suppress(Refused):  # no origin, or out of reach
+        if from_base(folder, "HEAD"):
+            return
+    say("no branch is chosen, and the default one could not be used: the work starts from the copy as it is.")
 
 
 def from_base(folder: Path, base: str) -> bool:
-    """The copy starts from the newest commit of `base` on origin: the person's own folder may be days behind.
-    A copy with work of its own keeps it as it is (False)."""
+    """The copy starts from the newest commit of `base` on origin ("HEAD": origin's default branch): the
+    person's own folder may be days behind. A copy with work of its own keeps it as it is (False)."""
     rc, err = safegit.origin("fetch", base, folder)
     if rc != 0:
         raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")
-    if _git(folder, "rev-list", "--count", f"origin/{base}..HEAD").strip() != "0":
+    ref = safegit.ORIGIN_HEAD if base == "HEAD" else f"origin/{base}"
+    if _git(folder, "rev-list", "--count", f"{ref}..HEAD").strip() != "0":
         return False
-    rc, _, err = safegit.run(["merge", "-q", "--ff-only", f"origin/{base}"], folder)
+    rc, _, err = safegit.run(["merge", "-q", "--ff-only", ref], folder)
     if rc != 0:
         raise Refused(f"The copy could not be brought to the newest {base} ({err.strip()[-200:]}).")
     return True
@@ -410,9 +392,10 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
         sandbox.say_started(root, tid, rec["run"], elsewhere=True)
         folder = own_copy(root, tid, job.project, job.base)
-        base = job.base or from_current(root, folder, job.project)
         if job.base:
             from_base(folder, job.base)
+        else:
+            from_default(folder)
         secrets_in = {}
         if job.key:
             secrets_in[job.key[0]] = sign_in(root, rec["run"], tid, job.key[1])
@@ -435,7 +418,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
             _hold(root, tid, folder, what, held)
         looked = True
         if push and not what:
-            url = pull_request(folder, got.get("out"), base)
+            url = pull_request(folder, got.get("out"), job.base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (
             url or (f"its commits are in {folder}" if made else "it made no commits")

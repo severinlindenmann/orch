@@ -15,7 +15,18 @@ from pathlib import Path
 import pytest
 from test_spare import SSH
 
-from orch import autoreview, config, dispatcher, reviewer, runs, spare, spare_ticket, tickets, worktrees
+from orch import (
+    autoreview,
+    config,
+    copy_start,
+    dispatcher,
+    reviewer,
+    runs,
+    spare,
+    spare_ticket,
+    tickets,
+    worktrees,
+)
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(
@@ -222,28 +233,41 @@ def test_a_key_in_the_job_is_not_sent(world, monkeypatch, capsys):
     assert "looks like a key" in capsys.readouterr().err
 
 
-def test_an_empty_branch_is_the_folders_own_when_origin_has_it(world):
+def test_a_local_copy_follows_the_folders_branch_only_when_origin_has_it(world):
     _, proj, _, _ = world
-    assert spare_ticket.current_branch(proj) == "main"
+    assert copy_start.current_branch(proj) == "main"
 
     git(proj, "checkout", "-q", "-b", "only-here")
-    assert spare_ticket.current_branch(proj) is None
+    assert copy_start.current_branch(proj) is None
     git(proj, "checkout", "-q", "--detach")
-    assert spare_ticket.current_branch(proj) is None
+    assert copy_start.current_branch(proj) is None
 
 
-def test_without_a_branch_a_start_is_never_refused_and_older_work_is_not_redirected(world, monkeypatch):
+@pytest.mark.parametrize("copy", ["new", "from-an-earlier-run"])
+def test_an_empty_branch_starts_from_the_newest_default_branch(world, monkeypatch, tmp_path, copy):
     fake, proj, origin, tid = world
     git(proj, "checkout", "-q", "-b", "side")
+    (proj / "side.txt").write_text("s\n")
+    git(proj, "add", "side.txt")
+    git(proj, "commit", "-qm", "side")
     git(proj, "push", "-q", "origin", "side")
-    git(origin, "branch", "-D", "side")  # merged and deleted there; nobody pruned here
+    if copy == "from-an-earlier-run":
+        git(proj, "branch", f"orch/{tid}", "main")
+    other = tmp_path / "other"  # somebody else's push: the folder is behind origin
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "config", "user.name", "Other")
+    git(other, "config", "user.email", "other@example.invalid")
+    (other / "newer.txt").write_text("n\n")
+    git(other, "add", "newer.txt")
+    git(other, "commit", "-qm", "newer")
+    git(other, "push", "-q", "origin", "main")
 
     assert start(world, monkeypatch, "--push") == 0
-    assert "--base" not in (fake / "gh.log").read_text().splitlines()
 
-    git(proj, "push", "-q", "origin", "side")
-    folder = spare_ticket.own_copy(proj, tid, None)  # it has the first session's commit
-    assert spare_ticket.from_current(proj, folder, "no-such-project") is None
+    branch = git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads/orch")
+    files = git(origin, "ls-tree", "--name-only", branch).split()
+    assert {"work.txt", "newer.txt"} <= set(files) and "side.txt" not in files
+    assert "--base" not in (fake / "gh.log").read_text().splitlines()  # it goes into the default branch
 
 
 @pytest.mark.parametrize("how", ["chosen", "current", "only-here"])
