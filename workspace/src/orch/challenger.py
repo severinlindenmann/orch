@@ -264,23 +264,28 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff, head_of=_gh_head) -> dict
     art: list[str] = []
     missing: list[str] = []
     paths: list[str] = []
+    read: dict[str, str] = {}  # each hash is taken before the secret scan; only these bytes are sent
     picks = picked_drafts(root, ticket)[:PICKS_MAX]
     for p in pics["results"][: PICTURES_MAX - len(picks)]:
         path = pictures._resolve(root, ticket, p["ref"])
         if path is not None and path.is_file() and path.suffix.lower() in pictures.IMAGES:
+            was = _file_hash(path)
             if _picture_has_secret(path, root):
                 art.append(f"- picture held back (it looks like it shows a secret): {p['name']}")
                 continue
             paths.append(str(path))
+            read[_place(root, path)] = was
             art.append(f"- picture {len(paths)}: {p['name']} ({p.get('title') or 'no title'}; "
                        f"{p.get('width') or '?'} px wide)")  # fmt: skip
         else:
             art.append(f"- result file (not attached): {p['name']} ({p.get('title') or 'no title'})")
     for d in picks:  # the look the work must match (ORCH-4329 replay: "matches draft X" was never seen)
+        was = _file_hash(d["path"])
         if _picture_has_secret(d["path"], root):
             art.append(f"- picked draft held back (it looks like it shows a secret): {d['title']}")
             continue
         paths.append(str(d["path"]))
+        read[_place(root, d["path"])] = was
         asked = f"; changes the person asked for: {d['changes']}" if d["changes"] else ""
         art.append(
             f"- picture {len(paths)}: the draft the person picked on {d['key']} ({d['title']}{asked}). "
@@ -318,7 +323,6 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff, head_of=_gh_head) -> dict
         diff += f"\n--- pull request {url} ---\n{d}"
     runs: list[str] = []
     files: list[str] = []
-    read = {_place(root, Path(p)): _file_hash(Path(p)) for p in paths}
     for _c, e in _evidence(ticket):
         t = e.get("type")
         if t == "command":
@@ -376,6 +380,7 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff, head_of=_gh_head) -> dict
     return {
         "text": text,
         "pictures": paths,
+        "picture_hashes": [read[_place(root, Path(p))] for p in paths],
         "model": model_for(root, ticket, pics, diff),
         "parts": parts,
         "cut": cut,
@@ -442,12 +447,20 @@ def run_commands(cmds: list[list[str]], b: dict) -> tuple[str, dict | None, list
     with tempfile.TemporaryDirectory(prefix="orch-challenger-") as d:
         pfile = Path(d) / "prompt.md"
         pfile.write_text(b["text"], encoding="utf-8")
+        pics: list[str] = []
+        for i, (p, want) in enumerate(zip(b["pictures"], b["picture_hashes"], strict=True), 1):
+            copy = Path(d) / f"picture-{i}{Path(p).suffix.lower()}"  # the call reads these, not the originals
+            with contextlib.suppress(OSError):
+                copy.write_bytes(Path(p).read_bytes())
+            if not want or _file_hash(copy) != want:
+                return "", None, [f"picture {i} changed while it was read"]
+            pics.append(str(copy))
         work = Path(d) / "empty"
         work.mkdir()
         for argv in cmds:
             name = Path(argv[0]).name
             by_file = any("{prompt}" in a for a in argv)
-            full = _argv(argv, pfile, b["model"], b["pictures"])
+            full = _argv(argv, pfile, b["model"], pics)
             try:
                 r = subprocess.run(  # noqa: S603 - the person's configured command
                     full,

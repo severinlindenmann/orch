@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 from test_challenger import AGENT, PR, _ticket
 
@@ -203,6 +205,21 @@ def test_an_accept_needs_the_commit_and_the_files_it_read(proj, run, new_ticket,
     assert challenger.same_work(proj, {**t, "challenge": {}}, [fact]) is False
     moving = iter("abcd")  # a commit came in while the diff was read
     assert challenger.bundle(proj, t, lambda u: "+ code", lambda u: next(moving))["heads"] == {}
+
+
+def test_the_call_gets_a_copy_of_the_picture_that_was_scanned(tmp_path):
+    shot = tmp_path / "shot.PNG"
+    shot.write_bytes(b"scanned")
+    code = "import json,sys; d=open(sys.argv[1],'rb').read().decode(); print(json.dumps({'parts': "
+    code += "[{'part': 'a', 'verdict': 'seen', 'quote': d + sys.argv[1]}], 'line': ''}))"
+    cmds = [[sys.executable, "-c", code, "{pictures}"]]
+    b = {"text": "t", "model": "m", "parts": ["a"], "pictures": [str(shot)],
+         "picture_hashes": [challenger._file_hash(shot)]}  # fmt: skip
+    _name, v, failed = challenger.run_commands(cmds, b)
+    assert failed == [] and v["parts"][0]["quote"].startswith("scanned")
+    assert str(shot) not in v["parts"][0]["quote"]
+    shot.write_bytes(b"swapped")
+    assert challenger.run_commands(cmds, b) == ("", None, ["picture 1 changed while it was read"])
 
 
 def test_triage_with_points_leaves_changed_work_to_the_person(proj, run, new_ticket, on):
