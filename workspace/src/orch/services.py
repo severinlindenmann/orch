@@ -852,6 +852,14 @@ def _heartbeat(root: Path, name: str) -> bool:
     return -5 <= age <= HEARTBEAT_MAX_S
 
 
+def up(root: Path, names: list[str]) -> set[str]:
+    """Those of these background add-ons of this workspace that run now, as workspace_rows counts (listed, or
+    a fresh heartbeat). Cheap: no add-on is asked and nothing is noted. For a caller with an older answer."""
+    root = root.resolve()
+    mine = {e["addon"] for e in running() if e["workspace"] == str(root)}
+    return {n for n in names if n in mine or _heartbeat(root, n)}
+
+
 def workspace_rows(root: Path) -> list[dict]:
     """One row per active background add-on here: {addon, name, running, since, last_seen, pid?, url?}.
     `last_seen` is the last time it was seen running (kept in .orch/run/last-seen.json)."""

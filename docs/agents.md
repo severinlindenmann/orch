@@ -206,6 +206,7 @@ $ orch run stop <id>
   queued and goes in when it is ready. `--agent <name>` uses another agent for this run.
 - `run attach` shows the agent's live screen (a tmux session; on Windows orch's own terminal). `--watch` only watches. Detach with Ctrl+B then D; the agent keeps working.
 - `run interrupt` stops only the current step (like pressing Esc in the agent); the session stays and waits for your next message.
+  An agent that works one turn at a time has no step to stop alone: its run ends, and your next message starts it again.
 - `run stop` ends the session. The work done so far stays on the ticket, and the conversation stays in the ticket's History.
 - Sessions without a ticket (empty helper, chat helper, plain terminal, Manager) have the same two: `orch session stop <kind>` and `orch session end <kind>`.
 - Add-ons (automation, Focus, the phone) start work through the same `orch run start`, so there is never a second agent on a ticket.

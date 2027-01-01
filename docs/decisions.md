@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-31 (ORCH-6913, owner yes to points 1 and 12 of the Friday proposals): **a person's Do it starts the helper at
+  once, also without Automation, and a workspace that is asked in a group is asked under Needs you.** Its person answers
+  there, no helper starts for it, and the workspace that asked no longer lists that question as its own.
 - 2026-12-31 (ORCH-6914, owner on ORCH-6907, points 13 to 15): **a group takes the files a single workspace takes, a
   push from a group is titled `<writer> in “<group>”`, and a group shows a workspace you know under your own name for
   it.** Your name for it stays on your side and is never sent; the push carries names, never a member's words.
@@ -767,3 +770,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its rules, skills and docs.** orch hands it to that space's helpers in the start text and links nothing into a tool's
   skill folder; it uses only a folder it made and remembered. The space's rules win over the workspace's, never give a
   permission; a workspace skill wins a name clash. It sorts, it does not lock.
+- 2026-12-31 (ORCH-6634, owner's yes on the list proposals-1-jan, points 28, 29, 31, 32, 35): **workspaces that work
+  together.** The admin's link is the trust basis for a group's writer too: its first line is let in like a direct first
+  message (RP3 A), only when the guarded copy of the list says this workspace takes its texts and has that key. Messages
+  that waited while the workspace was linked again go out under the new link, sealed again only if our own key sealed them.
+  A ticket that waits on a removed workspace asks its person at once. A new device reads the questions still open. An
+  invited workspace sees its own group lines as "You".

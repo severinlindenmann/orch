@@ -214,7 +214,8 @@ def ask(root, order, n, ws, items, by, pictures=True):
             orchcli.call(root, "ticket", "summary", sid, text["line"], write=True, by=by)
             for check in text["checks"]:
                 orchcli.call(root, "check", "add", sid, check, write=True, by=by)
-            orchcli.call(root, "ask", sid, QUESTION, write=True, by=by)
+            # theirs to answer: it is not on this person's own list
+            orchcli.call(root, "ask", sid, QUESTION, "--for-workspace", ws, write=True, by=by)
             for name, data in files:
                 att = orchcli.call(
                     root, "ticket", "attach", sid, f"--name={name.rsplit('/', 1)[-1]}",
@@ -395,11 +396,11 @@ def view(root, tickets, order, n, name_of, outbox=None):
         replies = []
         q = next((x for x in t.get("questions") or [] if x.get("kind") is None), None)
         if q and q.get("answer") is not None:
-            helper = authority.who(q).startswith("agent:")
             when = next(
                 (h.get("at") for h in history if h.get("text") == f"Answered {q['id']}: {q['answer']}"), None
             )
-            replies.append(_reply(q["answer"], when, "helper" if helper else "person", name))
+            # their orch does not say whether a person or a helper there answered: the page names the workspace
+            replies.append(_reply(q["answer"], when, "workspace", name))
         for h in (
             history
         ):  # the other side's group texts: their history lines are `Group: <text>` by agent:<their name>

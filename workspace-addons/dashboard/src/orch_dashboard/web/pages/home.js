@@ -232,7 +232,8 @@ function listRow(key, title, meta, action, attrs = {}) {
 function shortQuestion(text) {
   // "e.g." and "i.e." end no sentence
   const said = String(text || '');
-  let first = said.split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
+  // a Factory stop names what to decide in its second sentence (ORCH-6913): without it every stop of a stage reads the same
+  let first = (/^Stop at [^.?]{1,40}\. Decide: [^.?(\n]+/.exec(said) || [])[0]?.trim() || said.split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
   // ORCH-6418: a quote is never cut in its middle: the words before it say what is asked, else the whole quote stays
   if (first.split('"').length % 2 === 0) {
     const at = first.lastIndexOf('"'), before = first.slice(0, at).trim().replace(/:$/, ''), end = said.indexOf('"', at + 1);
@@ -250,10 +251,13 @@ function changeRow(t) {
   return listRow('change-' + t.id, [window.DashHelpers.keyTag(t, h), clean(t.title)], t.bring_back?.empty ? 'No changes to apply' : 'Apply the changes?', action);
 }
 // One group per ticket; a single question asked the same way (same words, same choices) on several tickets is one group.
+// ORCH-6972: the backup's question about one missing ticket (Leave deleted | OK) stands in Needs you, not at the foot.
+// It is not a card of Review, so Home adds it to its own number, as it does the Spaces' rows.
+const isAskRow = row => row?.kind === 'sync:deleted' && needActs(row).length > 1;
 function homeNeeds(rows) {
   const groups = new Map(), out = [], byQuestion = new Map();
   for (const row of rows) {
-    const key = isHelperRow(row) ? row.id : isFactoryDraftRow(row) ? 'draft:' + row.ticket : row.ticket || row.id;  // work that stopped never hides behind a question of its ticket
+    const key = isHelperRow(row) || isAskRow(row) ? row.id : isFactoryDraftRow(row) ? 'draft:' + row.ticket : row.ticket || row.id;  // work that stopped never hides behind a question of its ticket
     if (!groups.has(key)) groups.set(key, {row, count:0, same:[], asked:0});
     const g = groups.get(key);
     if (g.row !== row && !g.row.answer?.question && row.answer?.question && !isHelperRow(g.row)) g.row = row;  // a question leads its ticket's row
@@ -654,15 +658,29 @@ function needItemRow(id, tone, icon, title, t, side, fact) {
 // answer); the others open on Review with what will happen (R2.4, R7.3). Short: together they fit beside the question.
 const HERE_CHOICES = 3, HERE_LETTERS = 60;
 const answersHere = options => options.length >= 1 && options.length <= HERE_CHOICES && options.reduce((n, o) => n + clean(o).length, 0) <= HERE_LETTERS;
+// "Online booking page · Printshop was asked, no answer yet" (ORCH-6913): a sub-ticket put its question to another workspace
+// (asked_of), which this person does not answer; it stands on their own decision's row instead. '' when none is open.
+function askedThere(t) {
+  const names = [...new Set(tickets().filter(x => x.parent === t.id && !['done', 'dropped'].includes(x.status))
+    .flatMap(x => questions(x)).filter(q => q.asked_of?.name).map(q => clean(q.asked_of.name)))];
+  return names.length ? clean(t.title) + ' · ' + names.join(' and ') + (names.length === 1 ? ' was' : ' were') + ' asked, no answer yet' : '';
+}
 function needQuestionRow(item, fill) {
   const t = ticketOf(item.ticket), q = array(t?.questions).find(x => x.id === item.question);
   if (!t || !q) return null;
   const id = 'core:q:' + t.id + ':' + q.id, card = reviewCardOf(id), options = array(q.options);
+  // ORCH-6913: another workspace asks this one in a group: who and about what, and Answer opens that group's page
+  if (q.kind === 'relay:question' && q.request) {
+    const open = !snapshot && array(state.groups?.joined).some(g => g?.id === q.request.group && g.asks);
+    return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.request.said)), t,
+      h('a', {className:'btn outline sm', href:open ? '#chat/' + q.request.group : href(t.id), 'data-key':'need-open-' + id}, 'Answer'),
+      clean(q.request.who) + ' asks · ' + clean(t.title).replace(/^Your view: (.+?)(?: · [^·]*)?$/, '$1'));
+  }
   const here = !snapshot && card?.one_tap === true && answersHere(options);
   const side = here ? h('div', {'data-question':q.id, 'data-ticket':t.id, 'data-compact':'1', 'data-fill':fill ? '1' : null, 'data-key':'need-answer-' + id})
     : snapshot ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':'need-open-' + id}, 'Open')
     : h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-open-' + id}, 'Open to decide');
-  return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side);
+  return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side, askedThere(t));
 }
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
 // same 5 s Undo); Comment opens its card on Review with the comment box open. A card that cannot be closed yet (a question still open) opens there.
@@ -689,7 +707,7 @@ function spaceWaitRow({space:sp, n}) {
     h('div', {className:'grow'}, h('h3', {}, sp.icon ? h('span', {'aria-hidden':'true'}, sp.icon + ' ') : null, clean(sp.name)), h('p', {className:'meta'}, n + ' waiting in this Space')),
     h('a', {className:'btn outline sm', href:'#space/' + sp.id + '/review', 'data-key':'needs-space-open-' + sp.id}, 'Open'));
 }
-function needsCard(items, waiting, filled, spaces = []) {
+function needsCard(items, waiting, filled, spaces = [], asks = []) {
   const rows = [];
   // ORCH-4802: an open question holds up work, so it stands before the finished results (each kept in the core's order)
   for (const i of [...items].sort((a, b) => !!b.question - !!a.question)) {
@@ -704,10 +722,10 @@ function needsCard(items, waiting, filled, spaces = []) {
   const all = rest ? h('div', {className:'card-row', 'data-key':'needs-all', 'data-counts':String(rest)},
     h('span', {className:'meta grow'}, rows.length ? '' : waiting + (waiting === 1 ? ' thing waits' : ' things wait') + ' in Review'),
     h('a', {className:'btn ghost sm', href:'#review', 'data-key':'review-all'}, 'All ' + waiting + ' in Review →')) : null;
-  const inSpaces = spaces.map(spaceWaitRow), total = waiting + spaces.reduce((k, x) => k + x.n, 0);
+  const inSpaces = spaces.map(spaceWaitRow), total = waiting + asks.length + spaces.reduce((k, x) => k + x.n, 0);
   return h('section', {className:'card home-card', 'data-key':'needs-card'},
     h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'needs-count'}, String(total))),
-    rows.length || all || inSpaces.length ? [rows, all, inSpaces] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
+    asks.length || rows.length || all || inSpaces.length ? [asks, rows, all, inSpaces] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
 }
 // Working now: the helpers at work, each "Step x of y · the task". No minutes or live lines (those move every few
 // seconds and stay in Live); Watch opens the helper in the Live layer without leaving Home.
@@ -805,7 +823,7 @@ function rowTickets(card) {
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
   // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
-  const spaces = snapshot ? [] : spacesWaiting(), needCount = mainCount + spaces.reduce((k, x) => k + x.n, 0);
+  const spaces = snapshot ? [] : spacesWaiting(), asks = groups.filter(g => isAskRow(g.row)), needCount = mainCount + asks.length + spaces.reduce((k, x) => k + x.n, 0);
   // a ticket waiting for review is the person's result, never an idle helper (ORCH-407)
   const helpers = window.DashHelpers.helperRows(all, state.runs, state.counts).filter(r => !(r.ticket.status === 'review' && ['idle', 'stuck'].includes(r.state)));
   const stopped = stuck.filter(g => g.row.kind !== 'reviewer:unsure');
@@ -825,7 +843,7 @@ function home() {
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
   // row, changes to put live, the notes, the merge queue and what is parked
   // a background add-on that does not run is the row of Blocked now (stoppedServicesRow), never a second one here (ORCH-5407)
-  const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
+  const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isAskRow(g.row) && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
   const parked = parkedList();
   const own = notices.filter(r => r.own_line === true), notes = notices.filter(r => r.own_line !== true);
   const also = [...array(state.people_waiting).map(waitingPersonRow), ...own.map(ownLineRow), ...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
@@ -862,7 +880,8 @@ function home() {
   // a read-only copy has no run data: no Working now card
   const working = helpers.filter(r => ['working', 'starting'].includes(window.DashHelpers.helperShown(r).state) && !r.finished);
   // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
-  const needs = snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces);
+  const needs = snapshot && !waiting && !asks.length ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces,
+    asks.map(g => noteRow(g.row)));
   // ORCH-6227 (owner picked D4): what is new on the pinned tickets, after Needs you. No ticket is said twice: what has a
   // row above is left out here, and a pinned ticket is left out of Working now.
   const above = new Set([...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket), ...rowTickets(needs)]);

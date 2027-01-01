@@ -59,6 +59,7 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | b-disk-low | orch disk < 20 GB free for 5 min | suggest | on |
 | b-disk-full-soon | orch disk full within 2 days for 30 min (never while more than 25% of it is free) | suggest | on |
 | b-load-lower | load per core over 1.5 for 5 min (clear 1.0), macOS | suggest: Slow down the programs of the ticket that uses the most processor (ORCH-6863) | on |
+| b-file-events | memory of fseventsd, the macOS service that notes file changes, over 1 GB for 10 min (clear 0.5), macOS | tell: restart the computer when it suits you, nothing else frees it (ORCH-6815) | on |
 | b-leftover-programs | programs a finished helper run left behind, or programs of a deleted helper copy or test folder (`~/.orch-test`, `~/orch-wt`, orch's copies), 10 min | stop, politely, children first (owner 12 Dec, ORCH-4025) | **on** |
 | b-heavy-programs | more than 12 Simulator/xcodebuild/pytest/node/browser programs from helpers, 10 min | suggest | on |
 | b-test-homes | finished test folders in `~/.orch-test` | clean | **on** (q4) |

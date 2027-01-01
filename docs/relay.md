@@ -232,12 +232,18 @@ Commands of the host (the ticket's workspace):
 | `orch relay group share <id> <file>` | Shares a file with the group | you or a helper; pictures only you |
 | `orch relay group remove <id> <workspace>` | Removes a member | only you |
 
+**A group asks your workspace something** (ORCH-6913), for example when a connected workspace uses "Ask another workspace"
+at a Factory stop: the question stands under **Needs you** with who asks and about what. **Answer** opens the group's page
+with one line to write in; your answer goes to that workspace once, and no helper starts. If it could not go out, the page
+says why and asks again. When the group is closed the question goes away by itself. In the workspace that asked, the
+question is not under Needs you; its own decision says "Printshop was asked, no answer yet".
+
 Commands of a member (you were added). `<host>` is the workspace that owns the ticket:
 
 | Command | What it does | Who runs it |
 |---|---|---|
 | `orch relay group reply <host> <group id> "<text>"` | Writes into the group | you or a helper |
-| `orch relay group answer <message id> "<text>"` | Answers a question the group asked you | you or a helper |
+| `orch relay group answer <message id> "<text>"` | Answers a question the group asked you (you find it under Needs you too) | only you |
 | `orch relay group send-file <host> <group id> <file> --click` | Shares a file with the group | only you |
 | `orch relay group leave <host> <group id>` | Leaves the group | you or a helper |
 | `orch relay group list` | Groups you host or were added to, with their ids (host or member) | you or a helper |
@@ -345,14 +351,24 @@ it asks. A new request past it waits in the Inbox when that workspace may give t
 
 Nobody answered yet? The request stays on the receiving side's Home and in Review until a person answers it. On the
 asking side, when the message was sent for a ticket that is still open, orch asks its person once after 3 days
-("No answer from ... What now?").
+("No answer from ... What now?"). When the ticket waits on a workspace the admin took away, it asks after 10 minutes: "... is
+no longer linked with this workspace, so no answer will come", with "Go on without ..." (ORCH-6634).
+
+Linked again by the admin (a new access key for the same relay)? What was still waiting to go out is sent under the new
+link, with the same words (ORCH-6634). Only a line for a group and a message written for another relay do not go: Chat
+shows them as Not sent, with the reason.
 
 Cards asked before this keep their words: Work on it = Do it; No, just answer them (and any typed words) = Answer
 only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells
 nobody.
 
-**The asking ticket shows one state**: Waiting for an OK in <workspace>, Accepted, not started yet, Working, Answered,
-Done, Declined or Could not be delivered (history, `orch ticket show` and the conversation). Working comes only once a
+**Do it starts the helper at once** (ORCH-6913), on the computer the answer was given on, with or without Automation:
+the same start rules, limits and Pause as any helper start. That is so for a request, a handed-over task and Go on. When
+no helper may start now, the ticket says why and the request keeps waiting for the next helper that reads it.
+
+**The asking ticket shows one state**: Waiting for an OK in <workspace>, Accepted, not started yet, Working in
+<workspace>, Answered, Done, Declined or Could not be delivered (history, `orch ticket show` and the conversation), for
+a request and, since ORCH-6913, for a handed-over task. Working comes only once a
 helper there has read the request (ORCH-6311): until then a yes, by the person or by their rule, reads Accepted. It
 comes from `body.request_state` (contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
 texts still arrive and the lines stay as before (On their ticket, Delivered).
@@ -387,8 +403,9 @@ Once a message of another workspace is on that ticket too, however it got there 
 Chat, `orch relay move`, or landing there by itself), nothing goes back by itself any more and the ticket says so
 (ORCH-5543): what one workspace sent is never told to another.
 The same holds for a task another workspace handed over (ORCH-5594): send them the result yourself with `orch relay send`.
-A message that only closes a finished piece of work ("no reply needed", or the result of a task you gave) is noted on
-its ticket and does not open it again (ORCH-5846). When this computer's clock is more than 5 minutes ahead, a message
+A message that only closes a finished piece of work ("no reply needed", a bare acknowledgement such as "Received, all
+good.", or the result of a task you gave) is noted on its ticket and does not open it again (ORCH-5846). The helper
+that reads any other message is told that one which only confirms or thanks needs no reply. When this computer's clock is more than 5 minutes ahead, a message
 to a workspace is not sent and orch says to set the clock (ORCH-5859).
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one

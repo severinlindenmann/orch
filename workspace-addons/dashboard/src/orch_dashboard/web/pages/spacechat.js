@@ -108,6 +108,7 @@ function scDraw(host, d) {
   }
   scFit(host);
   scFill(host, d);
+  scStops();
   if (typeof liveChatPlacesDone === 'function') liveChatPlacesDone();
 }
 function scRedraw(sid) {
@@ -178,6 +179,7 @@ function scComposer(sid, x, label, i = 0) {
   if (was) {
     const f = was.scComposer?.field, words = liveMsgDraft.get(mine) || '';
     if (f && f !== document.activeElement && f.value !== words) f.value = words;
+    scStops();
     return was;
   }
   const root = h('div', {className:'live-msg composer-pill', 'data-key':'space-msg-' + x.s + '-' + i, 'data-toast-clear':''});
@@ -187,11 +189,15 @@ function scComposer(sid, x, label, i = 0) {
     attachLabel:'Add files', sendStyle:'outline', sendLabel:'Send', maxLength:SC_TEXT_MAX, emptyError:'Write something or add a file.', dropLabel:'Drop to add to the message',
     draft:liveMsgDraft.get(mine) || '', onDraft:v => oneDraft(mine, v, root.scComposer?.field || null),
     fieldAttrs:{'data-sc-text':x.s, 'data-live-msg-text':mine}, sendAttrs:{'data-key':'space-msg-send'},
+    onStop:x.tid ? async () => { const r = await window.boxStop(x.tid); await spaceLoad(sid, true); return r; } : null,
     onSend:message => scSend(sid, x.s, message)});
-  root.scComposer = composer;
+  root.scComposer = composer; root.scWrites = !x.tid ? null : x.s === 'lead' ? () => scLead(spUi.data.get(sid)).working === true : () => !!window.boxWriting?.(x.tid);
   scUi.boxes.set(key, root);
+  scStops();
   return root;
 }
+// ORCH-6911: Stop in place of Send while the pane's helper writes (the lead is in no session list: its state says it).
+function scStops() { for (const root of scUi.boxes.values()) if (root.scWrites) root.scComposer?.writing?.(root.scWrites()); }
 async function scSend(sid, s, message) {
   const d = spUi.data.get(sid), x = d && scSessOf(d, s);
   if (!x) return {ok:false, text:'This helper is no longer in the space.'};
@@ -305,6 +311,7 @@ if (typeof document === 'object' && !(typeof module === 'object' && module.expor
     e.preventDefault();
     msg.scComposer?.add(e.dataTransfer.files);
   });
+  window.addEventListener('orch:live-sessions', scStops);
   // the number of panes follows the width (a phone, a tablet and half a window show one)
   let scWas = 0;
   window.addEventListener('resize', () => { const m = scMost(); if (m !== scWas) { scWas = m; for (const sid of scUi.mounted.keys()) scRedraw(sid); } });

@@ -7,6 +7,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from orch import parked
+
 from . import approval, cli, heldline, paths, pause, problems, safecopy
 
 
@@ -637,6 +639,9 @@ def rows(root):
     for tid, since in items if len(items) == 1 else []:
         # the ticket's title and code, never only its id (the dashboard hides ids, which left the name blank)
         name = _ticket_name(root, tid)
+        # a parked ticket (Backlog, waiting) gives no row at all (ORCH-2431), but this asks about the backup, not
+        # about work on it: without its id the row stays (ORCH-6972)
+        shown = None if tid in parked.ids(root) else tid
         out.append(
             row(
                 "deleted",
@@ -647,7 +652,7 @@ def rows(root):
                 since,
                 f"orch sync deleted {shlex.quote(tid)} --keep",
                 ["Leave deleted", "OK"],
-                ticket=tid,
+                ticket=shown,
                 actions=[
                     action(
                         "Leave deleted",

@@ -20,7 +20,8 @@ answers a watch: refused, unknown and taken look the same to Ops ("has not confi
 probe which keys exist. Its own person sees a refused watch in the inbox note.
 
 Delivery is acknowledged: Marketing sends the event again after BACKOFF (1 h, 6 h, 24 h) until Ops answers
-with ack, and after GIVE_UP (3 days) says once on MKT-7 that Ops did not answer. Ops dedups by (for,
+with ack, and after GIVE_UP (3 days) says once on MKT-7 that Ops did not answer. A refused send told
+nobody: it is tried again at the next pass, and with BACKOFF while it stays refused. Ops dedups by (for,
 ticket, event) and starts the waiting ticket through the same compare-and-clear as a wait on a ticket here,
 so it starts once. The title that comes with an event is text from another workspace: cleaned, cut to
 TITLE_MAX, dropped when it looks like a secret, and given to the helper only as quoted data.
@@ -629,7 +630,7 @@ def _event_for(status: object, on: object) -> str | None:
     return status if status in ("review", "done") else None
 
 
-def _send_event(root: Path, t: dict, x: dict, ev: str) -> bool:
+def _send_event(root: Path, t: dict, x: dict, ev: str) -> None:
     from orch import relay
 
     key = t.get("key") or t["id"]
@@ -638,8 +639,7 @@ def _send_event(root: Path, t: dict, x: dict, ev: str) -> bool:
     title = clean_title(t.get("title"))
     if title:
         part["title"] = title  # the default share: title and status only, never the summary or files
-    m = relay._message(root, x["workspace"], "text", _body(f"{key} is {WORDS[ev]}.", part), ticket=t["id"])
-    return bool(m.get("id"))
+    relay._message(root, x["workspace"], "text", _body(f"{key} is {WORDS[ev]}.", part), ticket=t["id"])
 
 
 def _tell_watchers(root: Path, now: float) -> list[str]:
@@ -664,33 +664,35 @@ def _tell_watchers(root: Path, now: float) -> list[str]:
                 if sent:  # sent back before it was confirmed: the next hit is a new event
                     _set_sent(root, t["id"], x, None)
                 continue
+            # n: sends that went out; refused: refusals since the last of them (they told nobody)
+            n = refused = 0
+            first = now
             if sent and sent.get("event") == ev:
-                first, last, n = (
-                    float(sent.get("first", 0)),
-                    float(sent.get("last", 0)),
-                    int(sent.get("n", 1)),
-                )
+                first, last = float(sent.get("first", 0)), float(sent.get("last", 0))
+                n, refused = int(sent.get("n", 1)), int(sent.get("refused", 0))
                 if (
                     now - first >= GIVE_UP
                 ):  # the entry goes: it never fills the limits; a new watch starts over
                     who = _name(root, x["workspace"])
-                    line = f"{who} did not answer: told {n} times that this is {WORDS[ev]}"
+                    # never told: nothing to answer, and the refusals are on the ticket already
+                    line = f"{who} did not answer: told {n} times that this is {WORDS[ev]}" if n else None
                     _drop_watcher(root, t, x["workspace"], x["for"], line)
                     continue
-                if now - last < BACKOFF[min(n - 1, len(BACKOFF) - 1)]:
+                # the first refusal is tried again at the next pass; else the back-off of what was counted
+                step = refused - 1 if refused else n
+                if step and now - last < BACKOFF[min(step, len(BACKOFF)) - 1]:
                     continue
-                n += 1
-            else:
-                first, n = now, 1
             try:
-                ok = _send_event(root, t, x, ev)
+                _send_event(root, t, x, ev)
             except Refused as e:
-                relay_note = f"could not tell {_name(root, x['workspace'])} that this is {WORDS[ev]}: {e}"
-                tickets.log(root, t["id"], relay_note[:300], BY)
-                ok = False
-                n = max(n, 1)
-            _set_sent(root, t["id"], x, {"event": ev, "first": first, "last": now, "n": n})
-            if ok:
+                refused += 1
+                if refused != 2:  # the try at the next pass does not write the same line again
+                    relay_note = f"could not tell {_name(root, x['workspace'])} that this is {WORDS[ev]}: {e}"
+                    tickets.log(root, t["id"], relay_note[:300], BY)
+                again = {"event": ev, "first": first, "last": now, "n": n, "refused": refused}
+                _set_sent(root, t["id"], x, again)
+            else:
+                _set_sent(root, t["id"], x, {"event": ev, "first": first, "last": now, "n": n + 1})
                 told.append(t["id"])
     return told
 

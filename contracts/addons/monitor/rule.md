@@ -22,7 +22,7 @@ actions (refused in plain words otherwise):
 
 | watch | numbers (`when.metric`) | then.do |
 |---|---|---|
-| `{"computer": "this"}` | `cpu_pct`, `memory_pct`, `load_per_core`, `helpers`, `swap_gb`, `down` | tell, suggest (also `"offer": "lower"`), hold_starts (built-in only) |
+| `{"computer": "this"}` | `cpu_pct`, `memory_pct`, `load_per_core`, `helpers`, `swap_gb`, `file_events_gb` (this computer, a Mac: memory of the macOS service that notes file changes), `down` | tell, suggest (also `"offer": "lower"`), hold_starts (built-in only) |
 | `{"disk": "orch" \| "main" \| "external" \| "*" \| <disk id>}` (every disk of the computer, inside and external) | `free_gb`, `free_pct`, `days_to_full` | tell, suggest, hold_starts (built-in only) |
 | `{"folders": <catalogue entry>}` | `size_gb`, `count`, `can_go_gb` | tell, suggest, clean |
 | `{"programs": <pattern>, "started_by": "orch" \| "anyone", "ticket": <t_...>}` | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` | tell, suggest (`"offer": "stop"` or `"lower"`), lower, stop |

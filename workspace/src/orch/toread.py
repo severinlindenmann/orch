@@ -104,7 +104,7 @@ def add(
     wake = {"kind": kind, "msg": mid, **more}
     item = runs.pending_add(root, tid, BY, "event", text, None, pid, wake=wake)
     if kind in RELAY and not item.get("delivered_at"):
-        _shadow_row(root, tid, mid, held)
+        _shadow_row(root, tid, mid, held, kind == "peer_task")
     return item
 
 
@@ -123,6 +123,10 @@ def take(
 
     if kind == "peer_task":
         done = relay.done(root, mid, lambda on: on and first(on, True))
+        if done["ticket"] and done["new"]:
+            from orch import relayask
+
+            relayask.mark_accepted(root, mid, done["ticket"])  # ORCH-6913: who gave it hears where it stands
         return {"ticket": done["ticket"]}
     if kind not in ONCE or not tid:
         raise Refused("Say what came in (--kind) and for which ticket (--ticket).")
@@ -365,8 +369,10 @@ def _shadow(root: Path, tid: str, msgs: list[str], state: str, run: str | None, 
             if not isinstance(rec, dict) or rec.get("ticket") != tid:
                 continue
             if rec.get("shadow") and state != "off":
-                del data[mid]  # settled: no row, so nothing an older orch could start
-                continue
+                if not (rec.get("accepted") and state in ("taken", "held")):
+                    del data[mid]  # settled: no row, so nothing an older orch could start
+                    continue
+                # ORCH-6913: a task stays until who gave it heard Working and Done (relayask.tell_working)
             if rec.get("run"):
                 continue
             if state in ("taken", "held"):
@@ -411,8 +417,9 @@ def pickup_started(root: Path, mid: str, run: str | None, note: str | None = Non
     return out
 
 
-def _shadow_row(root: Path, tid: str, mid: str, held: bool) -> None:
+def _shadow_row(root: Path, tid: str, mid: str, held: bool, task: bool = False) -> None:
     row = {"from": "", "ticket": tid, "general": False, "at": tickets.now(), "new": True, "receipt": True}
+    row |= {"accepted": True} if task else {}
     _rows_edit(root, lambda data: data.setdefault(mid, {**row, "shadow": True}), held)
 
 
@@ -437,10 +444,13 @@ def _adopt(root: Path, landed: dict) -> None:
             continue  # it cannot be read right now: the next look
         i = next((i for i in items if i["id"] == pid_of(mid)), {})
         w = i.get("wake") or {}
+        settled_here = not i or i.get("delivered_at") or w.get("run") or w.get("no")
+        if settled_here and r.get("accepted") and r.get("run"):
+            continue  # kept for what its sender still has to hear
         if r.get("run") or r.get("not_started") not in (None, SWITCHED_OFF):
             mark(root, tid, [pid_of(mid)], "taken", r.get("run"))  # an older orch started it
             settled(tid, "taken", None, mid)
-        elif not i or i.get("delivered_at") or w.get("run") or w.get("no"):
+        elif settled_here:
             settled(tid, "taken", None, mid)  # read, or a stop before its row was taken away
     for mid, r in landed.items():
         tid = r["ticket"]

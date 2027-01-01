@@ -198,3 +198,8 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 - `home.html?matched`: the first row of the notes card (the last one) names the browser or phone that wrote and is not matched to a person
   yet, says that nothing from it is accepted, and Match opens Settings, People. It goes away once the owner matches it.
+
+## Another workspace asks (31 Dec 2026, ORCH-6913)
+
+- Needs you: a question another workspace asks in a group is a row of its own ("Studio asks · Online booking page", button Answer). It opens the group's page (`../chat/chat-group-asked.html`) with one line to answer it. The product shows at most three rows; the mockup shows each kind once.
+- In the workspace that asked, the question is no row. Its own decision says "Printshop was asked, no answer yet".

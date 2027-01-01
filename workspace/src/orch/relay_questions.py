@@ -1094,7 +1094,14 @@ def _note_group_refusal(root: Path, msg: dict, why: str, asked: dict | None = No
 
 # another workspace's work starts or goes on here, words leave to it, or a helper's sandbox opens
 # (ORCH-4383): only a person who may start work
-PERSON_KINDS = ("relay:allow", "relay:request", "relay:answer", "relay:loop", "sandbox:allow")
+PERSON_KINDS = (
+    "relay:allow",
+    "relay:request",
+    "relay:answer",
+    "relay:loop",
+    "relay:question",
+    "sandbox:allow",
+)
 
 
 def _phone_action(root: Path, asked: dict | None) -> str:

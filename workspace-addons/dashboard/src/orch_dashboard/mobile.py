@@ -530,6 +530,8 @@ def load_groups(root: Path, orch_bin: str | None) -> dict | None:
             "seq_max": g.get("seq_max") if isinstance(g.get("seq_max"), int) else 0,
             "members": members(g.get("members") or []),
             "card": _card(g.get("card")),
+            # ORCH-6913: the question that waits for this workspace's person, with what its answer needs
+            "asks": _strs(g.get("asks"), ("ticket", "question", "digest", "text", "note"), 2000),
             "log": [
                 {
                     "id": _short(x.get("id"), 20),
@@ -539,6 +541,7 @@ def load_groups(root: Path, orch_bin: str | None) -> dict | None:
                     "shown": _short(x.get("shown"), 80),
                     "text": _short(x.get("text"), 600),
                     "authority": False,
+                    "you": x.get("you") is True,  # our own line, from our own kept copy (ORCH-6634)
                     "late": bool(x.get("late")),
                     "task": _strs(x.get("task"), ("delegate", "ws", "ticket", "key", "title", "status"), 120),
                     "event": _strs(x.get("event"), ("kind", "ws", "name", "reason", "mode"), 60),

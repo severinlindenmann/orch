@@ -249,6 +249,7 @@ def story(e):
                 tag,
                 f"B has {len(asked)} open new-request cards after its pass, not 1: {[x['title'] for x, _ in asked]}",
             )
+        before = len(n.log(F, "answer"))  # before the click: Work on it starts B's helper at once (ORCH-6913)
         stage(tag, "request", title=title, question=question)
         still = [(x, q) for x in n.tickets(F) for q in x.get("questions") or []
                  if q.get("kind") == "relay:request" and q.get("answer") is None]  # fmt: skip
@@ -260,11 +261,12 @@ def story(e):
             )
             for x, q in still:
                 e.person(F, "answer", x["id"], q["id"], "Work on it", ok=False)
-        before = len(n.log(F, "answer"))
         n.tick(F)
+        wait_for(lambda: n.log(F, "answer")[before:], 45, 0.5)
+        helper_idle(F)
         ans = n.log(F, "answer")[before:]
-        if not (ans and ans[-1].startswith("answer: 0 ")):
-            fault(tag, f"B's helper did not answer A's question: {ans[-1:] or n.log(F)[-2:]}")
+        if not (len(ans) == 1 and ans[0].startswith("answer: 0 ")):
+            fault(tag, f"B's helper did not answer A's question exactly once: {ans or n.log(F)[-2:]}")
 
         # 3. A's pass: the answer lands on A's ticket and A's helper asks for the merge
         n.tick(M)
@@ -319,6 +321,9 @@ def story(e):
         if not wait_for(lambda: a_ticket(tid)["status"] == "done", 30, 0.5):
             fault(tag, f"close: after Close it the ticket file says {a_ticket(tid)['status']}, not done")
         stage(tag, "after", title=title, ticket=tid, question=question)
+        late = n.log(F, "answer")[before:]
+        if len(late) > max(1, len(ans)):
+            fault(tag, f"B's helper answered A's question again later: {late}")
         say(f"[{tag}] story ended: ticket {tid} is {a_ticket(tid)['status']}")
 
     for tag in WIDTHS:

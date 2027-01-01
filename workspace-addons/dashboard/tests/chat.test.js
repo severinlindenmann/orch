@@ -90,6 +90,20 @@ test('the line under your message: writing, saved while the helper is not runnin
   c.state.chat.messages = [{id:'m1', by:'you', text:'hi', at}]; c.state.chat.running = true;
   assert.match(JSON.stringify(c.chatThread(null)), /Your helper is writing…/);
 });
+test('ORCH-6911: a stopped answer says so and is not called writing; the box shows Stop only while your message is answered', () => {
+  const c = context(), at = new Date(Date.now() - 10000).toISOString();
+  Object.assign(c.state.chat, {ticket:'t_chat01', running:true, messages:[{id:'m1', by:'you', text:'hi', at}]});
+  assert.equal(vm.runInContext("chatWriting('chat')", c), true);
+  assert.equal(vm.runInContext("chatWriting('ws_other')", c), false);
+  Object.assign(c.state.chat, {running:false, stopped_at:new Date(Date.now() - 2000).toISOString()});
+  assert.equal(vm.runInContext("chatWriting('chat')", c), false);
+  assert.match(JSON.stringify(c.chatThread(null)), /Stopped\. Write a message to go on\./);
+  assert.doesNotMatch(JSON.stringify(c.chatThread(null)), /is writing/);
+  c.state.chat.messages.push({id:'m2', by:'you', text:'and now', at:new Date().toISOString()});
+  assert.match(JSON.stringify(c.chatThread(null)), /Your helper is writing…/, 'a newer message is on its way');
+  Object.assign(c.state.chat, {running:true, messages:[{id:'m1', by:'you', text:'hi', at}, {id:'m3', by:'helper', text:'hello', at}]});
+  assert.equal(vm.runInContext("chatWriting('chat')", c), false, 'the answer is there');
+});
 test('moved conversation renders its banner and header ticket link', () => {
   const c = context();
   c.state.chat.messages = [{id:'m', by:'you', text:'Fish', moved_to:{id:'t_fish',key:'FS-1',title:'Fish'}}];
@@ -227,6 +241,18 @@ test('the list: Chat with New chat, your helper pinned on top with its dot, then
   assert.match(rows[0].textContent, /Draft for the invitation/);
   assert.ok(text.indexOf('Groups') < text.indexOf('Finished groups'));
   assert.doesNotMatch(text, /This workspace|Other workspaces|Earlier/);
+});
+// ORCH-6634
+test('a group another workspace leads shows our own lines as You', () => {
+  const c = context();
+  const g = c.chatJoinedGroup({id:'g1', host:'ws_a', title:'Launch', members:[{ws:'ws_a', name:'Sales', host:true}, {ws:'ws_me', name:'Studio'}], log:[
+    {id:'x', seq:1, by:'ws_a', shown:'Sales helper', text:'How many lamps?', at:'2026-11-01T10:00:00Z'},
+    {id:'y', seq:2, by:'ws_me', shown:'You', you:true, text:'Three', at:'2026-11-01T10:01:00Z'},
+    {id:'z', seq:3, by:'ws_a', shown:'Sales helper', you:'yes', text:'Thanks', at:'2026-11-01T10:02:00Z'}]});
+  assert.deepEqual(g.messages.map(m => [m.by, m.name]).join('|'), 'ws,Sales helper|you,You|ws,Sales helper');
+  const row = c.chatMessage(g.messages[1], g.messages[0], g, 1, true, 1);
+  assert.match(row.attrs.className, /chat-out/);
+  assert.match(row.textContent, /You.*Three/);
 });
 test('two members of a group who write right after each other each stand under their own name (ORCH-6914)', () => {
   const c = context();
@@ -513,4 +539,24 @@ test('ORCH-5159: a ticket that only waits says Waiting in Chat, on its card and 
   assert.equal(vm.runInContext('chatStatusWord', c)(null), '');
   const src = fs.readFileSync(require('node:path').join(__dirname,'../src/orch_dashboard/web/pages/chat.js'), 'utf8');
   assert.equal(src.split('DashHelpers.statusWord(').length - 1, 1, 'every place in Chat asks chatStatusWord');
+});
+
+// ORCH-6913: a group that asks this workspace has a box to answer it, sent as the answer to that very question
+test('a joined group with an open question: no "read here" line, one box "Your answer to Studio", sent with the digest', async () => {
+  const c = context();
+  const g = {id:'grp_t_view01', host:'ws_studio', title:'Your view: Online booking page · Build', members:[{ws:'ws_studio', name:'Studio', host:true}, {ws:'ws_me', name:'Printshop'}],
+    log:[{id:'m1', at:'2026-11-01T09:45:00Z', shown:'Studio', text:'What would you change before this ships?'}],
+    asks:{ticket:'t_ask001', question:'q1', digest:'d1', text:'What would you change before this ships?'}};
+  c.state.groups = {hosted:[], joined:[g]};
+  vm.runInContext("chatUi.open = 'grp_t_view01'", c);
+  const thread = () => c.chatThread(vm.runInContext('chatGroup()', c));
+  assert.doesNotMatch(thread().textContent, /You can read here/);
+  assert.equal(nodes(thread(), n => n.attrs?.['aria-label'] === 'Your answer to Studio').length, 1);
+  const sent = []; c.window.orchAct = async (op, args) => { sent.push([op, {...args}]); return {ok:true}; };
+  vm.runInContext("chatUi.drafts['grp_t_view01'] = 'A bigger date field'", c);
+  await c.chatSend();
+  assert.deepEqual(sent, [['answer', {ticket:'t_ask001', question:'q1', answer:'A bigger date field', digest:'d1'}]]);
+  g.asks = null; g.log.push({id:'m2', at:'2026-11-01T09:50:00Z', shown:'Printshop', you:true, text:'A bigger date field'});
+  assert.match(thread().textContent, /You can read here\. Write in Studio\./, 'nothing is asked any more');
+  assert.match(thread().textContent, /You.*A bigger date field/);
 });

@@ -103,11 +103,16 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   such a line until it updates. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
+  **A writer nobody accepted yet** (ORCH-6634) is let in from its first line when this workspace's admin lets it send
+  texts here (`accepts_from.text`, not another company's workspace) and the envelope is of the key the relay lists for
+  it: both read from the copy in the guarded orch home, never from `workspaces.json`. That is the rule of a direct first
+  message. A writer that is not linked with this workspace, a changed key and a contact taken back stay held.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
   so the host sends the sending member (only a `ws_` member; never to `phones`, never for its own or a phone's text) a
   **stub**: a `text` to `to = origin.from` with the same `group` (+ `seq`), `origin`, `by`, the text, `update.kind:
   note` (quiet) and `id` = the fan-out id of (host, origin.id, that member). The member steps over that `seq` in its
-  order and never shows the stub (it sent the message itself). An older member that does not know the field keeps it as
+  order and never shows the stub's words (it sent the message itself): its page shows its own kept copy, as "You", at that
+  `seq` (ORCH-6634). An older member that does not know the field keeps it as
   an ordinary group text by itself (its own name, quiet) and stays in order. This holds because an older member checks
   incoming group messages only with its built-in rules (`receive_errors`), which ignore unknown body fields and do
   not reject `origin.from` = the receiver. It runs no JSON Schema on incoming messages. In the old
@@ -229,6 +234,10 @@ matches it by `reply_to` = its delegate). The member's allow question to `phones
    **never** sent to or answered by members. A later answer is kept as a note. A task result (files, text) is added to
    the host ticket as evidence the same way. The answer text goes through `phone_view.redact` on the member before
    sending and `clean_untrusted` on the host before it reaches the helper's prompt.
+   Since ORCH-6913 the member's orch asks its person: the question becomes an ordinary question (kind `relay:question`)
+   on one ticket per group there (Needs you, Review, phones), and only a person's answer to it goes back, as this same
+   `answer`. No new message and no new field on the wire. A question put to another workspace with
+   `orch ask --for-workspace` carries `asked_of` on the host's ticket and is not on the host person's own list.
 7. **No authority from group content** (rule G10). A member's agent never treats a group message as an `allow`, as an
    answer to its own permission question, or as a command; only its own person (its dashboard or its own `ph_` sender)
    answers those. No agent starts a delegation or an approval because group content asked for it.

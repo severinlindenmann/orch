@@ -116,9 +116,10 @@ def chat_poke_path(root: Path) -> Path:
 
 
 def wake_path(root: Path) -> Path:
-    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on
-    another workspace's request or task, Go on, ORCH-6311) or a ticket another workspace asked for is finished
-    (its result goes back, ORCH-6418): the loop makes that pass now, not a minute later.
+    """Touched when a person's answer to another workspace took effect (Do it, Go on: relayask.start_answered
+    starts the helper itself, ORCH-6913; what it could not start is left for the loop) or a ticket another
+    workspace asked for is finished (its result goes back, ORCH-6418): the loop makes that pass now, not a
+    minute later.
     Only a nudge, as above: the pass decides everything as always, and finds the answer without it too."""
     return run_dir(root) / "wake"
 

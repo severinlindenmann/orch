@@ -2524,11 +2524,9 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if not startrule.ask("answer", None, sender=not (by.startswith("agent:") or _quotes_a_held_call(q))):
         return None
-    # ORCH-6311: orch asked (a request, a task handed over, a talk that waits): the automation starts it
-    if q.get("kind") in ("relay:request", "relay:allow", "relay:loop"):
-        with contextlib.suppress(OSError):
-            runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
-            runs.wake_path(root).touch()
+    # ORCH-6913: orch asked. In its own process: a phone's answer holds relay.lock, which applying needs too
+    if q.get("kind") in startrule.ORCH_ASKED:
+        resume_soon(root, tid, q["id"], by)
     target = answer_target(root, tid, q)
     if target != tid:
         return _pass_to_asker(root, tid, target, q, by, wait)
@@ -2707,9 +2705,12 @@ def resume_soon(root: Path, tid: str, qid: str, by: str) -> None:
     except Exception as e:  # noqa: BLE001
         with contextlib.suppress(Exception):
             tickets.log(root, tid, f"The helper could not start: {e}", "orch")
+            runs.wake_path(root).touch()  # another workspace's request: the automation, if any, starts it
 
 
 def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
+    if q.get("kind") in startrule.ORCH_ASKED:
+        return lazy("orch.relayask").start_answered(root, tid, q, by)
     target = answer_target(root, tid, q)
     if target != tid:  # ORCH-2509: the helper that asked from another ticket (the answer waits there)
         rec = runs.read(root, target)
