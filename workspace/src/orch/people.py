@@ -834,7 +834,8 @@ def phones_of_writer(root: Path, phone: str) -> list[str] | None:
         return None
     if (mine := relay_phones_of(root, doc, phone)) is not None:
         named = {(relay_person(root, str(p.get("id"))) or {}).get("label") for p in _relay_phones(root)}
-        return mine if len(named - {None}) > 1 else None
+        listed = [p for p in (doc or {}).get("people") or [] if not p.get("removed_at")]
+        return mine if max(len(named - {None}), len(listed)) > 1 else None
     if doc is None or len([p for p in doc["people"] if not p.get("removed_at")]) < 2:
         return None
     d = _device(doc, phone)
