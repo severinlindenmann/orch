@@ -22,6 +22,7 @@
   "docs_pages": [
    {
     "good": [
+     "On Mac and Linux a helper that a restart of the computer cut goes on by itself, once orch runs again.",
      "A script a helper adds runs only after you press Allow this script.",
      "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
     ],
@@ -1965,6 +1966,11 @@
      "refs",
      "ext.pull-requests"
     ]
+   },
+   "start-queue": {
+    "summary": "Start the merge queue again after it stopped",
+    "who": "people",
+    "writes": []
    }
   },
   "agents_block": "skills/orch-pull-requests/AGENTS-block.md",
@@ -2161,8 +2167,8 @@
     "id": "open",
     "name": "Pull request",
     "not_when": "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes.",
-    "say": "The change goes in as a pull request. You merge it.",
-    "tell": "Deliver the change as a pull request linked on this ticket. Do not merge it: the person merges.",
+    "say": "The change goes in as a pull request. You merge it, or your yes to a picture of the finished change does.",
+    "tell": "Open a PR, link it. The person merges, unless your card of the built change said OK queues it, they said OK, no commit came after and nothing else is open: then `orch pull-requests queue add URL --ticket ID`, `orch wait ID --on pr:URL`, end with `orch ticket summary` (not status done).",
     "when": "Code, an app or a website of this workspace is to be fixed, built or changed.",
     "words": [
      "pull request",
@@ -2383,7 +2389,9 @@
   "docs_pages": [
    {
     "good": [
-     "On Windows a job runs only while you are signed in at the computer."
+     "On Windows a job runs only while you are signed in at the computer.",
+     "On Mac and Linux a job that ran when the computer restarted is started again. One you stopped stays stopped.",
+     "In the first 10 minutes after the computer started, nothing is asked about a job that fails."
     ],
     "icon": "box",
     "id": "services",
@@ -2599,7 +2607,7 @@
     ],
     "steps": [
      {
-      "detail": "From four places: comes with orch, this workspace, shared by the admin, or this computer. Names and short texts only, never a key.",
+      "detail": "Comes with orch, this workspace, a space, shared by the admin, or this computer. A space's skill goes to that space's helpers only. Never a key.",
       "text": "Lists what helpers get: skills, instructions, connected services and logins",
       "who": "orch"
      },

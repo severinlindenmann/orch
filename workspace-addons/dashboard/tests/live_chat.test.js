@@ -688,12 +688,12 @@ test('ORCH-5303: after Run here a chat goes to its end only down to the line abo
     const on = {};
     const wrap = {dataset: {liveHere: 'k'}, closest: () => wrap, querySelector: () => says ? {getBoundingClientRect: () => ({top: 100 + sayAt - box.scrollTop})} : null};
     const other = {dataset: {liveHere: 'other'}, querySelector: () => assert.fail('another command does not count')};
-    const box = {on, wrap, dataset: {liveChat: id}, scrollTop: 0, scrollHeight: 1000, addEventListener: (type, f) => { on[type] = f; },
+    const box = {on, wrap, dataset: {liveChat: id}, scrollTop: 0, scrollHeight: 1000, clientHeight: 0, addEventListener: (type, f) => { on[type] = f; },
       getBoundingClientRect: () => ({top: 100}), querySelectorAll: () => [other, wrap]};
     page.liveHereHand(box);
     return box;
   };
-  const end = box => { box.scrollTop = 900; page.liveChatToEnd(box); return box.scrollTop; };
+  const end = box => { box.scrollTop = 900; return page.liveChatEndAt(box); };
   const box = chat('t_1');
   assert.equal(end(box), 1000, 'no Run here: the end');
   page.at.set('t_1', 'k');
@@ -701,7 +701,7 @@ test('ORCH-5303: after Run here a chat goes to its end only down to the line abo
   assert.equal(end(chat('t_1')), 460, 'the panel was drawn again: the new box too');
   assert.equal(end(chat('t_2')), 1000, 'another ticket\'s chat: its end');
   sayAt = 1300;
-  assert.ok(end(box) >= 1000, 'the line is further down than the chat can scroll: the end');
+  assert.equal(end(box), 1000, 'the line is further down than the chat can scroll: the end');
   sayAt = 500;
   box.on.keydown({target: box.wrap});      // typed in the terminal
   box.on.pointerdown({target: box.wrap});  // a click in the chat

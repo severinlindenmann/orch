@@ -14,6 +14,7 @@ from . import store
 
 START_GRACE = 120  # seconds: a pull request that just joined waits for the runner to start, that is no fault
 STOPPED = "The merge queue has stopped. Adding a pull request again starts it."
+STOPPED_PAGE = "The merge queue has stopped."  # the page has a button below it (ORCH-6915)
 BLOCKED = "the merge queue is stopped"  # the start of the why of entries held back by a blocking check
 CHECKED, LINE = "being checked", "in line"
 DEFAULT_WHY = ("waiting in line", "in the group being checked")  # says no more than its state does

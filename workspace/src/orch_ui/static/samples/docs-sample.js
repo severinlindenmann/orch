@@ -572,7 +572,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side."
+    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side.",
+    "A running helper changes model in the same conversation, only for that conversation: your own default model stays.",
+    "If it does not go on within a few minutes, orch tells it again, and then starts it again."
    ],
    "related": [
     "new-ticket"
@@ -604,6 +606,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Fewer helpers than your limit, and the computer not too busy?",
+     "detail": "A message from your iPhone need not wait for the limit: up to 4 more may start, and it is first in line.",
      "decision": true,
      "branch": [
       {
@@ -695,6 +698,11 @@ window.DOCS_SAMPLE = {
      "who": "you",
      "text": "You note small things as to-dos",
      "detail": "One line each, with files if needed: not everything needs a ticket."
+    },
+    {
+     "who": "helper",
+     "text": "Gets the space's own rules, skills and docs at its start, and no other space's",
+     "detail": "Files in a folder under spaces, made when first needed. These rules win over the workspace and never give a permission."
     },
     {
      "who": "you",
@@ -807,7 +815,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch space new \"<name>\"",
-      "make a space"
+      "make a space; orch space folder: its own folder"
      ],
      [
       "orch space add \"<space>\" <ticket>",
@@ -838,6 +846,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/spaces/<id>/files/",
       "the files of its to-dos"
+     ],
+     [
+      "spaces/the-space-name/",
+      "its rules (AGENTS.md), skills and docs"
      ]
     ],
     "live": []
@@ -2114,6 +2126,7 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "On Mac and Linux a helper that a restart of the computer cut goes on by itself, once orch runs again.",
     "A script a helper adds runs only after you press Allow this script.",
     "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
    ],
@@ -3208,7 +3221,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "On Windows a job runs only while you are signed in at the computer."
+    "On Windows a job runs only while you are signed in at the computer.",
+    "On Mac and Linux a job that ran when the computer restarted is started again. One you stopped stays stopped.",
+    "In the first 10 minutes after the computer started, nothing is asked about a job that fails."
    ],
    "related": [],
    "tech": {
@@ -3245,7 +3260,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Lists what helpers get: skills, instructions, connected services and logins",
-     "detail": "From four places: comes with orch, this workspace, shared by the admin, or this computer. Names and short texts only, never a key."
+     "detail": "Comes with orch, this workspace, a space, shared by the admin, or this computer. A space's skill goes to that space's helpers only. Never a key."
     },
     {
      "who": "you",

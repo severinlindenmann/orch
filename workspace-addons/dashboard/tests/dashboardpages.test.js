@@ -607,11 +607,11 @@ test('home: headline and badge are one number (questions + results); changes to 
   assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
   assert.doesNotMatch(text, /1 question · 2 results to review/);  // ORCH-1616: the date alone under the heading
 });
-test('toasts: successes leave after 5 s even under the pointer, sit bottom-right and do not centre over the page', () => {
+test('notifications: successes leave after 6 s, 10 s with Undo, stay while read, sit bottom-right and do not centre over the page', () => {
   for (const dir of ['../../../workspace/src/orch_ui/static']) {
     const js = fs.readFileSync(path.join(__dirname, dir, 'components.js'), 'utf8'), css = fs.readFileSync(path.join(__dirname, dir, 'interaction.css'), 'utf8');
-    assert.doesNotMatch(js, /if\(box\.matches\(':hover'\)\|\|/);
-    assert.match(js, /undo&&box\.matches\(':hover'\)/);
+    assert.match(js, /it\.left=undoLike\(it\)\?10000:6000/);
+    assert.match(js, /if\(document\.hidden\|\|reading\(\)\)return;/);
     assert.match(css, /\.ui-toasts\{[^}]*right:24px/);
     assert.doesNotMatch(css, /\.ui-toasts\{[^}]*translateX\(-50%\)/);
   }

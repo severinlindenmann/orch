@@ -3,6 +3,7 @@ ticket list`, `orch ticket show` and `orch doctor` name the file and say how to 
 it (R8.2)."""
 
 import json
+import re
 import shutil
 
 import pytest
@@ -34,6 +35,11 @@ TYPO = pytest.param(lambda good: good.replace('"title"', "title", 1), id="typo")
 EMPTY = pytest.param(lambda good: "", id="empty")
 
 
+def _no_ids(text):
+    """Without ticket ids: a random id may hold "git" (t_ozgitg), the good ticket's too."""
+    return re.sub(r"t_[a-z0-9]{6}", "", text)
+
+
 @pytest.mark.parametrize("text", [TYPO, EMPTY])
 def test_list_names_the_broken_file(broken, run, text):
     tid, _, p = broken(text)
@@ -42,7 +48,7 @@ def test_list_names_the_broken_file(broken, run, text):
     assert code == 0
     assert "Good one" in out and "Broken one" not in out
     assert f".orch/tickets/{tid}.json is broken" in out and FIX in out
-    assert "git" not in out.replace(tid, "")  # ORCH-2111: .orch/ is never committed (ids may hold "git")
+    assert "git" not in _no_ids(out)  # ORCH-2111: .orch/ is never committed
     assert p.read_bytes() == before  # never repaired or rewritten
 
 
@@ -70,7 +76,7 @@ def test_show_by_key_finds_the_broken_file_that_names_it(broken, run):
     code, _, err = run("ticket", "show", key.lower())
     assert code != 0
     assert f"Ticket {key} can't be read" in err and f"{tid}.json is broken" in err and FIX in err
-    assert "git" not in err.replace(tid, "")  # a random ticket id may hold "git" (t_evbgit)
+    assert "git" not in _no_ids(err)
 
 
 def test_show_by_key_of_an_empty_file_names_the_broken_files(broken, run):

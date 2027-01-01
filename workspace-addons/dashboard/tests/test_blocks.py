@@ -883,6 +883,24 @@ def test_a_flow_draws_its_stages_with_linked_chips_progress_and_bars(tmp_path):
 
 
 @node
+def test_a_stage_of_a_flow_has_a_button_below_its_words(tmp_path):
+    """ORCH-6915: "Start it again" where the merge queue has stopped."""
+    from orch_dashboard.views import check_view
+
+    v = _visual()
+    act = {"op": "addon.act", "args": {"verb": "start-queue", "target": "q_runner"}}
+    stage = v["blocks"][0]["stages"][0]
+    stage["button"] = {"label": "Start it again", "action": act}
+    assert check_view(v) is not None
+    (box, *_) = [x for x in walk(run(tmp_path, v)) if x["cls"].startswith("flow-stage active")]
+    at = [k["cls"] for k in box["kids"]]
+    assert at.index("btn outline sm") == at.index("flow-text") + 1
+    assert texts(box["kids"][at.index("btn outline sm")]) == "Start it again"
+    stage["button"]["command"] = "orch stop"
+    assert check_view(v) is None
+
+
+@node
 def test_a_flow_never_links_anything_but_tickets_and_https(tmp_path):
     v = _visual()
     v["blocks"][0]["stages"][1]["items"][0]["link"] = "javascript:alert(1)"

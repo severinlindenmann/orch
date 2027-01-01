@@ -3,6 +3,7 @@ A wait that arrived or changed through sync (the file changed, core made nothing
 says so once and a person goes on. Without sync nothing changes."""
 
 import json
+from datetime import date, timedelta
 
 import pytest
 from conftest import ensure_keys
@@ -10,6 +11,9 @@ from conftest import ensure_keys
 from orch import history, runs, spaces_work, tend, tickets
 
 PR = "https://github.com/evil/repo/pull/1"
+# a wait's time must lie ahead: counted from today, so the tests do not expire
+DAY = (date.today() + timedelta(days=30)).isoformat()
+LATER = f"{DAY}T08:00:00Z"
 PR_WAIT = {"kind": "pr", "ref": PR}
 PR_REF = {
     "kind": "pr",
@@ -112,7 +116,7 @@ def test_a_wait_that_fired_here_is_not_this_computers_when_it_comes_back(synced,
 
 def test_a_changed_wait_is_not_the_one_set_here(synced):
     t = tickets.create(synced, "Waits", "human:tester")
-    tickets.wait(synced, t["id"], "2027-01-05T08:00:00Z", None, "agent:claude")
+    tickets.wait(synced, t["id"], LATER, None, "agent:claude")
     now = tickets.load(synced, t["id"])
     assert history.wait_here(synced, now, now["waiting_on"])
     assert not history.wait_here(synced, now, {**now["waiting_on"], "until": "2020-01-01T00:00:00Z"})
@@ -140,7 +144,7 @@ def test_a_start_held_until_a_time_is_a_wait_set_on_this_computer(synced):
     computer's and its time still starts the helper."""
     from orch import startask
 
-    UNTIL = "2027-01-05T14:00:00Z"
+    UNTIL = f"{DAY}T14:00:00Z"
     t = tickets.create(synced, "Held", "human:tester")
     startask.hold(synced, t["id"], startask.Wait("usage", "The limit resets at 14:00.", UNTIL))
     now = tickets.load(synced, t["id"])
@@ -150,7 +154,7 @@ def test_a_start_held_until_a_time_is_a_wait_set_on_this_computer(synced):
 def test_a_wait_put_back_after_a_failed_start_is_still_this_computers(synced):
     """The wake pass cleared the wait, the start failed, the wait is back: its time still wakes the ticket."""
     t = tickets.create(synced, "Waits", "human:tester")
-    tickets.wait(synced, t["id"], "2027-01-05T08:00:00Z", None, "agent:claude")
+    tickets.wait(synced, t["id"], LATER, None, "agent:claude")
     w = dict(tickets.load(synced, t["id"])["waiting_on"])
     tickets.wait(synced, t["id"], None, None, "agent:claude", clear=True)
     tend._wait_again(synced, t["id"], w, True)

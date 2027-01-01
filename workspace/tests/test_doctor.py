@@ -73,12 +73,15 @@ def test_doctor_json(proj, run, monkeypatch):
     assert run("init")[0] == 0
     calls = []
     detect = adapters.detect
-    monkeypatch.setattr(adapters, "detect", lambda **k: calls.append(1) or detect(**k))
+    monkeypatch.setattr(adapters, "detect", lambda **k: calls.append(k.get("versions", True)) or detect(**k))
     code, out, _ = run("doctor", "--json")
     d = json.loads(out)
     assert code == 0 and d["ok"] and d["problems"] == 0, [r for r in d["checks"] if not r["ok"]]
     assert cli_leave.TOOL
-    assert len(calls) == 1
+    assert calls == [
+        False,
+        False,
+    ]  # the skill links and the helper row; neither starts a tool for its version
 
 
 # ORCH-1970: the top real failure modes, each one problem with a one-sentence fix
@@ -431,6 +434,27 @@ def test_a_helper_whose_program_is_gone_has_its_own_row(proj, run, monkeypatch):
     assert "/no/such/fake-agent.sh" in r["fact"] and "orch config set workspace.agent" in r["next"]
     monkeypatch.setattr(shutil, "which", lambda n, *a, **k: f"/usr/bin/{n}")
     assert not [r for r in _problems(proj) if r["name"] == "helper fake"]
+
+
+def test_a_computer_without_any_helper_tool_is_one_problem(proj, run, monkeypatch):
+    """ORCH-6915: no Claude, Codex or other tool here, and doctor said "Nothing wrong"."""
+    from orch import config
+
+    assert run("init")[0] == 0
+    none = [{"name": "claude", "label": "Claude", "found": False, "version": None}]
+    monkeypatch.setattr(adapters, "detect", lambda **_: none)
+    monkeypatch.setattr(cli_leave, "_page_on", lambda root: True)
+    r = _only(proj, "helper tool")
+    assert r["fact"] == "No helper tool is found on this computer."
+    assert r["next"] == "Install one, then pick it in Settings > Your helper."
+    monkeypatch.setattr(
+        cli_leave, "_page_on", lambda root: False
+    )  # no dashboard here: no Settings page to name
+    _, out, _ = run("doctor")
+    assert "Install one, then run: orch config set workspace.agent <name>" in out and "Settings" not in out
+    assert "1 thing to fix." in out and "Nothing wrong." not in out
+    config.add_agent(proj, "mine", "mytool {prompt}", approve=True)  # a tool of the person's own is one too
+    assert not [r for r in _problems(proj) if r["name"] == "helper tool"]
 
 
 def test_an_old_lock_of_a_helper_run_is_named_too(proj, run):

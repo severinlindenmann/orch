@@ -631,9 +631,14 @@
               "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
               "chat": { "const": true, "description": "Optional. The line is a real chat message (history chat_message): the phone's ticket chat shows it as a bubble. Absent = an ordinary history line." },
               "id": { "type": "string", "pattern": "^m_[a-z0-9]{16}$", "description": "Optional, chat lines only. The line's stable id (contracts/history.md Chat lines); equal to the relay message id when the message also came as one, so the phone shows it once." },
-              "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Optional, chat lines only. The name the person typed (by_name), shown as typed and marked not signed in. Never an identity." }
+              "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Optional, chat lines only. The name the person typed (by_name), shown as typed and marked not signed in. Never an identity." },
+              "member": {
+                "type": "object", "additionalProperties": false, "required": ["ws", "name"],
+                "description": "Optional, chat lines only, only to a relay that serves push_group (ORCH-6914): the workspace of this ticket's group that wrote the line, and the group's name for it. A device shows its own name for a workspace it knows.",
+                "properties": { "ws": { "type": "string", "pattern": "^ws_[a-z0-9]{10}$" }, "name": { "type": "string", "minLength": 1, "maxLength": 60 } }
+              }
             },
-            "dependentRequired": { "id": ["chat"], "name": ["chat"] }
+            "dependentRequired": { "id": ["chat"], "name": ["chat"], "member": ["chat"] }
           }
         },
         "refs": {

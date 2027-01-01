@@ -610,7 +610,7 @@ def _file_sha(root: Path, path: str) -> str:
 
     data = cg.read_shared(Path(path), root, confined=False)  # path rule (secret name, hidden folder, size)
     try:
-        cg.check_file(data, Path(path).name)  # a secret / wrong type / too big: refused BEFORE any click card
+        cg.check_file(data, Path(path).name, root=root)  # a secret or too big: refused BEFORE any click card
     except cg.Unchecked:
         pass  # unreadable content: the person's own confirm comes later inside share_file
     return hashlib.sha256(data).hexdigest()
@@ -850,7 +850,14 @@ def _run_publish(args, root: Path, out) -> None:
         )
     elif sub == "extend":
         r = publish.extend(root, args.id, args.days)
-        out(args, r, f"{r.get('name') or args.id} now {_exp(r['expires_at'])}. Same link.")
+        ends = r["expires_at"]
+        if r["changed"]:
+            text = f"{r.get('name') or args.id} now {_exp(ends)}. Same link."
+        elif ends:  # the day is enough here
+            text = f"Nothing changed: the link lasts until {net.when(ends).rsplit(' ', 1)[0]} already."
+        else:
+            text = "Nothing changed: the link has no end date."
+        out(args, r, text)
     elif sub == "view":
         v = publish.view(root)
         rows = [

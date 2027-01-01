@@ -16,7 +16,8 @@ A service is a command that should keep running: orch writes one small record fo
 own service tool (on a Mac the login items list, on Linux the user's service manager, on Windows a task of the
 person's own in Task Scheduler, no admin rights). It runs under the person's own
 account, writes its output to a log file in this workspace and comes back after a crash. "Starts by itself" means it
-also starts after the computer restarts. On Linux the first add or adopt also lets the person's services keep running
+starts at every sign-in, also when it was stopped. On Mac and Linux a service that ran when the computer restarted is
+started again by orch either way; one that was stopped stays stopped. On Linux the first add or adopt also lets the person's services keep running
 after they log out (their own account only, no admin rights) and says so in one line.
 
 ## Recipes

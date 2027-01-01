@@ -391,6 +391,9 @@ When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **shor
 install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. A failure there is red
 and says `SHORT SET only`; a pass is yellow, see below. A small clone means a busy host, so the short set runs on one
 worker, gives a test 900 seconds instead of 300 and waits an hour for the whole set (ORCH-6728).
+Before setup, `no-updates.ps1` stops the clone from updating itself (Windows Update since ORCH-4421; Edge's updater too
+since ORCH-6923) and keeps Defender from scanning `C:\ci` and `C:\Users`. A fresh clone of an older golden image
+otherwise installs updates and scans on all cores while the tests run (a full run took 6 hours instead of about 70 minutes).
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.

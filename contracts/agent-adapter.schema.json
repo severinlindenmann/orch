@@ -211,7 +211,20 @@
                 "fresh": { "oneOf": [{ "$ref": "#/$defs/argv" }, { "const": "{interactive}" }] },
                 "resume": { "oneOf": [{ "$ref": "#/$defs/argv" }, { "type": "null" }] },
                 "send": { "enum": ["notice-line+Enter"], "description": "How input goes in: orch types one fixed ASCII line (send-keys -l) telling the agent to run `orch run input <ticket>`, then Enter as its own key. A person's text never reaches the screen." },
-                "model_line": { "type": "string", "pattern": "^[ -~]{1,40}$", "description": "Optional. A fixed ASCII line with {model} (sonnet or opus) that switches the running session's model, e.g. '/model {model}'. orch types it at a turn end after the ticket moved up, then its notice; without it the next start uses the new model." },
+                "model_line": { "type": "string", "pattern": "^[ -~]{1,40}$", "description": "Optional. A fixed ASCII line that switches the running session's model, or opens the tool's model list (model_pick); {model} is replaced by the model (e.g. '/model {model}'). orch types it at a turn end after the ticket moved up, then later its notice; without it the next start uses the new model." },
+                "model_pick": {
+                  "type": "object", "required": ["cursor", "cursor_row", "row", "this_time_press", "close_press", "open", "confirm"], "additionalProperties": false,
+                  "description": "Optional (ORCH-6921). The tool's model list opened by model_line. orch moves to the row of the model and presses the key for this session only, only with the cursor seen on that row, so the person's default model stays; then it answers the tool's question whether to switch.",
+                  "properties": {
+                    "cursor": { "type": "string", "minLength": 1, "maxLength": 10, "description": "The mark of the selected row." },
+                    "cursor_row": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Regex for the selected row, whatever its words." },
+                    "row": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Regex for the row of one model; {label} is the model's name." },
+                    "this_time_press": { "type": "string", "minLength": 1, "maxLength": 20, "description": "The key that takes the row for this session only." },
+                    "close_press": { "type": "string", "minLength": 1, "maxLength": 20, "description": "The key that closes the list." },
+                    "open": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Regex that matches while the list or the question shows." },
+                    "confirm": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Regex for the question's selected yes row; Enter is pressed only then." }
+                  }
+                },
                 "notice_context": { "type": "boolean", "description": "Optional, default false (ORCH-2509). True: the tool reads what its prompt-submit hook prints as context. When orch's notice line goes in, that hook prints the waiting input (the same text as orch run input, and it marks it delivered), so the person's words reach the agent directly." },
                 "prompt_box": { "type": "boolean", "description": "Optional, default true. True: the tool draws a bordered prompt box; orch types its notice only into a box it can see and proves empty, else it waits. False: a plain command-line tool; the cursor's own line is its prompt (and any doubt waits)." },
                 "dialog": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Optional. Case-insensitive multi-line regex for the tool's own dialogs (permission prompts): while one shows anywhere on the pane, orch never sends Enter." },

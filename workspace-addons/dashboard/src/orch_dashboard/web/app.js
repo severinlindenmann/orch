@@ -483,14 +483,17 @@ function holdsPlace(node) {
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {
-  const old = [...target.childNodes], used = new Set();
+  // ORCH-6874: the kit's button under a scrolled-up chat is no part of the page's tree: it is left where it stands (taken
+  // out in the middle of a press, the click was lost) and counts for no place
+  const own = () => [...target.childNodes].filter(n => !n.classList?.contains('jump-end'));
+  const old = own(), used = new Set();
   for (const fresh of [...source.childNodes]) {
     const key = nodeKey(fresh);
     // A select enhanced by kit/select.js sits inside a .ui-select wrapper: match the wrapper to the plain select of the new tree.
     const base = n => n.classList?.contains('ui-select') ? n.querySelector('select') || n : n;
     const existing = old.find(n => !used.has(n) && n.nodeType === fresh.nodeType && base(n).nodeName === fresh.nodeName && (key ? nodeKey(base(n)) === key : !nodeKey(base(n))));
     const node = existing || fresh;
-    const at = target.childNodes[used.size];
+    const at = own()[used.size];
     if (node !== at && existing && at && holdsPlace(node)) {
       // ORCH-2557: the node keeps its place and the ones still in front of it go behind it (they are placed or removed later)
       const ahead = [];
@@ -956,8 +959,9 @@ document.addEventListener('pointerover', event => {
 // Every notice goes through one scrub: no raw ids, actor names or UTC times reach a person.
 if (window.orch && !window.orch.__scrubbed) {
   const rawToast = window.orch.toast.bind(window.orch);
-  // One shared toast (kit/components.js): one at a time, Dismiss, paused while hovered or focused, errors stay.
-  window.orch.toast = (text, kind, undo) => window.UI?.toast ? window.UI.toast(window.DashHelpers.scrubText(text), undo, kind) : rawToast(window.DashHelpers.scrubText(text), kind);
+  // The one notification (kit/components.js, UI.notify). more: {name: the typed words inside the text, detail: a second line}
+  const scrubMore = m => m && Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'string' ? window.DashHelpers.scrubText(v) : v]));
+  window.orch.toast = (text, kind, undo, more) => rawToast(window.DashHelpers.scrubText(text), kind, undo, scrubMore(more));
   window.orch.__scrubbed = true;
 }
 // One automatic retry for a change that raced with someone else (typically the agent that just finished):

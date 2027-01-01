@@ -422,6 +422,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "space done": ('orch space done "World Trip 2026" d3', 'orch space done "World Trip 2026" d3 --undo'),
     "space notes": ('orch space notes "World Trip 2026" "Budget: 12000 CHF" --add',),
+    "space folder": ('orch space folder "World Trip 2026"',),
     "space finish": ('orch space finish "World Trip 2026"',),
     "space reopen": ('orch space reopen "World Trip 2026"',),
     "space lead": (

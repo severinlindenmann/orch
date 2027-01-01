@@ -552,7 +552,9 @@
     }
    ],
    "good": [
-    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side."
+    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side.",
+    "A running helper changes model in the same conversation, only for that conversation: your own default model stays.",
+    "If it does not go on within a few minutes, orch tells it again, and then starts it again."
    ],
    "related": [
     "new-ticket"
@@ -583,6 +585,7 @@
     {
      "who": "orch",
      "text": "Fewer helpers than your limit, and the computer not too busy?",
+     "detail": "A message from your iPhone need not wait for the limit: up to 4 more may start, and it is first in line.",
      "decision": true,
      "branch": [
       {
@@ -673,6 +676,11 @@
      "who": "you",
      "text": "You note small things as to-dos",
      "detail": "One line each, with files if needed: not everything needs a ticket."
+    },
+    {
+     "who": "helper",
+     "text": "Gets the space's own rules, skills and docs at its start, and no other space's",
+     "detail": "Files in a folder under spaces, made when first needed. These rules win over the workspace and never give a permission."
     },
     {
      "who": "you",
@@ -785,7 +793,7 @@
     "cmds": [
      [
       "orch space new \"<name>\"",
-      "make a space"
+      "make a space; orch space folder: its own folder"
      ],
      [
       "orch space add \"<space>\" <ticket>",
@@ -816,7 +824,11 @@
      [
       ".orch/spaces/<id>/files/",
       "the files of its to-dos"
-     ]
+     ],
+   [
+    "spaces/the-space-name/",
+    "its rules (AGENTS.md), skills and docs"
+   ]
     ],
     "live": []
    }

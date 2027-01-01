@@ -105,6 +105,35 @@ final class SignedPushAndListsTests: XCTestCase {
         XCTAssertEqual(shown(other).body, generic, "another message's id")
     }
 
+    /// ORCH-6914: who wrote in which group, from the contract's own cases; an unsigned or changed copy names nobody.
+    func testAPushFromAGroupNamesTheWriterAndTheGroup() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("contracts/vectors/push-copy-v1.json"))
+        let vectors = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try XCTUnwrap(vectors["groups"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        let at = Int64(try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-31T10:00:00Z")).timeIntervalSince1970 * 1000)
+        for c in cases {
+            let name = try XCTUnwrap(c["name"] as? String), copy = try XCTUnwrap(c["copy"] as? [String: Any])
+            var info: [AnyHashable: Any] = try XCTUnwrap(c["push"] as? [String: Any])
+            func sealed(_ purpose: String) throws -> [String: Any] {
+                let signed = [UInt8](try JSONSerialization.data(withJSONObject: copy))
+                let sig = [UInt8](try wsKey.signature(for: Data(MessageSignature.signatureInput(purpose: purpose, signed: signed))))
+                return ["sig_v": 1, "key_id": MessageSignature.keyId(raw), "signed": MessageSignature.b64urlEncode(signed), "sig": MessageSignature.b64urlEncode(sig)]
+            }
+            info["workspace"] = ws; info["text_id"] = copy["id"]; info["msg_type"] = "text"; info["envelope"] = try sealed("push")
+            func shown() throws -> PushCheck.Shown {
+                PushCheck.decide(info, title: "Relay says", body: "relay words", me: ph, accepted: [ws: [raw]],
+                                 names: try XCTUnwrap(c["names"] as? [String: String]), nowMs: at)
+            }
+            XCTAssertEqual(try shown(), PushCheck.Shown(title: try XCTUnwrap(c["title"] as? String), body: try XCTUnwrap(c["body"] as? String), verified: true), name)
+            info["envelope"] = try sealed("msg")
+            XCTAssertEqual(try shown().title, "Studio", name)
+            XCTAssertFalse(try shown().verified, name)
+        }
+        XCTAssertEqual(PushCheck.oneLine("A\u{202E}b\n c", 40), "Ab c")
+    }
+
     // MARK: push
 
     private func push(_ q: QuestionMessage, relayBody: String) throws -> [AnyHashable: Any] {

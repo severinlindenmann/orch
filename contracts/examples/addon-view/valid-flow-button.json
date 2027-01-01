@@ -1,0 +1,20 @@
+{
+ "schema": "orch.addon-view/1",
+ "generated_at": "2026-12-31T18:00:00Z",
+ "blocks": [
+  {
+   "type": "flow",
+   "title": "Merge queue: acme/app",
+   "stages": [
+    {
+     "label": "Being checked",
+     "value": "Nothing right now",
+     "text": "The merge queue has stopped.",
+     "tone": "warn",
+     "button": { "label": "Start it again", "action": { "op": "addon.act", "args": { "verb": "start-queue", "target": "q_runner" } } }
+    },
+    { "label": "In line", "value": "2 waiting" }
+   ]
+  }
+ ]
+}

@@ -123,6 +123,8 @@ async function screens() {
   if (await run([path.join(__dirname, 'look_picker_chips.cjs')]) !== 0) return false;
   at('Toast room (ORCH-2485): an error toast that stays hides no control of the page, at 1440 and 390');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
+  at('Notifications (ORCH-6881): long text, several, a growing message box, a dialog, the keyboard and time, at 1280, 1920 and 390');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/notify.cjs')]) !== 0) return false;
   at('More below on the page (ORCH-3527): the pill never lies on a Review card action, at 1280, 1440, 1920 and 390');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/more_below_page.cjs')]) !== 0) return false;
   at('Review by keyboard (ORCH-5119): focus ring, focus after an answer, nothing focused under the answer bar, at 1280, 640x400 and 360');

@@ -20,6 +20,8 @@ from .picture import block_now, block_text, picture
 from .store import FINISHED, MERGED, Refused
 
 POLL_SECS = 15
+START_WAIT = 8  # seconds "Start it again" waits for the runner to live
+START_STAYS = 2  # seconds it must then stay: one with no gh or no sign-in ends in the first moments
 QUEUE_GOES_ON = "The merge queue still merges what is in line. To hold it too: orch pause"
 LOOK_EVERY = 4  # `--wait` asks GitHub itself every LOOK_EVERY polls (a minute) whether a waiting one merged
 
@@ -432,8 +434,32 @@ def _person_only(by: str | None) -> None:
         )
 
 
+def _start_again(args, root: Path) -> int:
+    """`act start-queue`: "Start it again" on the Pull requests page (ORCH-6915). It says yes only once the runner
+    lives (or has nothing left to do), so the page drawn after the click shows a queue that runs."""
+    from . import signin
+
+    want = signin.missing(root) if without_runner(root) else None
+    if want:  # it would end at once
+        raise Refused(signin.missing_text(want))
+    start_runner(root)
+    end = time.monotonic() + START_WAIT
+    while without_runner(root) and time.monotonic() < end:
+        time.sleep(0.1)
+    if not without_runner(root):
+        time.sleep(START_STAYS)
+    if without_runner(root):
+        raise Refused("The merge queue did not start. Ask a helper in Chat to look why.")
+    said = "The merge queue runs again."
+    print(json.dumps({"started": True, "next": said}) if args.json else said)
+    return 0
+
+
 def _act_queue(args, root: Path) -> int:
-    """`act group-size -- <1-20>` and `act group-check -- <github|shadow|local>`: the card's two controls."""
+    """`act start-queue`, and the settings card's two controls: `act group-size -- <1-20>` and
+    `act group-check -- <github|shadow|local>`."""
+    if args.verb == "start-queue":
+        return _start_again(args, root)
     if args.verb == "group-size":
         if not re.fullmatch(r"[0-9]{1,2}", args.target):
             raise Refused("Pick a number from 1 to 20 for the pull requests in one group.")
@@ -670,9 +696,9 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name, help=text).add_argument("--json", action="store_true")
     ac = sub.add_parser(
         "act",
-        help="the pages' clicks: Refresh on a ticket (run through orch, which writes), the Merge queue card",
+        help="the pages' clicks: Refresh on a ticket (run through orch, which writes), the merge queue's",
     )
-    ac.add_argument("verb", choices=["refresh", "group-size", "group-check"])
+    ac.add_argument("verb", choices=["refresh", "group-size", "group-check", "start-queue"])
     ac.add_argument("--by", help="who asked (recorded on the ticket by orch)")
     ac.add_argument("--json", action="store_true")
     ac.add_argument("target", help="ticket id or key; for the Merge queue card its new value")

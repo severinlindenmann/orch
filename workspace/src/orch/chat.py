@@ -16,7 +16,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import msgsummary, net, phone_view, relay, runs, runs_live, startnote, tickets
+from orch import msgsummary, net, phone_view, relay, runs, runs_live, runs_switch, startnote, tickets
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -673,7 +673,7 @@ def _ask_model(root: Path, gid: str, cid: str | None, text: str, files: int) -> 
     run_model, _how = chatlist.model_for(choice, text, files)
     with contextlib.suppress(Exception):  # the message goes out on the model the helper has
         chatlist.keep_next_model(root, run_model)
-        runs_live.want_model(root, gid, run_model)
+        runs_switch.want_model(root, gid, run_model)
     return run_model
 
 
@@ -1284,6 +1284,21 @@ STAY_IN_ORCH = (
 )
 
 
+def _space_lines(root: Path) -> list[str]:
+    """Issue 7511: Chat does not carry every space; it looks one up when a question fits it."""
+    from orch import spaces
+
+    try:
+        if not spaces.list_all(root, include_finished=False):
+            return []
+    except OSError:
+        return []
+    return [
+        "When a question fits a space, look up the space and its folder first: orch space list, then "
+        "orch space show <space>."
+    ]
+
+
 def _pass_on_lines(root: Path) -> list[str]:
     """ORCH-2513: the line about other workspaces, only when this workspace is connected to one it may
     write to (R1.1: without the relay the helper never hears of it)."""
@@ -1343,6 +1358,7 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         "When the person asks you to pass a note on to another ticket, put it on that ticket with: "
         'orch log <KEY> "<note>".',
         *_pass_on_lines(root),
+        *_space_lines(root),
         STAY_IN_ORCH,
         "Your conversation is cleared every day at 04:00; keep important context in the conversation.",
     ]

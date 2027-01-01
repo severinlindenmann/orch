@@ -49,6 +49,10 @@
   a task since; else its row in `orch needs` is for a person. Never a ticket orch may not start by itself
   (dispatcher.why_not), one a person stopped, or one that stopped more than CONTINUE_WITHIN ago.
 
+- ORCH-6868: a run that a restart of the computer cut (restartcut) goes on by itself, whatever was continued
+  before, also on a repeat and on a ticket with no tasks yet. The helper is told to look at what it already
+  did before it repeats anything outside. Cut again within CONTINUE_WITHIN with no task finished: a person's.
+
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
 (`orch pause`). The pass runs by itself while the dispatcher is on (ownpasses), or from a repeating script.
 A session with input still waiting to go in, a
@@ -76,8 +80,10 @@ from orch import (
     limitstop,
     mergequeue,
     procs,
+    restartcut,
     runs,
     runs_live,
+    runs_switch,
     runtoken,
     runwatch,
     startwhen,
@@ -232,7 +238,7 @@ def _move_up(root: Path, tid: str, n: int) -> str:
     if not moved:
         return ""
     with contextlib.suppress(Exception):
-        runs_live.switch_model(root, tid, "opus", BY)
+        runs_switch.switch_model(root, tid, "opus", BY)
     return " The ticket moved up to Opus."
 
 
@@ -254,12 +260,40 @@ def _finished(t: dict) -> int:
     return sum(1 for c in tasks if c.get("done") or c.get("wont_do"))
 
 
+def restart_cut(root: Path, t: dict, state: dict, now: float) -> dict | None:
+    """ORCH-6868: the run a restart of the computer cut on this ticket (restartcut.find) when it still has its
+    own automatic Continue, else None. Each cut run has one. The next one within CONTINUE_WITHIN has none
+    unless a task was finished since, so work that brings the computer down is not started again and again."""
+    try:
+        cut = restartcut.find(root, t["id"], now)
+    except Exception:  # noqa: BLE001 - not known: the ticket follows the usual rules
+        return None
+    if cut and cut["idle"] and not _open_steps(t):
+        return None  # its session only stood open after the work: nothing was cut
+    if cut and addons.scheduled_by_addon(t, off=True):
+        return None  # a person switched the repeat off meanwhile
+    seen = state.get(f"cut:{t['id']}") if cut else None
+    if isinstance(seen, dict):
+        if seen.get("run") == cut["run"]:
+            return None
+        at, done = _ts(seen.get("at")), seen.get("done")
+        if at is not None and now - at < CONTINUE_WITHIN and _finished(t) <= (done or 0):
+            return None
+    return cut
+
+
 def continues(root: Path, t: dict, state: dict, now: float) -> bool:
     """ORCH-5709: orch may continue this ticket (stuck.gone says its helper is gone with tasks open) by
     itself now: it stopped less than CONTINUE_WITHIN ago, automation is not paused, orch may start it by
     itself (dispatcher.why_not: no person holds it, it was put where it is on this computer) and it was
     not continued already with no task finished since (state: tend.json). A ticket still marked Working
     (its helper was killed) is first made To do by the pass, so it counts as one that will be."""
+    if restart_cut(root, t, state, now):
+        if brake.paused(root) is not None:
+            return False
+        return t.get("status") == "active" or dispatcher.why_not(root, t, set(), cut=True) is None
+    if state.get(f"cut:{t['id']}") and restartcut.find(root, t["id"], now):
+        return False  # cut again, or that Continue did not work: a person's, not one more by the rule below
     seen = state.get(f"gone:{t['id']}")
     if isinstance(seen, dict):
         done = seen.get("done")
@@ -291,7 +325,8 @@ def _gones(root: Path, now: float, state: dict) -> list[dict]:
             t = tickets.load(root, r["id"])
         except Exception:  # noqa: BLE001, S112 - a broken ticket is never acted on
             continue
-        if stuck.gone(root, t, now, limited) is None:
+        cut = restart_cut(root, t, state, now) is not None
+        if stuck.gone(root, t, now, limited, cut) is None:
             continue
         row = {"ticket": t["id"], "key": _key(t), "t": t}
         if t["status"] == "active":
@@ -311,23 +346,35 @@ def _continue(root: Path, row: dict, state: dict, now: float) -> str:
         t = tickets.load(root, tid)
     except Exception:  # noqa: BLE001
         return ""
-    if stuck.gone(root, t, now) is None or not continues(root, t, state, now):
+    cut = restart_cut(root, t, state, now)
+    if stuck.gone(root, t, now, cut=cut is not None) is None or not continues(root, t, state, now):
         return ""
-    state[f"gone:{tid}"] = {"done": _finished(t), "at": _iso(now)}
+    mark = {"done": _finished(t), "at": _iso(now)}
+    kw: dict = {}
+    if cut:
+        state[f"cut:{tid}"] = {**mark, "run": cut["run"]}
+        if cut["mode"] == "oneshot":  # a repeat's run goes one step at a time and ends by itself: as before
+            kw["mode"] = "oneshot"
+    else:
+        state[f"gone:{tid}"] = mark
     _write_state(root, state)  # before the start: a pass that dies here never starts it a second time
     try:
-        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+        r = runs.start(root, tid, runs_live.AUTOMATION_BY, **kw)
         how = f"run {r['run']}"
     except runs.Busy:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history; its row is for a person now
+        if cut:
+            return f"The computer restarted and cut the helper; orch could not start it again by itself: {e}"
         return f"The helper stopped with tasks open and orch could not continue it by itself: {e}"
+    if cut:
+        return f"Started again after the computer restarted ({how})."
     return f"Continued it once by itself: the helper had stopped with tasks open ({how})."
 
 
 def _forget_gones(root: Path, state: dict) -> None:
     """A ticket that is finished or gone needs no memory of its automatic Continue."""
-    for k in [k for k in state if k.startswith("gone:")]:
+    for k in [k for k in state if k.startswith(("gone:", "cut:"))]:
         if runs_live._status(root, k.partition(":")[2]) in (None, *FINISHED):
             state.pop(k)
 

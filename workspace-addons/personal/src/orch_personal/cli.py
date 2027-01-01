@@ -607,10 +607,16 @@ def _notes(root: Path, who: api.Who, args) -> int:
     sub = args.sub
     if sub == "folder":
         p = api.set_folder(root, who, args.path)
+        inside = api.folder_in_workspace(root, p["folder"]) is not None
         return _emit(
             args,
-            {"folder": p["folder"], "read": p["read"], "write": p["write"]},
-            f"Notes reads {p['folder']}. Nothing in the folder is changed.",
+            {"folder": p["folder"], "read": p["read"], "write": p["write"], "in_workspace": inside},
+            f"Notes reads {p['folder']}. Nothing in the folder is changed."
+            + (
+                f"\n{api.IN_WORKSPACE} To keep them to yourself, choose a folder outside it."
+                if inside
+                else ""
+            ),
             "orch personal notes rules --read attached|all|never --write add|change|never",
         )
     if sub == "rules":

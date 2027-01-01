@@ -27,7 +27,7 @@ def http(path, method, body, device=''):
         raise x from None
 
 link.Relay.raw = lambda self, method, path, body=b'', timeout=45, most=0: http(path, method, body, self.device)
-c = computer.Computer(Path(home), engine=Box(), shared=lambda: None)
+c = computer.Computer(Path(home), engine=Box(exit=2 if what == 'fails' else 0), shared=lambda: None)
 way = lambda: link.Relay.of(c)
 if what == 'join':
     link.net.call_json = lambda m, u, h, b, t: (201, json.loads(http(u.removeprefix(url), m, json.dumps(b).encode())))
@@ -54,7 +54,7 @@ elif what == 'on':
 elif what == 'off':
     c.turn_off()
     link.keep_up(c, way())
-elif what == 'command':
+elif what in ('command', 'fails'):
     ws.run(root, rest[0], 'r_4f8a2c', rest[1], [rest[2]])
     s = link.Service(c, way(), lambda _: None)
     s.stop.set()
@@ -83,7 +83,7 @@ module.exports = {
       }
     };
 
-    // before: the page names no customer network, with the add-on off and with it on
+    // before: the page names no customer network, with the add-on off
     await open('#settings/computers');
     await k('spare-add').waitFor();
     must(!/customer/i.test(await k('settings-root').innerText()), 'the page names customers although network reach is off');
@@ -95,20 +95,25 @@ module.exports = {
     await reload();
     must((await asked).ok(), 'the list of customers could not be read');
     await k('spare-add').waitFor();
-    must(!await k('reach-list').count(), 'the section shows before a customer was added');
+    await says('reach-none', /No customer computer yet.*Add customer computer/);
+    await shot('none', k('reach-list'));
 
-    // the first customer comes from the command line, every other from this page
-    orchAsPerson('network-reach', 'add', 'Nordhaus GmbH', '--ok', letter, '--from', 'Jan Peters', '--date', day(-3), '--until', day(90), '--address', 'files.nord.lan:445');
-    await reload();
+    // the first customer and the second, both from this page (ORCH-6705)
+    const add = async (name, from, given, until, addresses) => {
+      await k('reach-add').click();
+      await dlg.getByLabel('Customer', { exact: true }).fill(name);
+      await dlg.getByLabel('Written ok').setInputFiles(letter);
+      await dlg.getByLabel('Who gave it').fill(from);
+      await dlg.getByLabel('Given on').fill(given);
+      await dlg.getByLabel('Last day').fill(until);
+      await dlg.getByLabel('Addresses it names').fill(addresses);
+      await act('reach.add', () => dlg.getByRole('button', { name: 'Add customer' }).click());
+      await k('reach-join').waitFor();
+    };
+    await add('Nordhaus GmbH', 'Jan Peters', day(-3), day(90), 'files.nord.lan:445');
+    await dlg.getByRole('button', { name: 'Close' }).click();
     await says('reach-Nordhaus GmbH', /Not connected yet.*New code/);
-    await k('reach-add').click();
-    await dlg.getByLabel('Customer', { exact: true }).fill('Muster AG');
-    await dlg.getByLabel('Written ok').setInputFiles(letter);
-    await dlg.getByLabel('Who gave it').fill('Petra Keller');
-    await dlg.getByLabel('Given on').fill(day(-1));
-    await dlg.getByLabel('Last day').fill(day(200));
-    await dlg.getByLabel('Addresses it names').fill('db.intern:5432\nwiki.intern:443');
-    await act('reach.add', () => dlg.getByRole('button', { name: 'Add customer' }).click());
+    await add('Muster AG', 'Petra Keller', day(-1), day(200), 'db.intern:5432\nwiki.intern:443');
     const lines = await k('reach-join').innerText();
     there('join', lines.match(/orch-reach join \S+ (\S+)/)[1]);
     await dlg.getByRole('button', { name: 'Close' }).click();
@@ -135,6 +140,7 @@ module.exports = {
     must(!/Allowed by unknown/.test(await words('reach-Muster AG')), 'the allow does not say who gave it');
     there('command', tid, 'psql -h db.intern -c "select count(*) from stock"', 'db.intern:5432');
     there('command', tid, 'curl https://wiki.intern/', 'wiki.intern:443');
+    there('fails', tid, 'cat /archive/none.csv', 'db.intern:5432');
     python(['import sys', 'from pathlib import Path', 'from orch_reach import workspace as ws', 'root = Path(sys.argv[1])',
       'rid = ws.run(root, sys.argv[2], "r_4f8a2c", "ls /archive/2026", ["db.intern:5432"])',
       'with ws._state(root) as st:', '    st["requests"][rid]["open_until_ms"] = 1', 'ws.collect(root)'].join('\n'), workspace, tid);
@@ -142,6 +148,7 @@ module.exports = {
     await says('reach-Muster AG', /Allowed for .*Check the stock export.*Allowed by/);
     await says('reach-Muster AG', /ls \/archive\/2026.*it is not known whether it ran No answer/);
     await says('reach-Muster AG', /curl.*not on the customer’s list Refused.*select count.* Done/);
+    await says('reach-Muster AG', /none\.csv.*it ended with an error Failed/);  // ORCH-6916
     must(!await page.getByRole('button', { name: /try again|run again/i }).count(), 'the page offers to send a command again');
     await shot('allowed', k('reach-Muster AG'));
     await act('reach.end', () => k('reach-end-' + tid).click());
@@ -173,7 +180,7 @@ module.exports = {
     }
     await reload();
     await k('spare-add').waitFor();
-    must(!await k('reach-list').count(), 'the section is still there without a customer');
+    await says('reach-none', /No customer computer yet/);
     await addonOff('network-reach');
     await addonOff('relay');
   },
