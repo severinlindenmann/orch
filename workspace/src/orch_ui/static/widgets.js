@@ -204,12 +204,13 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='opening'){right.setAttribute('role','status');right.append(el('span','spinner'),el('span','','Opening\u2026'))}
   else if(live&&now==='running'){const s=el('span','',' \u00b7 '+since());s.setAttribute('aria-hidden','true');right.append(el('span','','Running'),s);tickOn(s)}
   else if(live)right.textContent='Waiting for your Enter';
+  else if(st==='done'&&res&&res.said)right.textContent='You said it worked';
   else if(st==='done')right.textContent='Exit '+(res&&res.exit!=null?res.exit:0);
   else if(st==='failed')right.textContent=res&&res.why==='interrupted'?'Result unknown':res&&res.why==='stopped'?'Stopped':res&&res.exit!=null?'Exit '+res.exit:'It did not work';
   if(live)right.setAttribute('role','status');h.append(right);t.append(h);
   if(live&&o.mount&&termId){t.append(liveHost());return t}
   const b=el('div','term-b');b.append(el('div','c','$ '+cmd+(st==='ready'||st==='opening'?' \u258d':'')));
-  if(st==='done'){const l=lines(res&&res.output);if(l.length)l.forEach(x=>b.append(el('div','ok',x)));else b.append(el('div','','(it printed nothing)'))}
+  if(st==='done'){const l=lines(res&&res.output);if(l.length)l.forEach(x=>b.append(el('div',res.said?'':'ok',x)));else b.append(el('div','','(it printed nothing)'))}
   if(st==='failed')lines(res&&res.output).forEach(x=>b.append(el('div','run-err',x)));
   t.append(b);return t};
  /* ORCH-5316: a redraw puts the live terminal into a new box, and the browser takes the keyboard from a node that is

@@ -72,7 +72,7 @@ module.exports = {
       must(q.answer && q.decision.ran.said === true, 'the answer is not kept as the word of the person');
       must(terms().length === 1, 'the terminal of the stopped command is still open');
       // the second card is answered on its own: its waiting terminal closes by itself
-      orchAsPerson('ticket', 'answer', second, 'q1', 'Leave it off');
+      orchAsPerson('answer', second, 'q1', 'Leave it off');
       for (let i = 0; i < 30 && terms().length; i++) await page.waitForTimeout(500);
       must(!terms().length, 'the waiting terminal of an answered card stayed open');
     } finally {

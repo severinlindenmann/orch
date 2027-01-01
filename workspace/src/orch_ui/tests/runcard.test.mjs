@@ -581,3 +581,10 @@ test('ORCH-7015: a poll while the terminal opens never gives the button back', a
   assert.equal(c.byAct('term').disabled, true);
   assert.equal(n, 1);
 });
+
+test('ORCH-7015: after Stop and It worked anyway the card says whose word it is, no exit code', async () => {
+  const c = termCard({said: async () => ({ok: true}), last: {at: AT, exit: -2, why: 'stopped', output: '^C', error: 'You stopped it.'}});
+  c.byAct('worked').click(); await tick();
+  assert.match(c.textContent, /You said it worked/);
+  assert.doesNotMatch(c.textContent, /Exit/);
+});
