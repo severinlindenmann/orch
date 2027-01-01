@@ -141,8 +141,8 @@ def set_level(root: Path, ref: str, value: str, *, by: str) -> dict:
 
 
 def _key(x: dict) -> tuple[str, str, str]:
-    """(source, from, to) of a rule, or the rule an item would get. ORCH-7007: a mail that says which own address
-    it came to is ruled by that address. `from` is then only the script that handed it in, for every address."""
+    """(source, from, to) of a rule, or the rule an item would get. ORCH-7007: a mail that says which own
+    address it came to is ruled by that address: `from` is only the script that handed it in."""
     source = str(x.get("source") or "")
     to = str(x.get("to") or x.get("mail_to") or "") if source == "mail" else ""
     return source, "" if to else str(x.get("from") or ""), to

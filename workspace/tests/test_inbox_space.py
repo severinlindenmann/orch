@@ -180,8 +180,8 @@ def test_always_for_this_sender_takes_the_next_one_but_not_another_sender(proj, 
 
 
 def test_mail_of_one_script_is_ruled_by_the_address_it_came_to(proj, models, marketing):
-    """ORCH-7007: a script hands in the mail of every address under its own name. A rule takes one address, never
-    all of them, and a new address waits for a person."""
+    """ORCH-7007: a script hands in the mail of every address under its own name. A rule takes one
+    address, never all of them, and a new address waits for a person."""
     trip = spaces.create(proj, "Trip", by=ME)["id"]
 
     def mail(text, to):

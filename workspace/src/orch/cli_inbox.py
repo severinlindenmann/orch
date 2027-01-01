@@ -319,7 +319,8 @@ def _spaces(args, root: Path, who: str) -> None:
         r = {"rules": inbox_space.settings(root)["rules"]}
         text = (
             "\n".join(
-                f"{x['source']} {'to ' + x['to'] if x.get('to') else x['from']} -> {names.get(x['space'], x['space'])}"
+                f"{x['source']} {'to ' + x['to'] if x.get('to') else x['from']}"
+                f" -> {names.get(x['space'], x['space'])}"
                 for x in r["rules"]
             )
             or "No rules yet."
