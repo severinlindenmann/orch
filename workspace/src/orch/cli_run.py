@@ -15,6 +15,7 @@ from orch import (
     adapters,
     cli_screen,
     history,
+    linekept,
     net,
     nextstep,
     ownpasses,
@@ -1050,6 +1051,8 @@ def dispatch(args, root: Path) -> bool:
             # ORCH-5416: the start asked the login itself (nothing was saved yet, right after orch init)
             # and found the helper signed out: the same wait as above, not a refusal
             extra = getattr(e, "extra", None) or {}
+            if extra.get("pending"):  # ORCH-7011: it said "starts by itself", so the line must keep it
+                linekept.keep_asked(root, tid)
             line = extra.get("line") if extra.get("signin") else None
             if not (args.wait_signin and line and waits(line)):
                 raise

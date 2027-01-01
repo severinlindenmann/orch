@@ -7,6 +7,7 @@
 // empty input every 20 s says this page is still here.
 // Places: the ticket whose helper has a page there, above its steps, and the Browser page. GET /api/browse/list says so
 // (`screen` {tickets, control}); only the owner gets it. One view per page: there is one browser.
+// A Mac (`screen.watch_only`, ORCH-7003): the view only watches; each picture is a part of its own (kind 2).
 const SCREEN_RENEW_EVERY = 20000;
 const liveScreen = {ui:null, ticket:'', hidden:new Set()};
 
@@ -53,6 +54,7 @@ function screenConnect(ticket, mode, move, on) {
   const read = screenParts((kind, bytes) => {
     if (over) return;
     if (kind === 0) { on.data(bytes); return; }
+    if (kind === 2) { on.picture(bytes); return; }
     const d = liveBrowseJSON(new TextDecoder().decode(bytes)) || {};
     if (d.type === 'hello') { stream = d.stream; if (mode === 'control') renew = setInterval(() => flush(true), SCREEN_RENEW_EVERY); flush(); }
     else if (d.type === 'control') on.control(d);
@@ -103,7 +105,7 @@ function mountLiveScreen() {
   const ticket = host.dataset.liveScreen;
   if (!s.ui) {
     s.ticket = ticket;
-    s.ui = window.UI.screenView({label:'The shared browser', onHide:ticket ? () => screenHide(ticket, true) : null, load:() => import(new URL('kit/novnc.js', document.baseURI).href),
+    s.ui = window.UI.screenView({label:'The shared browser', watchOnly:!!screenOn()?.watch_only, onHide:ticket ? () => screenHide(ticket, true) : null, load:() => import(new URL('kit/novnc.js', document.baseURI).href),
       connect:(mode, move, on) => screenConnect(ticket, mode, move, on)});
   }
   if (s.ui.el.parentNode !== host) host.replaceChildren(s.ui.el);

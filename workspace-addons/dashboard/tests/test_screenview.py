@@ -23,12 +23,26 @@ class Refused(Exception):
     pass
 
 
+@pytest.fixture(autouse=True)
+def _as_on_linux(monkeypatch):
+    """The view with control; the Mac's watch-only rules have tests of their own below."""
+    monkeypatch.setattr(screenview, "watch_only", lambda: False)
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    monkeypatch.setattr(screenview, "watch_only", lambda: True)
+
+
 @pytest.fixture
 def screen(monkeypatch):
     """What the browse add-on's own modules answer; .far is the browser's end of the newest view."""
-    fake = types.SimpleNamespace(far=None, asked=[], opened=[], why="", state={"state": "helper", "epoch": 3})
+    fake = types.SimpleNamespace(
+        far=None, asked=[], opened=[], tickets=[], why="", state={"state": "helper", "epoch": 3}
+    )
 
-    def connect(_root, control=None, gone=None):
+    def connect(_root, control=None, gone=None, ticket=None):
+        fake.tickets.append(ticket)
         if fake.why:
             raise Refused(fake.why)
         fake.opened.append(control)
@@ -71,7 +85,7 @@ class View:
     def part(self):
         kind, n = struct.unpack(">BI", self.r.read(5))
         data = self.r.read(n)
-        return json.loads(data) if kind else data
+        return json.loads(data) if kind == 1 else data
 
     def until(self, kind):
         while not (isinstance(p := self.part(), dict) and p["type"] == kind):
@@ -220,5 +234,61 @@ def test_the_list_names_it_only_while_it_can_be_shown(tmp_path, monkeypatch):
         (tmp_path / "state.json").write_text(json.dumps({**st, **gone}))
         assert screenview.state(tmp_path) is None
     (tmp_path / "state.json").write_text(json.dumps(st))
-    monkeypatch.setattr(screenview.sys, "platform", "darwin")  # a Mac keeps its window and today's live view
+    monkeypatch.setattr(screenview.sys, "platform", "darwin")
+    # a Mac: shown, and the page offers no Control
+    monkeypatch.setattr(screenview, "watch_only", lambda: True)
+    assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person", "watch_only": True}
+    monkeypatch.setattr(screenview.sys, "platform", "win32")
     assert screenview.state(tmp_path) is None
+
+
+# ------------------------------------------------------------------ a Mac only watches (ORCH-7003)
+
+
+@pytest.mark.parametrize("asked", [{"mode": "control"}, {"mode": "watch", "move": True}])
+def test_a_mac_gives_no_pass_that_could_control(server, screen, mac, asked):  # noqa: F811
+    body = {"ticket": "t_abc123", "move": False, **asked}
+    code, text = post(server(), PASS, body, extra=COOKIE)
+    assert code == 403 and "only watches" in text
+
+
+def test_a_mac_view_takes_nothing_from_the_viewer(server, screen, mac):  # noqa: F811
+    port = server()
+    v = View(port, new_pass(port))
+    stream = v.part()["stream"]
+    assert screen.opened == [None] and screen.tickets == ["t_abc123"]
+    assert say(port, stream, 0, b"keys") == 403 and say(port, stream, 0) == 403
+    for action in ("give", "stop"):
+        assert post(port, ACT, {"stream": stream, "action": action, "epoch": 3}, extra=COOKIE)[0] == 403
+    screen.far.setblocking(False)
+    with pytest.raises(BlockingIOError):
+        screen.far.recv(1)  # not one byte went to the browser, and the view is still open
+    assert [a for a in screen.asked if a[0] != "state"] == []
+
+
+def test_a_mac_view_sends_whole_pictures_however_they_arrive(server, screen, mac):  # noqa: F811
+    port = server()
+    v = View(port, new_pass(port))
+    v.until("control")
+    one, two = b"\xff\xd8" + bytes(200_000), b"\xff\xd8two"
+    said = struct.pack(">I", len(one)) + one + struct.pack(">I", 0) + struct.pack(">I", len(two)) + two
+    screen.far.sendall(said[:3])
+    screen.far.sendall(said[3:])
+    assert [v.part(), v.part(), v.part()] == [one, b"", two]
+
+
+def test_a_mac_view_ends_on_a_picture_that_is_too_large(server, screen, mac):  # noqa: F811
+    port = server()
+    v = View(port, new_pass(port))
+    v.until("control")
+    screen.far.sendall(struct.pack(">I", screenview.PICTURE_MAX + 1))
+    assert v.until("end")
+
+
+def test_only_the_owner_watches_a_mac(server, screen, mac, monkeypatch):  # noqa: F811
+    port = server()
+    given = new_pass(port)
+    monkeypatch.setattr("orch_dashboard.server.Handler._other_person", lambda _s: True)
+    assert View(port, given).status == 403
+    assert post(port, PASS, {"mode": "watch", "ticket": "", "move": False}, extra=COOKIE)[0] == 403
+    assert screen.opened == []

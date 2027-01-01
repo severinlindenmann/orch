@@ -90,6 +90,8 @@ def _sender(root: Path, sid: str, group: list[dict]) -> tuple[bool, str]:
             rule = inbox_space.rule_for(cfg, e) or {}
             if rule.get("space") != sid:
                 return False, "the rule for this sender is gone"
+            if rule.get("to"):  # ORCH-7007: anyone can write to an address, so it only puts mail in its place
+                return False, "a rule for a mail address never starts a helper"
             if not _rule_may(root, rule):
                 return False, "who made the rule for this sender may not start work here"
         elif not history.is_person_line(sp) or not people.person_may(root, sp["by"], "start"):

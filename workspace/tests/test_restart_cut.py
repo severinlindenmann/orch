@@ -148,8 +148,8 @@ def test_not_after_a_persons_stop_a_question_or_a_day(proj, run, new_ticket, sta
 def test_an_orderly_shutdown_leaves_a_note(proj, run, new_ticket, started, monkeypatch):
     """The computer ends every program with a signal: the wrapper gives the claim back, no record is left."""
     tid = _started(proj, run, new_ticket, tasks=0)
+    monkeypatch.setattr(runs, "_terminating", False)  # before: term_release sets it for good
     runs_start.term_release(proj, tid, "r_test1234", {})
-    monkeypatch.setattr(runs, "_terminating", False)
     assert runs.read(proj, tid) is None
     note = restartcut._path(proj, tid)
     assert json.loads(note.read_text())["run"] == "r_test1234"

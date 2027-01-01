@@ -183,7 +183,11 @@ def subcommand(args) -> str | None:
             return f"always {args.asub}"
         if sub == "outbox" and args.resend:
             return "outbox --resend"
-    if args.cmd == "inbox" and sub == "rules" and (args.always or args.not_always or args.forget):
+    if (
+        args.cmd == "inbox"
+        and sub == "rules"
+        and (args.always or args.not_always or args.forget or args.address or args.forget_address)
+    ):
         return "rules --change"  # ORCH-6223
     if args.cmd == "chat" and sub == "daily" and args.post:
         return "daily --post"
