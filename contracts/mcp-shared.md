@@ -205,7 +205,8 @@ with `=?`; else `=?base64?<base64 of UTF-8>?=`. The same for `Mcp-Name`. All of 
   counts as unreadable. A result with `isError: true` goes on as it is: code `null`, log `error`.
 - **The sign-in is taken out** of every name and text, after reading the JSON and **before** anything is cut to length:
   every access token that may still be valid, also earlier ones, the renewal token, the client secret, the fixed key, each
-  replaced by `[hidden]`, also in a number (a fixed key may be digits alone). A fixed key has at least 16 characters.
+  replaced by `[hidden]`, also in a number (a fixed key may be digits alone). A fixed key has at least 16 characters;
+  an access token, a renewal token or a client secret under 8 is not kept, so hiding never makes an answer longer.
   The real server's session id goes the same way when it has 16 characters or more.
 - **A question for the person** (`input_required`, or a request of an older server; its `ping` is answered) ends the call:
   `asks_person`.
@@ -235,7 +236,7 @@ Only for a body `{"error", "message"}`. A body that is a JSON-RPC message is pas
 
 | Status | `error` | When | The door |
 |---|---|---|---|
-| 400 | `invalid` | not JSON, a list of messages, an odd id, no tool name | passes it on |
+| 400 | `invalid` | not JSON, a list of messages, an odd id or one over 256 bytes, no tool name | passes it on |
 | 400 | `older_protocol` | a newer request for an older server | passes it on |
 | 400 | `no_session` | an older server, no session id | passes it on |
 | 401 | `unauthorized`, `unlinked` | the relay key is wrong or stopped | `relay_key`; **never** a `401` to the helper: its tool would start a sign-in |
@@ -406,7 +407,8 @@ Not decided here. The contract takes the careful side until someone does.
 2. **"Needs a newer orch" in the portal.** `X-Orch-Version` may read `develop b2f532fb`, which does not say whether that
    orch knows the field. A small header on the refresh call could.
 3. **Numbers the plan does not have:** 300 messages a minute, 32 sessions, 1 hour, 8 KB of `Mcp-Param-*`, 64 levels,
-   100,000 values, 30 and 60 seconds, 16 characters for a fixed key.
+   100,000 values, 30 and 60 seconds, 16 characters for a fixed key, 8 for other secrets, 256 bytes
+   for an id.
 4. Large whole numbers: decided in ORCH-5191 (4.1, 4.4; vectors `number-beyond-64-bits`,
    `answer-number-beyond-64-bits`).
 5. **Tools that repeat request headers.** Should the portal test for it before a tool can be ticked?

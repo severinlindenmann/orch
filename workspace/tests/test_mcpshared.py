@@ -283,6 +283,8 @@ def test_a_password_known_only_by_its_name_never_leaves(door, relay, args):
         {"headers": [{"name": "password", "value": "Tr0ub4dor&3xQz9"}]},
         {"form": {"key": "client_secret", "value": "q8Zr2Lm5Vx7Kp1Wd"}},
         {"password": 4815162342.5},
+        {"password": {"value": 4815162342.5}},
+        {"client_secret": [4815162342.5]},
     ],
 )
 def test_a_password_named_beside_its_value_never_leaves(door, relay, args):
