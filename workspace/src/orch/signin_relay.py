@@ -80,6 +80,8 @@ _HANDOVER_RE = re.compile(
 )  # the relay's id of one sign-in, for `places` (ORCH-4249)
 PLACES_FRESH = 60  # a places list older than a minute is asked again (ORCH-4525)
 PLACES_MAX = 200
+RIGHT_FRESH = 60  # a person's right is asked again after a minute (current_right)
+RIGHTS_FILE = "relay-rights.json"  # the relay's last answer per person, in the key folder
 PLACES_TIMEOUT = 4
 _COLOR_RE = re.compile(r"[a-z0-9-]{1,32}")  # what the dashboard's look accepts for an icon id or a colour
 _WSID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -357,9 +359,10 @@ def _addr_give_back(taken) -> None:
 
 
 def reset_memory() -> None:
-    """Forget the start counts per address (tests)."""
+    """Forget the start counts per address and the asked rights (tests)."""
     with _ADDR_LOCK:
         _ADDR.clear()
+    _ASKED.clear()
 
 
 def start(root: Path, origin: str, addr: str) -> tuple[str, str]:
@@ -704,6 +707,73 @@ def _recheck(root: Path, s: dict) -> str:
         return "end"
     dashlogin.relay_checked(root, s.get("sid"), name, p["right"], _now())
     return "ok"
+
+
+# ---- a person's right at the moment work takes effect (ORCH-6982) ------------------------------------
+
+_ASKED: dict[tuple[str, str], tuple[float, str | None]] = {}  # (root, person) -> (when, right)
+
+
+def current_right(root: Path, pid: str) -> str | None:
+    """What the relay person `pid` (`rp_...`) may do in this workspace now: "owner", "member" or None
+    (removed, no right, or it cannot be told). Asks the relay, at most once a minute. A relay that cannot be
+    reached: its last answer counts for OFFLINE_MAX, as for a sign-in session; never asked before: None."""
+    if not isinstance(pid, str) or not _PERSON_RE.fullmatch(pid):
+        return None
+    cfg = _connected(root)
+    if cfg is None:
+        return None
+    key = (str(Path(root)), pid)
+    hit = _ASKED.get(key)
+    if hit and 0 <= time.monotonic() - hit[0] < RIGHT_FRESH:
+        return hit[1]
+    right = _ask_right(root, cfg, pid)
+    _ASKED[key] = (time.monotonic(), right)
+    return right
+
+
+def _ask_right(root: Path, cfg: dict, pid: str) -> str | None:
+    try:
+        _, got = net.call_json(
+            "POST",
+            cfg["url"] + "/v1/signin/check",
+            net.auth_headers(cfg),
+            {"people": [pid]},
+            timeout=CHECK_TIMEOUT,
+            redirects=False,
+            retry=False,
+        )
+    except (Refused, OSError, TimeoutError) as e:
+        if getattr(e, "status", None) in (401, 403):
+            return None  # this workspace's relay token no longer works
+        return _last_right(root, cfg, pid)
+    people = got.get("people") if isinstance(got, dict) else None
+    if not isinstance(people, dict) or pid not in people:
+        return _last_right(root, cfg, pid)  # an answer orch cannot read: like no answer
+    p = people[pid]
+    right = p.get("right") if isinstance(p, dict) else None
+    right = right if right in RIGHTS else None
+    _keep_right(root, cfg, pid, right)
+    return right
+
+
+def _last_right(root: Path, cfg: dict, pid: str) -> str | None:
+    try:
+        rec = _read(_dir(root, create=False), RIGHTS_FILE).get(pid)
+    except (Refused, OSError):
+        return None
+    if not isinstance(rec, dict) or rec.get("url") != cfg["url"] or not isinstance(rec.get("at"), int):
+        return None  # never asked, or another relay said it
+    return rec.get("right") if _now() - rec["at"] < OFFLINE_MAX and rec.get("right") in RIGHTS else None
+
+
+def _keep_right(root: Path, cfg: dict, pid: str, right: str | None) -> None:
+    with contextlib.suppress(Refused, OSError):  # not kept: offline later reads as no right
+        d = _dir(root, create=True)
+        with orch_home._key_lock(d):
+            kept = _read(d, RIGHTS_FILE)
+            kept[pid] = {"right": right, "at": _now(), "url": cfg["url"]}
+            _write(d, RIGHTS_FILE, kept)
 
 
 # ---- the person's other workspaces (ORCH-4249) -------------------------------------------------------

@@ -117,8 +117,14 @@ def _by_owner(root: Path, raw: dict, q: dict) -> bool:
             return False
         if not history.answer_proven(root, raw, raw_q):
             return False
-        if not people.answer_still_ok(root, raw["id"], q["id"], by, "decide", via=q.get("via")):
+        # decide and start together is an owner's: a relay member's yes opens nothing (ORCH-6982)
+        if not people.answer_still_ok(root, raw["id"], q["id"], by, "decide", "start", via=q.get("via")):
             return False
+        if by.startswith("human:pw."):  # a password sign-in: only the workspace's owner
+            from orch import signin
+
+            p = signin.person(root, by.removeprefix("human:pw."))
+            return bool(p and p.get("owner") is True)
         doc = people.load(root)
         if doc is None or not by.startswith("human:pr_"):
             return True  # no people list, or the person at this computer
