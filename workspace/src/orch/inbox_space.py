@@ -13,7 +13,8 @@
   what the sorting is not sure about (inbox_start, ORCH-6224).
 - **Nothing is lost:** a limit, an error or a finished space leaves the item in the Inbox with the reason.
 - **One file only a person changes:** `.orch/inbox/spaces.json` {gatekeeper, levels: {space: level}, rules:
-  [{source, from, space, to?}]}. `to` (ORCH-7007): the own mail address a rule is for, whoever sent it.
+  [{source, from, space, to?, sender?}]}. `to` (ORCH-7007): the own mail address a rule is for; `sender`: only
+  what this one sends there.
 
 A item's space lives on its line in the list: {id, via person|rule, by?, state, why, to?, title?, day?,
 start?, lead?}.
@@ -54,6 +55,7 @@ LIST_MAX = 30  # tickets the sorter sees
 LINES_MAX = 600  # characters of a text file the sorter sees
 TITLE_MAX = 90
 CAME_DAYS = 30
+ADDRESS_MAX = 50  # own mail addresses shown in Settings
 RULE_SOURCES = ("webhook", "workspace", "mail", "tool", "phone")
 # states of an item in a space that the next pass takes up (limit: again on a new day)
 OPEN = ("waiting", "limit")
@@ -140,45 +142,81 @@ def set_level(root: Path, ref: str, value: str, *, by: str) -> dict:
     return {"space": sp["id"], "name": sp["name"], "level": value}
 
 
-def _key(x: dict) -> tuple[str, str, str]:
-    """(source, from, to) of a rule, or the rule an item would get. ORCH-7007: a mail that says which own
-    address it came to is ruled by that address: `from` is only the script that handed it in."""
+def _key(x: dict, one_sender: bool = True) -> tuple[str, str, str, str]:
+    """(source, from, to, sender) of a rule, or the rule an item would get. ORCH-7007: a mail that says
+    which own address it came to is ruled by that address (`from` is only the script that handed it in), or by
+    the address and who sent it (`one_sender`)."""
     source = str(x.get("source") or "")
     to = str(x.get("to") or x.get("mail_to") or "") if source == "mail" else ""
-    return source, "" if to else str(x.get("from") or ""), to
+    sender = str(x.get("sender") or x.get("mail_from") or "") if to and one_sender else ""
+    return source, "" if to else str(x.get("from") or ""), to, sender
 
 
 def rule_for(cfg: dict, item: dict) -> dict | None:
-    return next((r for r in cfg["rules"] if _key(r) == _key(item)), None)
+    """The person's rule for an item: one for its sender at this address wins over the one for the address."""
+    rules = {_key(r): r for r in reversed(cfg["rules"])}
+    return rules.get(_key(item)) or rules.get(_key(item, False))
 
 
-def set_rule(root: Path, source: str, frm: str, ref: str | None, *, to: str = "", by: str) -> dict:
-    """ "Always for this sender", or for the own mail address `to` (ref None: forget it)."""
-    if to and not (source == "mail" and (to := inbox_drop.address(to))):
-        raise Refused("That is no mail address.")
-    key = _key({"source": source, "from": frm, "to": to})
-    source, frm, to = key
+def set_rule(
+    root: Path, source: str, frm: str, ref: str | None, *, to: str = "", sender: str = "", by: str
+) -> dict:
+    """ "Always for this sender", or for the own mail address `to`, there only what `sender` sends (ref None:
+    forget it)."""
+    if to or sender:
+        to = inbox_drop.address(to) if source == "mail" else ""
+        if not to or (sender and not (sender := inbox_drop.address(sender))):
+            raise Refused("That is no mail address.")
+    key = _key({"source": source, "from": frm, "to": to, "sender": sender})
+    source, frm, to, sender = key
     if source not in RULE_SOURCES or not (frm or to):
         raise Refused("A rule is for a webhook, a workspace, a mail sender, a tool or a phone.")
     sp = spaces.resolve(root, ref) if ref else None
+    rule = {"source": source, "from": frm}
+    rule |= {k: v for k, v in (("to", to), ("sender", sender)) if v}
 
     def fn(d):
         d["rules"] = [r for r in d["rules"] if _key(r) != key]
         if sp:
             d["rules"].append({**rule, "space": sp["id"], "by": by})
 
-    rule = {"source": source, "from": frm, **({"to": to} if to else {})}
     _edit(root, by, fn)
     return {**rule, "space": (sp or {}).get("id")}
 
 
-def rule_from(root: Path, mid: str, ref: str | None, *, by: str) -> dict:
-    """ "Always for this sender" for the sender of one item, wherever the item is by now (ref None: undo)."""
+def rule_from(root: Path, mid: str, ref: str | None, *, only_sender: bool = False, by: str) -> dict:
+    """ "Always" for the sender, or the own address, of one item, wherever it is by now (ref None: undo).
+    `only_sender`: at its own address only what its sender sends."""
     e = inbox_drop._rows(root).get(mid)
     if e is None:
         raise Refused(f"No Inbox item {mid}. See them: orch inbox list")
-    source, frm, to = _key(e)
-    return set_rule(root, source, frm, ref, to=to, by=by)
+    source, frm, to, sender = _key(e, only_sender)
+    if only_sender and not sender:
+        raise Refused(f"{mid} does not say who sent it to which of your addresses.")
+    return set_rule(root, source, frm, ref, to=to, sender=sender, by=by)
+
+
+def addresses(rows: list[dict], cfg: dict) -> list[dict]:
+    """ORCH-7007: the own mail addresses with a rule or with mail that waits, so none is missed: {to, waiting,
+    space (None: the person chooses each time), senders: [{sender, space}]}. Addresses anyone can make up
+    (a catch-all) are cut at ADDRESS_MAX, the ones with the most mail first."""
+    n = Counter(
+        e["mail_to"] for e in rows if e.get("source") == "mail" and e.get("mail_to") and inbox_drop.waits(e)
+    )
+    n.pop(inbox_drop.UNREADABLE, None)
+    out: dict[str, dict] = {}
+    for r in cfg["rules"]:
+        if to := r.get("to"):
+            a = out.setdefault(to, {"to": to, "waiting": n[to], "space": None, "senders": []})
+            if r.get("sender"):
+                a["senders"].append({"sender": r["sender"], "space": r["space"]})
+            else:
+                a["space"] = r["space"]
+    for to, k in n.most_common():
+        if len(out) >= ADDRESS_MAX:
+            break
+        out.setdefault(to, {"to": to, "waiting": k, "space": None, "senders": []})
+    return sorted(out.values(), key=lambda a: a["to"])
 
 
 # ------------------------------------------------------------------ into a space
@@ -234,7 +272,7 @@ def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: boo
             done.append(e["id"])
     rules = []
     if always and sp:
-        for source, frm, to in dict.fromkeys(_key(e) for e in items):
+        for source, frm, to, _ in dict.fromkeys(_key(e, False) for e in items):
             rules.append(set_rule(root, source, frm, sp["id"], to=to, by=by))
     return {"space": (sp or {}).get("id"), "name": (sp or {}).get("name"), "items": done, "rules": rules}
 

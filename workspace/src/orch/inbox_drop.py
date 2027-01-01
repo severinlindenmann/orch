@@ -1266,6 +1266,7 @@ def _view_item(root: Path, e: dict, now: datetime, sent: dict) -> dict:
     }
     if e.get("secret"):
         out["secret"] = True
+    out |= {k: e[k] for k in ("mail_to", "mail_from") if e.get(k)}  # ORCH-7007
     from orch import inbox_keeper
 
     if g := e.get("keeper"):  # ORCH-6223: blocked, with the reason in plain words
@@ -1352,6 +1353,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     cfg = inbox_space.settings(root)
     open_spaces = spaces.list_all(root, include_finished=False)
     known = {s["id"]: s for s in spaces.list_all(root)}
+    addressed = {("mail", e.get("from")) for e in rows if e.get("mail_to")}
     for g in out:
         for it in g["items"]:
             row = next(e for e in keep if e["id"] == it["id"])
@@ -1373,8 +1375,16 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             for s in open_spaces
         ],
         "rules": [
-            {**r, "name": (known.get(r["space"]) or {}).get("name") or r["space"]} for r in cfg["rules"]
+            {
+                **r,
+                "name": (known.get(r["space"]) or {}).get("name") or r["space"],
+                # ORCH-7007: its mail says the address by now, so this rule takes only what does not
+                **({"bare_only": True} if (r["source"], r["from"]) in addressed else {}),
+            }
+            for r in cfg["rules"]
         ],
+        "addresses": inbox_space.addresses(rows, cfg),
+        "unreadable_to": sum(waits(e) and e.get("mail_to") == UNREADABLE for e in rows),
         "view": view,
         "forward_to": inbox_forward.offered(root),
         "groups": out,

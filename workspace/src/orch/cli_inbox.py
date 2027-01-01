@@ -98,7 +98,21 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("--not-always", metavar="ITEM", help="take that back for the sender of this item")
     x.add_argument("--forget", nargs=2, metavar=("SOURCE", "SENDER"), help="drop one rule (a person only)")
+    x.add_argument(
+        "--address",
+        nargs=2,
+        metavar=("ADDRESS", "SPACE"),
+        help="mail to one of your addresses always goes to this space (a person)",
+    )
     x.add_argument("--forget-address", metavar="ADDRESS", help="drop the rule for one of your mail addresses")
+    x.add_argument(
+        "--sender", default="", help="with --address or --forget-address: only what this sender sends there"
+    )
+    x.add_argument(
+        "--only-sender",
+        action="store_true",
+        help="with --always or --not-always, for a mail: only from its sender to this address",
+    )
     x = s.add_parser("delete", parents=[common], help="move items to the bin (gone after 7 days)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x = s.add_parser("restore", parents=[common], help="take items out of the bin again (Undo of delete)")
@@ -273,6 +287,12 @@ def dispatch(args, root: Path) -> bool:
     return True
 
 
+def _rule_words(r: dict) -> str:
+    if not r.get("to"):
+        return r["from"]
+    return f"to {r['to']}" + (f" from {r['sender']}" if r.get("sender") else "")
+
+
 def _spaces(args, root: Path, who: str) -> None:
     """ORCH-6223: the Gatekeeper and spaces as a target."""
     from orch import config, inbox_keeper, inbox_space, spaces
@@ -308,20 +328,23 @@ def _spaces(args, root: Path, who: str) -> None:
                 text += " No helper starts while Start tickets by themselves is off."
     else:
         if args.always:
-            inbox_space.rule_from(root, args.always[0], args.always[1], by=who)
+            inbox_space.rule_from(root, args.always[0], args.always[1], only_sender=args.only_sender, by=who)
         if args.not_always:
-            inbox_space.rule_from(root, args.not_always, None, by=who)
+            inbox_space.rule_from(root, args.not_always, None, only_sender=args.only_sender, by=who)
         if args.forget:
             inbox_space.set_rule(root, args.forget[0], args.forget[1], None, by=who)
+        if args.sender and not (args.address or args.forget_address):
+            raise Refused("--sender goes with --address or --forget-address.")
+        if args.address:
+            to, ref = args.address
+            inbox_space.set_rule(root, "mail", "", ref, to=to, sender=args.sender, by=who)
         if args.forget_address:
-            inbox_space.set_rule(root, "mail", "", None, to=args.forget_address, by=who)
+            inbox_space.set_rule(root, "mail", "", None, to=args.forget_address, sender=args.sender, by=who)
         names = {s["id"]: s["name"] for s in spaces.list_all(root)}
         r = {"rules": inbox_space.settings(root)["rules"]}
         text = (
             "\n".join(
-                f"{x['source']} {'to ' + x['to'] if x.get('to') else x['from']}"
-                f" -> {names.get(x['space'], x['space'])}"
-                for x in r["rules"]
+                f"{x['source']} {_rule_words(x)} -> {names.get(x['space'], x['space'])}" for x in r["rules"]
             )
             or "No rules yet."
         )

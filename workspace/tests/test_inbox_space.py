@@ -208,6 +208,40 @@ def test_an_old_rule_for_the_whole_script_leaves_mail_with_an_address_alone(proj
     assert "space" not in _row(proj, new) and _row(proj, bare)["space"]["id"] == marketing
 
 
+def test_one_sender_at_an_address_goes_somewhere_else(proj, models, marketing):
+    trip = spaces.create(proj, "Trip", by=ME)["id"]
+
+    def mail(text, sender, to="me@me.example"):
+        return _mail(proj, text, frm="mail script", mail_to=to, mail_from=sender)
+
+    first = mail("1", "booking@trips.example")
+    inbox_space.assign(proj, [first], trip, by=ME)
+    inbox_space.rule_from(proj, first, trip, only_sender=True, by=ME)
+    inbox_space.set_rule(proj, "mail", "", marketing, to="me@me.example", by=ME)
+    tour, rest = mail("2", "booking@trips.example"), mail("3", "shop@x.example")
+    away = mail("4", "booking@trips.example", to="other@me.example")
+    inbox_space.run(proj)
+    assert _row(proj, tour)["space"]["id"] == trip and _row(proj, rest)["space"]["id"] == marketing
+    assert "space" not in _row(proj, away)
+    inbox_space.rule_from(proj, first, None, only_sender=True, by=ME)
+    assert inbox_space.rule_for(inbox_space.settings(proj), _row(proj, tour))["space"] == marketing
+
+
+def test_settings_lists_every_address_with_a_rule_or_waiting_mail(proj, models, marketing):
+    inbox_space.set_rule(proj, "mail", "mail script", marketing, by=ME)
+    inbox_space.set_rule(proj, "mail", "", marketing, to="a@me.example", by=ME)
+    inbox_space.set_rule(proj, "mail", "", marketing, to="b@me.example", sender="s@x.example", by=ME)
+    for n, to in enumerate(("b@me.example", "new@me.example", "new@me.example", "\u0430@me.example")):
+        _mail(proj, f"m{n}", frm="mail script", mail_to=to)
+    d = inbox_drop.listing(proj)
+    assert [(a["to"], a["waiting"], a["space"], len(a["senders"])) for a in d["addresses"]] == [
+        ("a@me.example", 0, marketing, 0),
+        ("b@me.example", 1, None, 1),
+        ("new@me.example", 2, None, 0),
+    ]
+    assert d["unreadable_to"] == 1 and d["rules"][0]["bare_only"] is True
+
+
 def test_mail_with_an_unreadable_address_falls_under_no_rule(proj, models, marketing):
     inbox_space.set_rule(proj, "mail", "mail script", marketing, by=ME)
     mid = _mail(proj, "a", frm="mail script", mail_to="\u0430nna@me.example")
@@ -223,6 +257,13 @@ def test_mail_with_an_unreadable_address_falls_under_no_rule(proj, models, marke
 def test_an_address_rule_is_listed_and_dropped_with_the_cli(proj, run, marketing):
     inbox_space.set_rule(proj, "mail", "", marketing, to="a@me.example", by=ME)
     assert "mail to a@me.example -> Marketing" in run("inbox", "rules", "--by", ME)[1]
+    one = ("--address", "a@me.example", "Marketing", "--sender", "s@x.example")
+    out = run("inbox", "rules", *one, "--by", ME)[1]
+    assert "mail to a@me.example from s@x.example -> Marketing" in out
+    assert (
+        run("inbox", "rules", "--forget-address", "a@me.example", "--sender", "s@x.example", "--by", ME)[0]
+        == 0
+    )
     assert run("inbox", "rules", "--forget-address", "A@me.example", "--by", ME)[0] == 0
     assert inbox_space.settings(proj)["rules"] == []
 

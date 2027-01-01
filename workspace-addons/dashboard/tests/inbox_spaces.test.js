@@ -94,3 +94,25 @@ test('full test: the number of a section counts its items, as the menu does, not
   const c = ctx([]), list = c.inboxList([drop('b_one111', item(1), item(2)), drop('b_two222', item(3))]);
   assert.deepEqual(all(list, n => n.attrs.className === 'count-n').map(text), ['3']);
 });
+
+test('ORCH-7007: a mail that says its address is offered by address, or by its sender there, never by the script', () => {
+  const g = {...drop('b_one111', item(1, {mail_to:'trip@me.example', mail_from:'booking@x.example'})), from:'Mail script'}, c = ctx([g]);
+  assert.match(c.inboxRowFrom(g), /to trip@me\.example/);
+  c.inboxUi.offer = {item:g.items[0].id, source:'mail', who:'trip@me.example', to:'trip@me.example', sender:'booking@x.example', space:'s_one', name:'Trip', done:false};
+  const o = c.inboxOffer(g);
+  assert.match(text(o), /Next time too\? Mail to trip@me\.example then goes to Trip/);
+  assert.deepEqual(buttons(o), ['Always for this address', 'Only from this sender', 'Not now']);
+  Object.assign(c.inboxUi.offer, {done:true, only:true});
+  assert.match(text(c.inboxOffer(g)), /mail to trip@me\.example from booking@x\.example goes to Trip/);
+  assert.equal(c.inboxMailTo({items:[{mail_to:'?'}]}), '');
+});
+
+test('ORCH-7007: Settings lists each address, its senders and what waits', () => {
+  const d = {addresses:[{to:'a@me.example', waiting:2, space:null, senders:[{sender:'s@x.example', space:'s_one'}]}], unreadable_to:1, spaces:[{id:'s_one', name:'Marketing'}], rules:[]};
+  const c = ctx([], {sort_on:[]}); c.inboxMay = () => true;
+  const t = text(c.inboxAddresses(d));
+  assert.match(t, /a@me\.example2 mails wait/);
+  assert.match(t, /s@x\.exampleOnly this sender, to a@me\.example/);
+  assert.match(t, /1 mail waits with an address orch cannot read/);
+  assert.equal(c.inboxAddresses({...d, addresses:[], unreadable_to:0}), null);
+});
