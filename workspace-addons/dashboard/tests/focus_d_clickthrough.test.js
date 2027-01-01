@@ -70,6 +70,8 @@ test('--widths: the lanes of a Focus part cover every width once, each in a proc
   const smoke = fs.readFileSync(path.join(DIR, '..', 'focus_insights_smoke.cjs'), 'utf8');
   assert.match(smoke, /SMOKE_LANES \|\| 2\)/, 'CI runs two lanes');
   assert.match(smoke, /laneWidths\(LANES\)/);
+  // no width finds what another one kept in the browser, or the split would change what a step sees
+  assert.match(fs.readFileSync(path.join(DIR, 'clickthrough.cjs'), 'utf8'), /const ctx = await context\(\);\s+try \{[^}]*runOne\(ctx,/);
 });
 
 test('CI runs every part of the page smoke, each with a time guard under its job limit (ORCH-1654)', () => {

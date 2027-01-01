@@ -240,7 +240,7 @@ async function runOne(ctx, step, [w, h], o, urls) {
     // The steps dress the page's state (/api/state) with their stand-in data. A poll that holds a revision gets only
     // what changed (ORCH-517), and that answer cannot be dressed: once the test server's own settings move, the page
     // would take them (Preview off) a few minutes into the run. So the page always asks for the whole state here.
-    // (set on the browser, so a second tab a step opens asks the same way: see main)
+    // (set on the context, so a second tab a step opens asks the same way: see main)
     await page.setViewportSize({ width: w, height: h });
     if (w <= 720) phoneLiveTab(page);
     if (step.reduce) await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -288,7 +288,7 @@ async function main() {
   }
   fs.mkdirSync(o.out, { recursive: true });
   const results = [];
-  let browser, chrome, profile;
+  let chrome, profile;
   try {
     if (o.target === 'dashboard' && todo.length) {
       servers.push(await serve('workspace-addons/dashboard', 'e2e/focus_insights/dashboard_server.py', 'focus-d-dash'));
@@ -299,11 +299,16 @@ async function main() {
     // a fake microphone that is always allowed (step 19 speaks into the message box with it, ORCH-696)
     // launch() + newContext(), never a profile folder: with one macOS may show a keychain window (AGENTS.md, 20 Nov)
     chrome = await headless.launch(chromium, { headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-    browser = await chrome.newContext(o.video ? { recordVideo: { dir: path.join(profile, 'video'), size: { width: 1280, height: 800 } } } : {});
-    if (o.target !== 'draft') await browser.addInitScript(() => {
-      const f = window.fetch;
-      window.fetch = (u, opts) => f(typeof u === 'string' && u.startsWith('/api/state') ? u.replace(/([?&])have=[^&]*&?/, '$1').replace(/[?&]$/, '') : u, opts);
-    });
+    // A context of its own for every step and width, so no step finds what another one kept in the browser: the
+    // widths can then be split between processes (ORCH-6997).
+    const context = async () => {
+      const ctx = await chrome.newContext(o.video ? { recordVideo: { dir: path.join(profile, 'video'), size: { width: 1280, height: 800 } } } : {});
+      if (o.target !== 'draft') await ctx.addInitScript(() => {
+        const f = window.fetch;
+        window.fetch = (u, opts) => f(typeof u === 'string' && u.startsWith('/api/state') ? u.replace(/([?&])have=[^&]*&?/, '$1').replace(/[?&]$/, '') : u, opts);
+      });
+      return ctx;
+    };
     for (const s of listed) {
       if (!todo.includes(s)) {
         const why = s.waits ? `waits for: ${s.waits}` : 'not in draft D, today\'s page only';
@@ -314,7 +319,8 @@ async function main() {
       const per = [];
       for (const size of o.sizes) {
         progress(`Focus click-through step ${s.n} "${s.title}" at ${size[0]} px`);
-        per.push({ w: size[0], problems: await runOne(browser, s, size, o, urls) });
+        const ctx = await context();
+        try { per.push({ w: size[0], problems: await runOne(ctx, s, size, o, urls) }); } finally { await ctx.close(); }
       }
       const bad = per.filter(p => p.problems.length);
       results.push({ s, state: bad.length ? 'failed' : 'passed', per });
@@ -322,7 +328,6 @@ async function main() {
       for (const b of bad) console.log(`     ${b.w}: ${[...new Set(b.problems)].join(' | ')}`);
     }
   } finally {
-    if (browser) await browser.close();
     if (chrome) await chrome.close();
     servers.forEach(x => x.stop());
     if (profile) fs.rmSync(profile, { recursive: true, force: true });
