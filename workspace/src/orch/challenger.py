@@ -13,8 +13,10 @@ against what was made, one call in its own process (the move never waits):
   never a silent pass.
 
 Modes (`workflow.evidence_challenger`, only a person turns it on: it costs money): off (default); watch = the
-points go on the ticket and nothing is sent back (the first weeks, to learn its false alarms and cost); on =
-send-back (comes with the next step). The calls are the person's commands in
+points go on the ticket and nothing is sent back; on = a part that is not seen or contradicted also sends the
+work back to its helper (`send_back`), on the one counter all reviewers share (two rounds in all, then the
+ticket is the person's). The Reviewer waits for the answer (`pending`), and the second look
+starts no helper then: the points decide (lookreview.by_points). The calls are the person's commands in
 `workflow.evidence_challenger_call` (like `github.security_review_call`): `{prompt}` is the prompt file,
 `{model}` the model, `{pictures}` the pictures (one argument each).
 """
@@ -22,21 +24,23 @@ send-back (comes with the next step). The calls are the person's commands in
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
-import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from orch import adapters, pictures, tickets
 from orch.errors import Refused
 
 BY = "agent:evidence-challenger"
-MODES = ("off", "watch")
+MODES = ("off", "watch", "on")
 SMALL, BIG = adapters.EVIDENCE_MODELS
 DIFF_MAX = 120 * 1024  # all pull requests together
 FILE_MAX = 4096  # of each text file
@@ -62,6 +66,7 @@ TEXT_EXT = (
     ".toml",
 )
 WATCH_LINE = "Evidence challenger (watch mode, nothing sent back): "
+ON_LINE = "Evidence challenger: "
 NOT_CHECKED_LINE = "Not checked by the evidence challenger: "
 
 BRIEF = (
@@ -87,8 +92,8 @@ BRIEF = (
 
 
 def mode(root: Path | None) -> str:
-    """[workflow] evidence_challenger: off (default) | watch. A bad hand-edited value is off (it costs money:
-    never on by mistake)."""
+    """[workflow] evidence_challenger: off (default) | watch | on. A bad hand-edited value is
+    off (it costs money: never on by mistake)."""
     from orch import config
 
     if root is None:
@@ -134,8 +139,6 @@ def _evidence(ticket: dict) -> list[tuple[dict, dict]]:
 
 def _gh_diff(url: str) -> str | None:
     """The pull request's diff from GitHub, read-only; None when it cannot be read."""
-    import shutil
-
     gh = shutil.which("gh")
     if gh is None:
         return None
@@ -201,9 +204,58 @@ def picked_drafts(root: Path, ticket: dict) -> list[dict]:
     return found
 
 
-def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
+def _gh_head(url: str) -> str | None:
+    """The newest commit of a pull request, read-only; None when it cannot be read."""
+    gh = shutil.which("gh")
+    if gh is None:
+        return None
+    try:
+        r = subprocess.run(  # noqa: S603 - fixed argv, the url matched ghmerge.PR_URL
+            [gh, "pr", "view", url, "--json", "headRefOid", "--jq", ".headRefOid"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (r.stdout.strip() or None) if r.returncode == 0 else None
+
+
+def _file_hash(path: Path) -> str:
+    """The hash of a file; empty when it cannot be read: never equal to what was judged."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _place(root: Path, path: Path) -> str:
+    """A file's place as the ticket may keep it: from the workspace, not this computer's full path."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def same_work(root: Path, ticket: dict, facts: list[dict]) -> bool:
+    """The commits and files are still the ones the challenger read. `facts`: reviewer.pr_facts per linked
+    pull request. One it did not read (a fourth, or GitHub did not answer) is not the same."""
+    ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
+    heads, files = ch.get("heads"), ch.get("files")
+    if not isinstance(heads, dict) or not isinstance(files, dict):
+        return False
+    return all(f.get("head") and heads.get(f.get("url")) == f["head"] for f in facts) and all(
+        h and _file_hash(root / p) == h for p, h in files.items()
+    )
+
+
+def bundle(root: Path, ticket: dict, diff_of=_gh_diff, head_of=_gh_head) -> dict:
     """{text (the prompt), pictures: [paths], model, parts, cut: bool, prs: [urls], missing: [what could not
-    be read]}. Reads files and GitHub only; writes nothing."""
+    be read], heads: {url: the commit whose diff was read}, files: {place: hash of what was read}}. Reads
+    files and GitHub only; writes nothing."""
     from orch import proofcheck
 
     pics = pictures.check(root, ticket)
@@ -212,23 +264,28 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
     art: list[str] = []
     missing: list[str] = []
     paths: list[str] = []
+    read: dict[str, str] = {}  # each hash is taken before the secret scan; only these bytes are sent
     picks = picked_drafts(root, ticket)[:PICKS_MAX]
     for p in pics["results"][: PICTURES_MAX - len(picks)]:
         path = pictures._resolve(root, ticket, p["ref"])
         if path is not None and path.is_file() and path.suffix.lower() in pictures.IMAGES:
+            was = _file_hash(path)
             if _picture_has_secret(path, root):
                 art.append(f"- picture held back (it looks like it shows a secret): {p['name']}")
                 continue
             paths.append(str(path))
+            read[_place(root, path)] = was
             art.append(f"- picture {len(paths)}: {p['name']} ({p.get('title') or 'no title'}; "
                        f"{p.get('width') or '?'} px wide)")  # fmt: skip
         else:
             art.append(f"- result file (not attached): {p['name']} ({p.get('title') or 'no title'})")
     for d in picks:  # the look the work must match (ORCH-4329 replay: "matches draft X" was never seen)
+        was = _file_hash(d["path"])
         if _picture_has_secret(d["path"], root):
             art.append(f"- picked draft held back (it looks like it shows a secret): {d['title']}")
             continue
         paths.append(str(d["path"]))
+        read[_place(root, d["path"])] = was
         asked = f"; changes the person asked for: {d['changes']}" if d["changes"] else ""
         art.append(
             f"- picture {len(paths)}: the draft the person picked on {d['key']} ({d['title']}{asked}). "
@@ -251,8 +308,12 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
         if url and state and refs_mod.STATUS_RE.fullmatch(state) and ghmerge.PR_URL.fullmatch(url):
             art.append(f"- linked, as orch recorded it: {url} ({state})")
     diff, cut = "", False
+    heads: dict[str, str] = {}
     for url in prs[:3]:
+        head = head_of(url)
         d = diff_of(url)
+        if d is not None and head and head_of(url) == head:  # no commit came in while it was read
+            heads[url] = head
         if d is None:
             missing.append(f"the diff of {url}")
             continue
@@ -276,7 +337,9 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
             if path is None or not path.is_file():
                 continue
             with contextlib.suppress(OSError):
-                body = path.read_text(encoding="utf-8", errors="replace")
+                raw = path.read_bytes()
+                read[_place(root, path)] = hashlib.sha256(raw).hexdigest()
+                body = raw.decode("utf-8", errors="replace")
                 more = "\n[CUT]" if len(body) > FILE_MAX else ""
                 files.append(f"- file {path.name}:\n{body[:FILE_MAX]}{more}")
         elif t in ("url", "pr", "commit"):
@@ -317,11 +380,14 @@ def bundle(root: Path, ticket: dict, diff_of=_gh_diff) -> dict:
     return {
         "text": text,
         "pictures": paths,
+        "picture_hashes": [read[_place(root, Path(p))] for p in paths],
         "model": model_for(root, ticket, pics, diff),
         "parts": parts,
         "cut": cut,
         "prs": prs,
         "missing": missing,
+        "heads": heads,
+        "files": read,
         "visual": pics["visual"],
     }
 
@@ -381,12 +447,20 @@ def run_commands(cmds: list[list[str]], b: dict) -> tuple[str, dict | None, list
     with tempfile.TemporaryDirectory(prefix="orch-challenger-") as d:
         pfile = Path(d) / "prompt.md"
         pfile.write_text(b["text"], encoding="utf-8")
+        pics: list[str] = []
+        for i, (p, want) in enumerate(zip(b["pictures"], b["picture_hashes"], strict=True), 1):
+            copy = Path(d) / f"picture-{i}{Path(p).suffix.lower()}"  # the call reads these, not the originals
+            with contextlib.suppress(OSError):
+                copy.write_bytes(Path(p).read_bytes())
+            if not want or _file_hash(copy) != want:
+                return "", None, [f"picture {i} changed while it was read"]
+            pics.append(str(copy))
         work = Path(d) / "empty"
         work.mkdir()
         for argv in cmds:
             name = Path(argv[0]).name
             by_file = any("{prompt}" in a for a in argv)
-            full = _argv(argv, pfile, b["model"], b["pictures"])
+            full = _argv(argv, pfile, b["model"], pics)
             try:
                 r = subprocess.run(  # noqa: S603 - the person's configured command
                     full,
@@ -428,7 +502,8 @@ def line(res: dict) -> str:
     if res.get("missing"):
         bits.append("could not read: " + ", ".join(str(m) for m in res["missing"][:3]))
     model = "big model" if res.get("model") == BIG else "small model"
-    return (WATCH_LINE + ". ".join(bits) + f" ({model}).")[:LINE_MAX]
+    lead = ON_LINE if res.get("mode") == "on" else WATCH_LINE
+    return (lead + ". ".join(bits) + f" ({model}).")[:LINE_MAX]
 
 
 def _picture_has_secret(path: Path, root: Path) -> bool:
@@ -466,7 +541,9 @@ def hold_back(b: dict, root: Path) -> int:
     return -1 if secretscan.find(b["text"], root, code=True) else len({h["line"] for h in hits})
 
 
-def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, diff_of=_gh_diff) -> dict:
+def challenge(
+    root: Path, ticket: dict, cmds: list[list[str]] | None = None, diff_of=_gh_diff, head_of=_gh_head
+) -> dict:
     """One challenge of the ticket as it is now. {state: checked | not checked, why, parts, model, line, ...}.
     Writes nothing."""
     from orch import seccall
@@ -478,14 +555,20 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
             cmds = seccall.commands(seccall.check_commands(call_setting(root))) if call_setting(root) else []
         except Refused:
             cmds = []
-    base = {"at": tickets.now(), "revision": ticket.get("revision")}
+    base = {
+        "at": tickets.now(),
+        "revision": ticket.get("revision"),
+        "mode": mode(root),
+        "move": _move(ticket),
+    }
+    base["judged"] = fingerprint(ticket)
     if not cmds:
         res = {**base, "state": "not checked", "why": "no call is set up (workflow.evidence_challenger_call)"}
         return {**res, "line": line(res)}
     if not parts_of(ticket):
         res = {**base, "state": "not checked", "why": "the ticket has no Done when and no tasks"}
         return {**res, "line": line(res)}
-    b = bundle(root, ticket, diff_of)
+    b = bundle(root, ticket, diff_of, head_of)
     base.update(model=b["model"], cut=b["cut"], pictures=len(b["pictures"]), size=len(b["text"]))
     held = hold_back(b, root)
     base["held_back"] = held
@@ -501,12 +584,12 @@ def challenge(root: Path, ticket: dict, cmds: list[list[str]] | None = None, dif
         res = {**base, "state": "not checked", "why": "; ".join(failed)[:300] or "no answer"}
         return {**res, "line": line(res)}
     res = {**base, "state": "checked", "by": name, "parts": v["parts"], "said": v["line"],
-           "missing": b["missing"]}  # fmt: skip
+           "missing": b["missing"], "heads": b["heads"], "files": b["files"]}  # fmt: skip
     return {**res, "line": line(res)}
 
 
 def record(root: Path, tid: str, res: dict) -> dict:
-    """The result on the ticket (`challenge`) and one history line. Watch mode: nothing else happens."""
+    """The result on the ticket (`challenge`) and one history line. Nothing is sent back here (send_back)."""
 
     from orch import secretscan
 
@@ -518,11 +601,128 @@ def record(root: Path, tid: str, res: dict) -> dict:
     def op(t):
         if t.get("status") != "review":
             raise Refused("The ticket left Review while the challenger ran: its points are not written.")
-        keep = ("at", "revision", "state", "why", "model", "parts", "cut", "missing")
+        if "move" in res and res["move"] != _move(t):
+            raise Refused("The ticket went to Review again meanwhile: these points are not about that.")
+        keep = (
+            "at",
+            "revision",
+            "state",
+            "why",
+            "model",
+            "parts",
+            "cut",
+            "missing",
+            "move",
+            "judged",
+            "heads",
+            "files",
+        )
+        was = t.get("challenge") if isinstance(t.get("challenge"), dict) else {}
         t["challenge"] = {k: res[k] for k in keep if k in res}
+        if isinstance(
+            was.get("asked"), list
+        ):  # what an earlier send-back asked for: the next round checks that
+            t["challenge"]["asked"] = was["asked"]
         tickets.add_history(t, BY, text)
 
     return tickets.apply_op(root, tid, op, by=BY)[0]
+
+
+def fingerprint(ticket: dict) -> str:
+    """What the challenger judges, as one hash: Done when, the tasks with their evidence, the linked addresses
+    (not their state: a merge changes nothing it saw). An accept counts only while this is the same."""
+    links = [r.get("url") or r.get("path") for r in ticket.get("refs") or [] if isinstance(r, dict)]
+    what = [ticket.get("done_when"), ticket.get("checklist"), links]
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
+
+
+def _move(ticket: dict) -> str:
+    """Which move to Review this is: the time of its program check ("" for a ticket that had none)."""
+    pc = ticket.get("proof_check")
+    return str(pc.get("at") or "") if isinstance(pc, dict) else ""
+
+
+def open_parts(ticket: dict) -> list[dict]:
+    """The parts that send the work back: not seen or contradicted. After an earlier send-back only
+    the parts it asked for count (round 1 lists everything, round 2 checks those): a
+    new doubt goes to the person."""
+    ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
+    if ch.get("state") != "checked":
+        return []
+    bad = [p for p in ch.get("parts") or [] if isinstance(p, dict) and p.get("verdict") != "seen"]
+    asked = ch.get("asked")
+    return [p for p in bad if p.get("part") in asked] if isinstance(asked, list) else bad
+
+
+def send_back(root: Path, tid: str, move: str) -> bool:
+    """Mode on: the work goes back to its helper with every open part, one round on the shared counter. False
+    (it stays in Review with its points) when nothing is open, the rounds are used up, orch is paused, the
+    ticket moved on since this check began, the person took a Reviewer verdict back, or it holds a draft, an
+    open question or open sub-tickets: those are the person's."""
+    from orch import autoreview, brake, history, ownerpick, reviewer
+
+    if mode(root) != "on" or brake.paused(root) is not None:
+        return False
+    t = tickets.load(root, tid)
+    bad = open_parts(t)
+    if not bad or t.get("status") != "review" or _move(t) != move:
+        return False
+    if (
+        ownerpick.carries_draft(t)
+        or tickets.kind(t) == "draft"
+        or tickets.open_questions(t)
+        or tickets.kids_count(root, tid)["open"]
+        or autoreview.held(root, t)
+        or not history.status_here(root, t)
+    ):
+        return False
+    back = reviewer.rounds(root, tid)
+    if reviewer.out_of_rounds(back):
+        said = reviewer.sent_back_text(back)
+        tickets.log(root, tid, f"{said[:1].upper()}{said[1:]}: what is not seen is yours to judge.", BY)
+        return False
+    listed = "; ".join(
+        f"{p['verdict']}: “{str(p.get('part'))[:120]}”" + (f" ({p['quote'][:120]})" if p.get("quote") else "")
+        for p in bad[:5]
+    )
+    more = f"; and {len(bad) - 5} more on the ticket" if len(bad) > 5 else ""
+    # only the ticket as read above: anything that happened since (an answer, a click) wins
+    reviewer._send_back(root, tid, f"{listed}{more}. {HOW}", if_revision=t.get("revision"))
+    reviewer.add_round(root, tid)
+
+    def op(x):
+        if isinstance(x.get("challenge"), dict):
+            x["challenge"] |= {"asked": [str(p.get("part")) for p in bad], "sent": True}
+
+    tickets.apply_op(root, tid, op, by=BY)
+    return True
+
+
+HOW = (
+    "Only what was really made counts, not a note that says so: put the picture, the file or the "
+    "output of the check (orch check record --output) on its task. If it cannot be shown, say why on the task"
+)
+
+
+def pending(root: Path, ticket: dict) -> bool:
+    """Mode on and this move's check still runs: the Reviewer waits for it. Ends by itself after LOCK_S."""
+    from orch import runs
+
+    move = _move(ticket)
+    if mode(root) != "on" or not move:
+        return False
+    ch = ticket.get("challenge")
+    if isinstance(ch, dict) and ch.get("move") == move:
+        return False
+    with contextlib.suppress(ValueError):  # the first moments, before the check's own process is on its way
+        if 0 <= time.time() - datetime.fromisoformat(move).timestamp() < 30:
+            return True
+    lock = runs.run_dir(root) / f"challenger.{ticket['id']}.lock"
+    try:
+        fresh = time.time() - lock.stat().st_mtime < LOCK_S
+        return fresh and lock.read_text(encoding="utf-8") == move
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- the process
@@ -552,9 +752,18 @@ def start(root: Path, tid: str) -> bool:
     _sweep(log.parent)
     lock = runs.run_dir(root) / f"challenger.{tid}.lock"
     try:
-        if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S:
-            return False  # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice
-        lock.write_text(str(os.getpid()), encoding="utf-8")
+        ticket = tickets.load(root, tid)
+        if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S and not _fixed(ticket, lock):
+            # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice;
+            # the ticket says so
+            ch = ticket.get("challenge")
+            if not isinstance(ch, dict) or ch.get("move") != _move(ticket):
+                why = "it went to Review again within 15 minutes"
+                res = {"at": tickets.now(), "state": "not checked", "why": why, "move": _move(ticket)}
+                with contextlib.suppress(Refused, ValueError):
+                    record(root, tid, {**res, "line": line(res)})
+            return False
+        lock.write_text(_move(ticket), encoding="utf-8")
     except OSError:
         return False
     argv = [sys.executable, "-I", "-P", "-m", "orch.challenger", str(root), tid]
@@ -571,6 +780,15 @@ def start(root: Path, tid: str) -> bool:
     return True
 
 
+def _fixed(ticket: dict, lock: Path) -> bool:
+    """Back in Review after this check sent it back: looked at again at once, also within the cooldown.
+    Once per send-back: the lock still names the move that was sent back, and the new start writes its own."""
+    ch = ticket.get("challenge")
+    if not isinstance(ch, dict) or ch.get("sent") is not True or ch.get("move") == _move(ticket):
+        return False
+    return lock.read_text(encoding="utf-8") == ch.get("move")
+
+
 LOCK_S = 900  # longer than one call's time limit; also the cooldown between two paid calls of one ticket
 
 
@@ -583,6 +801,8 @@ def main(root: Path, tid: str) -> int:
         res["line"] = line(res)
     try:
         record(root, tid, res)
+        if res["state"] == "checked":
+            send_back(root, tid, res.get("move") or "")
     except (Refused, OSError, ValueError) as ex:
         print(f"challenger {tid}: not written: {ex}", file=sys.stderr)  # goes to challenger.log
     return 0  # the lock stays: its time is the cooldown if res["state"] == "checked" else 1

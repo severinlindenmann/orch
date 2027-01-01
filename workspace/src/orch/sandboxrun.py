@@ -38,7 +38,7 @@ SEEN_MAX = 200_000  # folders one start looks into for projects and workspaces f
 # orch or an add-on puts there one day. Of .orch/run each engine names the run's own part.
 STORE_READ = (
     "tickets", "diag", "inbox", "harness", "checks", "own-addons", ".gitignore", ".local-id", "addons.json",
-    "ask-when.md", "config.toml", "workspace.toml", "workspace-rules.md", "ticket-counter.json",
+    "ask-when.md", "proof.md", "config.toml", "workspace.toml", "workspace-rules.md", "ticket-counter.json",
     "skills-off.json", "skills-removed.json", "local/person-names.json", "local/keys-note",
 )  # fmt: skip
 

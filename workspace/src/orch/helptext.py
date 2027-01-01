@@ -260,6 +260,10 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "config propose": ("orch config propose",),
     "config changes": ("orch config changes", "orch config changes --who people --json"),
     "config ask-when": ("orch config ask-when", 'orch config ask-when set -- "Anything that costs money"'),
+    "config proof-list": (
+        "orch config proof-list",
+        'orch config proof-list set -- "code: pull request, tests"',
+    ),
     "config agent": ("orch config agent add <name> --command <command>",),
     "agents": ("orch agents test <name>",),
     "agents test": ("orch agents test <name>",),

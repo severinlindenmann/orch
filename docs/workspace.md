@@ -108,6 +108,14 @@ visible to people outside this workspace and its connected workspaces; everythin
 list, write your own in `.orch/ask-when.md` (plain lines, one case each); the agent reads it before it asks and it
 replaces the default. While a question waits, the agent keeps working on the steps that do not need the answer.
 
+What finished work must show, by kind of work, is a list too: `orch config proof-list` shows it, and you change it in
+Settings (What helpers may do) or in `.orch/proof.md` (one heading per kind, one bullet per word). orch says which
+lines it understood. What is missing goes back to the helper, at most twice. Every part of Done when needs evidence and
+visual work needs a picture of the result, whatever the list says.
+
+An AI can check the evidence as well: `orch config set workflow.evidence_challenger watch` writes what it saw on the
+ticket, `on` also sends the work back when it does not see a part. It is off by default and costs money per ticket.
+
 ## Rules of this workspace
 
 What every helper here must know about the services, people and style of this workspace is one plain file,

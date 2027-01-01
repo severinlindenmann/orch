@@ -2466,6 +2466,17 @@ def _ask_when(root) -> dict | None:
         return None
 
 
+def _proof_list(root) -> dict | None:
+    """What finished work must show (ORCH-4329): one line per kind of work, and what orch understood of it. None
+    with an older core."""
+    try:
+        from orch import prooflist
+
+        return {k: v for k, v in prooflist.read(root).items() if k != "kinds"}
+    except Exception:  # noqa: BLE001  never let the file break the Settings page
+        return None
+
+
 def _budget(root) -> dict | None:
     """Budget for this workspace (ORCH-4150): the week as the dispatcher paces it; None when nothing reports."""
     try:
@@ -2765,6 +2776,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "recorded": _recorded(root),  # ORCH-4795: What helpers did
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "proof_list": _proof_list(root),  # ORCH-4329: What finished work must show
         "merge_queue": _has_merge_queue(
             root
         ),  # ORCH-4985: who merges what is built (the Tickets list's words)

@@ -1094,3 +1094,24 @@ test('ORCH-5451: an ask list orch cannot read is named, never shown as the defau
   const own = card({lines:['Money'], own:true, other:false});
   assert.ok(keys(own).includes('set-ask-open') && keys(own).includes('set-ask-list') && !keys(own).includes('set-ask-unreadable'));
 });
+
+test('ORCH-4329: what finished work must show: the list, what orch understood, and no Edit for a file orch cannot read', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, snapshot:false, array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsSaving:() => null,
+    settingsText:(tag, a, t) => h(tag, a, t), namedSection:(key, title, ...cards) => h('div', {}, h('h2', {}, title), ...cards)});
+  vm.runInContext(src, c);
+  const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
+  const by = (n, key) => all(n, x => x.attrs?.['data-key'] === key)[0];
+  const card = proof_list => vm.runInContext('proofListCard', c)({proof_list});
+  const own = card({lines:['code: tests'], own:true, unknown:[], said:'orch understood all 1 lines.'});
+  assert.match(text(by(own, 'set-proof-list')), /Code: tests/);
+  assert.equal(by(own, 'set-proof-said').attrs.className, 'meta');
+  assert.ok(by(own, 'set-proof-open') && by(own, 'set-proof-reset'));
+  const slip = card({lines:['code: tets'], own:true, unknown:['“tets” at code'], said:'orch did not understand: “tets” at code.'});
+  assert.equal(by(slip, 'set-proof-said').attrs.className, 'banner attn');
+  const bad = card({lines:['code: tests'], own:true, unknown:[], unreadable:'it is a link', by_hand:true, said:'orch cannot read it.'});
+  assert.ok(!by(bad, 'set-proof-open') && !by(bad, 'set-proof-reset'));
+  assert.equal(card(undefined), null);
+});

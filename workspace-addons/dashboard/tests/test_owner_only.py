@@ -87,7 +87,15 @@ def _link(root, port):
 def test_the_rule_covers_what_the_owner_named():
     named = {
         *("config.agent.add", "config.agent.test", "copies.set", "config.permissions", "card.run"),
-        *("checks.approve", "private.allow", "askwhen.set", "setting.set", "relay.connect", "link.connect"),
+        *(
+            "checks.approve",
+            "private.allow",
+            "askwhen.set",
+            "prooflist.set",
+            "setting.set",
+            "relay.connect",
+            "link.connect",
+        ),
         *("addon.add", "addon.set", "addon.uninstall", "update.start", "tools.update", "dashboard.restart"),
         *("logins.replace", "ticket.key", "config.agent", "workflow.set", "update.auto", "app.set"),
     }
