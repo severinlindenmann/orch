@@ -45,6 +45,8 @@ def add_parsers(sub, common) -> None:
         choices=["", *inbox_drop.OUTSIDE],
         help="with --from: the kind of outside way in (default tool)",
     )
+    x.add_argument("--mail-to", default="", help="a mail: the address or alias it was delivered to")
+    x.add_argument("--mail-from", default="", help="a mail: who sent it")
     x.add_argument("--group", default=None, metavar="b_...", help="add to this group (one drop in parts)")
     x = s.add_parser("put", parents=[common], help="put items on a ticket as one note with all their files")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...), then the ticket last")
@@ -177,6 +179,8 @@ def dispatch(args, root: Path) -> bool:
             text=text,
             source=source,
             frm=args.sender,
+            mail_to=args.mail_to,
+            mail_from=args.mail_from,
             batch=args.group,
             ticket=ticket,
             by=who,

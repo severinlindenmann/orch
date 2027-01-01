@@ -34,6 +34,7 @@ import re
 import secrets
 import shutil
 from datetime import UTC, datetime, timedelta
+from email.utils import parseaddr
 from pathlib import Path
 
 from orch import history, inbox_sorted, startnote, startrule, tickets
@@ -76,6 +77,7 @@ VIA = "inbox"
 WORDS_MAX = 2000  # one item's words in the note on the ticket
 _MID = re.compile(r"m_[a-z0-9]{16}")
 _BATCH = re.compile(r"b_[a-z0-9]{6,32}")
+_ADDRESS = re.compile(r"[^\s@<>,;\"]+@[^\s@<>,;\"]+\.[^\s@<>,;\"]+")
 
 
 # ------------------------------------------------------------------ small parts
@@ -291,6 +293,12 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
+def _address(value: str) -> str:
+    """The plain mail address of `value` ("Name <a@b>" too), lower case; "" when there is none."""
+    a = parseaddr(str(value or "")[:400])[1].lower()
+    return a if len(a) <= 254 and _ADDRESS.fullmatch(a) else ""
+
+
 def _own_file(
     rows: dict[str, dict], taken: dict[str, str], source: str, frm: str, data: bytes, name: str
 ) -> str:
@@ -344,6 +352,8 @@ def drop(
     source: str = "computer",
     frm: str = "",
     from_name: str = "",
+    mail_to: str = "",
+    mail_from: str = "",
     batch: str | None = None,
     ticket: str | None = None,
     by: str = "orch",
@@ -368,6 +378,10 @@ def drop(
     if source in OUTSIDE and not frm.strip():
         raise Refused("Say who it is from: --from <name>.")
     frm = " ".join(clean_untrusted(frm or ("you" if source == "computer" else source), 200).split())[:64]
+    if (mail_to or mail_from) and source != "mail":
+        raise Refused("Only a mail has addresses: --source mail.")
+    # an address that cannot be read is left out: the mail still arrives (nothing is lost)
+    mail = {k: a for k, v in (("mail_to", mail_to), ("mail_from", mail_from)) if (a := _address(v))}
     if batch is not None and not _BATCH.fullmatch(batch):
         raise Refused("A group id is b_ and 6 to 32 letters or digits.")
     words = clean_untrusted(str(text or ""), TEXT_MAX * 2).strip()[:TEXT_MAX]
@@ -421,6 +435,7 @@ def drop(
             "type": "drop",
             "batch": batch,
             "by": by,
+            **mail,
         }
         if _sent_for and source == "webhook":
             line["sent_for"] = _sent_for
