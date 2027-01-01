@@ -2467,14 +2467,19 @@ class World:
             if not self.secret_free(body):
                 raise Refused("the revert text looks like it holds a secret: stop")
             wt.parent.mkdir(parents=True, exist_ok=True)
+            had_branch = self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
+            made: dict[str, bool] = {}
+            url = ""
             try:
                 for argv in (
                     ["-C", str(self.cfg.clone), "worktree", "add", "-q", str(wt), "-b", br, "origin/develop"],
                     ["-C", str(wt), "revert", "--no-edit", "-m", "1", sha],
                     ["-C", str(wt), "push", "-q", "-u", "origin", br],
                 ):
-                    limit = WORKTREE_ADD_SECS if argv[2] == "worktree" else 300
-                    r = self._run(["git", *argv], timeout=limit)
+                    if argv[2] == "worktree":
+                        r = self._add_worktree(argv, wt, br, had_branch, made)
+                    else:
+                        r = self._run(["git", *argv], timeout=300)
                     if r.returncode != 0:
                         raise Refused(f"git {argv[2]}: {(r.stderr or r.stdout).strip()[:200]}")
                 r = self._run(
@@ -2500,6 +2505,8 @@ class World:
             finally:
                 if wt.exists():
                     self._remove_own_worktree(wt)
+                if not url and made.get("branch"):  # the next try makes the same branch again
+                    self._git("branch", "-q", "-D", br)
             q = self.orch(queue.add_args(url, ticket, first=True))
             if q.returncode != 0:
                 self.note(

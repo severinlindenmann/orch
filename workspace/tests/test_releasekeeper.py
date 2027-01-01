@@ -9,6 +9,7 @@ import subprocess
 import time
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -2537,6 +2538,26 @@ def test_a_worktree_add_that_runs_out_of_time_leaves_nothing_behind(real_clone, 
     with pytest.raises(subprocess.TimeoutExpired):
         w.cut(35, sha, "Release 35")
     assert not wt.exists() and _cut_git("branch", "--list", "release/*", cwd=clone) == ""
+
+
+def test_a_revert_whose_worktree_add_runs_out_of_time_leaves_nothing_behind(real_clone, monkeypatch):
+    w, clone, sha, wt = real_clone
+    revert_wt = wt.parent / "revert-7"
+    real_run = rk.World._run
+
+    def fake(self, argv, cwd=None, timeout=120):
+        if "add" in argv and "worktree" in argv:
+            _half_made(clone, sha, revert_wt, argv[argv.index("-b") + 1])
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return real_run(self, argv, cwd=cwd, timeout=timeout)
+
+    monkeypatch.setattr(rk.World, "_run", fake)
+    monkeypatch.setattr(rk.mergequeue, "Queue", lambda root: SimpleNamespace(provider=True))
+    monkeypatch.setattr(rk.World, "secret_free", lambda self, text: True)
+    monkeypatch.setattr(rk.World, "act", lambda self, what, go: go())
+    with pytest.raises(subprocess.TimeoutExpired):
+        w.revert(7, sha, "Revert #7", "body", "ORCH-1")
+    assert not revert_wt.exists() and _cut_git("branch", "--list", "revert/*", cwd=clone) == ""
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a POSIX shell filter")
