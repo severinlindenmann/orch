@@ -93,6 +93,7 @@ from orch import (
     modelpick,
     redrun,
     releasestart,
+    releaseworktree,
     runs,
     secdelta,
     secreview,
@@ -688,6 +689,7 @@ class World:
     # ---- processes (gh and git with the bot's login when github.release_env is set)
     def _run(self, argv, cwd=None, timeout=120) -> subprocess.CompletedProcess:
         env = {k: v for k, v in os.environ.items() if k not in TOKEN_VARS}
+        adds_worktree = ("worktree", "add") in zip(argv, argv[1:], strict=False)
         if self.cfg.env is not None:
             if not self.cfg.env.is_file():
                 raise Refused(
@@ -695,18 +697,11 @@ class World:
                 )
             argv = ["/bin/sh", "-c", '. "$0" && exec "$@"', str(self.cfg.env), *argv]
             env = dict(os.environ)
+        how = dict(cwd=cwd, text=True, encoding="utf-8", errors="replace", env=env, stdin=subprocess.DEVNULL)
         try:
-            return subprocess.run(
-                argv,
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                env=env,
-                stdin=subprocess.DEVNULL,
-            )
+            if adds_worktree:
+                return releaseworktree.run_tree(argv, timeout, **how)
+            return subprocess.run(argv, capture_output=True, timeout=timeout, **how)
         except OSError as e:
             raise Refused(f"{Path(str(argv[0])).name} could not start: {e}") from None
 
@@ -1975,7 +1970,10 @@ class World:
 
         def go():
             self.bot_ok()
-            if wt.exists() and not self._drop_own_leftover(wt, str(n)):
+            if (
+                not releaseworktree.drop_leftover(self, wt, releaseworktree.release_branch(str(n)))
+                and wt.exists()
+            ):
                 raise Refused(f"{wt} exists already: look at it, remove it by its path")
             try:
                 return attempt()
@@ -2002,14 +2000,10 @@ class World:
                     "origin/main",
                 ],
             ):
-                r = self._run(["git", *argv])
-                if (
-                    argv[2] == "worktree"
-                ):  # git can make both and still fail (a hook): count what is there now
-                    made["wt"] = wt.exists()
-                    made["branch"] = not had_branch and (
-                        self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
-                    )
+                if argv[2] == "worktree":
+                    r = releaseworktree.add(self, argv, wt, br, had_branch, made)
+                else:
+                    r = self._run(["git", *argv])
                 if r.returncode != 0:
                     raise Refused(f"git {argv[2]}: {(r.stderr or r.stdout).strip()[:200]}")
             if self._run(["git", "-C", str(wt), "diff", "--quiet", sha, "HEAD"]).returncode != 0:
@@ -2067,42 +2061,14 @@ class World:
     def _undo_cut(self, wt: Path, br: str, made: dict) -> None:
         """A refused cut removes what it made itself (its worktree, its local branch, the branch it pushed),
         so the next pass does not stop at "exists already" and shows the real cause (ORCH-1000)."""
-        for what, args in (
-            ("pushed", ["push", "-q", "origin", "--delete", br]),
-            ("wt", ["worktree", "remove", "--force", str(wt)]),
-            ("branch", ["branch", "-q", "-D", br]),
+        for what, step in (
+            ("pushed", lambda: self._git("push", "-q", "origin", "--delete", br)),
+            ("wt", lambda: releaseworktree.remove(self, wt)),
+            ("branch", lambda: self._git("branch", "-q", "-D", br)),
         ):
             if made.get(what):
                 with contextlib.suppress(subprocess.TimeoutExpired, OSError, Refused):
-                    self._git(*args)
-
-    def _drop_own_leftover(self, wt: Path, part: str) -> bool:
-        """A worktree an earlier cut of this release left behind (a pass that was stopped before it could undo
-        its cut): a worktree of the clone on a release/part<part>-MMDD branch that never reached GitHub, with
-        no change in it. Removed with its branch, so later cuts go on (#1998). Anything else stays: False."""
-        try:
-            lst = self._git("worktree", "list", "--porcelain")
-            if lst.returncode != 0:
-                return False
-            me, br = wt.resolve(), None
-            for block in lst.stdout.split("\n\n"):
-                rows = dict(ln.split(" ", 1) for ln in block.splitlines() if " " in ln)
-                if rows.get("worktree") and Path(rows["worktree"]).resolve() == me:
-                    br = rows.get("branch", "").removeprefix("refs/heads/")
-            if not br or not re.fullmatch(rf"release/part{re.escape(part)}-\d{{4}}", br):
-                return False
-            clean = self._run(["git", "-C", str(wt), "status", "--porcelain", "--untracked-files=all"])
-            if clean.returncode != 0 or clean.stdout.strip():
-                return False
-            seen = self._run(["git", "-C", str(wt), "ls-remote", "--heads", "origin", br], timeout=120)
-            if seen.returncode != 0 or seen.stdout.strip():
-                return False
-            if self._git("worktree", "remove", "--force", str(wt)).returncode != 0:
-                return False
-            self._git("branch", "-q", "-D", br)
-        except (subprocess.TimeoutExpired, OSError, ValueError):
-            return False
-        return not wt.exists()
+                    step()
 
     def fix_range(self, fix: dict, cwd: str | Path) -> tuple[str, str]:
         """(base, head): the fix pull request's own change is `git diff base head`, nothing else (ORCH-786):
@@ -2167,7 +2133,10 @@ class World:
 
         def go():
             self.bot_ok()
-            if wt.exists() and not self._drop_own_leftover(wt, f"{n}.{k}"):
+            if (
+                not releaseworktree.drop_leftover(self, wt, releaseworktree.release_branch(f"{n}.{k}"))
+                and wt.exists()
+            ):
                 raise Refused(f"{wt} exists already: look at it, remove it by its path")
             try:
                 return attempt()
@@ -2179,13 +2148,8 @@ class World:
             self.secret_hit = None
             wt.parent.mkdir(parents=True, exist_ok=True)
             had_branch = self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
-            r = self._run(
-                ["git", "-C", str(self.cfg.clone), "worktree", "add", "-q", str(wt), "-b", br, "origin/main"]
-            )
-            made["wt"] = wt.exists()
-            made["branch"] = not had_branch and (
-                self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
-            )
+            argv = ["-C", str(self.cfg.clone), "worktree", "add", "-q", str(wt), "-b", br, "origin/main"]
+            r = releaseworktree.add(self, argv, wt, br, had_branch, made)
             if r.returncode != 0:
                 raise Refused(f"git worktree: {(r.stderr or r.stdout).strip()[:200]}")
             base, tip = self.fix_range(fix, wt)
@@ -2367,18 +2331,25 @@ class World:
             if not queue.provider:
                 raise Refused("No merge queue is on. Check the workspace add-ons before opening a revert.")
             self.bot_ok()
-            if wt.exists():
+            ours = rf"revert/pr-{pr}-[0-9a-f]{{8}}"
+            if not releaseworktree.drop_leftover(self, wt, ours, only_half_made=True) and wt.exists():
                 raise Refused(f"{wt} exists already: look at it, remove it by its path")
             if not self.secret_free(body):
                 raise Refused("the revert text looks like it holds a secret: stop")
             wt.parent.mkdir(parents=True, exist_ok=True)
+            had_branch = self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
+            made: dict[str, bool] = {}
+            url = ""
             try:
                 for argv in (
                     ["-C", str(self.cfg.clone), "worktree", "add", "-q", str(wt), "-b", br, "origin/develop"],
                     ["-C", str(wt), "revert", "--no-edit", "-m", "1", sha],
                     ["-C", str(wt), "push", "-q", "-u", "origin", br],
                 ):
-                    r = self._run(["git", *argv], timeout=300)
+                    if argv[2] == "worktree":
+                        r = releaseworktree.add(self, argv, wt, br, had_branch, made)
+                    else:
+                        r = self._run(["git", *argv], timeout=300)
                     if r.returncode != 0:
                         raise Refused(f"git {argv[2]}: {(r.stderr or r.stdout).strip()[:200]}")
                 r = self._run(
@@ -2403,7 +2374,9 @@ class World:
                 url = r.stdout.strip().splitlines()[-1]
             finally:
                 if wt.exists():
-                    self._git("worktree", "remove", "--force", str(wt))
+                    releaseworktree.remove(self, wt)
+                if not url and made.get("branch"):  # the next try makes the same branch again
+                    self._git("branch", "-q", "-D", br)
             q = self.orch(queue.add_args(url, ticket, first=True))
             if q.returncode != 0:
                 self.note(
