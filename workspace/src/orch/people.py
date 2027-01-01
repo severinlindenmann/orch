@@ -1024,6 +1024,14 @@ def person_may(root: Path, by: str, *rights: str) -> bool:
     return doc is None or may(doc, pid, *rights)  # list off: nothing is checked, as before
 
 
+def password_owner(root: Path, by: str) -> bool:
+    """`by` is a password sign-in (human:pw.p_...) of this workspace's owner, who can still sign in."""
+    from orch import signin
+
+    p = signin.person(root, by.removeprefix("human:pw.")) if by.startswith("human:pw.") else None
+    return bool(p and p.get("owner") is True)
+
+
 def _answers_path(root: Path) -> Path:
     return Path(root) / ".orch" / "local" / "people-answers.json"
 
