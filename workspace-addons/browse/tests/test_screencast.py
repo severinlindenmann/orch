@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import http.server
 import json
+import socket
 import struct
 import sys
 import threading
@@ -69,7 +70,8 @@ def with_views(tmp_path, ask, watch=True):
     async def go():
         filmed = []
 
-        async def film(ticket, reader, writer):
+        async def film(ticket, reader, writer, may=None):
+            assert may is None  # a watcher
             filmed.append(ticket)
             writer.write(struct.pack(">I", 0))
             await writer.drain()
@@ -110,17 +112,8 @@ def test_a_watcher_gets_pictures_and_needs_no_screen_program(tmp_path):
 
 
 @unix
-@pytest.mark.parametrize(
-    "asked",
-    [
-        {"mode": "control", "page": "p", "ticket": "t_abc123", "who": "me", "move": False},
-        {"do": "give", "page": "p", "epoch": 0},
-        {"do": "stop", "page": "p", "epoch": 0},
-        {"mode": "watch", "ticket": 1},
-        {"mode": "watch", "ticket": "t_abc123", "more": 1},
-    ],
-)
-def test_nothing_but_watching_is_possible(tmp_path, asked):
+@pytest.mark.parametrize("asked", [{"mode": "watch", "ticket": 1}, {"mode": "watch", "ticket": "t_abc123", "more": 1}])
+def test_an_unknown_request_shows_nothing(tmp_path, asked):
     async def ask(views, filmed):
         _reader, writer, said = await say(views, asked)
         assert said["ok"] is False and filmed == [] and views.hold.asked == []
@@ -276,3 +269,158 @@ def test_the_pictures_go_on_when_the_tab_moves_to_another_site():
     finally:
         web.shutdown()
         web.server_close()
+
+
+# ------------------------------------------------------------------ a person in control (ORCH-7004)
+
+FORM = """<body style="margin:0"><input id=a style="position:absolute;left:10px;top:10px;width:200px;height:30px">
+<select id=s style="position:absolute;left:10px;top:60px;width:200px;height:30px"><option>Switzerland
+<optgroup label=Asia><option>Japan</optgroup></select>
+<a href="{popup}" target=_blank style="position:absolute;left:10px;top:110px;width:200px;height:30px">Other way</a>
+<script>s.onchange = () => document.title = 'picked ' + s.value</script>"""
+
+
+class _Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        other = self.path == "/popup"
+        body = "<title>Other</title>other" if other else "<title>Form</title>" + FORM.format(popup="/popup")
+        self.wfile.write(body.encode())
+
+    def log_message(self, *_a):
+        pass
+
+
+@unix
+@real
+def test_in_control_the_person_types_picks_from_a_list_and_is_followed_to_a_new_page():
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    site = f"http://127.0.0.1:{web.server_address[1]}/"
+
+    async def go():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            port = realbrowser.free_port()
+            browser = await headless.launch(p.chromium, args=[f"--remote-debugging-port={port}"])
+            try:
+                address = await asyncio.to_thread(_address, port)
+                door = a_door(own_window=True)
+                reads = await door.follow(address)
+                helpers = await door.new_tab("t_abc123", {"url": site})
+                await asyncio.sleep(2)  # the page loads
+                await door.hold()
+                await door.persons_window("", "t_abc123")
+                (mine,) = door.persons_tabs()
+                state = {"may": True}
+                here, far = socket.socketpair()
+                reader, writer = await asyncio.open_unix_connection(sock=here)
+                got, out = await asyncio.open_unix_connection(sock=far)
+                shows = asyncio.create_task(
+                    screencast.show(door, "t_abc123", reader, writer, lambda: state["may"])
+                )
+                seen = {"tabs": None, "pick": None, "size": None}
+
+                async def hear():
+                    while True:
+                        n = struct.unpack(">I", await got.readexactly(4))[0]
+                        data = await got.readexactly(n & ~screencast.TEXT)
+                        if n & screencast.TEXT:
+                            seen.update(json.loads(data))
+                        elif data:
+                            seen["size"] = _jpeg_size(data)
+
+                hearing = asyncio.create_task(hear())
+
+                def put(at, *events):
+                    w, h = seen["size"]
+                    out.write(json.dumps({"at": at, "w": w, "h": h, "events": list(events)}).encode() + b"\n")
+
+                async def value(tid, expression):
+                    to = {"targetId": tid, "flatten": True}
+                    sid = (await door.link.call("Target.attachToTarget", to))["sessionId"]
+                    got_ = await door.link.call("Runtime.evaluate", {"expression": expression}, sid)
+                    await door.link.call("Target.detachFromTarget", {"sessionId": sid})
+                    return got_["result"].get("value")
+
+                def click(x, y, scale):
+                    at = {"x": x * scale[0], "y": y * scale[1], "button": "left"}
+                    return [{"t": "down", "count": 1, **at}, {"t": "up", **at}]
+
+                try:
+                    front = mine["targetId"]
+                    await _until(lambda: seen["size"] and seen.get("front") == front)
+                    await _until_value(value, front, "document.title", "Form")
+                    # only the person's page is named, by its site
+                    assert [t["id"] for t in seen["tabs"]] == [front]
+                    wide = await value(front, "innerWidth"), await value(front, "innerHeight")
+                    scale = seen["size"][0] / wide[0], seen["size"][1] / wide[1]
+                    put(front, *click(50, 25, scale))
+                    put(front, {"t": "text", "text": "anna"})
+                    put("a-tab-from-before", {"t": "text", "text": "NOT"})  # meant for another page: dropped
+                    put(front, {"t": "paste", "text": "@example.com"})
+                    await _until_value(value, front, "a.value", "anna@example.com")
+                    assert await value(helpers, "a.value") == ""  # never the helper's page
+
+                    put(front, *click(50, 75, scale))
+                    await _until(lambda: seen["pick"])
+                    pick = seen["pick"]
+                    assert [(o["label"], o["group"]) for o in pick["options"]] == [
+                        ("Switzerland", ""),
+                        ("Japan", "Asia"),
+                    ]
+                    put(front, {"t": "pick", "id": pick["id"], "index": 1})
+                    await _until_value(value, front, "document.title", "picked Japan")
+
+                    put(front, *click(50, 125, scale))
+                    await _until(lambda: len(seen["tabs"]) == 2 and seen["front"] != front)
+                    other = seen["front"]
+                    put(other, {"t": "tab", "id": front})
+                    await _until(lambda: seen["front"] == front)
+
+                    state["may"] = False  # given back, or somebody else controls
+                    put(front, {"t": "text", "text": "late"})
+                    async with asyncio.timeout(10):
+                        await shows
+                    assert await value(front, "a.value") == "anna@example.com" and door.films == {}
+                    await door.close_persons()
+                    door.release()
+                    await _until(lambda: front not in door.infos and other not in door.infos)
+                    assert helpers in door.infos
+                finally:
+                    for t in (shows, hearing, reads):
+                        t.cancel()
+                    await asyncio.gather(shows, hearing, reads, return_exceptions=True)
+                    writer.close()
+                    out.close()
+                    await door.link.ws.close()
+            finally:
+                await browser.close()
+
+    asyncio.run(go())
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int]:
+    at = 2
+    while at < len(data):
+        marker, length = data[at + 1], struct.unpack(">H", data[at + 2 : at + 4])[0]
+        if marker in (0xC0, 0xC2):
+            h, w = struct.unpack(">HH", data[at + 5 : at + 9])
+            return w, h
+        at += 2 + length
+    raise AssertionError("no size in the picture")
+
+
+async def _until(what):
+    async with asyncio.timeout(15):
+        while not what():
+            await asyncio.sleep(0.05)
+
+
+async def _until_value(value, tid, expression, want):
+    async with asyncio.timeout(15):
+        while await value(tid, expression) != want:
+            await asyncio.sleep(0.1)

@@ -1,7 +1,8 @@
 /* The workspace's one browser in the ticket, Watch or Control (ORCH-4536, owner pick A). The master's own part
    (UI.screenView, screenview.js) on a stand-in connection and a drawn picture, so words and looks are the product's.
    ?state=connecting | watching | asks | controlling | other | waits | stopped. Watch, Control and Give back work.
-   ?os=mac (ORCH-7003): watch only, no Control; ?os=mac&state=empty: no page is open. */
+   ?os=mac (ORCH-7003): the browser sends pictures; in control (ORCH-7004) the person's pages, and ?state=list a
+   drop-down list of the page. ?os=mac&state=empty: no page is open. */
 (() => {
   const query = new URLSearchParams(location.search);
   const start = query.get('state') || 'watching', mac = query.get('os') === 'mac';
@@ -32,7 +33,18 @@
     setTimeout(() => {
       if (stopped) { on.end({why: 'The browser is stopped. It starts again when a helper needs it.'}); return; }
       if (start === 'connecting') return;
-      if (mac) { picture().then(bytes => on.picture(bytes)); return; }
+      if (mac) {
+        if (mode === 'control') {
+          on.page({tabs: [{id: 'a', site: 'office-partners.example', title: 'Sign in'}, {id: 'b', site: 'office-partners.example', title: 'Delivery times'}], front: 'a'});
+        }
+        picture().then(bytes => {
+          on.picture(bytes);
+          if (mode !== 'control' && !CONTROL[start]) return;
+          on.control({epoch: 1, ...(mode === 'control' ? {state: 'person', mine: true} : now)});
+          if (start === 'list' && mode === 'control') setTimeout(() => on.page({pick: {id: 1, selected: 0, options: [{label: 'Switzerland', group: ''}, {label: 'Germany', group: ''}, {label: 'Austria', group: ''}]}}), 300);
+        });
+        return;
+      }
       if (mode === 'control') now = {state: 'helper'};
       on.data(new Uint8Array(1));
       on.control({epoch: 1, ...(mode === 'control' ? {state: 'person', mine: true} : now)});
@@ -45,7 +57,7 @@
     draw(c);
     c.toBlob(b => b.arrayBuffer().then(a => done(new Uint8Array(a))), 'image/jpeg');
   });
-  const view = window.UI.screenView({label: 'The shared browser', onHide() {}, watchOnly: mac, load: async () => ({RFB}), connect});
+  const view = window.UI.screenView({label: 'The shared browser', onHide() {}, pictures: mac, load: async () => ({RFB}), connect});
   document.querySelector('[data-mk-view]').append(view.el);
-  if (start === 'controlling') setTimeout(() => [...view.el.querySelectorAll('.segmented .btn')].pop().click(), 60);
+  if (start === 'controlling' || start === 'list') setTimeout(() => [...view.el.querySelectorAll('.segmented .btn')].pop().click(), 60);
 })();
