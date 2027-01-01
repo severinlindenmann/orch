@@ -243,7 +243,7 @@ def test_run_sh_holds_the_slot_for_its_run_and_frees_it(tmp_path):
     r = subprocess.run(["bash", str(WINVM / "run.sh"), "HEAD", str(tmp_path / "out")], env=env,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "create o1127 4 8G slot=o1127" in (tmp_path / "calls").read_text()  # the client takes no second turn
+    assert "create o1127 6 8G slot=o1127" in (tmp_path / "calls").read_text()  # the client takes no second turn
     assert not (slot_dir / "holder").exists()
 
     holder = _sleeper()

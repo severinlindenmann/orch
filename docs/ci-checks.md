@@ -381,7 +381,7 @@ line), the table and `brand/tests/test_ci_quarantine.py`. A new flake goes the o
 
 The repository variable `WINDOWS_RUNNER=winvm` moves the Windows parts of develop pushes and of the nightly run
 off GitHub's machines. On this Mac, `e2e/winvm/dispatch.py` (an orch service) then runs the Windows test parts,
-the Windows CLI smoke (with the junction check) and the standard-user install in a fresh winvm clone of the golden image (4 CPUs, 8 GB) and removes the clone
+the Windows CLI smoke (with the junction check) and the standard-user install in a fresh winvm clone of the golden image (6 CPUs, 8 GB) and removes the clone
 afterwards, even after a failed or stopped run. It runs one clone at a time, in this order: the head of every open
 release pull request, the develop head once a night after 01:00 UTC, then the newest develop commit. Commits
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
