@@ -396,8 +396,15 @@ def test_an_allowed_watch_is_told_once_with_back_off_until_confirmed(ws, run, re
     _status(ws, tid, "review")
     clock = [1_000_000.0]
     monkeypatch.setattr(watch, "_now", lambda: clock[0])
-    assert run("relay", "inbox")[0] == 0
-    [ev] = _watch_texts(rel, "event")
+    passes = []
+    sync = watch.sync
+    monkeypatch.setattr(watch, "sync", lambda *a: passes.append(sync(*a)) or passes[-1])
+    said = run("relay", "inbox")
+    assert said[0] == 0
+    events = _watch_texts(rel, "event")
+    # once red on develop (1 Jan) with nothing in the log that says why: the pass swallows what went wrong
+    assert len(events) == 1, (said, passes, relay.outbox_list(ws), tickets.load(ws, tid))
+    [ev] = events
     p = ev["body"]["watch"]
     assert p["kind"] == "event" and p["ticket"] == key and p["event"] == "review" and p["for"] == "OPS-61"
     assert p["title"] == "Pricing page" and "Private numbers" not in json.dumps(ev), "title and status only"
