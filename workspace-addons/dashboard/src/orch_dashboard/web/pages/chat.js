@@ -967,7 +967,7 @@ async function chatOperation(op, args, failure, out) {
   const base = failure || 'Could not update the group.';
   const said = why && why.length <= 160 ? base.replace(/\.$/, '') + ': ' + why.replace(/[.\s]*$/, '.') : base;
   // R8.4: the server's reason may say what to do; else the toast ends with the one next step there is
-  window.orch.toast(/\b(try|run|orch [a-z]|ask|open|turn|start|pick|add|reload|send|remove|take)\b/i.test(why) ? said : said + ' Try again.', 'error'); return false;
+  window.orch.toast(/\b(try|run|orch [a-z]|ask|open|turn|start|pick|add|reload|send again|remove it|take it out)\b/i.test(why) ? said : said + ' Try again.', 'error'); return false;
 }
 // Send: the words (and, in the helper chat, the files) of the open chat. A message that did not go out stays in the
 // conversation with "Not sent" and Try again; the box is free for the next one.
