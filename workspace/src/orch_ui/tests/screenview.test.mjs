@@ -246,6 +246,9 @@ test('a Mac in control: clicks and keys go up as lines of JSON for the page show
   l.on.picture(new Uint8Array([3]));
   await settle();
   enter();
+  assert.deepEqual(l.sent, []);  // it came up by itself
+  clock += 800;
+  enter();
   assert.equal(l.sent[0].at, 'B');
   // one that comes up by itself also waits a moment after its picture
   l.sent.length = 0;
