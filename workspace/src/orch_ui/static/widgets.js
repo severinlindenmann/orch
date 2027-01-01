@@ -83,6 +83,7 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};if(['copy','login'].includes((item.r
  const runOnce=()=>{if(onceBusy)return;const back=hadFocus();onceBusy=true;onceErr='';draw();let p;try{p=Promise.resolve(o.once({confirmed:true}))}catch(e){p=Promise.reject(e)}
   p.then(x=>{onceBusy=false;if(x&&x.ok){setSt('started')}else{onceErr=String((x&&(x.error&&x.error.message||x.error))||'It did not start. Try again.');setSt('copy',back?'[data-act="once"]':null)}},
    ()=>{onceBusy=false;onceErr='orch did not answer. Try again in a moment.';setSt('copy',back?'[data-act="once"]':null)})};
+ let stopping=false;const stop=()=>{if(stopping)return;stopping=true;draw();Promise.resolve().then(()=>o.stop()).catch(()=>({ok:false,error:'Could not reach orch.'})).then(x=>{if(x&&x.ok===false){stopping=false;draw();if(UI.toast)UI.toast(String((x.error&&x.error.message)||x.error||'It did not stop.'),null,'error')}})};
  /* how it went, in the person's words (ORCH-7015): orch cannot see a command that ran somewhere else */
  const say=worked=>{if(pending)return;const back=hadFocus();pending=true;draw();let p;try{p=Promise.resolve(o.said({worked}))}catch(e){p=Promise.reject(e)}
   p.then(x=>{pending=false;if(!x||x.ok===false){draw();if(UI.toast)UI.toast(String((x&&(x.error&&x.error.message||x.error))||'Could not save your answer.'),null,'error');return}
@@ -107,7 +108,8 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};if(['copy','login'].includes((item.r
   body.push(box);
   if(st==='waiting')body.push(el('p','meta run-where',inTerm?'Opens the terminal in Focus and starts the sign-in there, in '+cwd:'Runs in '+cwd));
   if(st==='terminal'){const s=el('p','run-help','Finish the sign-in on the right: press Enter and follow the steps. This card closes by itself when you are done.');s.setAttribute('role','status');
-   const d=el('div','run-row'),b=btn('outline sm','Show sign-in',()=>{if(o.show)o.show(termId)});b.dataset.act='show';if(!o.show)b.disabled=true;d.append(b);body.push(s,d)}
+   const d=el('div','run-row'),b=btn('outline sm','Show sign-in',()=>{if(o.show)o.show(termId)});b.dataset.act='show';if(!o.show)b.disabled=true;d.append(b);
+   if(o.stop){const c=btn('outline sm',stopping?'Stopping\u2026':'Cancel',stop);c.dataset.act='stop';if(stopping)c.disabled=true;d.append(c)}body.push(s,d)}
   if(inTerm&&(st==='waiting'||st==='terminal')&&o.typing&&!typingOn()){const d=el('div','run-row run-typing'),sw=el('button','switch');sw.type='button';sw.setAttribute('role','switch');
    sw.setAttribute('aria-checked','false');sw.setAttribute('aria-label','Turn on typing to sign in here');sw.dataset.act='typing';if(typingBusy){sw.disabled=true;sw.setAttribute('aria-busy','true')}
    sw.onclick=()=>{if(typingBusy)return;typingBusy=true;draw();let p;try{p=Promise.resolve(o.typing.set())}catch(e){p=Promise.reject(e)}
@@ -143,7 +145,7 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};if(['copy','login'].includes((item.r
  root.runUpdate=n=>{n=n||{};const f=runFacts(n);if(f===seen)return;seen=f;Object.assign(o,{underway:n.underway,last:n.last,left:n.left,ran:n.ran});if(st==='running'||st==='left'||st==='done')return;const back=hadFocus();
   if(n.ran){res=n.ran;at=runWhen(n.ran.at)||hm();setSt('done',back?'[data-act="next"]':null);return}
   if(copyOnly){sayErr=n.last&&n.last.why==='said'?String(n.last.error||''):'';draw();return}
-  if(inTerm&&n.underway){termId=String(n.underway.terminal||'');setSt('terminal')}
+  stopping=false;if(inTerm&&n.underway){termId=String(n.underway.terminal||'');setSt('terminal')}
   else if(n.last){res={ok:false,exit:n.last.exit,output:n.last.output,error:n.last.error};setSt('failed',back?'[data-act="run"]':null)}
   else if(st==='terminal')setSt('waiting')};
  draw();return root};
@@ -229,7 +231,7 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='failed'&&res&&res.error){const e=el('p','run-help run-error',String(res.error));e.setAttribute('role','alert');body.push(e)}
   if(err){const e=el('p','run-help run-error',err);e.setAttribute('role','alert');body.push(e)}
   const row=el('div','run-row');
-  if(st==='ready'||st==='opening'||st==='failed'){const b=btn((o.primary?'primary':'outline')+' sm','',open);b.dataset.act='term';
+  if(st==='ready'||st==='opening'||st==='failed'){const b=btn((o.primary&&!(st==='failed'&&res&&res.why==='interrupted')?'primary':'outline')+' sm','',open);b.dataset.act='term';
    if(st==='opening'){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening\u2026'))}else{b.textContent=st==='failed'?'Run again':'Run in terminal';if(pending)b.disabled=true}row.append(b)}
   if(st==='live'&&typeof o.stop==='function'){const b=btn('outline sm',stopping?(going?'Stopping\u2026':'Closing\u2026'):going?'Stop':'Cancel',stop);b.dataset.act='stop';if(stopping){b.disabled=true;b.setAttribute('aria-busy','true')}row.append(b)}
   if(st==='failed'&&typeof o.said==='function'){const b=btn('outline sm',res&&res.why==='interrupted'?'It worked':'It worked anyway',say);b.dataset.act='worked';if(pending)b.disabled=true;row.append(b)}

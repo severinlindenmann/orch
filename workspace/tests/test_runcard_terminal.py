@@ -100,7 +100,11 @@ def test_the_click_opens_the_cards_window_with_the_command_waiting(tk, run, here
     spec = _q(root, tid, q["id"])["card"]["run"]
     assert spec["class"] == "copy" and spec["changes"] == "Makes one key" and spec["undo"] == "Delete the key"
     res = _open(root, tid, q["id"])
-    assert res["in_terminal"] is True and tickets.load(root, res["terminal"])["bound_to"] == tid and res["answered"] is False
+    assert (
+        res["in_terminal"] is True
+        and tickets.load(root, res["terminal"])["bound_to"] == tid
+        and res["answered"] is False
+    )
     win = next(c for c in here if c[0] == "new-session")
     assert win[win.index("-n") + 1] == "card-run" and win[win.index("-c") + 1] == str(Path(root).resolve())
     cmd = win[win.index("--") + 1 :]
@@ -500,7 +504,9 @@ def test_a_shortcut_pointed_elsewhere_after_the_click_does_not_run(tk, run, here
 
 
 def _last(root, tid, qid):
-    return review.run_last(tickets.load(root, tid), _q(root, tid, qid), _q(root, tid, qid)["card"], Path(root))
+    return review.run_last(
+        tickets.load(root, tid), _q(root, tid, qid), _q(root, tid, qid)["card"], Path(root)
+    )
 
 
 @POSIX
@@ -612,9 +618,13 @@ def test_in_a_real_tmux_enter_runs_only_its_own_card_and_stop_ends_it(tk, run, c
     root, tid = tk
     root = Path(root)
     env = [f"{k}={os.environ[k]}" for k in ("PYTHONPATH", "ORCH_TEST_CHILD_TRUST")]
-    monkeypatch.setattr(runcard, "_orch_argv", lambda: ["/usr/bin/env", *env, sys.executable, "-P", "-m", "orch"])
+    monkeypatch.setattr(
+        runcard, "_orch_argv", lambda: ["/usr/bin/env", *env, sys.executable, "-P", "-m", "orch"]
+    )
     a = _card(run, tid, _script(root, "echo first > first.txt\nexit 4\n", "a.sh"))
-    b = _card(run, tid, _script(root, "trap '' INT\necho on > second.txt\nwhile :; do sleep 0.2; done\n", "b.sh"))
+    b = _card(
+        run, tid, _script(root, "trap '' INT\necho on > second.txt\nwhile :; do sleep 0.2; done\n", "b.sh")
+    )
     terms = []
 
     def until(what, secs=10):

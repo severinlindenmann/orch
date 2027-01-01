@@ -79,7 +79,9 @@ def test_the_click_opens_a_window_with_the_command_waiting(tk, here):
     root, tid = tk
     res = chatrun.open_window(root, tid, ME, "brew upgrade --cask codex", person=True)
     assert (
-        res["ok"] is True and tickets.load(root, res["terminal"])["bound_to"] == tid and res["command"] == "brew upgrade --cask codex"
+        res["ok"] is True
+        and tickets.load(root, res["terminal"])["bound_to"] == tid
+        and res["command"] == "brew upgrade --cask codex"
     )
     win = next(c for c in here if c[0] == "new-session")
     assert win[win.index("-n") + 1] == "card-run" and win[win.index("-c") + 1] == str(root.resolve())

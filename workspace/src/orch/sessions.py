@@ -218,14 +218,14 @@ SIGNIN_TITLE = "Sign-in"
 COMMAND_TITLE = "Command"
 
 
-# ORCH-7015 (owner, 1 Jan 2027): a command a person runs from a card or a chat gets a terminal of its own, never
-# a window of the plain terminal: with a shared one every page jumped to the newest window, and Enter under one
-# card ran another card's command. It is a numbered plain terminal (never number 1, the person's own) whose only
-# program is that command's window, so it ends with it.
+# ORCH-7015 (owner, 1 Jan 2027): a command a person runs from a card or a chat gets a terminal of its own,
+# never a window of the plain terminal: with a shared one every page jumped to the newest window, and Enter
+# under one card ran another card's command. It is a numbered plain terminal (never number 1, the person's
+# own) whose only program is that command's window, so it ends with it.
 
 
 def reserve_command(root: Path, by: str, ticket: str) -> str:
-    """Hold a terminal for one command of this ticket; its id. start_command opens it, end_command lets it go."""
+    """Hold a terminal for one command of this ticket: its id. See start_command and end_command."""
     with tickets.locked(root, "pick-terminal"):
         try:
             n = free_number(root, "terminal", first=2)
@@ -246,8 +246,8 @@ def start_command(root: Path, tid: str, window: str, cwd: str, env: list[str], a
     """Open the held terminal with argv as its only program (no shell). Its window's id ("" when the terminal
     does not say it), None when it did not start."""
     r = runs_live.tmux(
-        root, "new-session", "-d", "-P", "-F", "#{window_id}", "-x", "200", "-y", "50", "-s", tid, "-n", window,
-        "-c", cwd, *env, "--", *argv, server=termserver.ready(root),
+        root, "new-session", "-d", "-P", "-F", "#{window_id}", "-x", "200", "-y", "50", "-s", tid,
+        "-n", window, "-c", cwd, *env, "--", *argv, server=termserver.ready(root),
     )  # fmt: skip
     if r.returncode != 0:
         return None
@@ -256,8 +256,8 @@ def start_command(root: Path, tid: str, window: str, cwd: str, env: list[str], a
 
 
 def end_command(root: Path, tid: str | None, *, kill: bool = False) -> bool:
-    """The command of this terminal is over: its number is free. kill: also end the terminal when it still runs
-    (its program is told and stops the command). Only ever a terminal of one command; else nothing happens."""
+    """The command of this terminal is over: its number is free. kill: also end the terminal when it still
+    runs (its program is told and stops the command). Only ever a terminal of one command."""
     try:
         t = tickets.load(root, tid)
     except Exception:  # noqa: BLE001 - no such terminal

@@ -9,7 +9,6 @@ import contextlib
 import json
 import os
 import re
-import sys
 import tempfile
 import time
 from collections import Counter
@@ -1169,7 +1168,8 @@ def _termrun(args, root: Path) -> None:
 
 
 def _ran(args, root: Path) -> None:
-    """`orch review ran TICKET q3 --digest D --worked|--failed|--stop` (ORCH-7015): the signed-in person says how
+    """`orch review ran TICKET q3 --digest D --worked|--failed|--stop` (ORCH-7015): the signed-in person says
+    how
     a run card's command went, or stops it (Cancel before Enter). The page's one-time grant, as `run`."""
     from orch import runcard
 

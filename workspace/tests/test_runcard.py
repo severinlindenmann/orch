@@ -804,7 +804,9 @@ def test_run_it_now_opens_the_terminal_with_the_sign_in_started_directly(tk, run
                    "terminal": res["terminal"]}  # fmt: skip
     assert tickets.load(root, res["terminal"])["bound_to"] == tid  # a terminal of its own (ORCH-7015)
     win = next(c for c in signin_here if c[0] == "new-session")
-    assert win[win.index("-s") + 1] == res["terminal"] and win[win.index("-c") + 1] == str(Path(root).resolve())
+    assert win[win.index("-s") + 1] == res["terminal"] and win[win.index("-c") + 1] == str(
+        Path(root).resolve()
+    )
     cmd = win[win.index("--") + 1 :]  # orch itself by its absolute path, never a shell or a typed line
     assert Path(cmd[0]).is_absolute() and cmd[-4:] == ["review", "signin", tid, q["id"]]
     assert not any(Path(c).name in ("sh", "bash", "zsh") for c in cmd)

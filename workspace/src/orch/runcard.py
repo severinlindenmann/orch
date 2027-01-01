@@ -954,7 +954,9 @@ def error_words(reason: str | None, code, spec: dict | None = None) -> str | Non
     if reason == "stopped":
         return "You stopped it before it finished. It may have run partly."
     if reason == "interrupted":
-        return "Its terminal closed before it finished, so the result is unknown. Check before you run it again."
+        return (
+            "Its terminal closed before it finished, so the result is unknown. Check before you run it again."
+        )
     if reason == "said":
         return "You said it did not work. The helper was told."
     if reason == "refused":
@@ -1155,8 +1157,8 @@ def _still_open(root: Path, tid: str, qid: str) -> bool:
 
 
 def stop_run(root: Path, tid: str, qid: str, *, by: str, person: bool, wait: float = 3.0) -> dict:
-    """Stop (or Cancel before Enter) on the card, ORCH-7015: Ctrl+C into the card's own terminal; a command that
-    goes on after a few seconds is ended with its terminal. Never any other terminal."""
+    """Stop (or Cancel before Enter) on the card, ORCH-7015: Ctrl+C into the card's own terminal; a command
+    that goes on after a few seconds is ended with its terminal. Never any other terminal."""
     from orch import runs_live, sessions, tickets
 
     if not person or not history.is_person_line(by):
@@ -1183,9 +1185,10 @@ SAID_NO = "The person says the command did not work (orch did not see it run)."
 
 def said(root: Path, tid: str, qid: str, digest: str | None, *, by: str, person: bool, worked: bool,
          via: str = "dashboard") -> dict:  # fmt: skip
-    """The person says how the card's command went (ORCH-7015, owner's pick of 1 Jan 2027): for one orch did not
-    see end, or that worked although it ended with an error. worked: the card is answered "I ran it", marked as
-    the person's word; else it stays open, says so, and the helper hears it. Only the signed-in person."""
+    """The person says how the card's command went (ORCH-7015, owner's pick of 1 Jan 2027): for one orch did
+    not see end, or that worked although it ended with an error. worked: the card is answered "I ran it",
+    marked as the person's word; else it stays open, says so, and the helper hears it. Only the signed-in
+    person."""
     from orch import runs_live, tickets
 
     with _Lock(root, tid, qid):
@@ -1205,7 +1208,15 @@ def said(root: Path, tid: str, qid: str, digest: str | None, *, by: str, person:
         at = datetime.now(UTC).isoformat(timespec="seconds")
         _log(root, {"at": at, "by": by, "via": via, "ticket": tid, "question": qid, "said": worked})
         if not worked:
-            row = {"at": at, "by": by, "ok": False, "exit": None, "output": "", "reason": "said", "state": None}
+            row = {
+                "at": at,
+                "by": by,
+                "ok": False,
+                "exit": None,
+                "output": "",
+                "reason": "said",
+                "state": None,
+            }
             _set_row(root, tid, qid, row, by)
             with contextlib.suppress(Refused, OSError):
                 tickets.note_history(root, tid, by, "Said the card's command did not work", via)
@@ -1279,13 +1290,15 @@ def _start_signin(
     root: Path, tid: str, qid: str, digest: str, spec: dict, attempt: dict, kind: str = "login"
 ) -> dict:
     """Open a terminal of its own (ORCH-7015) that runs `orch review signin` (a sign-in) or `orch review
-    termrun` (a command orch did not check, kind "cardrun", ORCH-3600), no shell. It gets a one-time code in its
-    environment; the ticket keeps only its hash, so only that window answers the card."""
+    termrun` (a command orch did not check, kind "cardrun", ORCH-3600), no shell. It gets a one-time code in
+    its environment; the ticket keeps only its hash, so only that window answers the card."""
     from orch import sessions, tickets
 
     by = attempt["by"]
     cardrun = kind == "cardrun"
-    if live_now(root, tickets.load(root, tid), qid)[0]:  # under the card's lock: one window per card at a time
+    if live_now(root, tickets.load(root, tid), qid)[
+        0
+    ]:  # under the card's lock: one window per card at a time
         _refuse("It runs in the terminal already. Finish it there." if cardrun
                 else "The sign-in runs in the terminal already. Finish it there.")  # fmt: skip
     if cardrun:
@@ -1748,7 +1761,7 @@ def enter_prompt(head: str, command: str, still=None):
             while True:  # select wakes on a size change too (EINTR); then it waits on
                 left = end - time.monotonic()
                 if left <= 0 or (still is not None and not still()):
-                    raise EOFError  # nobody pressed Enter, or the card is gone: the window closes, nothing ran
+                    raise EOFError  # nobody pressed Enter, or the card is gone: nothing ran
                 with contextlib.suppress(InterruptedError):
                     if select.select([sys.stdin], [], [], min(left, 2) if still else left)[0]:
                         return sys.stdin.readline() or None
@@ -1768,7 +1781,9 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
 
     term: list[str] = []
     try:
-        return _termrun(root, tid, qid, nonce, term, say=_quiet(say), ask=ask, timeout=timeout, run_argv=run_argv)
+        return _termrun(
+            root, tid, qid, nonce, term, say=_quiet(say), ask=ask, timeout=timeout, run_argv=run_argv
+        )
     finally:
         for x in term:
             sessions.end_command(root, x)

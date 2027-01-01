@@ -561,3 +561,13 @@ test('ORCH-7015: runTake keeps the card on screen and gives it the new handlers;
   assert.equal(used, 'new');
   assert.equal(UI.runTake(a, UI.runCard(item(), {})), false);
 });
+
+test('ORCH-7015: a sign-in in its terminal has Cancel; after it the card is ready again', async () => {
+  const {UI} = load();
+  let n = 0;
+  const c = UI.runCard(item('login', {command: 'codex login'}), {terminal: true, show() {}, stop: async () => { n++; return {ok: true}; }, underway: {state: 'running', terminal: 't_term02'}});
+  c.byAct('stop').click(); await tick();
+  assert.equal(n, 1);
+  c.runUpdate({left: {at: AT}});
+  assert.equal(c.dataset.state, 'waiting');
+});
