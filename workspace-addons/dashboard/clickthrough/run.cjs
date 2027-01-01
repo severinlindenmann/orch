@@ -325,8 +325,13 @@ function tools(page, srv, rec, shots = null) {
     await page.waitForFunction(() => location.hash !== '#new', null, { timeout: 15000 }).catch(() => {});
     if (!(await page.locator('[data-setup]').waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
     const full = page.locator('[data-key="setup-full"]'), wait = page.locator('[data-key="setup-wait"]');
-    if (await wait.isVisible()) await wait.click();
-    await full.click({ timeout: 60000 });
+    // Full page comes after Wait, or by itself when orch's answer comes first: then Wait goes away between the look and
+    // the click, so look again instead of waiting for it (issue 7588)
+    for (const end = Date.now() + 60000; !(await full.isVisible()) && Date.now() < end;) {
+      if (await wait.isVisible()) await wait.click({ timeout: 1000 }).catch(() => {});
+      else await page.waitForTimeout(50);
+    }
+    await full.click({ timeout: 10000 });
     await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 10000 });
   };
   const t = {

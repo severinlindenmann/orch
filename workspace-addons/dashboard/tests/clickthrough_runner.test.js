@@ -623,3 +623,24 @@ test('reloadFor waits for the answer from the end of the reload, however slow th
   await assert.rejects(t(never).reloadFor('/session/me', 0.1), /did not ask \/session\/me/);
   assert.equal(never.seen.size, 0);
 });
+
+// Issue 7588: orch's answer swaps Wait for Full page; it came between the look and the click
+test('a new ticket opens on its full page also when Wait goes away before the click on it', async () => {
+  const { tools } = require('../clickthrough/run.cjs');
+  const pressed = [];
+  let phase = 'writing', setup = true;
+  const part = key => ({
+    isVisible: async () => key === (phase === 'writing' ? 'wait' : 'full'),
+    waitFor: async ({ state } = {}) => { if (state === 'detached' && setup) throw new Error('still the set-up view'); },
+    click: async ({ timeout = 30000 } = {}) => {
+      if (key === 'wait') { phase = 'held'; throw new Error(`locator.click: Timeout ${timeout}ms exceeded: element was detached`); }
+      if (phase !== 'held') throw new Error('Full page is not there');
+      pressed.push(key); setup = false;
+    },
+  });
+  const rec = { ops: [], refusedOk: new Set(), pages: new Set() };
+  const t = tools({ waitForTimeout: async () => {}, waitForFunction: async () => {}, evaluate: async () => true,
+    locator: q => part(/setup-wait/.test(q) ? 'wait' : /setup-full/.test(q) ? 'full' : 'view') }, { dir: '/tmp/x', base: 'http://127.0.0.1:1', ids: {} }, rec);
+  await t.act('ticket.new', async () => { rec.ops.push({ op: 'ticket.new', status: 200, text: '' }); });
+  assert.deepEqual(pressed, ['full']);
+});
