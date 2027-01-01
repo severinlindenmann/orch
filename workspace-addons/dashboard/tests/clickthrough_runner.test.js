@@ -624,6 +624,22 @@ test('reloadFor waits for the answer from the end of the reload, however slow th
   assert.equal(never.seen.size, 0);
 });
 
+// ORCH-6962: the lanes share one process, and a walk that runs many orch commands in a row stops it for seconds. A wait
+// of 5 s on the runner's clock then ran out, although the page had closed the message after 0.2 s.
+test('soon counts its seconds in the page: a runner that stood still meanwhile is no failure', async () => {
+  const { tools } = require('../clickthrough/run.cjs');
+  const vm = require('node:vm');
+  const t = tools({ evaluate: async code => {
+    const said = await vm.runInNewContext(code, { performance, setTimeout, left: 0 });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);   // the other lane's commands
+    return said;
+  } }, { dir: '/tmp/x', base: 'http://127.0.0.1:1', ids: {} }, {});
+  // eslint-disable-next-line no-undef
+  await t.soon(n => left < n, 1, 'the message to close', 0.2);
+  // eslint-disable-next-line no-undef
+  await assert.rejects(t.soon(n => left > n, 1, 'the message to close', 0.2), /waited 0.2 s in the page for the message to close/);
+});
+
 // Issue 7588: orch's answer swaps Wait for Full page; it came between the look and the click
 test('a new ticket opens on its full page also when Wait goes away before the click on it', async () => {
   const { tools } = require('../clickthrough/run.cjs');

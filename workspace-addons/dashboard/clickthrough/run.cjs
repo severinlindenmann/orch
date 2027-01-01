@@ -391,6 +391,16 @@ function tools(page, srv, rec, shots = null) {
       if (!got) throw new Error(`the page did not ask ${at} in a reload`);
       return got;
     },
+    /** wait until test(arg) is true in the page, at most `secs` on the page's own clock. A short wait on the runner's
+     *  clock (waitForFunction, waitFor) fails although the page was ready in time when the other lane's click-through
+     *  runs many orch commands in a row: they stop this whole process (ORCH-6962) */
+    async soon(test, arg, what, secs = 5) {
+      const came = await page.evaluate(`(async () => {
+        const test = ${test}, arg = ${JSON.stringify(arg ?? null)}, end = performance.now() + ${secs * 1000};
+        while (!test(arg)) { if (performance.now() > end) return false; await new Promise(done => setTimeout(done, 50)); }
+        return true; })()`);
+      if (!came) throw new Error(`waited ${secs} s in the page for ${what}`);
+    },
     /** wait until the page has drawn the current address (after a click that changed it) */
     settle,
     /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows
