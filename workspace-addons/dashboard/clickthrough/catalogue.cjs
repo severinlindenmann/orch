@@ -80,9 +80,9 @@ function sessionRoutes() {
 /** Every feature: ops first, then pages, then the login routes. */
 function features() { return [...pageOps(), ...pages(), ...sessionRoutes()]; }
 
-/** The click-through files: [{file, name, covers, ...}]. */
+/** The click-through files: [{file, at (its path), name, covers, ...}]. */
 function clickthroughs() {
-  return fs.readdirSync(FEATURES).filter(f => f.endsWith('.cjs')).sort().map(f => ({ file: f, ...require(path.join(FEATURES, f)) }));
+  return fs.readdirSync(FEATURES).filter(f => f.endsWith('.cjs')).sort().map(f => ({ file: f, at: path.join(FEATURES, f), ...require(path.join(FEATURES, f)) }));
 }
 
 /** {missing: features no click-through claims, unknown: claims that are no feature (renamed or gone)}. Every

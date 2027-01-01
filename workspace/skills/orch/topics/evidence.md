@@ -13,7 +13,7 @@ Limits of `orch check record`:
 
 Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts.
 A before picture goes on with `--role support` (a second `orch check done` on the same step); no picture possible: `orch ticket status <id> done --no-picture ci-only|not-visible-yet`.
-The move to Review runs an evidence check by the kind of work: a pull request needs a check that ran (`--command` or `orch check record`), every part of Done when needs a task; what is missing comes back at once as a list (at most two send-backs in all, shared with the reviewers). Its points show on the Review card.
+The move to Review runs an evidence check by the kind of work: a pull request needs a check that ran (`--command` or `orch check record`), every part of Done when needs a task; what is missing comes back at once as a list (at most two send-backs in all, shared with the reviewers). Its points show on the Review card. What each kind of work must show here: `orch config proof-list` (only the person changes it).
 
 A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
 stays open.

@@ -37,6 +37,8 @@ pub const PATH: &str = "/v1/mcp/shared/";
 const KEY: &str = "io.severin.orch/mcp-shared";
 const META: &str = "io.modelcontextprotocol/";
 const PARAMS_MAX: usize = 8 * 1024;
+/// A message's id comes back in its answer, which may wait long for a helper that does not read.
+const ID_MAX: usize = 256;
 const TEXT_MAX: usize = 2000;
 const LOG_SECS: i64 = 90 * 86_400;
 const PIECE: usize = 64 * 1024;
@@ -752,7 +754,8 @@ impl Msg {
             return Err(unreadable());
         };
         let id = o.remove("id");
-        let id_ok = |v: &Value| v.is_string() || v.is_i64() || v.is_u64();
+        let id_ok =
+            |v: &Value| v.as_str().is_some_and(|s| s.len() <= ID_MAX) || v.is_i64() || v.is_u64();
         let (method, params) = (o.remove("method"), o.remove("params"));
         let (Some(Value::String(method)), true) = (method, id.as_ref().is_none_or(id_ok)) else {
             return Err(unreadable());

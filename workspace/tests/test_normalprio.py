@@ -4,8 +4,10 @@ ORCH-3569: test_update_text and the services add-on's tests."""
 
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,6 +62,27 @@ def test_low_reads_the_band_from_ps_and_never_guesses(monkeypatch):
     assert normalprio.low(1) is True
     assert normalprio.low(2) is False
     assert normalprio.low(3) is False  # cannot tell: treated as normal, nothing is restarted for it
+
+
+def test_priority_is_the_base_one_not_what_a_busy_moment_left(monkeypatch):
+    """ORCH-6975: on a busy Mac the current priority (`ps -o pri`) of an app sinks from 31, also down into the
+    band's numbers; the base priority stays."""
+    threads = {7: (0, 4), 8: (2, 31)}  # id: (current, base)
+
+    def proc_pidinfo(pid, flavor, arg, buf, size):
+        if flavor == normalprio._LIST_THREADS:
+            buf[0:2] = list(threads)
+            return 16
+        info = buf._obj
+        info.pth_curpri, info.pth_priority = threads[arg]
+        return size
+
+    monkeypatch.setattr(normalprio, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(normalprio, "_libproc", lambda: SimpleNamespace(proc_pidinfo=proc_pidinfo))
+    assert ctypes.sizeof(normalprio._ThreadInfo) == 112  # struct proc_threadinfo
+    assert normalprio.priority(os.getpid()) == 31 and normalprio.low(os.getpid()) is False
+    threads[8] = (2, 4)
+    assert normalprio.priority(os.getpid()) == 4 and normalprio.low(os.getpid()) is True
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="the other systems have no band")
@@ -136,14 +159,16 @@ def test_only_a_person_changes_it(low_ws):
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
 def test_the_real_clamp_and_its_children(low_ws):
-    """The whole way in a process of its own: clamped (20), and a program it starts too."""
+    """The whole way in a process of its own: clamped (20), and a program it starts too. Read is the base
+    priority, which is exact however busy the Mac is (ORCH-6975); without the clamp it is 31."""
     import subprocess
 
     code = (
         "import os,subprocess;from pathlib import Path;from orch import normalprio as n;"
         "n.step_back(Path(os.environ['WS']));"
-        "print(n.priority(os.getpid()), subprocess.run(['/bin/sh','-c','ps -o pri= -p $$'],"
-        "capture_output=True,text=True).stdout.strip(), 'ORCH_PRIORITY_LOWERED' in os.environ)"
+        "c=subprocess.Popen(['/bin/sleep','30']);"
+        "print(n.priority(os.getpid()), n.priority(c.pid), 'ORCH_PRIORITY_LOWERED' in os.environ);"
+        "c.kill();c.wait()"
     )
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
     r = subprocess.run(

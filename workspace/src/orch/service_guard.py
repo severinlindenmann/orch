@@ -89,7 +89,7 @@ _ALL: frozenset = frozenset()
 _READS = {  # every other subcommand is refused
     "run": frozenset({"status", "history", "list", "screen", "jobs", "allowed-list"}),
     "secret": frozenset({"list", "scan"}),
-    "config": frozenset({"get", "changes", "propose", "ask-when"}),
+    "config": frozenset({"get", "changes", "propose", "ask-when", "proof-list"}),
     "addon": frozenset({"list", "outdated", "check"}),
     "mcp": frozenset({"list"}),
     "look": frozenset({"list", "show", "link-previews", "shared-pages"}),

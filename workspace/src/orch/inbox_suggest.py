@@ -193,7 +193,7 @@ def _owner_phone(root: Path, phone: str) -> bool:
         doc = people.load(root)
     except people.Broken:
         return False  # fail closed: a damaged list lets no phone in
-    return people.owner_phone(doc, phone)
+    return people.owner_phone(doc, phone, root)
 
 
 def _linked_ids(root: Path, frm: str) -> set[str]:

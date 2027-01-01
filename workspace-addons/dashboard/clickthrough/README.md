@@ -55,7 +55,8 @@ because the page never sends it.
 `--spare-mac` goes with any of the others: the run happens on one of the owner's spare Macs when one is on, else here,
 and the pictures come back into `--out` (without it, into a new temporary folder; the last line names it). It installs the
 Playwright version CI pins by itself. It uses the skill extra-power of the orch development workspace; on a computer
-without it the run simply happens here. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
+without it the run simply happens here. Each working folder has a copy of its own there, named after it (a helper's
+after its ticket folder `t_xxxxxx`, ORCH-6981), so only the runs of one folder wait for each other. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
 them in a throw-away home, here, or on a spare Mac when this computer is busy (`--spare-mac` after `pytest`: always).
 
 Where a spare Mac is set up, big runs go there without `--spare-mac`: the click-throughs without `--only`, a whole test
@@ -107,6 +108,8 @@ module.exports = {
   the newer state after, so poll for what you expect instead of sleeping (`waitForTimeout`) and reading once.
 - `slowOk(address)`: an add-on page's GET that may answer 503 while its first answer is built (the page says Try
   again) is no error; a RegExp names every address it matches.
+- Each lane is a Node process of its own with its own browser and server (`lane.cjs`): `orch(...)`, `python(...)` and
+  `git(...)` stop the clock of their own lane only, never a wait in the other one.
 - Each click-through starts clean on its lane: a new browser context (no tab, route or page state of the one before), and
   every file of the demo home as seeded (tickets, add-ons, settings, usage, webhooks). Only what the running server owns
   stays: sessions, run records, logs. Helpers left running are stopped and Spaces left open are finished. To look for

@@ -260,6 +260,7 @@ def pr_facts(url: str) -> dict | None:
         "files": files,
         "merged_at": data.get("mergedAt") if isinstance(data.get("mergedAt"), str) else None,
         "added": None,
+        "head": data.get("headRefOid") if isinstance(data.get("headRefOid"), str) else None,
         # ORCH-1835: a release from develop into main, which only the owner merges: never this ticket's change
         "release": data.get("baseRefName") == ghmerge.RELEASE_INTO
         and str(data.get("headRefName") or "").startswith(ghmerge.RELEASE_PREFIX),
@@ -1000,9 +1001,9 @@ def remember_left(mine: dict, verdict: str, why: str) -> None:
         mine.pop("ready", None)
 
 
-def _send_back(root: Path, tid: str, why: str) -> dict:
+def _send_back(root: Path, tid: str, why: str, if_revision: int | None = None) -> dict:
     note = f"The Reviewer found work missing: {why}. Finish it and send the ticket to Review again."
-    t = tickets.ask_for_changes(root, tid, note, BY)
+    t = tickets.ask_for_changes(root, tid, note, BY, if_revision=if_revision)
     from orch import runs_live
 
     with contextlib.suppress(Exception):  # Busy (no free slot) or a start problem: the ticket waits in line
@@ -1035,12 +1036,15 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
         answers += answer_routine(root, dry_run)
     if not plain and not auto:
         return {"off": False, "paused": False, "actions": [], "answers": answers}
-    from orch import lookreview
+    from orch import challenger, lookreview
 
-    now_mode = autoreview.mode(root)
+    points = challenger.mode(root) == "on"  # ORCH-4329: its points decide, the second look starts no helper
+    now_mode = autoreview.mode(root) + ("+c" if points else "")
     propose = config.reviewer_mode(root) == "propose"
     look = plain and lookreview.on(root) and not propose  # its second look accepts too: never in propose mode
     own = lookreview.own(root) if look else set()
+    if look and points and not dry_run:
+        lookreview.empty_line(root)
     state = _read_state(root)
     actions = []
     queue = mergequeue.Queue(root)
@@ -1062,6 +1066,8 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
             continue  # nothing changed since (ticket, kinds, switches); an ok since: look again
         if not history.status_here(root, t):
             continue  # ORCH-5310: sync put it in Review: it waits for the person, no line, no helper
+        if points and challenger.pending(root, t):
+            continue  # its evidence is being checked right now: never accepted before the answer
         if autoreview.held(root, t):  # the owner undid a Reviewer verdict: theirs now, not even a line
             if not dry_run:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
@@ -1096,7 +1102,7 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
             and not res.get("owner")
             and not res.get("auto")
         ):  # second look (ORCH-175)
-            res = lookreview.triage(t, facts, res, back, root) or res
+            res = lookreview.triage(t, facts, res, back, root, points) or res
         row = {"ticket": tid, "key": t.get("key") or tid, **res, "done": False}
         if res["verdict"] == "wait" or dry_run:
             actions.append(row)
@@ -1112,7 +1118,7 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
                 if res["verdict"] == "back":
                     mine["back"] = back + 1
             elif res["verdict"] == "accept":
-                after = tickets.accept_for_owner(root, tid, res["why"])
+                after = tickets.accept_for_owner(root, tid, res["why"], if_revision=t.get("revision"))
             elif res["verdict"] == "back":
                 after = _send_back(root, tid, res["why"])
                 mine["back"] = int(mine.get("back") or 0) + 1
@@ -1143,7 +1149,7 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
                         continue
                 state[tid].pop("rev", None)
         _write_state(root, state)
-    second = lookreview.tend(root, dry_run) if look else []
+    second = lookreview.tend(root, dry_run) if look and not points else []
     return {"off": False, "paused": False, "actions": actions, "answers": answers, "second_look": second}
 
 

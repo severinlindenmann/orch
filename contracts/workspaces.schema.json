@@ -35,6 +35,16 @@
         "idle_until": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }], "description": "ORCH-2798: when the relay removes (phone) or unlinks (workspace) it unless it makes contact. Missing in older snapshots" },
         "days_left": { "type": "integer", "minimum": 0, "description": "ORCH-2798: whole days until idle_until, rounded up" },
         "idle_warning": { "type": "boolean", "description": "ORCH-2798: the relay warned it; it is removed (phone) or unlinked (workspace) at idle_until unless it makes contact" },
+        "person": {
+          "type": "object",
+          "required": ["id", "name", "right"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^rp_[a-z0-9]+$" },
+            "name": { "type": "string" },
+            "right": { "enum": ["owner", "member", null], "description": "That person's right on this workspace; null = none" }
+          },
+          "description": "ORCH-6954: the relay person this phone belongs to. The workspace takes it as who the phone is. Missing = an older relay"
+        },
         "signing_key": { "oneOf": [{ "$ref": "#/$defs/signing_key" }, { "type": "null" }], "description": "The public key the phone sent when it was paired (relay-api.md, Signing key of a phone). A HINT only: the workspace trusts it after a person accepted its fingerprint. null or missing = none" }
       }
     },

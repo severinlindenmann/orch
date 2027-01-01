@@ -390,7 +390,7 @@ test('a --quarantined run with nothing quarantined ends green at once, without a
   const src = fs.readFileSync(path.join(__dirname, '..', 'clickthrough', 'run.cjs'), 'utf8');
   const main = src.slice(src.indexOf('async function main()'));
   const early = main.indexOf("if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }");
-  assert.ok(early > 0 && early < main.indexOf('serve()') && early < main.indexOf('playwright()'));
+  assert.ok(early > 0 && early < main.indexOf('browse('));
 });
 
 test('a default run does not ask for a feature only a quarantined click-through covers', () => {
@@ -520,6 +520,7 @@ test('an error nobody waited for fails its own click-through by name, a page clo
   const { runOne, lateError } = require('../clickthrough/run.cjs');
   const page = { on() {}, close: async () => {} }, ctx = { newPage: async () => page, unrouteAll: async () => {} };
   const start = (file, run = async () => {}) => runOne(ctx, { base: 'http://127.0.0.1:1', dir: '/tmp/x' }, { file, name: file, run }, {});
+  const told = [], tell = (...x) => told.push(x);
   const error = (text, file) => Object.assign(new Error(text), { stack: `${text}\n    at /w/clickthrough/features/${file}:19:28` });
   const DISPOSED = 'apiResponse.json: Response has been disposed', said = [], log = l => said.push(l);
   const passed = await start('f-late.cjs'), other = await start('f-other.cjs');
@@ -527,9 +528,10 @@ test('an error nobody waited for fails its own click-through by name, a page clo
   lateError(error('"route.fetch: Request context disposed.', 'f-late.cjs'), log);
   assert.deepEqual(passed.problems, []);
   assert.match(said.join(), /after f-late\.cjs: its page closed while a stand-in was at work \(at f-late\.cjs:19\)/);
-  lateError(error('its stand-in is broken', 'f-late.cjs'), log);
+  lateError(error('its stand-in is broken', 'f-late.cjs'), log, tell);
   assert.match(passed.problems.join(), /nobody waited for: its stand-in is broken \(at f-late\.cjs:19\)/);
   assert.match(said.at(-1), /^FAILED {2}f-late\.cjs: /);
+  assert.deepEqual(told, [['f-late.cjs', passed.problems.at(-1)]], 'run.cjs is told too: it holds the answer');
   const during = await start('f-during.cjs', async () => lateError(error(DISPOSED, 'f-during.cjs'), log));
   assert.match(during.problems.join(), /Response has been disposed/, 'while it runs the same error counts');
   assert.deepEqual(other.problems, []);
@@ -659,4 +661,81 @@ test('a new ticket opens on its full page also when Wait goes away before the cl
     locator: q => part(/setup-wait/.test(q) ? 'wait' : /setup-full/.test(q) ? 'full' : 'view') }, { dir: '/tmp/x', base: 'http://127.0.0.1:1', ids: {} }, rec);
   await t.act('ticket.new', async () => { rec.ops.push({ op: 'ticket.new', status: 200, text: '' }); });
   assert.deepEqual(pressed, ['full']);
+});
+
+/** runLanes with a stand-in browser, server and uv: {results, secondTry} of the walks given as file -> source.
+ *  `orch slow` takes 2 s and leaves slow-began and slow-ended in `marks`. */
+async function standInLanes(walks) {
+  const { runLanes } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ct-lanes-'));
+  const was = { PATH: process.env.PATH, PW_DIR: process.env.PW_DIR };
+  for (const d of ['bin', 'features', 'playwright']) fs.mkdirSync(path.join(dir, d));
+  fs.writeFileSync(path.join(dir, 'bin', 'uv'), `#!/bin/sh
+case " $* " in
+  *server.py*) for a; do home=$port; port=$a; done   # its last words: the home and the port
+    mkdir "$home/Pilatus"; echo 'ready http://127.0.0.1:1 {}'
+    while read -r l; do case "$l" in token) echo 'token x' ;; end-webhooks) echo 'ended webhooks' ;; esac; done ;;
+  *" orch slow "*) touch '${dir}/slow-began'; sleep 2; touch '${dir}/slow-ended' ;;
+esac
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'playwright', 'index.js'), `
+    const any = more => new Proxy(more, { get: (o, k) => (k in o ? o[k] : k === 'then' ? undefined : async () => {}) });
+    const page = () => any({ on() {} });
+    const ctx = () => any({ newPage: async () => page(), pages: () => [], request: { get: async () => ({ ok: () => true }) },
+      storageState: async () => ({ origins: [{ origin: 'http://127.0.0.1:1', localStorage: [{ name: 'orch_page_secret', value: 'x' }] }] }) });
+    exports.chromium = { launch: async () => any({ newContext: async () => ctx() }) };`);
+  const todo = Object.entries(walks).map(([file, run]) => {
+    const at = path.join(dir, 'features', file);
+    fs.writeFileSync(at, `const fs = require('node:fs'); const marks = ${JSON.stringify(dir)};
+      const later = ms => new Promise(done => setTimeout(done, ms));
+      module.exports = { name: '${file}', covers: [], ${run} };`);
+    return { file, at, ...require(at) };
+  });
+  Object.assign(process.env, { PATH: `${path.join(dir, 'bin')}${path.delimiter}${was.PATH}`, PW_DIR: dir });
+  try {
+    return await runLanes(todo, { out: null, words: [] }, Date.now(), todo.length);
+  } finally {
+    for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ORCH-6965: 'orch slow' in one lane stopped the clock of the other lane for its whole 2 s: a short wait there ran out
+// although its page was ready
+test('an orch command in one lane does not stop the clock of the other lane', { skip: process.platform === 'win32' }, async () => {
+  const { results, secondTry } = await standInLanes({
+    'a-slow.cjs': "async run({ orch }) { await later(300); orch('slow'); }",
+    'b-wait.cjs': `async run({ must }) {
+      let last = Date.now(), gap = 0, during = 0;
+      for (const end = last + 10000; !fs.existsSync(marks + '/slow-ended') && Date.now() < end;) {
+        await later(20);
+        gap = Math.max(gap, Date.now() - last); last = Date.now();
+        if (fs.existsSync(marks + '/slow-began')) during++;
+      }
+      must(gap < 1000, 'the clock stood still for ' + gap + ' ms');
+      must(during > 10, 'the slow command did not run beside this one');
+    }`,
+  });
+  assert.deepEqual(results.map(r => [r.c.file, r.problems]), [['a-slow.cjs', []], ['b-wait.cjs', []]]);
+  assert.deepEqual(secondTry, [], 'green on the first try');
+});
+
+test('an error that comes after its walk answered still counts against that walk', { skip: process.platform === 'win32' }, async () => {
+  const { results, secondTry } = await standInLanes({
+    'a-late.cjs': `async run() {
+      if (fs.existsSync(marks + '/once')) return;
+      fs.writeFileSync(marks + '/once', '');
+      setTimeout(() => Promise.reject(new Error('left behind')), 500);
+    }`,
+    'b-long.cjs': 'async run() { await later(1500); }',
+  });
+  assert.deepEqual(secondTry, ['a-late.cjs'], 'its first try counts as failed');
+  assert.deepEqual(results.map(r => r.problems), [[], []]);
+});
+
+test('a lane that ends by itself ends the run as an error, and the other lane with it', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(standInLanes({
+    'a-dies.cjs': 'async run() { process.exit(7); }',
+    'b-long.cjs': 'async run() { await later(1000); }',
+  }), /a lane of the click-throughs ended by itself \(exit 7\)/);
 });

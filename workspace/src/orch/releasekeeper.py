@@ -24,7 +24,9 @@ One pass moves the release one phase on (state: .orch/run/release-keeper.json):
   merged   `orch update` here; when a server folder (github.release_servers) changed the deploy is prepared
            (the CI-built program fetched and checked, production's program read over ssh, read only, new
            settings and data changes listed) and a deploy card asked (production: the owner's go; on "Deploy
-           now" a helper ticket gets the prepared program), the highlights as a short note on the role ticket,
+           now" a helper ticket gets the prepared program; with github.release_deploy_by no server key is
+           used, the card offers to ask that workspace and on yes it gets one text, releasehandover.py), the
+           highlights as a short note on the role ticket,
            companion/ changed since the newest companion-vX.Y.Z tag -> one "Companion X.Y.Z release" ticket
            with the change list (ORCH-3397; signing stays the owner's release.sh run), the release worktree
            removed -> idle.
@@ -92,6 +94,7 @@ from orch import (
     mergequeue,
     modelpick,
     redrun,
+    releasehandover,
     releasestart,
     releaseworktree,
     runs,
@@ -101,6 +104,16 @@ from orch import (
 )
 from orch.errors import Refused
 from orch.nightlyred import flaws_red, quarantine_red
+from orch.releasedeploy import (  # noqa: F401 - also read from here by the add-ons and tests
+    deploy_answer,
+    deploy_answered,
+    deploy_card,
+    deploy_card_args,
+    hand_over,
+    helper_steps,
+    prep_line,
+    prepare,
+)
 from orch.releasestart import NO_ANSWER, REFUSAL, NoAnswer
 
 BY = "agent:release-keeper"
@@ -207,6 +220,10 @@ SETTINGS = {
     "github.release_servers": "folders whose change needs a production deploy, e.g. relay,publish",
     "github.release_deploy_host": "user@host of production, read only over ssh (program checksum)",
     "github.release_deploy_key": "the ssh key for that read",
+    "github.release_deploy_by": "the workspace that installs the servers: the keeper holds no server key, "
+    "asks you and hands the install to it over the relay",
+    "github.release_server_health": "the public health page of each server, which names the commit it runs: "
+    "relay=https://.../health,publish=https://.../health",
     "github.release_deploy_script": "the install command the deploy helper runs after the owner's go",
     "github.release_security_paths": "files whose change needs a security review before a release "
     "(default: servers, sign-in, secrets, what leaves this computer, CI)",
@@ -288,6 +305,18 @@ def set_setting(root: Path, key: str, value: str) -> str | None:
         v = ",".join(parts)
     elif name == "release_deploy_script":
         v = _path_ok(v)
+    elif name == "release_deploy_by":
+        if not releasehandover.BY_RE.match(v):
+            raise Refused("Give the other workspace's name as one word, for example Operations.")
+    elif name == "release_server_health":
+        parts = [x.strip() for x in v.split(",") if x.strip()]
+        urls = releasehandover.health_urls(v)
+        if not parts or len(urls) != len(parts) or any(not SERVER_RE.match(x) for x in urls):
+            raise Refused(
+                "Give each server's health page as name=https address, separated by commas: "
+                "relay=https://relay.example.com/health"
+            )
+        v = ",".join(parts)
     elif name == "release_security_paths":
         v = secreview.check_patterns(v)
     elif name == "security_reviews_per_day":
@@ -371,6 +400,8 @@ class Cfg:
         self.deploy_host = g("deploy_host")
         self.deploy_key = Path(g("deploy_key")) if g("deploy_key") else None
         self.deploy_script = g("deploy_script")
+        self.deploy_by = g("deploy_by")
+        self.health = releasehandover.health_urls(g("server_health"))
         self.security_paths = g("security_paths")
         self.security_limit = over.get("security_limit", _raw(root, "security_reviews_per_day"))
         self.security_call = over.get("security_call", _raw(root, "security_review_call"))
@@ -685,6 +716,7 @@ class World:
         self._retry_left = float(RETRY_PASS_S)  # for the next tries of every read of this pass (ORCH-6088)
         self.unanswered: list[str] = []  # reads GitHub gave no answer to, after the last try
         self.asked: list[list[str]] = []  # the Merge cards of this pass, as their orch ask words
+        self._live: dict[str, str | None] = {}  # what each server's health page named in this pass
 
     # ---- processes (gh and git with the bot's login when github.release_env is set)
     def _run(self, argv, cwd=None, timeout=120) -> subprocess.CompletedProcess:
@@ -1567,18 +1599,44 @@ class World:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def live_commit(self, part: str) -> str | None:
+        """The commit the server's health page names, as the clone knows it; None without a page, without an
+        answer or for a commit the clone does not have."""
+        if part not in self._live:
+            url = self.cfg.health.get(part)
+            if self.sim is not None:
+                got = self.sim.get("health", {}).get(part)
+            else:
+                got = releasehandover.read_commit(url) if url else None
+                if got:
+                    r = self._git("rev-parse", "--verify", "-q", f"{got}^{{commit}}")
+                    got = r.stdout.strip() if r.returncode == 0 else None
+            self._live[part] = got
+        return self._live[part]
+
+    def _contains(self, newer: str, older: str) -> bool:
+        if self.sim is not None:
+            return older in self.sim.get("older", {}).get(newer, [])
+        return self._git("merge-base", "--is-ancestor", older, newer).returncode == 0
+
+    def _same_program(self, part: str, sha: str, release_sha: str) -> bool:
+        if self.sim is not None:
+            return sha == release_sha or sha in self.sim.get("same_tree", {}).get(part, [])
+        return self._git("diff", "--quiet", sha, release_sha, "--", *built_from(part)).returncode == 0
+
     def running(self, part: str, release_sha: str) -> dict | None:
         """The deploy record of `part` when production already runs the release's program: every file it is
-        built from is the same (`built_from`), not only its own folder (ORCH-5182)."""
+        built from is the same (`built_from`), not only its own folder (ORCH-5182). A server whose health
+        page names a known commit is believed over the record, and one that is newer than the release counts
+        too: an older program is never asked to be installed over it."""
+        if live := self.live_commit(part):
+            if self._same_program(part, live, release_sha) or self._contains(live, release_sha):
+                return {"sha": live, "by": "health page"}
+            return None
         rec = self.deployed().get(part)
         if not isinstance(rec, dict) or not rec.get("sha"):
             return None
-        if self.sim is not None:
-            same = rec["sha"] in self.sim.get("same_tree", {}).get(part, [])
-        else:
-            d = self._git("diff", "--quiet", rec["sha"], release_sha, "--", *built_from(part))
-            same = d.returncode == 0
-        return rec if same else None
+        return rec if self._same_program(part, rec["sha"], release_sha) else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
         """The newest run that built the program of this release (no local build): a ci push run on develop or
@@ -1691,6 +1749,8 @@ class World:
 
     def prod_sha(self, part: str) -> str | None:
         """sha256 of the program production runs now (read only, over ssh); None when it cannot be read."""
+        if self.cfg.deploy_by:
+            return None  # another workspace installs: no server key here, nothing over ssh
         if self.sim is not None:
             return self.sim.get("prod_sha", {}).get(part)
         key, host = self.cfg.deploy_key, self.cfg.deploy_host
@@ -1722,13 +1782,16 @@ class World:
     def host_problem(self, parts: list[str]) -> str | None:
         """Before the deploy card (#2060): the deploy host answers over ssh and runs the service of each part
         (systemctl is-active orch-<part>). One plain sentence when not, else None. No deploy host set: not
-        checked (the deploy helper finds the server itself)."""
+        checked (the deploy helper finds the server itself), nor when another workspace installs."""
+        if self.cfg.deploy_by:
+            return None
         if self.sim is not None:
             return self.sim.get("host_problem")
         key, host = self.cfg.deploy_key, self.cfg.deploy_host
         if not host or not parts:
             return None
         fix = "check github.release_deploy_host and github.release_deploy_key"
+        fix += ", or set github.release_deploy_by when another workspace installs"
         if key is None or not key.is_file():
             return f"the deploy key for {host} is not there: {fix}"
         try:
@@ -3984,6 +4047,9 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     # ORCH-5182: also a file the program holds from outside its folder; not a change of the build alone
     changed = sorted(x for x in set(servers) if w.changed(base, rel["sha"], holds(x)))
     running = {x: w.running(x, rel["sha"]) for x in changed}
+    for x, rec in running.items():
+        if rec and rec.get("by") == "health page":
+            w.record_deployed([x], rec["sha"], "release keeper (the server's health page)")
     parts = [x for x in changed if not running[x]]
     prep = {x: prepare(w, x, n, rel["sha"], base) for x in parts}
     for x in [x for x in parts if prep[x].get("live")]:  # production already runs this very program
@@ -4000,6 +4066,8 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
             "prep": {x: prep[x] for x in parts},
             "at": now().isoformat(),  # since when it waits: orch needs turns it red after a day (ORCH-4076)
         }
+        if w.cfg.deploy_by:
+            dep["by"] = w.cfg.deploy_by  # the card names it; a yes goes there
         st["deploy"] = dep
         host = w.host_problem(parts)
         if host:
@@ -4023,7 +4091,9 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
         (f"\nRed by a named exception: {', '.join(kr)}." if kr else "")
         + (f"\n{second}" if second else "")
         + "".join(
-            f"\nThe {x} server already runs this release (deployed {_when(running[x])}): nothing to deploy."
+            f"\nThe {x} server already runs this release"
+            + (f" (deployed {_when(running[x])})" if running[x].get("at") else "")
+            + ": nothing to deploy."
             for x in done
         )
         + (
@@ -4171,18 +4241,6 @@ def card_question(q: str, facts: list[str], options: list[str] | None = None) ->
     return args
 
 
-def deploy_card_args(role: str, dep: dict, facts: bool = True) -> list[str]:
-    """The `orch ask` words of the deploy card: one short question, each server's prepared line a fact."""
-    n, what, prep = dep["n"], dep["what"], dep.get("prep") or {}
-    options = ["Deploy now", "Already deployed", "Later"]
-    lines = [prep_line(x, prep.get(x) or {}) for x in what.split(" and ")] if facts else []
-    q = f"Release {n} {DEPLOY_ASK} {what} server. Deploy it to production now?"
-    args = [role, *card_question(q, lines, options)]
-    for o in options:
-        args += ["--option", o]
-    return [*args, "--recommend", "Deploy now", "--json"]
-
-
 def refusal(r) -> str:
     """What a failed `orch ask` said, one line (empty when it said nothing)."""
     text = (getattr(r, "stderr", "") or "").strip() or (getattr(r, "stdout", "") or "").strip()
@@ -4194,209 +4252,6 @@ def refusal(r) -> str:
 def ask_wait(attempts: int) -> timedelta:
     """The wait before the next try of a card not saved after `attempts` tries."""
     return timedelta(minutes=ASK_WAITS_MIN[min(max(attempts, 1), len(ASK_WAITS_MIN)) - 1])
-
-
-def deploy_card(w: World, role: str, dep: dict) -> None:
-    """The Deploy now / Already deployed / Later card for the prepared servers of a release. When `orch ask`
-    refuses it, the same card without the facts is tried at once (a fact orch refuses never hides the card);
-    when that fails too, the refusal is kept in ask_error and the next try waits (ask_next, ASK_WAITS_MIN)."""
-    dep["ask_attempts"] = int(dep.get("ask_attempts") or 0) + 1
-    dep["ask_at"] = now().isoformat()
-    what = dep["what"]
-    r = w.act(f"deploy-card:{what}", lambda: w.ask(deploy_card_args(role, dep)))
-    qid = _asked_id(r)
-    if not qid and r is not None and not w.dry and w.sim is None:
-        first = refusal(r)
-        r = w.ask(deploy_card_args(role, dep, facts=False))
-        qid = _asked_id(r)
-        why = first if qid else (refusal(r) or first)
-    else:
-        why = refusal(r) if r is not None else ""
-    if qid:
-        dep["qid"] = qid
-        for k in ("ask_error", "ask_next"):
-            dep.pop(k, None)
-    elif not w.dry and w.sim is None:
-        dep["ask_error"] = "The deploy question was not saved" + (f": {why}" if why else ".")
-        dep["ask_next"] = (now() + ask_wait(dep["ask_attempts"])).isoformat()
-        w.did[-1] += " failed"
-    else:
-        dep["ask_next"] = (now() + ask_wait(dep["ask_attempts"])).isoformat()
-
-
-def deploy_answered(w: World, st: dict, role: str, dep: dict) -> list[str]:
-    # since when it waits (orch needs): a deploy from before ORCH-4076 kept no time
-    dep.setdefault("at", dep.get("ask_at") or now().isoformat())
-    if dep.get("host"):  # #2060: the card waits until the deploy host answers and runs the service
-        parts = dep["what"].split(" and ")
-        host = w.host_problem(parts)
-        if host:
-            dep["host"] = host
-            return [f"deploy: release {dep['n']} has no deploy card yet: {host}"]
-        dep.pop("host")
-        for x in parts:
-            if isinstance((dep.get("prep") or {}).get(x), dict):
-                dep["prep"][x]["prod"] = w.prod_sha(x)
-        deploy_card(w, role, dep)
-        return [f"deploy: the deploy host answers now; {dep.get('ask_error') or 'deploy card asked'}"]
-    ticket = w.ticket(role)
-    if not dep.get("qid"):
-        # Recover a successful ask whose output was lost before trying again. Old releases kept no id.
-        prefix = f"Release {dep['n']} {DEPLOY_ASK} {dep['what']} server."
-        question = next(
-            (q for q in ticket.get("questions", []) if str(q.get("text", "")).startswith(prefix)), None
-        )
-        if question and question.get("id"):
-            dep["qid"] = question["id"]
-            for k in ("ask_error", "ask_next"):
-                dep.pop(k, None)
-        elif not question:
-            parts = dep["what"].split(" and ")
-            if dep.get("sha") and all(w.running(x, dep["sha"]) for x in parts):
-                st["deploy"] = None  # deployed by hand while the card could not be saved: nothing to ask
-                return [f"deploy: {dep['what']} already runs release {dep['n']}; no deploy card needed"]
-            due = ts(dep.get("ask_next"))
-            if due and now() < due:  # ORCH-4076: tried again after a growing wait, never given up
-                return [
-                    f"deploy: release {dep['n']} card not saved ({dep.get('ask_error') or 'no answer'}); "
-                    f"next try {due.strftime('%H:%M')} UTC"
-                ]
-            deploy_card(w, role, dep)
-            return [
-                "deploy: deploy card asked"
-                if dep.get("qid")
-                else f"deploy: {dep.get('ask_error') or 'the question was not saved'}; it will be retried"
-            ]
-    ans = deploy_answer(ticket, dep["n"], dep.get("qid"), w.root if w.sim is None else None)
-    parts = dep["what"].split(" and ")
-    if ans == "Deploy now" and dep.get("sha") and all(w.running(x, dep["sha"]) for x in parts):
-        st["deploy"] = None  # deployed by hand between the card and the answer: no second production deploy
-        w.note(role, f"Release {dep['n']}: the {dep['what']} server already runs it; no deploy ticket.")
-        return [f"deploy: {dep['what']} already runs release {dep['n']}"]
-    if ans == "Already deployed":
-        if dep.get("sha"):
-            w.record_deployed(parts, dep["sha"], "owner (Already deployed)")
-        st["deploy"] = None
-        return [f"deploy: the owner said {dep['what']} is already deployed"]
-    if ans == "Deploy now":
-        tid = w.new_ticket(
-            role,
-            f"Deploy release {dep['n']} {dep['what']} to production",
-            f"The owner said Deploy now. Deploy the {dep['what']} server of release {dep['n']} to "
-            "production with the usual procedure (CI artifact, backup, health checks). No tests on "
-            "production. When the health "
-            f"checks answer, write down what runs there: orch github release-deployed "
-            f"{dep['what'].replace(' and ', ',')}={dep.get('sha') or '<release commit>'}"
-            + helper_steps(dep.get("prep") or {}, w.cfg.deploy_script),
-            "The production health checks answer with the new version",
-            priority="high",
-        )
-        st["deploy"] = None
-        return [f"deploy go: ticket {tid}"]
-    if ans:
-        st["deploy"] = None
-        return [f"deploy: the owner said {ans}"]
-    return []
-
-
-def prepare(w: World, part: str, n: int, sha: str, base: str) -> dict:
-    """Deploy preparation of one server, no production change: {"ready", "run", "path", "sha256", "prod",
-    "live", "needs", "why"}. A step that cannot be done says why; the deploy helper then does it by hand."""
-    out: dict = {"ready": False}
-    rec = w.deployed().get(part)
-    try:
-        out["needs"] = w.needs_person(
-            rec["sha"] if isinstance(rec, dict) and rec.get("sha") else base, sha, part
-        )
-    except (Refused, OSError, subprocess.TimeoutExpired) as e:
-        out["needs"] = [f"could not compare: {str(e)[:80]}"]
-    try:
-        run = w.built_run(part, sha)
-        if not run:
-            out["why"] = f"no green {part} build of this tree yet"
-            return out
-        out["run"] = run.get("databaseId")
-        dest = w.cfg.stage_dir / f"{part}-r{n}"
-        of = str(run.get("headSha") or "")
-        got = w.act(f"fetch:{part} run {out['run']}", lambda: w.fetch_built(part, out["run"], dest, of))
-        if got is None and w.sim is not None:
-            got = w.fetch_built(part, out["run"], dest, of)
-        if got is None:  # dry run
-            out["why"] = "dry run: not fetched"
-            return out
-        if not got.get("linux"):
-            out["why"] = "the built program is not for Linux x86_64"
-            return out
-        if not got.get("commit"):
-            out["why"] = "the built program does not name the commit of its run"
-            return out
-        out.update(path=got.get("path"), sha256=got.get("sha256"), ready=True)
-        w.drop_old_stages(part)
-    except (Refused, OSError, subprocess.TimeoutExpired, ValueError) as e:
-        out["why"] = f"fetch failed: {str(e)[:120]}"
-        return out
-    out["prod"] = w.prod_sha(part)
-    out["live"] = bool(out["prod"] and out["prod"] == out.get("sha256"))
-    return out
-
-
-def prep_line(part: str, p: dict) -> str:
-    """One plain sentence for the deploy card."""
-    if not p.get("ready"):
-        return f"The {part} server is not prepared ({p.get('why') or 'unknown'}); the helper fetches it."
-    needs = "; ".join(p.get("needs") or []) or "no new settings or data changes"
-    line = f"The {part} server is fetched and checked ({needs})."
-    if not p.get(
-        "prod"
-    ):  # after the 19 Nov server move the deploy host pointed at the stopped server, unnoticed
-        line += (
-            f" Production's {part} program could not be read over ssh: check that the deploy host and key "
-            "settings (github.release_deploy_host, github.release_deploy_key) point at the server that runs "
-            "it now."
-        )
-    return line
-
-
-def helper_steps(prep: dict, script: str | None = None) -> str:
-    """The prepared facts for the deploy helper, so the go costs a short run."""
-    lines = []
-    for part, p in prep.items():
-        if p.get("ready"):
-            how = f"install with {script} {part} {p['path']}" if script else "install it"
-            lines.append(
-                f"\n{part}: prepared program {p['path']} (sha256 {p['sha256']}, CI run {p.get('run')}); "
-                f"production runs sha256 {p.get('prod') or 'unknown'}. Back up the program and the "
-                f"database first, then {how}."
-            )
-        else:
-            lines.append(
-                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself, "
-                "only from a ci run of a push to develop or main."
-            )
-        if p.get("needs"):
-            lines.append(f" Look at: {'; '.join(p['needs'])}.")
-    return "".join(lines)
-
-
-def deploy_answer(ticket: dict, n: int, qid: str | None = None, root: Path | None = None) -> str | None:
-    """A person's answer to the deploy card: the very question the keeper asked (its id; the words only for a
-    card asked before ids were kept), answered by a human:. Anything else is no answer: "Deploy now" leads to
-    production, so an agent's answer never counts, and with `root` the ticket is read through
-    history.acted_ticket, where an answer this computer cannot prove (a synced one, one a limited helper
-    wrote) is not a human: one."""
-    if root is not None:
-        from orch import history
-
-        ticket = history.acted_ticket(root, ticket)
-    for q in ticket.get("questions") or []:
-        if qid is not None and q.get("id") != qid:
-            continue
-        if qid is None and f"Release {n} {DEPLOY_ASK}" not in (q.get("text") or ""):
-            continue
-        if not q.get("answer") or not str(q.get("answered_by") or "").startswith("human:"):
-            continue
-        return q["answer"]
-    return None
 
 
 # ---------------------------------------------------------------- state and entry points

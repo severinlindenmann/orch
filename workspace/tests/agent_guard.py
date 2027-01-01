@@ -219,11 +219,23 @@ def check(fake_home: Path) -> str | None:
 
 def sweep(root: Path, depth: int = 3) -> list[Path]:
     """Session end: any copilot package folder left under the test temp folder (children of children, a test
-    that set its own HOME), removed. Looks only `depth` folders deep, so it stays fast."""
-    found = []
-    for parts in FOOTPRINTS:
-        for d in range(1, depth + 1):
-            found += [p for p in root.glob("/".join(["*"] * d + list(parts))) if p.is_dir()]
+    that set its own HOME), removed. Looks only `depth` folders deep and lists each folder once: a full run
+    leaves about 170,000 folders, and one glob per footprint and depth took minutes on Windows (ORCH-6984)."""
+    found, level = [], [str(root)]
+    for d in range(depth + 1):
+        below = []
+        for folder in level:
+            with contextlib.suppress(OSError), os.scandir(folder) as entries:
+                for e in entries:
+                    if not e.is_dir():
+                        continue
+                    if d:  # never the temp folder itself, only the folders in it
+                        for first, *rest in FOOTPRINTS:
+                            if e.name == first and (p := Path(e.path, *rest)).is_dir():
+                                found.append(p)
+                    if d < depth:
+                        below.append(e.path)
+        level = below
     for p in found:
         shutil.rmtree(p, ignore_errors=True)
     return found

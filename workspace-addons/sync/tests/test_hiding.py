@@ -297,9 +297,10 @@ def test_the_output_file_of_a_card_run_is_sent_without_the_password(machines, ki
     edit(a, status="active", questions=[question(text="Run this", card=card)])
     tid = TICKET.split("/")[1].removesuffix(".json")
     q = tickets.load(a, tid)["questions"][0]
+    exe = runcard.cardrun_exe(runcard.check_spec(a, card["run"]))
     claim = {"ticket": tid, "question": "q1", "by": "human:sam", "kind": "cardrun", "terminal": "t_term01",
              "digest": tickets.question_digest(q), "at": at(12), "check": None,
-             "exe": runcard.cardrun_exe(runcard.check_spec(a, card["run"]))}  # fmt: skip
+             "exe": exe, "real": runcard.cardrun_real(exe)}  # fmt: skip
     runcard._put_claim(a, "made-up-code-made-up-code", claim)
     assert runcard.termrun(a, tid, "q1", "made-up-code-made-up-code", say=lambda s: None, ask=lambda: "",
                            run_argv=lambda *args: (0, f"No entry for {VALUES[kind]}\r\nAll done.\r\n".encode())) == 0  # fmt: skip

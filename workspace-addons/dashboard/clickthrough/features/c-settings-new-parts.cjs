@@ -4,8 +4,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 module.exports = {
-  name: 'Settings: when helpers ask you, model for each kind of work, budget line',
-  covers: ['askwhen.set', 'askwhen.reset'],
+  name: 'Settings: when helpers ask you, what finished work must show, model for each kind of work, budget line',
+  covers: ['askwhen.set', 'askwhen.reset', 'prooflist.set', 'prooflist.reset'],
   async run({ page, open, reload, act, must, orch, shot, workspace }) {
     const k = key => page.locator(`[data-key="${key}"]`);
 
@@ -39,6 +39,26 @@ module.exports = {
     await act('askwhen.reset', () => page.getByRole('button', { name: 'Use the default list' }).click());
     await reload();
     must(/default list/.test(await k('set-ask-whose').innerText()), 'a list orch cannot read could not be put back');
+
+    // ORCH-4329: What finished work must show: orch's list, a slip is named, the saved list stays, a helper cannot
+    const first = await k('set-proof-list').innerText();
+    must(/Code: pull request, tests/.test(first) && /understood all/.test(await k('set-proof-said').innerText()), 'orch’s own list of evidence is not shown');
+    await shot('proof-list', k('settings-card-proof-list'));
+    await k('set-proof-open').click();
+    await k('set-proof-text').fill('code: pull request, tets\nscreen: pull request, pictures');
+    await shot('proof-edit', k('settings-card-proof-list'));
+    await act('prooflist.set', () => k('set-proof-save').click());
+    await reload();
+    must(/“tets” at code.*default counts there/s.test(await k('set-proof-said').innerText()), 'a word orch does not know is not named');
+    must(/Screen: pull request, pictures/.test(await k('set-proof-list').innerText()), 'the saved evidence list did not stay after a reload');
+    await shot('proof-slip', k('settings-card-proof-list'));
+    refused = false;
+    try { orch('config', 'proof-list', 'set', '--', 'code: nothing'); } catch { refused = true; }
+    must(refused, 'a helper could change what finished work must show');
+    await k('set-proof-reset').click();
+    await act('prooflist.reset', () => page.getByRole('button', { name: 'Use the default list' }).click());
+    await reload();
+    must(/default list/.test(await k('set-proof-whose').innerText()), 'the evidence list did not go back to orch’s');
 
     // Model for each kind of work: the demo's own helper takes no model, so there is no list, only the one line
     await open('#settings/helper');

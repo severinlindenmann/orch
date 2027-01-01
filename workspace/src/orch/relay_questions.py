@@ -576,10 +576,10 @@ def sync_closed(root: Path, now: float | None = None) -> list[str]:
 def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float | None = None) -> str | None:
     """The one "Question taken back" text for the question we sent as message `qmid` (see send_taken_back).
     `at` given (the sweep): a 403 (an older relay that closes only plain questions), 408, 429, a 5xx or no
-    status frees the record again, to be tried after CLOSE_RETRY seconds; any other 4xx (answered first,
-    taken back already, not ours) is final, only logged. A freed send is kept (`taken_back_retry`) and the
-    next try sends the very same message (id, time, reason): when the unclear first post was stored after
-    all, the relay answers "duplicate" instead of a 409 for a new id."""
+    status frees the record again, to be tried after CLOSE_RETRY seconds; a 409 (answered, expired or taken
+    back already) is final and no failure; any other 4xx (not ours) is final, only logged. A freed send is
+    kept (`taken_back_retry`) and the next try sends the very same message (id, time, reason): when the
+    unclear first post was stored after all, the relay answers "duplicate" instead of a 409 for a new id."""
     if reason is None:
         return None
 
@@ -617,8 +617,9 @@ def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float 
         if not sent.get("sent"):
             relay.log_send_failure(root, f"taken back {fixed['id']} not sent yet", "kept for the next try")
     except (Refused, OSError) as exc:
-        relay.log_send_failure(root, f"taken back {fixed['id']} failed", exc)
         status = getattr(exc, "status", None)
+        if status != 409:  # 409: the relay holds the card as closed already, nothing failed (ORCH-6992)
+            relay.log_send_failure(root, f"taken back {fixed['id']} failed", exc)
         final = isinstance(status, int) and 400 <= status < 500 and status not in (403, 408, 429)
         if not final:  # an older relay (403), busy (429), a server fault, a full disk: later again
             # The take-back command (`at` None) frees it too: it was left claimed for good, the sweep skips
@@ -1147,6 +1148,37 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             relay.send_question(root, t, q)
 
 
+def _first_refusal(root: Path, asked: dict | None, phone: str, mid: str) -> bool:
+    """True the first time `phone` is refused on this question (any review round of a ticket counts as one).
+    A question goes to every phone, the refused one too, so it is asked again once per phone at most."""
+
+    def same(rec) -> bool:
+        return (
+            isinstance(rec, dict)
+            and rec.get("ticket") == asked.get("ticket")
+            and bool(rec.get("review")) == bool(asked.get("review"))
+            and (bool(asked.get("review")) or rec.get("question_id") == asked.get("question_id"))
+        )
+
+    def edit(sent) -> bool:
+        if any(same(rec) and phone in (rec.get("refused") or []) for rec in sent.values()):
+            return False
+        if isinstance(rec := sent.get(mid), dict):
+            rec["refused"] = [*(rec.get("refused") or []), phone]
+        return True
+
+    return isinstance(asked, dict) and _asked_edit(root, edit)
+
+
+def _open(root: Path, asked: dict | None) -> bool:
+    try:
+        t = tickets.load(root, str((asked or {}).get("ticket")))
+        q = next(x for x in t["questions"] if x.get("id") == (asked or {}).get("question_id"))
+    except (Refused, StopIteration, ValueError, KeyError, TypeError, OSError):
+        return False
+    return q.get("answer") is None
+
+
 def _people_check(root: Path, msg: dict, action: str):
     """The people check for a message from a phone (who_sent): (person, device), None when the list is off
     (nothing changes), or raises people.PhoneRefused (noted, never applied)."""
@@ -1169,9 +1201,15 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
         try:
             who = _people_check(root, msg, action)
         except people.PhoneRefused as e:
-            _ask_again(root, asked, str(msg.get("reply_to") or ""))
+            # only when another paired phone may do it (ORCH-6954): sent back to the refused phone alone, the
+            # question came back unanswered for ever
+            frm, mid = str(msg.get("from", "")), str(msg.get("reply_to") or "")
+            if people.someone_else_may(root, frm, action) and _first_refusal(root, asked, frm, mid):
+                _ask_again(root, asked, mid)
             return f"refused: {e}", None
-        if who is not None and action == "allow":
+        # a relay person's phone is remembered for every answer, to check what takes effect later. Only while
+        # the question is open: a late second answer never replaces the record of the one that counts
+        if who is not None and (action == "allow" or who[0].startswith("relay.")) and _open(root, asked):
             people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
         with people.acting(who), tickets.answered_on(_device_name(root, msg)):
             return _apply_answer_checked(root, msg, final)

@@ -24,6 +24,9 @@ def test_guard_fails_the_session_on_a_change(tmp_path):
     assert "1 passed" in r.stdout  # the test itself passed ...
     assert r.returncode != 0, r.stdout  # ... and the session still failed
     assert "REAL ~/.orch-tool CHANGED" in r.stderr + r.stdout
+    # the end of a long run says what it is doing: workers are gone then and it looked hung (ORCH-6984)
+    assert "all tests ran, checking what they left behind" in r.stderr
+    assert "leftover check done in" in r.stderr
 
 
 def test_trace_ownership_is_by_pid_only(tmp_path, monkeypatch):

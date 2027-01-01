@@ -70,6 +70,7 @@ CONFIG_KEYS: dict[str, tuple[str, str]] = {
     "workflow.reviewer": ("review", "The Reviewer"),
     "workflow.reviewer_answers": ("review", "Reviewer answers routine questions"),
     "workflow.reviewer_look": ("review", "Second look on bigger work"),
+    "workflow.evidence_challenger": ("review", "Evidence challenger"),
     "workflow.reviewer_mode": ("review", "What the Reviewer may do"),
     "workflow.reviewer_kinds": ("review", "Work the Reviewer accepts by itself"),
     "workflow.auto_reviewer": ("review", "Auto Reviewer"),

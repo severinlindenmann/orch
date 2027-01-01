@@ -220,6 +220,48 @@ def test_a_part_that_ends_late_reaches_the_page_by_itself(ws, monkeypatch, quick
         cache.close()
 
 
+def test_a_late_part_read_by_a_build_that_is_thrown_away_still_reaches_the_page(
+    ws, monkeypatch, quick_limits
+):
+    """ORCH-6983: a background build started a second reading while a request's build still waited for the first.
+    The request's copy named the part late and was stored. The background build got the value in time, was thrown
+    away as older than that copy, and neither reading called for another build: the page kept "still loading"."""
+    seen = data.load_live_tickets(ws, None)
+    monkeypatch.setattr(data, "load_live_tickets", lambda *a, **k: seen)
+    monkeypatch.setattr(state_cache, "MIN_GAP", 0.0)
+    cache = _cache(ws)
+    go, second = threading.Event(), threading.Event()
+    calls = []
+
+    def load_spaces(root):
+        calls.append(None)
+        if len(calls) == 1:  # the request's build waits for it: now a background build starts beside it
+            monkeypatch.setattr(parts, "LIMIT", 30.0)  # ... and waits for its own reading until it ends
+            cache.kick(urgent=True)
+        else:
+            second.set()
+        go.wait(20)
+        return [{"id": "new"}]
+
+    try:
+        cache.get()
+        until = time.monotonic() + 20
+        while cache.busy and time.monotonic() < until:
+            time.sleep(0.02)
+        monkeypatch.setattr(data, "load_spaces", load_spaces)
+        monkeypatch.setattr(parts, "LIMIT", 3.0)  # time for the background build to get to the spaces
+        state, _age = cache.fresh()
+        assert second.is_set() and "spaces" in _late(state)
+        go.set()
+        until = time.monotonic() + 10
+        while (cache.state["spaces"] != [{"id": "new"}] or cache.state["late"]) and time.monotonic() < until:
+            time.sleep(0.02)
+        assert cache.state["spaces"] == [{"id": "new"}] and cache.state["late"] == []
+    finally:
+        go.set()
+        cache.close()
+
+
 def test_a_click_is_not_undone_by_an_older_reading(ws, monkeypatch, quick_limits):
     """The settings hang, the person changes one: the builds after it keep what the click left."""
     cache = _cache(ws)
