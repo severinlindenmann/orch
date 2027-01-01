@@ -17,7 +17,6 @@ A program that is low already is left out: somebody else lowered it, so nothing 
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -25,7 +24,6 @@ from . import owned, store
 
 _DARWIN_PROCESS = 4  # PRIO_DARWIN_PROCESS (sys/resource.h)
 _DARWIN_BG = 0x1000  # PRIO_DARWIN_BG
-_BAND_MAX = 4  # what `ps -o pri` shows in the band; an app has 31, a launchd job 20
 CANNOT = "Monitor can slow programs down only on a Mac. Use --then tell, suggest or stop here."
 
 
@@ -38,23 +36,12 @@ def cannot() -> str | None:
 
 
 def _low(pids: list[int]) -> dict[int, bool]:
-    """{pid: in the background band} for the programs that still run. Read from `ps`: getpriority answers 0 for
-    another program even when it is in the band."""
-    if not pids:
-        return {}
-    try:
-        r = subprocess.run(
-            ["/bin/ps", "-o", "pid=,pri=", "-p", ",".join(map(str, pids))],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"},
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    rows = [line.split() for line in r.stdout.splitlines()]
-    return {int(w[0]): int(w[1]) <= _BAND_MAX for w in rows if len(w) == 2 and w[0].isdigit() and w[1].isdigit()}
+    """{pid: in the background band} for the programs that still run. The base priority (ORCH-6975): the current
+    one sinks on a busy Mac into the band's numbers. getpriority answers 0 for another program even in the band."""
+    from orch import normalprio
+
+    found = {pid: normalprio.priority(pid) for pid in pids}
+    return {pid: p <= normalprio.BAND_MAX for pid, p in found.items() if p is not None}
 
 
 def _set(pid: int, low: bool) -> bool:

@@ -109,7 +109,6 @@ pub fn router(app: AppState) -> Router {
         .merge(
             crate::phone::router()
                 .merge(crate::feed::device_router())
-                .merge(crate::phonesignin::router())
                 .merge(crate::webapp::router())
                 .merge(crate::places::app_router())
                 .route_layer(axum::middleware::from_fn_with_state(
@@ -125,6 +124,12 @@ pub fn router(app: AppState) -> Router {
         .merge(crate::subs::router())
         .merge(crate::signin::router())
         .merge(crate::mac::router())
+        .merge(
+            crate::phonesignin::router().route_layer(axum::middleware::from_fn_with_state(
+                app.clone(),
+                crate::phone::same_origin_only,
+            )),
+        )
         .merge(crate::reach::router())
         .merge(icon_routes())
         .fallback(not_found_page)

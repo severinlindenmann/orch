@@ -727,3 +727,20 @@ def test_after_a_command_a_late_addon_is_not_answered_from_its_old_rows(na, aske
     needs_mod.ask_again(proj, "hello")
     monkeypatch.setattr(needs_mod, "FAST_BUDGET", 0)  # as slow as before
     assert compute(proj) == []
+
+
+def test_a_deploy_handed_to_another_workspace_turns_red_when_it_does_not_arrive(proj):
+    """ORCH-6977: asked but not running yet is quiet for a day; a request not sent shows at once."""
+    state = proj / ".orch" / "run" / "release-keeper.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    dep = {"n": 31, "what": "relay", "qid": "q7", "by": "Operations", "at": "2026-11-01T00:00:00Z"}
+
+    def rows(extra):
+        state.write_text(json.dumps({"deploy": {**dep, **extra}}), encoding="utf-8")
+        return needs_mod.deploy_rows(proj, "2026-11-10T12:00:00Z")
+
+    assert rows({"asked": "2026-11-10T00:00:00Z"}) == []
+    (late,) = rows({"asked": "2026-11-08T00:00:00Z"})
+    assert late["tone"] == "bad" and "Operations was asked" in late["text"]
+    (unsent,) = rows({"at": "2026-11-10T11:00:00Z", "send_error": "no answer"})
+    assert unsent["tone"] == "warn" and "was not sent (no answer)" in unsent["text"]

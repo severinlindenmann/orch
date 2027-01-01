@@ -113,9 +113,18 @@ function stopWith(child) {
   child.once('close', () => { for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.off(s, stop); });
 }
 
+/** The name of this checkout's copy on the spare Mac: extra-power runs one job at a time in a copy. A helper's working
+ *  folder is <its ticket's folder t_xxxxxx>/orch, so its own name is the same for every helper (ORCH-6981). The same
+ *  folder always gets the same name, so builds there stay warm. One folder's runs stay in line: each one resets the copy. */
+function copyName(repo = REPO) {
+  const own = path.basename(repo), ticket = path.basename(path.dirname(repo));
+  if (!/^t_[a-z0-9]{6}$/.test(ticket)) return own;
+  return own === 'orch' ? ticket : `${ticket}-${own}`;
+}
+
 /** Run words (a command that works in cwd on both computers) on a spare Mac; with none on, or when it goes away in
  *  the middle, here (a big run: not at all). Files it sends land in out. Resolves the exit code. */
-function run(words, { cwd = REPO, out = null, env = process.env, print = console.log, tool = extraPower(env), big = false } = {}) {
+function run(words, { cwd = REPO, name = copyName(cwd), out = null, env = process.env, print = console.log, tool = extraPower(env), big = false } = {}) {
   const marked = ['env', `${FROM}=${os.hostname()}`, ...words];
   const start = (argv, more = {}) => new Promise((ok, no) => {
     const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, ...more }, stdio: ['ignore', out ? 'pipe' : 'inherit', 'inherit'], detached: true });
@@ -130,7 +139,7 @@ function run(words, { cwd = REPO, out = null, env = process.env, print = console
     child.once('close', async code => { await read; ok(code === null ? 1 : code); });
   });
   if (!tool) { print('no spare Mac set up on this computer, running here'); return start(words); }
-  return start(['bash', tool, 'run', '--', ...marked]).then(code => {
+  return start(['bash', tool, 'run', '--name', name, '--', ...marked]).then(code => {
     if (code !== 255) return code;   // 255 is ssh's own: the Mac was switched off or cannot be reached any more
     if (big) { print('NOT FINISHED: the connection to the spare Mac broke. Start the run again.'); return NOT_RUN; }
     print('the spare Mac went away, running here');
@@ -200,6 +209,6 @@ async function main(argv) {
   return run(['node', 'scripts/spare_mac.cjs', 'pytest', folder, ...words], { big });
 }
 
-module.exports = { FROM, NOT_RUN, REPO, busy, extraPower, gitFolder, gitIfNone, left, onSpareMac, place, run, sendFiles, takeFile, wholeFolder };
+module.exports = { FROM, NOT_RUN, REPO, busy, copyName, extraPower, gitFolder, gitIfNone, left, onSpareMac, place, run, sendFiles, takeFile, wholeFolder };
 
 if (require.main === module) main(process.argv.slice(2)).then(c => process.exit(c), e => { console.error(e.message); process.exit(1); });

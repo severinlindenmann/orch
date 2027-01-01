@@ -125,6 +125,10 @@
   (asks once, keeps a copy). Only you; a helper may only propose a line. A file orch cannot read (not UTF-8, over
   64 KB, a link) is named in place of the list, with what to do; only Back to orch's default list is offered then,
   and no button at all for a link, a folder or a file that cannot be opened (ORCH-5451).
+- What helpers may do: **What finished work must show** (ORCH-4329), one line per kind of work (`.orch/proof.md`), which
+  orch checks when a helper says its work is finished. Edit opens one box, one kind per line, with the words orch knows;
+  after Save the line under the list says what orch understood, and a word or kind it does not know is named in a notice.
+  Back to orch's default list asks once and keeps a copy. Only you; the buttons stand below the list, also on a phone.
 
 ## settings-general.html — General (before layout M; kept for the history)
 

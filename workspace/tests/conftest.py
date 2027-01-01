@@ -8,6 +8,7 @@ import socketserver
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import agent_guard
@@ -385,8 +386,14 @@ def pytest_sessionfinish(session, exitstatus):
     warn when a foreign process wrote them. Every process (workers too): programs a test left running are
     stopped and fail the session (ORCH-4072)."""
     factory = getattr(session.config, "_tmp_path_factory", None)
+    controller = not hasattr(session.config, "workerinput")
+    if controller:
+        # the workers are gone and the last line of dots is not ended yet: without a word a long run looked
+        # hung at 99% for minutes (ORCH-6984)
+        print("\nall tests ran, checking what they left behind", file=sys.stderr, flush=True)
+    began = time.monotonic()
     proc_guard.check(session, [factory.getbasetemp()] if factory else [])
-    if hasattr(session.config, "workerinput"):
+    if not controller:
         return
     left = agent_guard.sweep(factory.getbasetemp()) if factory else []
     if left:  # a child process ran a real copilot with a test's home (removed now)
@@ -442,6 +449,7 @@ def pytest_sessionfinish(session, exitstatus):
             os.unlink(reg)  # exact path made in pytest_configure
         except OSError:
             pass
+    print(f"leftover check done in {time.monotonic() - began:.0f} s", file=sys.stderr, flush=True)
 
 
 @pytest.fixture(autouse=True)

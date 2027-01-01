@@ -517,6 +517,7 @@ function settingsRulesPage(settings) {
   return [...rulesTable(settings), allowedCard(),
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null,
     typeof askWhenCard === 'function' ? askWhenCard(settings) : null,
+    typeof proofListCard === 'function' ? proofListCard(settings) : null,
     typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null,
     typeof settingsSafetyPage === 'function' ? namedSection('safety', SH_PAGES.safety[0], ...settingsSafetyPage(settings)) : null];
 }

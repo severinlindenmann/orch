@@ -1,7 +1,8 @@
 """ORCH-4329 (owner picked plan A on ORCH-3588, Part C): the proof check before Review.
 
 Stage 1, a program (no AI), runs when a helper moves its ticket to Review (or Done): it finds the kind of
-work, checks the must-proofs of that kind (orch's defaults, below), that every part of Done when has
+work, checks the must-proofs of that kind (the workspace's own list, else orch's
+defaults below), that every part of Done when has
 evidence as on the Review card (ORCH-4425) and that visual work shows its result (ORCH-4328,
 `pictures.check`). The points go on the ticket (`proof_check`) and on its Review card ("Evidence check: 4
 of 4 shown").
@@ -25,7 +26,7 @@ from pathlib import Path
 
 from orch import pictures
 
-# the fixed proof words (the same words the per-workspace proof list will use)
+# the fixed proof words (a workspace's own list uses the same ones: prooflist.py)
 PROOFS = {
     "pull request": "a pull request",
     "tests": "a check or test that ran",
@@ -35,9 +36,11 @@ PROOFS = {
     "sources": "a source (a link)",
     "check": "a check that ran, with its output",
     "write-up": "the write-up (a file, a link or a long note)",
+    "video": "a video of the result",
 }
 
-# kind of work -> (label, must, also). orch's defaults (proposal table on ORCH-3588, Part A)
+# kind of work -> (label, must, also). orch's defaults (proposal table on ORCH-3588, Part A); a workspace's
+# own list (.orch/proof.md, prooflist.py) wins over them
 KINDS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "code": ("code", ("pull request", "tests"), ()),
     "screen": ("screen", ("pull request", "tests", "pictures"), ()),
@@ -70,6 +73,7 @@ SPEED_WORDS = re.compile(r"\b(speed|faster|slow|latency|performance)\b", re.I)
 # work asked for as data; "report", "data" or "table" alone are in too many notes (count, 31 Dec 2026)
 DATA_ASKED = re.compile(r"\b(datasets?|exports?|imports?|csv|spreadsheets?)\b", re.I)
 DOC_EXT = (".pdf", ".pptx", ".key", ".docx", ".odt", ".odp", ".html", ".htm")
+VIDEO_EXT = (".mp4", ".mov", ".webm")
 NOTE_EXT = (".md",)  # a written note: orch shows it rendered on the ticket, so it needs no picture of it
 LINK = re.compile(r"https?://\S+")
 
@@ -176,6 +180,8 @@ def _has(proof: str, ticket: dict, prs: list[str], pics: dict) -> str:
     if proof == "write-up":
         long_note = any(e.get("type") == "note" and len(str(e.get("ref") or "")) >= NOTE_LONG for e in evs)
         return "shown" if files or "url" in types or long_note else "missing"
+    if proof == "video":
+        return "shown" if any(f.lower().endswith(VIDEO_EXT) for f in files) else "missing"
     return "missing"
 
 
@@ -192,10 +198,12 @@ def _prs(root: Path, ticket: dict) -> list[str]:
 def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
     """Stage 1. {kind, label, points: [{name, state, must}], shown, total, missing: [names], marked: [names],
     line}. Pure reading: files only, no network, runs nothing."""
+    from orch import prooflist
+
     pics = pics if pics is not None else pictures.check(root, ticket)
     prs = _prs(root, ticket)
     kind = kind_of_work(root, ticket, prs, pics)
-    label, must, also = KINDS[kind]
+    label, must, also = prooflist.kinds(root)[kind]
     # a kind guessed from the ticket's words alone is not sure enough to send work back: its missing points
     # show on the card (and the challenger looks at them), the move goes on
     sure = kind in SURE_KINDS

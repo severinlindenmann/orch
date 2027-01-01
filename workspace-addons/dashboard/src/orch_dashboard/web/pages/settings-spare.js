@@ -88,7 +88,7 @@ function spareChoose() {
   };
   const key = pick('key', array(d.keys), now.key), account = pick('account', array(d.accounts), now.account);
   const project = array(d.projects).length ? pick('project', d.projects, now.project) : null;
-  const base = h('input', {className:'input', name:'base', maxlength:'100', autocomplete:'off', spellcheck:'false', value:now.base || '', placeholder:'the current branch'});
+  const base = h('input', {className:'input', name:'base', maxlength:'100', autocomplete:'off', spellcheck:'false', value:now.base || '', placeholder:'the default branch'});
   spareForm('Choose the sign-in', [
     ['Key', key, 'The sign-in your helper uses there.'],
     ['Account', account, 'orch checks its limit before each start.'],

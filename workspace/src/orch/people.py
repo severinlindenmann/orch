@@ -775,15 +775,15 @@ def ticket_may_start(root: Path, tid: str) -> tuple[bool, str | None]:
 
 def start_allowed(root: Path, tid: str, by: str) -> tuple[bool, str | None]:
     """runs.start, the one place every helper start goes through (also a start that waited for a slot, and
-    the helper resuming after an answer): a person of an old file who is not the owner starts nothing; a start
-    by orch itself (automation, a slot opening) of a ticket a phone text made needs that phone to be let in,
-    now. The person at this computer: always."""
+    the helper resuming after an answer): a person of an old file who is not the owner starts nothing; a relay
+    person needs a right on the relay now; a start by orch itself (automation, a slot opening) of a ticket a
+    phone text made needs that phone to be let in, now. The person at this computer: always."""
     try:
         off = load(root) is None
     except Broken:
         return False, "the people list is damaged"
     if isinstance(by, str) and by.startswith("human:"):
-        if off:
+        if off and _relay_id(by) is None:
             return True, None
         if person_may(root, by, "start"):
             return True, None
@@ -791,10 +791,21 @@ def start_allowed(root: Path, tid: str, by: str) -> tuple[bool, str | None]:
     return ticket_may_start(root, tid)
 
 
+def _relay_id(by) -> str | None:
+    """The `rp_...` of a `human:relay.rp_...` actor, else None."""
+    return by[12:] if isinstance(by, str) and by.startswith("human:relay.") else None
+
+
 def person_may(root: Path, by: str, *rights: str) -> bool:
     """For work checked again when it takes effect: True unless `by` is a person id of this file
-    (human:pr_...) other than the owner's. A damaged file: False for a person id (fail closed). `rights` names
-    what it is for."""
+    (human:pr_...) other than the owner's, or a relay person (human:relay.rp_...) without a right on the relay
+    now (a member has everything but what needs decide and start together: that is an owner's). A damaged
+    file: False for a person id (fail closed). `rights` names what it is for."""
+    if (rp := _relay_id(by)) is not None:
+        from orch import signin_relay
+
+        right = signin_relay.current_right(root, rp)
+        return right == "owner" if {"decide", "start"} <= set(rights) else right is not None
     pid = by[6:] if isinstance(by, str) and by.startswith("human:") else None
     if pid is None or not _ID_RE.fullmatch(pid):
         return True
@@ -803,6 +814,14 @@ def person_may(root: Path, by: str, *rights: str) -> bool:
     except Broken:
         return False
     return doc is None or owner(doc)["id"] == pid
+
+
+def password_owner(root: Path, by: str) -> bool:
+    """`by` is a password sign-in (human:pw.p_...) of this workspace's owner, who can still sign in."""
+    from orch import signin
+
+    p = signin.person(root, by.removeprefix("human:pw.")) if by.startswith("human:pw.") else None
+    return bool(p and p.get("owner") is True)
 
 
 def _answers_path(root: Path) -> Path:

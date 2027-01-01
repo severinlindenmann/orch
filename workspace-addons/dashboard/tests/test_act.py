@@ -1995,6 +1995,31 @@ def test_ask_when_ops_argv_and_refusals():
         actions.build_argv("askwhen.reset", {"lines": ["x"]})
 
 
+def test_proof_list_ops_and_what_settings_carry(tmp_path):
+    """ORCH-4329: What finished work must show is saved line by line, and Settings says what orch understood."""
+    from orch import prooflist
+
+    from orch_dashboard.data import load_settings
+
+    common = ["--by", actions.actor(), "--json"]
+    assert actions.build_argv("prooflist.set", {"lines": ["code:  tests"]}) == [
+        *("config", "proof-list", "set"),
+        *common,
+        "--",
+        "code: tests",
+    ]
+    assert actions.build_argv("prooflist.reset", {}) == ["config", "proof-list", "reset", *common]
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("prooflist.set", {"lines": []})
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    p = load_settings(ws, None)["proof_list"]
+    assert p["own"] is False and "code: pull request, tests" in p["lines"] and "kinds" not in p
+    prooflist.save(ws, ["code: tets"])
+    p = load_settings(ws, None)["proof_list"]
+    assert p["own"] is True and "did not understand" in p["said"] and p["unknown"]
+
+
 def test_settings_carry_ask_when_and_budget(tmp_path):
     from orch import askwhen
 

@@ -245,6 +245,42 @@ async fn a_code_works_once_and_only_with_its_verifier() {
     assert!(refreshed(&t, &w).await.is_empty());
 }
 
+/// The sign-in calls follow the same rule as the rest of the phone API (`phone::same_origin_only`).
+#[tokio::test]
+async fn the_sign_in_calls_follow_the_phone_apis_origin_rule() {
+    let t = start().await;
+    let w = t.add_ws("A").await;
+    let p = person(&t, "Anna", json!({w.id.as_str(): "member"})).await;
+    let (back, _, verifier) = sign_in(&t, &p, "iPhone").await;
+    let code = query(&back, "code").unwrap();
+    let start = json!({"code_challenge": B64URL.encode(Sha256::digest(verifier.as_bytes())),
+        "code_challenge_method": "S256", "state": "s".repeat(32), "name": "iPhone"});
+    let take = json!({"code": code, "code_verifier": verifier});
+    let call = |path: &'static str, body: Value, origin: &'static str| {
+        let url = format!("{}{path}", t.base);
+        async move {
+            let r = http()
+                .post(url)
+                .header("Origin", origin)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            r.status().as_u16()
+        }
+    };
+    for other in ["https://other.example", "null"] {
+        assert_eq!(call("/v1/phone/signin", start.clone(), other).await, 403);
+        assert_eq!(
+            call("/v1/phone/signin/token", take.clone(), other).await,
+            403
+        );
+    }
+    // the code is still good
+    assert_eq!(call("/v1/phone/signin", start, ORIGIN).await, 201);
+    assert_eq!(call("/v1/phone/signin/token", take, ORIGIN).await, 201);
+}
+
 #[tokio::test]
 async fn phones_off_for_a_person_refuses_the_sign_in() {
     let t = start().await;

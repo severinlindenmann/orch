@@ -299,7 +299,7 @@ SHOWN = {
         "_answer",
     ): "shown = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
     (
-        "workspace/src/orch/releasekeeper.py",
+        "workspace/src/orch/releasedeploy.py",
         "deploy_answer",
     ): "history.acted_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
     (

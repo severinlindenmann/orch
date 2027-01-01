@@ -55,7 +55,8 @@ because the page never sends it.
 `--spare-mac` goes with any of the others: the run happens on one of the owner's spare Macs when one is on, else here,
 and the pictures come back into `--out` (without it, into a new temporary folder; the last line names it). It installs the
 Playwright version CI pins by itself. It uses the skill extra-power of the orch development workspace; on a computer
-without it the run simply happens here. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
+without it the run simply happens here. Each working folder has a copy of its own there, named after it (a helper's
+after its ticket folder `t_xxxxxx`, ORCH-6981), so only the runs of one folder wait for each other. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
 them in a throw-away home, here, or on a spare Mac when this computer is busy (`--spare-mac` after `pytest`: always).
 
 Where a spare Mac is set up, big runs go there without `--spare-mac`: the click-throughs without `--only`, a whole test
