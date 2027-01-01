@@ -196,10 +196,10 @@ def rule_from(root: Path, mid: str, ref: str | None, *, only_sender: bool = Fals
     return set_rule(root, source, frm, ref, to=to, sender=sender, by=by)
 
 
-def addresses(rows: list[dict], cfg: dict) -> list[dict]:
+def addresses(rows: list[dict], cfg: dict) -> tuple[list[dict], int]:
     """ORCH-7007: the own mail addresses with a rule or with mail that waits, so none is missed: {to, waiting,
     space (None: the person chooses each time), senders: [{sender, space}]}. Addresses anyone can make up
-    (a catch-all) are cut at ADDRESS_MAX, the ones with the most mail first."""
+    (a catch-all) are cut at ADDRESS_MAX, the ones with the most mail first. Second: how many are left out."""
     n = Counter(
         e["mail_to"] for e in rows if e.get("source") == "mail" and e.get("mail_to") and inbox_drop.waits(e)
     )
@@ -216,7 +216,7 @@ def addresses(rows: list[dict], cfg: dict) -> list[dict]:
         if len(out) >= ADDRESS_MAX:
             break
         out.setdefault(to, {"to": to, "waiting": k, "space": None, "senders": []})
-    return sorted(out.values(), key=lambda a: a["to"])
+    return sorted(out.values(), key=lambda a: a["to"]), len(n.keys() - out.keys())
 
 
 # ------------------------------------------------------------------ into a space

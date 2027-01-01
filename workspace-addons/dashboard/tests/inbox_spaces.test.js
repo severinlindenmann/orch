@@ -105,6 +105,7 @@ test('ORCH-7007: a mail that says its address is offered by address, or by its s
   Object.assign(c.inboxUi.offer, {done:true, only:true});
   assert.match(text(c.inboxOffer(g)), /mail to trip@me\.example from booking@x\.example goes to Trip/);
   assert.equal(c.inboxMailTo({items:[{mail_to:'?'}]}), '');
+  assert.equal(c.inboxMailTo({items:[{mail_to:'a@x.example'}, {mail_to:'b@x.example'}]}), '');
 });
 
 test('ORCH-7007: Settings lists each address, its senders and what waits', () => {

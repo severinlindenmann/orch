@@ -308,7 +308,12 @@ def _spaces(args, root: Path, who: str) -> None:
             f"given to {r['name']}." if ref else "out of the space."
         )
         if r["rules"]:
-            text += " Always for this sender from now on."
+            to = [x["to"] for x in r["rules"] if x.get("to")]
+            text += (
+                f" Always for mail to {', '.join(to)} from now on."
+                if to
+                else " Always for this sender from now on."
+            )
     elif args.sub == "through":
         r = inbox_keeper.let_through(root, args.items, by=who)
         n = len(r["let_through"])
@@ -327,14 +332,16 @@ def _spaces(args, root: Path, who: str) -> None:
             if not config.dispatcher_on(root):
                 text += " No helper starts while Start tickets by themselves is off."
     else:
+        if args.sender and not (args.address or args.forget_address):
+            raise Refused("--sender goes with --address or --forget-address.")
+        if args.only_sender and not (args.always or args.not_always):
+            raise Refused("--only-sender goes with --always or --not-always.")
         if args.always:
             inbox_space.rule_from(root, args.always[0], args.always[1], only_sender=args.only_sender, by=who)
         if args.not_always:
             inbox_space.rule_from(root, args.not_always, None, only_sender=args.only_sender, by=who)
         if args.forget:
             inbox_space.set_rule(root, args.forget[0], args.forget[1], None, by=who)
-        if args.sender and not (args.address or args.forget_address):
-            raise Refused("--sender goes with --address or --forget-address.")
         if args.address:
             to, ref = args.address
             inbox_space.set_rule(root, "mail", "", ref, to=to, sender=args.sender, by=who)

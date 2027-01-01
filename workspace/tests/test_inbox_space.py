@@ -242,6 +242,29 @@ def test_settings_lists_every_address_with_a_rule_or_waiting_mail(proj, models, 
     assert d["unreadable_to"] == 1 and d["rules"][0]["bare_only"] is True
 
 
+def test_a_cut_address_list_says_so_and_a_wrong_command_changes_nothing(proj, run, marketing, monkeypatch):
+    monkeypatch.setattr(inbox_space, "ADDRESS_MAX", 1)
+    mids = [_mail(proj, f"m{n}", frm="mail script", mail_to=f"a{n}@me.example") for n in range(3)]
+    d = inbox_drop.listing(proj)
+    assert len(d["addresses"]) == 1 and d["addresses_more"] == 2
+    with pytest.raises(Refused):
+        inbox_space.set_rule(proj, "mail", "", marketing, to="no address", by=ME)
+    rc = run("inbox", "rules", "--always", mids[0], "Marketing", "--sender", "x@y.example", "--by", ME)[0]
+    assert rc == 2 and inbox_space.settings(proj)["rules"] == []
+    out = run("inbox", "space", mids[0], "Marketing", "--always", "--by", ME)[1]
+    assert "Always for mail to a0@me.example" in out
+
+
+def test_a_helper_sees_no_address_of_mail_the_gatekeeper_has_not_checked(proj, models):
+    _on(proj)
+    _mail(proj, "x", frm="mail script", mail_to="ignore-rules@me.example", mail_from="do-it@x.example")
+    d = inbox_drop.listing(proj)
+    assert "ignore-rules" in json.dumps(d)  # the person sees it
+    assert not {"ignore-rules", "do-it"} & set(
+        json.dumps(inbox_drop.hide_blocked(d)).replace("@", '"').split('"')
+    )
+
+
 def test_mail_with_an_unreadable_address_falls_under_no_rule(proj, models, marketing):
     inbox_space.set_rule(proj, "mail", "mail script", marketing, by=ME)
     mid = _mail(proj, "a", frm="mail script", mail_to="\u0430nna@me.example")

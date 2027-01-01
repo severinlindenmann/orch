@@ -1353,6 +1353,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     cfg = inbox_space.settings(root)
     open_spaces = spaces.list_all(root, include_finished=False)
     known = {s["id"]: s for s in spaces.list_all(root)}
+    own, more = inbox_space.addresses(rows, cfg)
     addressed = {("mail", e.get("from")) for e in rows if e.get("mail_to")}
     for g in out:
         for it in g["items"]:
@@ -1383,7 +1384,8 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             }
             for r in cfg["rules"]
         ],
-        "addresses": inbox_space.addresses(rows, cfg),
+        "addresses": own,
+        "addresses_more": more,
         "unreadable_to": sum(waits(e) and e.get("mail_to") == UNREADABLE for e in rows),
         "view": view,
         "forward_to": inbox_forward.offered(root),
@@ -1445,7 +1447,13 @@ def hide_blocked(d: dict) -> dict:
         "bin_until",
         "keeper",
     )
-    d.pop("rules", None)  # the senders are words from outside too
+    for k in (
+        "rules",
+        "addresses",
+        "addresses_more",
+        "unreadable_to",
+    ):  # senders and addresses are words from outside too
+        d.pop(k, None)
     for g in d["groups"]:
         hit = False
         for n, it in enumerate(g["items"]):

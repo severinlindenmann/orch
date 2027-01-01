@@ -387,8 +387,8 @@ function inboxElseRows(ids, query) {
 // ORCH-7007: the own address a mail came to ('' when it does not say, or orch cannot read it)
 const INBOX_UNREADABLE = '?';  // inbox_drop.UNREADABLE
 function inboxMailTo(g) {
-  const to = clean(inboxArr(g?.items)[0]?.mail_to || '');
-  return to === INBOX_UNREADABLE ? '' : to;
+  const [to, ...rest] = new Set(inboxArr(g?.items).map(it => clean(it.mail_to || '')));
+  return !to || rest.length || to === INBOX_UNREADABLE ? '' : to;
 }
 const INBOX_RULED = {mail:'Mail', webhook:'What comes', workspace:'What comes', tool:'What comes', phone:'What comes'};  // inbox_space.RULE_SOURCES
 function inboxOffer(g) {
@@ -572,7 +572,7 @@ async function inboxGive(ids, space) {
   const g = [...inboxUi.data.values()].flatMap(d => inboxArr(d?.groups)).find(x => inboxArr(x.items).some(it => it.id === ids[0]));
   if (!space) { if (await inboxDo('inbox.space', {items:ids, space:null}, ids, 'Back in the Inbox') && inboxUi.offer && ids.includes(inboxUi.offer.item)) inboxUi.offer = null; return; }
   const same = g && ids.every(id => inboxArr(g.items).some(it => it.id === id));
-  const to = inboxMailTo(g), from = clean(inboxArr(g?.items)[0]?.mail_from || ''), lost = inboxArr(g?.items)[0]?.mail_to === INBOX_UNREADABLE;
+  const to = inboxMailTo(g), from = clean(inboxArr(g?.items)[0]?.mail_from || ''), lost = !to && inboxArr(g?.items).some(it => it.mail_to);  // no one address: no offer
   const ruled = g && inboxArr(inboxUi.data.get('waiting')?.rules).some(r => r.source === g.source && r.space === space && (to ? r.to === to && (!r.sender || r.sender === from) : !r.to && r.from === g.from));
   const ok = await inboxDo('inbox.space', {items:ids, space}, ids, (ids.length > 1 ? ids.length + ' items' : 'It') + ' went to ' + name, () => inboxUndoGive(ids));
   if (ok && same && !ruled && !lost && g.from && INBOX_RULED[g.source] && inboxMay('inbox.rule')) { inboxUi.offer = {item:ids[0], source:g.source, who:to || clean(g.from_name || g.from), to, sender:from, space, name, done:false}; render(); }
@@ -862,6 +862,7 @@ function inboxAddresses(d) {
     h('p', {className:'meta'}, 'Say where mail to each address goes. Mail to a new address waits in the Inbox until you choose.'),
     list.length ? h('div', {className:'source-rows'}, list.flatMap(a => [row(clean(a.to), '', a.space, a.waiting ? a.waiting + (a.waiting === 1 ? ' mail waits' : ' mails wait') : 'Nothing waits'),
       ...inboxArr(a.senders).map(x => row(clean(a.to), clean(x.sender), x.space, 'Only this sender, to ' + clean(a.to)))])) : null,
+    Number(d.addresses_more) ? h('p', {className:'meta'}, 'And ' + d.addresses_more + ' more. Their mail waits in the Inbox.') : null,
     lost ? h('p', {className:'meta'}, (lost === 1 ? '1 mail waits' : lost + ' mails wait') + ' with an address orch cannot read.') : null);
 }
 // ORCH-6223: "Always for this sender", each with a way back
