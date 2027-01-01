@@ -1422,7 +1422,12 @@ def marked(tmp_path):
 
     def go(*argv):
         profile = "(version 1)(allow default)\n" + sandbox_procs.rules(folder)
-        subprocess.Popen([sandbox_macos.SANDBOX_EXEC, "-p", profile, *argv], stdout=subprocess.DEVNULL)
+        proc = subprocess.Popen([sandbox_macos.SANDBOX_EXEC, "-p", profile, *argv], stdout=subprocess.DEVNULL)
+        # until sandbox-exec has applied the profile, nothing carries the mark and `end` finds nothing
+        carries, until = sandbox_procs._asks(folder), time.monotonic() + 30
+        while proc.poll() is None and not carries(proc.pid):
+            assert time.monotonic() < until, "the program never carried the mark"
+            time.sleep(0.01)
         return folder
 
     yield go
