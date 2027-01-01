@@ -117,19 +117,30 @@ def test_what_is_the_persons_is_never_sent_back(proj, run, new_ticket, on):
 
 def test_only_a_send_back_skips_the_cooldown_and_only_once(proj, run, new_ticket, on):
     tid = _review(proj, run, new_ticket)["id"]
-    assert challenger._fixed(tickets.load(proj, tid)) is False
+    first = tickets.load(proj, tid)
+    lock = proj / "lock"
+    lock.write_text(challenger._move(first))
+    assert challenger._fixed(first, lock) is False
     _say(proj, tid, "seen", "not seen")
-    _again(proj, run, tid)
-    assert challenger._fixed(tickets.load(proj, tid)) is True
-    _say(proj, tid, "not seen", "seen")  # answered, not sent back
+    again = _again(proj, run, tid)
+    assert challenger._fixed(again, lock) is True
+    lock.write_text(challenger._move(again))  # the new check started; its answer never came
     tickets.set_status(proj, tid, "active", AGENT)
-    _again(proj, run, tid)
-    assert challenger._fixed(tickets.load(proj, tid)) is False
+    assert challenger._fixed(_again(proj, run, tid), lock) is False
+
+
+def test_an_answer_about_an_older_move_is_not_written(proj, run, new_ticket, on):
+    tid = _review(proj, run, new_ticket)["id"]
+    res = {"at": "x", "state": "checked", "parts": [], "line": "l", "move": "older"}
+    with pytest.raises(tickets.Refused, match="Review again meanwhile"):
+        challenger.record(proj, tid, res)
 
 
 def test_the_reviewer_waits_while_the_evidence_is_checked(proj, run, new_ticket, on):
     t = _review(proj, run, new_ticket)
     assert challenger.pending(proj, t) is False  # nothing started
+    just_now = {**t, "proof_check": {"at": tickets.now()}}
+    assert challenger.pending(proj, just_now) is True  # the check's process is on its way
     lock = runs.run_dir(proj) / f"challenger.{t['id']}.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text(challenger._move(t))
@@ -153,7 +164,9 @@ def test_the_points_decide_instead_of_a_second_look(proj, run, new_ticket, on):
     assert lookreview.by_points(t, {"code"}, "adds a command or a setting (1 file).") is None
     t["challenge"]["cut"] = True
     assert lookreview.by_points(t, {"code"}, big) is None
-    t["challenge"] |= {"cut": False, "move": "older"}
+    t["challenge"]["cut"] = False
+    assert lookreview.by_points({**t, "done_when": DW + "; a third part"}, {"code"}, big) is None
+    t["challenge"]["move"] = "older"
     assert lookreview.by_points(t, {"code"}, big) is None
 
 

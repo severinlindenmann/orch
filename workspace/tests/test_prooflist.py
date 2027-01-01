@@ -51,7 +51,7 @@ def test_a_word_orch_does_not_know_is_kept_and_named(proj, run):
     assert code == 0 and "code: pull request, tets" in d["lines"] and "Fotos: pictures" in d["lines"]
     assert "“tets” at code" in d["said"] and "“Fotos” is not a kind of work" in d["said"]
     k = prooflist.kinds(proj)
-    assert k["code"][1] == ("pull request",)
+    assert k["code"] == proofcheck.KINDS["code"]  # a slip never switches a check off
     assert (
         k["data"] == proofcheck.KINDS["data"]
     )  # only unknown words: the check is not switched off by a slip

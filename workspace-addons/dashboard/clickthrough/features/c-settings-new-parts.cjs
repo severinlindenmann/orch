@@ -49,7 +49,7 @@ module.exports = {
     await shot('proof-edit', k('settings-card-proof-list'));
     await act('prooflist.set', () => k('set-proof-save').click());
     await reload();
-    must(/“tets” at code/.test(await k('set-proof-said').innerText()), 'a word orch does not know is not named');
+    must(/“tets” at code.*default counts there/s.test(await k('set-proof-said').innerText()), 'a word orch does not know is not named');
     must(/Screen: pull request, pictures/.test(await k('set-proof-list').innerText()), 'the saved evidence list did not stay after a reload');
     await shot('proof-slip', k('settings-card-proof-list'));
     refused = false;

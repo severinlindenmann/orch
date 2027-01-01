@@ -122,8 +122,7 @@ def read(root: Path) -> dict:
         label = kinds[k][0]
         rows[k] = _line(label, s["bullets"])
         out["unknown"] += [f"“{b}” at {label}" for b in bad]
-        # a kind whose every word is unknown keeps orch's default: a slip never switches a check off
-        if must or also or not bad:
+        if not bad:  # a slip never switches a check off: orch's own words count until it is corrected
             kinds[k] = (label, must, also)
     out["lines"] = [*rows.values(), *extra]
     if why:
@@ -139,7 +138,10 @@ def said(d: dict) -> str:
         return f"orch cannot read .orch/{FILE}: {d['unreadable']}. orch's default list counts until then."
     if not d["unknown"]:
         return f"orch understood all {len(d['lines'])} lines."
-    return f"orch did not understand: {'; '.join(d['unknown'][:5])}. Words it knows: {', '.join(d['words'])}."
+    return (
+        f"orch did not understand: {'; '.join(d['unknown'][:5])}. Its default counts there until you correct "
+        f"it. Words it knows: {', '.join(d['words'])}."
+    )
 
 
 def kinds(root: Path) -> dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]]:
