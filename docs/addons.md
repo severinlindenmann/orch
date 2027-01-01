@@ -276,7 +276,9 @@ takes it back.
 
 A job that should keep running in the background (a web preview, a watcher) is a **service**. orch hands it to this
 computer's own service tool, under your own account (no admin rights); it comes back after a crash and can start with the
-computer. A service that keeps stopping gets one question on its ticket.
+computer. A service that keeps stopping gets one question on its ticket, never in the first 10
+minutes after the computer started. On Mac and Linux, a service that ran when the computer restarted is started again;
+one you stopped stays stopped.
 
 ```sh
 $ orch addon add services --yes

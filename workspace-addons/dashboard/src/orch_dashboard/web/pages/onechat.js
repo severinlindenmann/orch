@@ -94,6 +94,7 @@ function oneChatMake(host) {
       dropLabel:'Drop to add to your message', dropTarget:shared || next ? undefined : host, sendingText:'', optimistic:true,
       sendStyle:'outline',  // the page keeps one filled button: the question's first choice, or Review's card
       draft:liveMsgDraft.get(id) || '', onDraft:v => oneDraft(id, v, composer?.field || null), sendAttrs:{'data-key':'one-send'}, fieldAttrs:{'data-live-msg-text':id},
+      onStop:shared || next ? null : () => window.boxStop(id),  // others read a shared chat: its button stays Send
       onSend:message => oneChatSend(id, message)});
     box = {composer, voice:typeof window.voiceBox === 'function' ? window.voiceBox(root) : null};
     if (!shared) foot.append(oneChatMore(id, place));
@@ -117,6 +118,7 @@ function oneChatMake(host) {
     signin.hidden = !now.length;
     if (now.map(x => x.outerHTML).join('') !== signin.innerHTML) signin.replaceChildren(...now);
   };
+  const stops = () => box?.composer?.writing?.(!!window.boxWriting?.(id));  // Stop in place of Send while the helper writes
   const update = () => {
     const t = ticketOf(id), shared = oneChatShared(t);
     signinFill(t);
@@ -132,10 +134,11 @@ function oneChatMake(host) {
     const more = foot.querySelector('[data-key="one-more"]');
     if (more && !more.querySelector('details[open]') && !more.contains(document.activeElement)) { const now = oneChatMore(id, place); if (now.innerHTML !== more.innerHTML) more.replaceWith(now); }
     box?.voice?.refresh();
+    stops();
     fill();
     if (box && oneChatWant === id) { oneChatWant = ''; const f = box.composer.field; f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); }
   };
-  return {oneChat:true, update, fill, destroy:drop};
+  return {oneChat:true, update, fill, stops, destroy:drop};
 }
 // After the page is drawn: each host once; a mounted one is only brought up to date.
 function mountOneChat(main) {
@@ -150,4 +153,5 @@ if (typeof document === 'object') document.addEventListener?.('click', e => {
   liveViewSet(b.dataset.oneTerm, 'term');
   window.LiveLayer?.open(b.dataset.oneTerm);
 });
+if (typeof window === 'object') window.addEventListener?.('orch:live-sessions', () => { for (const host of oneChatHosts()) mounts.get(host)?.stops?.(); });
 if (typeof window === 'object') { window.oneChatRefill = oneChatRefill; window.oneDraft = oneDraft; }

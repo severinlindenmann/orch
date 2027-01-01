@@ -362,6 +362,7 @@ def test_notice_still_in_the_box_enter_again_then_end_with_the_input_kept(proj, 
 def test_no_enter_when_the_box_is_empty_even_if_the_echo_shows_above_it(proj, run, monkeypatch):
     tid, rn, _, sent, screen = _stuck(proj, run, monkeypatch, pane="")
     screen["pane"] = _screen("", above="> " + runs_live.notice_line(tid, False))
+    runs_live.event(proj, "working", rn, tid, None)  # it went in: the tool's prompt hook said so
     for sec in (3, 61, 91, 300):
         assert _at(proj, tid, rn, sec, end=lambda: pytest.fail("ended")) is None
     assert sent[2:] == []

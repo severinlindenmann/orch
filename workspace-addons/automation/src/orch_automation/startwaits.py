@@ -141,20 +141,25 @@ def stopped(root: Path, tickets: list[dict], now: datetime) -> list[str]:
     ticket that stopped again later is asked about again): in To do, or still marked Working with a helper
     on record that no longer runs (it was killed), a task open, no question and no wait, last written
     between STOPPED_AFTER and STOPPED_WITHIN ago. Core decides (`orch run tend --wakes` continues such a
-    ticket once by itself; a person's stop, a person's ticket, the line and the rest are its rules)."""
+    ticket once by itself; a person's stop, a person's ticket, the line and the rest are its rules).
+    ORCH-6868: also one with no task open whose run a restart of the computer cut (a repeat, a ticket whose tasks
+    were not written yet)."""
     out = []
     for t in tickets:
         if t.get("started") is not True or t.get("status") not in ("ready", "active") or t.get("waiting_on"):
             continue
         tasks = [c for c in t.get("checklist") or [] if isinstance(c, dict)]
-        if not any(not c.get("done") and not c.get("wont_do") for c in tasks):
+        left = any(not c.get("done") and not c.get("wont_do") for c in tasks)
+        # with no task open, or Working with no helper on record (the computer shut down in order)
+        cut = (not left or t["status"] == "active") and _restart_cut(root, t["id"])
+        if not left and not cut:
             continue
         if any(isinstance(q, dict) and q.get("answer") is None for q in t.get("questions") or []):
             continue
         age = _age(t.get("updated_at"), now)
         if age is None or not STOPPED_AFTER <= age <= STOPPED_WITHIN:
             continue
-        if t["status"] == "active" and not _helper_dead(root, t["id"]):
+        if t["status"] == "active" and not cut and not _helper_dead(root, t["id"]):
             continue
         out.append(f"{t['id']}@{t.get('updated_at')}")
     return out
@@ -193,3 +198,15 @@ def _over(t: dict, w: dict, by_ref: dict[str, dict], now: datetime) -> bool:
         age = _age(w.get("at"), now)
         return age is not None and age >= UNKNOWN_AFTER  # core asks once; then it waits on that question
     return _hit(other.get("status"), w.get("on"))
+
+
+def _restart_cut(root: Path, tid: str) -> bool:
+    """A restart of the computer cut the ticket's run (core's own rule, restartcut.find)."""
+    try:
+        from orch import restartcut
+    except ImportError:  # an older core, or no orch in this Python: only the rules above
+        return False
+    try:
+        return restartcut.find(Path(root), tid) is not None
+    except Exception:  # noqa: BLE001 - a record that cannot be read: core's pass decides
+        return False

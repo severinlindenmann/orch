@@ -175,7 +175,13 @@ def dispatch(args, root: Path) -> bool:
                 f"The {name} is not open, so there is no step to stop. Open it: "
                 f"orch session new {sessions.words(kind, number)}"
             )
-        _out(args, d, f"Stopped the current step of the {name}. It stays open; send it a message to go on.")
+        _out(
+            args,
+            d,
+            f"Stopped the {name}. Send it a message to go on."
+            if d.get("ended")
+            else f"Stopped the current step of the {name}. It stays open; send it a message to go on.",
+        )
     elif args.sub == "bind":
         kind, number = _bind_target(root, args.session)
         ref = tickets.resolve_cli(root, args.ticket, json_output=bool(getattr(args, "json", False)))

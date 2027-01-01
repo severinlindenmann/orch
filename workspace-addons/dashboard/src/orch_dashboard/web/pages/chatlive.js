@@ -65,10 +65,12 @@ function clwStepSecs(s, now) {
   return s?.state === 'running' ? Math.max(0, (now - a) / 1000) : null;
 }
 // The work of each answer: the steps after your message and up to the answer. `messages` are the chat's messages
-// (oldest first, {id, by, at}); `running` says the helper is at work now. Returns
+// (oldest first, {id, by, at}); `running` says the helper is at work now; `halted`: a person stopped it, so a step
+// with no end was cut off and nothing works on. Returns
 //   {before: {<answer id>: work}, live: work | null}
 //   work = {state: 'live'|'done'|'stopped', since, until, secs, steps}
-function clwWork(messages, steps, running, now) {
+function clwWork(messages, steps, running, now, halted = false) {
+  if (halted) steps = steps.map(s => s.state === 'running' ? {...s, state:'stopped'} : s);
   const list = (Array.isArray(messages) ? messages : []).filter(m => m && Number.isFinite(clwMs(m.at)));
   const before = {};
   let from = -Infinity, i = 0;
@@ -166,7 +168,7 @@ if (typeof module === 'object' && module.exports) {
   function clwModel() {
     if (!clwUi.talk) return {before:{}, live:null};
     const steps = clwSteps(clwUi.talk), conv = chatConversation();
-    const w = clwWork(conv, steps, clwRunning(), Date.now());
+    const w = clwWork(conv, steps, clwRunning(), Date.now(), chatStopped(conv.at(-1)));
     if (w.live && w.live.state === 'stopped' && clwRunning()) w.live.state = 'live';
     return w;
   }
@@ -271,7 +273,8 @@ if (typeof module === 'object' && module.exports) {
     if (g || !clwOn() || m?.group_event) return clwMessageBefore(m, previous, g, index, readOnly, lastMine, after);
     const w = clwUi.model || {before:{}, live:null};
     // your newest message with the helper at work: the steps take the place of "Your helper is writing…"
-    if (m.by === 'you' && w.live && after && /writing/.test(after.textContent || '')) after = null;
+    // (stopped: "Stopped after 12 s" says it)
+    if (m.by === 'you' && w.live && after && /writing|^Stopped/.test(after.textContent || '')) after = null;
     const el = clwMessageBefore(m, previous, g, index, readOnly, lastMine, after);
     const work = m.by !== 'you' ? w.before[m.id] : null;
     const jobs = clwUi.jobs.filter(r => clwMs(r.at) <= clwMs(m.at) && (!previous || clwMs(r.at) > clwMs(previous.at)));
@@ -381,6 +384,10 @@ if (typeof module === 'object' && module.exports) {
     }, 1000);
   }
 
+  // a command is run, not sent: the button stays Run while the helper writes
+  const clwWritingBefore = chatWriting;
+  chatWriting = id => clwUi.mode !== 'command' && clwWritingBefore(id);
+
   // ---- command mode in the box: "$", Run, Escape (or Back to the chat) leaves; the chat's words wait meanwhile
   function clwMode(main) {
     if (clwUi.mode === 'command' && clwUi.modeChat !== clwChat()) { clwUi.mode = 'chat'; clwUi.cmdText = ''; }
@@ -409,6 +416,7 @@ if (typeof module === 'object' && module.exports) {
     field.dispatchEvent(new Event('input', {bubbles:true}));
     const main = document.getElementById('content') || document.querySelector('main');
     if (main) clwMode(main);
+    mounts.get(field.closest('[data-chat-box]'))?.update?.();
     field.focus({preventScroll:true});
   }
   const clwSendBefore = chatBoxSend;

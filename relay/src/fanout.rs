@@ -18,7 +18,14 @@ const RUN: [&str; 3] = ["started", "finished", "failed"];
 /// `chat_seq` (ORCH-3186, §12.11): an item to `person` may carry the host's `seq` on top of its signed bytes.
 /// `push_copy` (ORCH-5809): `POST /v1/messages` may carry `push_envelope`, the signed words of the push.
 /// `stop_ticket` (ORCH-5928, §5.7): a device may stop a helper, and a ticket view may name its `run`.
-pub const SERVES: [&str; 4] = ["fanout", "chat_seq", "push_copy", "stop_ticket"];
+/// `push_group` (ORCH-6914): that copy may name who wrote in which group, and a ticket page's lines a `member`.
+pub const SERVES: [&str; 5] = [
+    "fanout",
+    "chat_seq",
+    "push_copy",
+    "stop_ticket",
+    "push_group",
+];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")

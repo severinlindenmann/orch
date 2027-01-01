@@ -16,7 +16,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import msgsummary, net, phone_view, relay, runs, runs_live, startnote, tickets
+from orch import msgsummary, net, phone_view, relay, runs, runs_live, runs_switch, startnote, tickets
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -673,7 +673,7 @@ def _ask_model(root: Path, gid: str, cid: str | None, text: str, files: int) -> 
     run_model, _how = chatlist.model_for(choice, text, files)
     with contextlib.suppress(Exception):  # the message goes out on the model the helper has
         chatlist.keep_next_model(root, run_model)
-        runs_live.want_model(root, gid, run_model)
+        runs_switch.want_model(root, gid, run_model)
     return run_model
 
 
@@ -1210,7 +1210,7 @@ def status(root: Path, now=None, by: str | None = None) -> dict:
     today = day_key(root, now)
     waiting = [i["id"] for i in runs.human_waiting(root, gid)] if gid else []
     # ORCH-3060: each item that came in gets its "where it went and why" line (Sorted for you)
-    from orch import inbox_chat
+    from orch import inbox_chat, stopstep
 
     msgs = inbox_chat.attach(
         root, _with_chats(root, live_cards(root, _read_day(root, today)["messages"][-200:]))
@@ -1224,6 +1224,7 @@ def status(root: Path, now=None, by: str | None = None) -> dict:
         "activity": activity(root, now),
         "days": days(root),
         "running": bool(gid and _helper_busy(root, gid)),
+        "stopped_at": stopstep.stopped_at(root, gid) if gid else None,  # ORCH-6911: a person stopped it
         "human_pending_ids": waiting,
         "chats": _chats(root, by),  # ORCH-4585: the list of chats (newest first)
         # ORCH-4588: the helper's memory (None: nothing true to show) and whether its tool takes a model

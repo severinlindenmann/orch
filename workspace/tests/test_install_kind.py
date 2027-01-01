@@ -1220,11 +1220,23 @@ def test_install_ps1_prints_a_runnable_full_path_when_orch_is_not_the_new_copy(t
     code, out, env = _run_install_ps1(tmp_path, "success", bin_dir=custom, path=path)
     assert code == 0, out
     assert "stub: orch update --after-install" in out  # the new copy ran the after-install step
-    found = f"starts another orch ({tmp_path / 'old' / 'orch'})" if path else "finds no orch"
-    assert f"Typing orch in this window {found}, not the one just installed: {custom / 'orch.exe'}" in out
-    assert "works in any PowerShell window and changes nothing on this computer" in out
-    assert ("keeps starting the other one" if path else "Typing just orch finds nothing") in out
-    for never in ("SetEnvironmentVariable", "new terminal", "new window", "Open a new"):
+    if path:
+        found = f"starts another orch ({tmp_path / 'old' / 'orch'})"
+        assert f"Typing orch in this window {found}, not the one just installed: {custom / 'orch.exe'}" in out
+        assert "works in any PowerShell window and changes nothing on this computer" in out
+        assert "Typing just orch keeps starting the other one" in out
+        assert "update-shell" not in out  # it does not put this orch before the other one
+    else:  # ORCH-6915: the one command that solves it, for the person to run
+        lines = _lines(out)
+        at = lines.index("orch is installed.")
+        assert lines[at + 1 : at + 5] == [
+            "To start it by typing just orch, run this once:",
+            "  uv tool update-shell",
+            "Then open a new window.",
+            "Or start it by its full path, which changes nothing here.",
+        ]
+        assert "Typing" not in out
+    for never in ("SetEnvironmentVariable", "new terminal", "Open a new"):
         assert never not in out
     line = _printed_init_line(out)
     assert line.startswith("& '") and line.endswith("' init")

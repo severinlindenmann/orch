@@ -1466,15 +1466,53 @@ pub fn add_push_copy(q: &mut Value, m: &Value, copy: Option<&Value>) {
         return;
     }
     let mut want = json!({"schema": "orch.push/1", "id": m["id"], "from": m["from"],
-        "created_at": m["created_at"], "kind": m["kind"], "summary": m["summary"]});
+        "created_at": m["created_at"], "kind": m["kind"]});
+    if m["kind"] == "state" {
+        // the news of a ticket: the names alone may ride, so a copy without them says nothing
+        want["group"] = Value::Null;
+    } else {
+        want["summary"] = m["summary"].clone();
+    }
     if let Some(t) = m["body"]["update"]["title"].as_str() {
         want["update_title"] = t.into();
     }
     let said = crate::phone::envelope_bytes(copy)
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
-    if said == Some(want) {
+    let Some(said) = said else { return };
+    // ORCH-6914: who wrote in which group, only as the message itself says it (an older workspace leaves it out)
+    if said.get("group").is_some() {
+        let Some(g) = push_group(m) else { return };
+        want["group"] = g;
+    }
+    if said == want {
         q["envelope"] = copy.clone();
     }
+}
+
+/// Who wrote a line of a group, and the group's name (ORCH-6914, msgsig.md "Who wrote in a group"): of a group's
+/// message, or of a ticket page whose newest chat line a member wrote. The workspace's `msgtrust.push_group`.
+pub fn push_group(m: &Value) -> Option<Value> {
+    let (title, who) = if m["kind"] == "state" {
+        let page = &m["state"]["ticket_view"];
+        let line = page["history_tail"]
+            .as_array()?
+            .iter()
+            .rfind(|l| l["chat"] == true)?;
+        if m["subtype"] != "ticket" || line["role"] != "agent" {
+            return None;
+        }
+        (&page["title"], &line["member"])
+    } else {
+        let g = &m["body"]["group"];
+        let by = m["body"]["by"].as_str()?;
+        (
+            &g["title"],
+            g["members"].as_array()?.iter().find(|x| x["ws"] == by)?,
+        )
+    };
+    Some(
+        json!({"title": title.as_str()?, "ws": who["ws"].as_str()?, "name": who["name"].as_str()?}),
+    )
 }
 
 /// The message says nothing beyond its summary that a push may not carry (§4.6). An allowlist: the routing

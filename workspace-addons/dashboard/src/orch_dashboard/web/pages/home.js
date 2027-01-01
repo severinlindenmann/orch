@@ -232,7 +232,8 @@ function listRow(key, title, meta, action, attrs = {}) {
 function shortQuestion(text) {
   // "e.g." and "i.e." end no sentence
   const said = String(text || '');
-  let first = said.split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
+  // a Factory stop names what to decide in its second sentence (ORCH-6913): without it every stop of a stage reads the same
+  let first = (/^Stop at [^.?]{1,40}\. Decide: [^.?(\n]+/.exec(said) || [])[0]?.trim() || said.split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
   // ORCH-6418: a quote is never cut in its middle: the words before it say what is asked, else the whole quote stays
   if (first.split('"').length % 2 === 0) {
     const at = first.lastIndexOf('"'), before = first.slice(0, at).trim().replace(/:$/, ''), end = said.indexOf('"', at + 1);
@@ -654,15 +655,29 @@ function needItemRow(id, tone, icon, title, t, side, fact) {
 // answer); the others open on Review with what will happen (R2.4, R7.3). Short: together they fit beside the question.
 const HERE_CHOICES = 3, HERE_LETTERS = 60;
 const answersHere = options => options.length >= 1 && options.length <= HERE_CHOICES && options.reduce((n, o) => n + clean(o).length, 0) <= HERE_LETTERS;
+// "Online booking page · Printshop was asked, no answer yet" (ORCH-6913): a sub-ticket put its question to another workspace
+// (asked_of), which this person does not answer; it stands on their own decision's row instead. '' when none is open.
+function askedThere(t) {
+  const names = [...new Set(tickets().filter(x => x.parent === t.id && !['done', 'dropped'].includes(x.status))
+    .flatMap(x => questions(x)).filter(q => q.asked_of?.name).map(q => clean(q.asked_of.name)))];
+  return names.length ? clean(t.title) + ' · ' + names.join(' and ') + (names.length === 1 ? ' was' : ' were') + ' asked, no answer yet' : '';
+}
 function needQuestionRow(item, fill) {
   const t = ticketOf(item.ticket), q = array(t?.questions).find(x => x.id === item.question);
   if (!t || !q) return null;
   const id = 'core:q:' + t.id + ':' + q.id, card = reviewCardOf(id), options = array(q.options);
+  // ORCH-6913: another workspace asks this one in a group: who and about what, and Answer opens that group's page
+  if (q.kind === 'relay:question' && q.request) {
+    const open = !snapshot && array(state.groups?.joined).some(g => g?.id === q.request.group && g.asks);
+    return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.request.said)), t,
+      h('a', {className:'btn outline sm', href:open ? '#chat/' + q.request.group : href(t.id), 'data-key':'need-open-' + id}, 'Answer'),
+      clean(q.request.who) + ' asks · ' + clean(t.title).replace(/^Your view: (.+?)(?: · [^·]*)?$/, '$1'));
+  }
   const here = !snapshot && card?.one_tap === true && answersHere(options);
   const side = here ? h('div', {'data-question':q.id, 'data-ticket':t.id, 'data-compact':'1', 'data-fill':fill ? '1' : null, 'data-key':'need-answer-' + id})
     : snapshot ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':'need-open-' + id}, 'Open')
     : h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-open-' + id}, 'Open to decide');
-  return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side);
+  return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side, askedThere(t));
 }
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
 // same 5 s Undo); Comment opens its card on Review with the comment box open. A card that cannot be closed yet (a question still open) opens there.

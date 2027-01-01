@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, modelpick, runs, tickets
+from orch import adapters, modelpick, runs, runs_switch, tickets
 from orch.errors import Refused
 
 
@@ -293,34 +293,39 @@ def test_a_live_session_switches_model_at_its_next_turn_end(proj, monkeypatch):
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: True)
     monkeypatch.setattr(runs_live, "tmux", fake)
     monkeypatch.setattr(runs_live, "PASTE_DELAY", 0)
-    monkeypatch.setattr(runs_live, "MODEL_SWITCH_DELAY", 0)
+    monkeypatch.setattr(runs_switch, "MODEL_SWITCH_DELAY", 0)
     monkeypatch.setattr(runs_live, "_hold_reason", lambda *a, **k: None)
+    monkeypatch.setattr(runs_live, "CALM_SECONDS", 0)
+    monkeypatch.setattr(runs_switch, "_pick_in_list", lambda root, t, pick, label: sent.append(label) or True)
     t, moved = tickets.move_up(proj, tid, "the plan needs a new design", "agent:claude")
-    assert moved and runs_live.switch_model(proj, tid, "opus", "agent:claude")
+    assert moved and runs_switch.switch_model(proj, tid, "opus", "agent:claude")
     assert sent == []  # mid-turn: nothing is typed yet
     (item,) = runs.undelivered(proj, tid)
     assert item["text"] == "Model moved up to Opus. Go on with the ticket." and item["by"] == "agent:claude"
     rec = runs.read(proj, tid)
     rec["live"] = {"state": "idle", "since": tickets.now()}
     runs._write(proj, rec)
-    assert runs_live.deliver(proj, tid) == 1
-    assert sent == ["/model opus", "Enter", runs_live.notice_line(tid, False), "Enter"]
+    assert (
+        sum(runs_live.deliver(proj, tid, watcher=True) for _ in range(2)) == 0
+    )  # the change alone, the notice on a later look
+    assert sent == ["/model", "Enter", "Opus"]
+    assert sum(runs_live.deliver(proj, tid, watcher=True) for _ in range(2)) == 1
+    assert sent[3:] == [runs_live.notice_line(tid, False), "Enter"]
     rec = runs.read(proj, tid)
     assert rec["model"] == "opus" and "model_switch" not in rec
     sent.clear()
     rec["live"] = {"state": "idle", "since": tickets.now()}
     rec.pop("submit", None)
     runs._write(proj, rec)
-    runs_live.deliver(proj, tid)
-    assert "/model opus" not in sent  # switched once
+    runs_live.deliver(proj, tid, watcher=True)
+    assert "/model" not in sent  # switched once
 
 
 def test_no_live_session_means_the_next_start_switches(proj):
-    from orch import runs_live
 
     tid = _sonnet_ticket(proj)
-    assert runs_live.switch_model(proj, tid, "opus", "orch") is False
-    assert runs_live.switch_model(proj, tid, "fable", "orch") is False
+    assert runs_switch.switch_model(proj, tid, "opus", "orch") is False
+    assert runs_switch.switch_model(proj, tid, "fable", "orch") is False
 
 
 def test_only_a_person_sets_the_model_and_only_a_known_one(proj):
@@ -428,7 +433,7 @@ def test_a_persons_fable_switches_a_live_session_with_the_drafts_way(proj, run, 
     assert runs.read(proj, tid)["model_switch"]["to"] == "fable"
     (item,) = runs.undelivered(proj, tid)
     assert item["text"].startswith("Model set to Fable. Go on with the ticket. This ticket runs on Fable")
-    assert runs_live._model_line(runs.read(proj, tid), proj) == "/model fable"
+    assert runs_switch.model_line(runs.read(proj, tid), proj) == "/model"
 
 
 def test_usage_counts_fable_as_its_own_family():
