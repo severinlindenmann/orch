@@ -2,10 +2,11 @@
 
 A ticket is parked while it sits in Backlog, or while it waits on a time that has not come, on another
 ticket that is not finished, or on something outside (`orch ticket wait --until <time>`, `--on ticket:<key>`,
-`--on external:<what>`). A parked ticket gives no row in `orch needs`, on Home or Review and is not in the
-Needs you number. Nothing is lost: its questions and rows are kept on the ticket and show again as soon as
-the wait ends, a person brings it back (`orch ticket wait <key> --clear`) or it moves to To do; `orch needs
---parked` and Home list what is parked, with the reason.
+`--on external:<what>`). A wait never parks an open question (ORCH-7022): only Later on its card does (the
+wait the page writes, ref NOT_NOW), and Backlog. A parked ticket gives no row in `orch needs`, on Home or
+Review and is not in the Needs you number. Nothing is lost: its questions and rows are kept on the ticket and
+show again as soon as the wait ends, a person brings it back (`orch ticket wait <key> --clear`) or it moves to
+To do; `orch needs --parked` and Home list what is parked, with the reason.
 
 Not parked: a wait on a question (that is the row), a helper that could not start (`start`) or whose tool
 is signed out (`signin`: the ticket's other open questions stay in sight), a start an
@@ -25,6 +26,19 @@ KINDS = ("time", "ticket", "external")  # the waits that park a ticket
 ENDED = ("review", "done", "dropped")  # the other ticket is finished: the wait on it ended (as tend wakes it)
 BACKLOG = "backlog"
 NOT_NOW = "Not now"  # the ref a page writes when the person puts a question off (no reason of their own)
+
+
+def asking(ticket: dict) -> bool:
+    """A question is open for the person here: not put to another workspace (ORCH-6913) and not ideas they
+    left for later (ORCH-2186). An index row carries the answer as `asking`."""
+    if "questions" not in ticket:
+        return ticket.get("asking") is True
+    from orch.tickets_questions import asked_elsewhere
+
+    return any(
+        isinstance(q, dict) and q.get("answer") is None and not q.get("left_from") and not asked_elsewhere(q)
+        for q in ticket.get("questions") or []
+    )
 
 
 def _now() -> str:
@@ -66,6 +80,8 @@ def why(ticket: dict, now: str | None = None, status_of: Callable[[str], str | N
         return None  # the time has come
     if w["kind"] == "ticket" and status_of is not None and status_of(w.get("ref") or "") in ENDED:
         return None  # the ticket it waited on is finished
+    if w.get("ref") != NOT_NOW and asking(ticket):
+        return None  # ORCH-7022: an open question stays in sight; only the person's Later puts it off
     out = {"kind": w["kind"]}
     if isinstance(w.get("ref"), str) and w["ref"].strip():
         out["ref"] = w["ref"].strip()
