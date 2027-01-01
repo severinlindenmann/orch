@@ -1,6 +1,7 @@
-"""Our own lines in a group another workspace leads (ORCH-6634): kept as we sent them, so the page of the group
-shows them as "You". The host's stub only gives a line its number: its words are the host's and are never shown.
-Kept beside the group's log (`mine`), not in it: the log is what came in, and order and state are read from that."""
+"""Our own lines in a group another workspace leads (ORCH-6634): kept as we sent them, so the page of the
+group shows them as "You". The host's stub only gives a line its number: its words are the host's and are
+never shown. Kept beside the group's log (`mine`), not in it: the log is what came in, and order and state
+are read from that."""
 
 from __future__ import annotations
 

@@ -76,9 +76,7 @@ def view(root: Path) -> dict:
                 "card": j.get("card"),
                 "chat_before": group_authors.shown_before(known, j),
                 "seq_max": j.get("seq_max", 0),
-                "log": group_own.shown(
-                    j, [group_authors.shown_line(known, j, x) for x in j["log"]], unsent
-                ),
+                "log": group_own.shown(j, [group_authors.shown_line(known, j, x) for x in j["log"]], unsent),
                 "asks": asks.get((j["host"], j["id"])),
             }
         )

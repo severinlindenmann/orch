@@ -33,7 +33,17 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import group_authors, group_files, group_own, group_view, history, net, phone_view, startnote, tickets
+from orch import (
+    group_authors,
+    group_files,
+    group_own,
+    group_view,
+    history,
+    net,
+    phone_view,
+    startnote,
+    tickets,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
