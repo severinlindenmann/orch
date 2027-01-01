@@ -166,7 +166,7 @@ async fn token(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Jso
         ));
     }
     let tx = c.unchecked_transaction()?;
-    // the same app install (its signing key) of the same person keeps its id: no pile of dead phones
+    // the same app install (its own key) of the same person keeps its id: no pile of dead phones
     let known: Option<String> = match &key {
         Some(k) => tx
             .query_row(

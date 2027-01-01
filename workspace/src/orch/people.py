@@ -618,6 +618,13 @@ def relay_person(root: Path, phone: str) -> dict | None:
     }
 
 
+def _relay_silent(root: Path, phone: str) -> bool:
+    """The relay does not say whose `phone` is: it is listed without a person, or it is gone and no listed
+    phone has one (an older relay). A phone gone from a relay that names people is not silent."""
+    p = _relay_phone(root, phone)
+    return "person" not in p if p is not None else not any("person" in x for x in _relay_phones(root))
+
+
 def _relay_decides(root: Path, doc: dict | None, phone: str) -> dict | None:
     """The relay's person when it decides for this phone. A tie made here to someone other than the owner
     still counts (it can only narrow what that phone may do)."""
@@ -809,8 +816,11 @@ def phone_may_start(root: Path, phone: str, queued_at: str | None = None) -> boo
     cut phone again never revives what it queued before). Never raises."""
     try:
         doc = load(root)
-        if doc is None and relay_person(root, phone) is None:
-            return True  # list off and the relay names nobody
+        if doc is None:
+            if _relay_silent(root, phone):
+                return True  # list off and the relay names nobody
+            if not paired_now(root, phone):
+                return False  # the relay names people and no longer lists this phone
         who_sent(root, phone, "start", paired=paired_now(root, phone))
         d = _device(doc or {}, phone) or {}
         if d.get("tied_at") and not queued_at:
@@ -833,9 +843,8 @@ def phones_of_writer(root: Path, phone: str) -> list[str] | None:
     except Broken:
         return None
     if (mine := relay_phones_of(root, doc, phone)) is not None:
-        named = {(relay_person(root, str(p.get("id"))) or {}).get("label") for p in _relay_phones(root)}
-        listed = [p for p in (doc or {}).get("people") or [] if not p.get("removed_at")]
-        return mine if max(len(named - {None}), len(listed)) > 1 else None
+        # narrow whenever a paired phone is not this person's; all theirs: nothing to narrow
+        return mine if {p.get("id") for p in _relay_phones(root)} - set(mine) else None
     if doc is None or len([p for p in doc["people"] if not p.get("removed_at")]) < 2:
         return None
     d = _device(doc, phone)
@@ -951,8 +960,11 @@ def ticket_may_start(root: Path, tid: str) -> tuple[bool, str | None]:
         return True, None
     try:
         doc = load(root)
-        if doc is None and relay_person(root, phone) is None:
-            return True, None
+        if doc is None:
+            if _relay_silent(root, phone):
+                return True, None
+            if not paired_now(root, phone):
+                return False, "this phone is not paired with this workspace any more"
         who_sent(root, phone, "start", paired=paired_now(root, phone))
     except PhoneRefused as e:
         return False, str(e)

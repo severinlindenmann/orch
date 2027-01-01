@@ -1147,6 +1147,15 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             relay.send_question(root, t, q)
 
 
+def _open(root: Path, asked: dict | None) -> bool:
+    try:
+        t = tickets.load(root, str((asked or {}).get("ticket")))
+        q = next(x for x in t["questions"] if x.get("id") == (asked or {}).get("question_id"))
+    except (Refused, StopIteration, ValueError, KeyError, TypeError, OSError):
+        return False
+    return q.get("answer") is None
+
+
 def _people_check(root: Path, msg: dict, action: str):
     """The people check for a message from a phone (who_sent): (person, device), None when the list is off
     (nothing changes), or raises people.PhoneRefused (noted, never applied)."""
@@ -1174,9 +1183,10 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
             if people.someone_else_may(root, str(msg.get("from", "")), action):
                 _ask_again(root, asked, str(msg.get("reply_to") or ""))
             return f"refused: {e}", None
-        # a relay person's phone is remembered for every answer: what takes effect later is checked against it
-        if who is not None and asked and (action == "allow" or who[0].startswith("relay.")):
-            people.remember_answer(root, str(asked.get("ticket")), str(asked.get("question_id")), who[1])
+        # a relay person's phone is remembered for every answer: what takes effect later is checked against it.
+        # Only while the question is open: a late second answer never replaces the record of the one that counts
+        if who is not None and (action == "allow" or who[0].startswith("relay.")) and _open(root, asked):
+            people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
         with people.acting(who), tickets.answered_on(_device_name(root, msg)):
             return _apply_answer_checked(root, msg, final)
     with tickets.answered_on(_device_name(root, msg)):

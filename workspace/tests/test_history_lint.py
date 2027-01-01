@@ -76,6 +76,7 @@ ALLOW = {
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
     ("workspace/src/orch/people.py", "relay_person"): "the relay's phone record, not a ticket (ORCH-6954)",
+    ("workspace/src/orch/people.py", "_relay_silent"): "the relay's phone record, not a ticket",
     ("workspace/src/orch/people.py", "_relay_decides"): "a phone tie of the people list, not a ticket",
     ("workspace/src/orch/cli.py", "_who_answered"): "a question of _show's shown ticket",
     ("workspace/src/orch/startnote.py", "line_recorded"): "compares it with orch's note, shows nothing",

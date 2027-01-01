@@ -226,7 +226,7 @@ async fn a_phone_signs_in_and_the_workspace_learns_whose_it_is() {
         .unwrap();
     assert_eq!(r.status(), 200);
 
-    // the same install signing in again keeps its id; the old token ends
+    // a second sign-in of the same install keeps its id; the old token ends
     let again = signed_in(&t, &p).await;
     assert_eq!(again["phone_id"], id);
     assert_ne!(again["token"], v["token"]);

@@ -134,3 +134,17 @@ def test_a_member_phone_reads_only_its_own_persons_things(proj, run, rel, pair):
     assert phone_inbox.scope(proj, MINE) is None
     assert phone_inbox.scope(proj, OTHER) == {OTHER, "ph_ben00000002"}
     assert people.phones_of_writer(proj, OTHER) == [OTHER, "ph_ben00000002"]
+
+
+def test_a_phone_the_relay_dropped_starts_nothing(proj, run, rel):
+    rel.snapshot["workspaces"]["phones"] = [_phone(OTHER, BEN)]
+    connect(run, rel)
+    assert not people.phone_may_start(proj, MINE, "2027-01-01T00:00:00Z")
+
+
+def test_a_late_second_answer_keeps_the_record_of_the_first(proj, run, rel, pair, new_ticket):
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000005", MINE, tid, qmid)
+    _answer(rel, run, "m_ans0000000000006", OTHER, tid, qmid)
+    by = "human:relay." + ANNA["id"]
+    assert people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")

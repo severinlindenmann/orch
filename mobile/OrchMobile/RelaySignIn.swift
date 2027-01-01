@@ -2,7 +2,7 @@ import AuthenticationServices
 import CryptoKit
 import UIKit
 
-/// Signing this phone in with the person's relay account (ORCH-6954, relay-api.md "A phone signs in"): the relay's
+/// This phone's sign-in with the person's relay account (ORCH-6954, relay-api.md "A phone signs in"): the relay's
 /// own page in the system's sign-in window, back to `orch://signin/back` with a code that only this app can use.
 enum RelaySignIn {
     /// The relay address as typed ("relay.example.com" or with https://), reduced to its origin; nil when not safe.
