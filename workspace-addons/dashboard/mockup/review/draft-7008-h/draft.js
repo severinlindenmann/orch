@@ -361,7 +361,7 @@
   /* numbers: one small chart and the one number that matters; bigger, the chart and the whole table, drawn in windows */
   const NAMES = ['Keller', 'Meier', 'Huber', 'Frei', 'Baumann', 'Graf', 'Wyss', 'Roth', 'Suter', 'Vogel', 'Moser', 'Kunz']; const CITIES = ['Zurich', 'Lucerne', 'Bern', 'Basel', 'Zug']; const TRIPS = ['Sicily week', 'Lisbon weekend', 'Madeira on foot', 'Porto and the Douro', 'Seville in spring'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const BOOK = Array.from({ length: 400 }, (x, i) => ({ no: i + 1, m: Math.min(11, Math.floor(i / 400 * 12 + ((i * 7) % 5) / 5)), d: 1 + (i * 7) % 28, name: NAMES[(i * 5 + 3) % 12], city: CITIES[(i * 3 + (i >> 3)) % 5], trip: TRIPS[(i * 11 + (i >> 2)) % 5], chf: 380 + ((i * 137) % 61) * 20 }));
+  const BOOK = Array.from({ length: 400 }, (x, i) => ({ no: i + 1, m: Math.min(11, Math.floor(i / 400 * 12 + ((i * 7) % 5) / 5)), d: 1 + (i * 11) % 28, name: NAMES[(i * 5 + 3) % 12], city: CITIES[(i * 3 + (i >> 3)) % 5], trip: TRIPS[(i * 11 + (i >> 2)) % 5], chf: 380 + ((i * 137) % 61) * 20 }));
   const QUARTER = ['Jan to Mar', 'Apr to Jun', 'Jul to Sep', 'Oct to Dec']; const QUARTER_LONG = ['January to March', 'April to June', 'July to September', 'October to December'];
   const money = (n) => 'CHF ' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const bookOf = (c) => { const rows = BOOK.filter((b) => !c.city || b.city === c.city); const k = c.sort.key; return rows.sort((a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : a.no - b.no) * c.sort.dir); };
@@ -705,7 +705,8 @@
     root.innerHTML = barPart() + (whole ? '<section class="d-app" data-size="whole">' + wholePart(c) + '</section>'
       : '<section class="d-app" data-view="' + ui.view + '"' + (c ? ' data-size="beside"' : '') + '><aside class="chat-page d-list" aria-label="Chat">' + listPart() + '</aside>' + chatPart(it) + (c ? sidePart(c) : '') + '</section>');
     layout();
-    root.querySelectorAll('[data-log]').forEach((el) => { const id = el.dataset.log; if (ui.toDiv === id && el.querySelector('#d-div')) { el.scrollTop = el.querySelector('#d-div').offsetTop - el.offsetTop - 8; ui.toDiv = null; } else if (ui.bottom[id] || keep['l' + id] == null) el.scrollTop = el.scrollHeight; else el.scrollTop = keep['l' + id]; });
+    root.querySelectorAll('[data-log]').forEach((el) => { const id = el.dataset.log; if (ui.toDiv === id && el.querySelector('#d-div')) { el.scrollTop = el.querySelector('#d-div').offsetTop - el.offsetTop - 8; ui.toDiv = null; } else if (ui.bottom[id] || keep['l' + id] == null) el.scrollTop = el.scrollHeight; else el.scrollTop = keep['l' + id];
+      if (ui.land === id) { ui.land = null; const c = el.querySelector('.d-card'); const t = c && c.previousElementSibling && c.previousElementSibling.classList.contains('d-says') ? c.previousElementSibling : c; if (t && t.getBoundingClientRect().top < el.getBoundingClientRect().top) el.scrollTop = t.offsetTop - el.offsetTop - 16; } });
     root.querySelectorAll('[data-scroll]').forEach((el) => { const k = 's' + el.dataset.scroll; if (keep[k] != null) el.scrollTop = keep[k]; });
     ui.bottom = {};
     if (fk) {
@@ -746,7 +747,7 @@
   }
   function go(id, still) {
     if (!T[id]) return;
-    ui.sel = id; ui.view = 'chat'; ui.big = null; ui.strip = null; ui.menu = false; ui.bottom[id] = true; if (T[id].div) ui.toDiv = id;
+    ui.sel = id; ui.view = 'chat'; ui.big = null; ui.strip = null; ui.menu = false; ui.bottom[id] = true; ui.land = id; if (T[id].div) ui.toDiv = id;
     if (!still) { try { history.pushState(null, '', location.pathname + location.search + '#' + id); } catch (err) { /* a file opened from disk */ } }
     render(phone() ? '#d-title' : '#box-' + id);
   }
@@ -856,6 +857,7 @@
   if (S) { preset(S); if (S !== 'volume') ui.view = 'chat'; }
   const h0 = decodeURIComponent(location.hash.slice(1)); if (T[h0]) { ui.sel = h0; ui.view = 'chat'; }
   if (T[ui.sel].div) ui.toDiv = ui.sel;
+  ui.land = ui.sel;
   wasN = narrow() + ':' + phone() + ':' + fits();
   render();
   if (ui.big && ui.big.size === 'beside' && !fits()) { ui.big.size = 'whole'; render(); }
