@@ -2528,7 +2528,7 @@ def test_a_worktree_add_that_runs_out_of_time_leaves_nothing_behind(real_clone, 
 
     def fake(self, argv, cwd=None, timeout=120):
         if "add" in argv and "worktree" in argv:
-            assert timeout == rk.WORKTREE_ADD_SECS
+            assert timeout == rk.releaseworktree.WORKTREE_ADD_SECS
             br = argv[argv.index("-b") + 1]
             _half_made(clone, sha, wt, br)
             raise subprocess.TimeoutExpired(argv, timeout)
@@ -2570,7 +2570,7 @@ def test_a_stopped_worktree_add_stops_its_checkout_too(real_clone, monkeypatch, 
     _cut_git("commit", "-q", "-m", "slow", cwd=clone)
     sha = _cut_git("rev-parse", "HEAD", cwd=clone)
     _cut_git("config", "filter.slow.smudge", f"sleep 4; touch '{late}'; cat", cwd=clone)
-    monkeypatch.setattr(rk, "WORKTREE_ADD_SECS", 2)
+    monkeypatch.setattr(rk.releaseworktree, "WORKTREE_ADD_SECS", 2)
     with pytest.raises(subprocess.TimeoutExpired):
         w.cut(35, sha, "Release 35")
     time.sleep(4)

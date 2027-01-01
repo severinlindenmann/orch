@@ -93,6 +93,7 @@ from orch import (
     modelpick,
     redrun,
     releasestart,
+    releaseworktree,
     runs,
     secdelta,
     secreview,
@@ -667,32 +668,6 @@ def as_nightly(r: dict) -> dict:
     return {**r, "event": "schedule"} if is_orch_nightly(r) else r
 
 
-WORKTREE_ADD_SECS = 600  # a full checkout on a busy computer can pass the 120 s other git calls get
-HALF_MADE = "initializing"  # the lock reason git leaves on a worktree it did not finish making
-
-
-def _release_branch(part: str) -> str:
-    return rf"release/part{re.escape(part)}-\d{{4}}"
-
-
-def _run_tree(argv: list, timeout: float, **how) -> subprocess.CompletedProcess:
-    """subprocess.run, but a timeout stops what the command started too: the checkout of `git worktree add`
-    is a child of its own and would go on writing while the half-made folder is removed."""
-    from orch.needs import _kill_tree
-
-    p = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=os.name != "nt", **how
-    )
-    try:
-        out, err = p.communicate(timeout=timeout)
-    except BaseException:
-        _kill_tree(p)
-        for pipe in (p.stdout, p.stderr):
-            pipe.close()
-        raise
-    return subprocess.CompletedProcess(argv, p.returncode, out, err)
-
-
 class World:
     """Every read and write outside the keeper. `sim` (a recorded dict) replaces it in tests."""
 
@@ -725,7 +700,7 @@ class World:
         how = dict(cwd=cwd, text=True, encoding="utf-8", errors="replace", env=env, stdin=subprocess.DEVNULL)
         try:
             if adds_worktree:
-                return _run_tree(argv, timeout, **how)
+                return releaseworktree.run_tree(argv, timeout, **how)
             return subprocess.run(argv, capture_output=True, timeout=timeout, **how)
         except OSError as e:
             raise Refused(f"{Path(str(argv[0])).name} could not start: {e}") from None
@@ -1995,7 +1970,10 @@ class World:
 
         def go():
             self.bot_ok()
-            if not self._drop_own_leftover(wt, _release_branch(str(n))) and wt.exists():
+            if (
+                not releaseworktree.drop_leftover(self, wt, releaseworktree.release_branch(str(n)))
+                and wt.exists()
+            ):
                 raise Refused(f"{wt} exists already: look at it, remove it by its path")
             try:
                 return attempt()
@@ -2023,7 +2001,7 @@ class World:
                 ],
             ):
                 if argv[2] == "worktree":
-                    r = self._add_worktree(argv, wt, br, had_branch, made)
+                    r = releaseworktree.add(self, argv, wt, br, had_branch, made)
                 else:
                     r = self._run(["git", *argv])
                 if r.returncode != 0:
@@ -2080,128 +2058,17 @@ class World:
             }
         return got
 
-    def _add_worktree(
-        self, argv: list[str], wt: Path, br: str, had_branch: bool, made: dict
-    ) -> subprocess.CompletedProcess:
-        """git worktree add, with what it made noted in `made` however it ended: git can make the folder and
-        the branch and still fail (a hook) or run out of time (ORCH-6866)."""
-        try:
-            return self._run(["git", *argv], timeout=WORKTREE_ADD_SECS)
-        finally:
-            made["wt"] = wt.exists()
-            made["branch"] = not had_branch and (
-                self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
-            )
-
-    def _worktree_row(self, wt: Path) -> dict[str, str]:
-        """git's own entry for this worktree of the clone ({} when it has none)."""
-        lst = self._git("worktree", "list", "--porcelain")
-        if lst.returncode != 0:
-            return {}
-        me = wt.resolve()
-        for block in lst.stdout.split("\n\n"):
-            rows = dict(ln.split(" ", 1) for ln in block.splitlines() if " " in ln)
-            if rows.get("worktree") and Path(rows["worktree"]).resolve() == me:
-                return rows
-        return {}
-
-    def _remove_own_worktree(self, wt: Path) -> bool:
-        """Remove a worktree the keeper made. git keeps one it did not finish locked as "initializing" and
-        refuses a single --force; that lock alone is overridden, any other stays (ORCH-6866)."""
-        if self._git("worktree", "remove", "--force", str(wt)).returncode == 0:
-            return True
-        if self._worktree_row(wt).get("locked") != HALF_MADE:
-            return False
-        return self._git("worktree", "remove", "--force", "--force", str(wt)).returncode == 0
-
     def _undo_cut(self, wt: Path, br: str, made: dict) -> None:
         """A refused cut removes what it made itself (its worktree, its local branch, the branch it pushed),
         so the next pass does not stop at "exists already" and shows the real cause (ORCH-1000)."""
         for what, step in (
             ("pushed", lambda: self._git("push", "-q", "origin", "--delete", br)),
-            ("wt", lambda: self._remove_own_worktree(wt)),
+            ("wt", lambda: releaseworktree.remove(self, wt)),
             ("branch", lambda: self._git("branch", "-q", "-D", br)),
         ):
             if made.get(what):
                 with contextlib.suppress(subprocess.TimeoutExpired, OSError, Refused):
                     step()
-
-    def _drop_own_leftover(self, wt: Path, branches: str, only_half_made: bool = False) -> bool:
-        """A worktree an earlier pass left behind (stopped before it could undo): a worktree of the clone on a
-        branch matching `branches` that never reached GitHub, with no change in it (#1998), or one git never
-        finished making that holds nothing but what its checkout wrote (ORCH-6866). Removed with its branch,
-        so later cuts go on. Anything else stays: False."""
-        try:
-            row = self._worktree_row(wt)
-            br = row.get("branch", "").removeprefix("refs/heads/")
-            if not br or not re.fullmatch(branches, br):
-                return False
-            half = row.get("locked") == HALF_MADE
-            if half:
-                # no commit of its own, and no file a person put or changed there
-                if not any(
-                    self._git("merge-base", "--is-ancestor", br, x).returncode == 0
-                    for x in ("origin/develop", "origin/main")
-                ) or (wt.exists() and not self._only_checked_out(wt, br)):
-                    return False
-            else:
-                if only_half_made:
-                    return False
-                clean = self._run(["git", "-C", str(wt), "status", "--porcelain", "--untracked-files=all"])
-                if clean.returncode != 0 or clean.stdout.strip():
-                    return False
-            seen = self._git("ls-remote", "--heads", "origin", br)
-            if seen.returncode != 0 or seen.stdout.strip():
-                return False
-            if not self._remove_own_worktree(wt):
-                return False
-            self._git("branch", "-q", "-D", br)
-        except (subprocess.TimeoutExpired, OSError, ValueError):
-            return False
-        return not wt.exists()
-
-    def _only_checked_out(self, wt: Path, br: str) -> bool:
-        """Every file in a half-made worktree is the branch's own, whole or cut off while being written (a
-        missing one is fine). git status cannot say this: the checkout stopped before it wrote the index."""
-        tree = self._git("ls-tree", "-r", "-z", "--full-tree", br)
-        if tree.returncode != 0:
-            return False
-        want = {}
-        for entry in tree.stdout.split("\0"):
-            if entry:
-                meta, path = entry.split("\t", 1)
-                mode, _, blob = meta.split()
-                want[path] = (mode, blob)
-        files = []
-        for top, dirs, names in os.walk(wt):
-            links = [d for d in dirs if Path(top, d).is_symlink()]
-            for name in names + links:
-                path = Path(top, name)
-                rel = path.relative_to(wt).as_posix()
-                if rel == ".git":
-                    continue
-                if rel not in want:
-                    return False
-                if path.is_symlink():
-                    if os.readlink(path) != self._git("cat-file", "blob", want[rel][1]).stdout:
-                        return False
-                else:
-                    files.append(rel)
-        if files and not (wt / ".git").is_file():
-            return False  # git would answer for another repository
-        for i in range(0, len(files), 100):
-            some = files[i : i + 100]
-            r = self._run(["git", "-C", str(wt), "hash-object", "--", *some])
-            got = r.stdout.split()
-            if r.returncode != 0 or len(got) != len(some):
-                return False
-            for rel, blob in zip(some, got, strict=True):
-                if blob != want[rel][1]:
-                    whole = self._git("cat-file", "blob", want[rel][1]).stdout
-                    part = (wt / rel).read_text(encoding="utf-8", errors="replace").rstrip("\ufffd")
-                    if not whole.startswith(part):
-                        return False
-        return True
 
     def fix_range(self, fix: dict, cwd: str | Path) -> tuple[str, str]:
         """(base, head): the fix pull request's own change is `git diff base head`, nothing else (ORCH-786):
@@ -2266,7 +2133,10 @@ class World:
 
         def go():
             self.bot_ok()
-            if not self._drop_own_leftover(wt, _release_branch(f"{n}.{k}")) and wt.exists():
+            if (
+                not releaseworktree.drop_leftover(self, wt, releaseworktree.release_branch(f"{n}.{k}"))
+                and wt.exists()
+            ):
                 raise Refused(f"{wt} exists already: look at it, remove it by its path")
             try:
                 return attempt()
@@ -2279,7 +2149,7 @@ class World:
             wt.parent.mkdir(parents=True, exist_ok=True)
             had_branch = self._git("rev-parse", "-q", "--verify", f"refs/heads/{br}").returncode == 0
             argv = ["-C", str(self.cfg.clone), "worktree", "add", "-q", str(wt), "-b", br, "origin/main"]
-            r = self._add_worktree(argv, wt, br, had_branch, made)
+            r = releaseworktree.add(self, argv, wt, br, had_branch, made)
             if r.returncode != 0:
                 raise Refused(f"git worktree: {(r.stderr or r.stdout).strip()[:200]}")
             base, tip = self.fix_range(fix, wt)
@@ -2462,7 +2332,7 @@ class World:
                 raise Refused("No merge queue is on. Check the workspace add-ons before opening a revert.")
             self.bot_ok()
             ours = rf"revert/pr-{pr}-[0-9a-f]{{8}}"
-            if not self._drop_own_leftover(wt, ours, only_half_made=True) and wt.exists():
+            if not releaseworktree.drop_leftover(self, wt, ours, only_half_made=True) and wt.exists():
                 raise Refused(f"{wt} exists already: look at it, remove it by its path")
             if not self.secret_free(body):
                 raise Refused("the revert text looks like it holds a secret: stop")
@@ -2477,7 +2347,7 @@ class World:
                     ["-C", str(wt), "push", "-q", "-u", "origin", br],
                 ):
                     if argv[2] == "worktree":
-                        r = self._add_worktree(argv, wt, br, had_branch, made)
+                        r = releaseworktree.add(self, argv, wt, br, had_branch, made)
                     else:
                         r = self._run(["git", *argv], timeout=300)
                     if r.returncode != 0:
@@ -2504,7 +2374,7 @@ class World:
                 url = r.stdout.strip().splitlines()[-1]
             finally:
                 if wt.exists():
-                    self._remove_own_worktree(wt)
+                    releaseworktree.remove(self, wt)
                 if not url and made.get("branch"):  # the next try makes the same branch again
                     self._git("branch", "-q", "-D", br)
             q = self.orch(queue.add_args(url, ticket, first=True))
