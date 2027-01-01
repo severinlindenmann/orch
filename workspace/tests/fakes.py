@@ -483,6 +483,28 @@ def make_relay() -> Fake:
     )
     f.route("GET", "/v1/refresh", lambda m, q, b: (200, f.snapshot))
 
+    # POST /v1/signin/check (relay-signin.md): each person's right here now, null = removed or no right.
+    # Taken from `people` ({rp_id: right}) and else from the snapshot's phones: the relay keeps one for both.
+    f.people, f.check_down = {}, False
+
+    def check(m, q, b):
+        if f.check_down:
+            return 500, {"error": "server", "message": "down"}
+        named = {
+            p["person"]["id"]: p["person"].get("right")
+            for p in f.snapshot["workspaces"].get("phones") or []
+            if isinstance(p.get("person"), dict)
+        } | f.people
+        asked = json.loads(b) if isinstance(b, (bytes, str)) else b
+        return 200, {
+            "people": {
+                i: {"name": "Someone", "right": named[i], "gen": 1} if named.get(i) else None
+                for i in asked["people"]
+            }
+        }
+
+    f.route("POST", "/v1/signin/check", check)
+
     # DELETE /v1/phones/<ph_id> (relay-api.md, ORCH-1162): this workspace comes off the phone's list, so the
     # phone leaves the snapshot's phones; a phone not listed answers 404. `dropped` keeps the calls.
     f.dropped = []
