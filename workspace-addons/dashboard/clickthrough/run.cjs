@@ -759,8 +759,9 @@ const RUN_END_MS = 13 * 60000 + 30000;
 /** A second try that would get less than this is not started (a fresh server alone takes about 15 seconds). */
 const MIN_RETRY_MS = 45000;
 /** The first round runs on this many seeded servers at once, each with its own throw-away home and browser context
- *  (ORCH-1402: one after the other the suite took 14m45s of the job's 15), and its own Node process (lane.cjs). Each click-through already passes alone on
- *  a fresh server (the second try), so none needs another one's leftovers. CLICKTHROUGH_LANES=1 runs them in a row.
+ *  (ORCH-1402: one after the other the suite took 14m45s of the job's 15), and its own Node process (lane.cjs).
+ *  Each click-through already passes alone on a fresh server (the second try), so none needs another one's leftovers.
+ *  CLICKTHROUGH_LANES=1 runs them in a row.
  *  On GitHub's Linux machine with 4 processors it is 3: with 2, part 2/2 ran into the job's 15 minutes (ORCH-5900). */
 const lanesFor = (env = process.env, cpus = os.availableParallelism(), platform = process.platform) =>
   Math.max(1, Number(env.CLICKTHROUGH_LANES) || (env.GITHUB_ACTIONS && platform === 'linux' && cpus >= 4 ? 3 : 2));
