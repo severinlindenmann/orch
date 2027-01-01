@@ -63,8 +63,8 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The device API is used by the phone app (no `Origin` header) and by the relay's own browser page (ORCH-1197).
-/// A request a web page on any other site makes is refused before it reaches a handler: it cannot use up or
-/// redeem an invitation, and a device token sent from there does nothing. No CORS headers are ever sent.
+/// A request a web page on any other site makes is refused before it reaches a handler: it cannot start
+/// a sign-in or use up its code, and a device token sent from there does nothing. No CORS headers are ever sent.
 pub async fn same_origin_only(
     State(app): State<AppState>,
     req: axum::extract::Request,

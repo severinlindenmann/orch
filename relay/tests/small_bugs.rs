@@ -74,9 +74,9 @@ async fn a_bad_phone_cursor_is_refused() {
     }
 }
 
-/// 9: when the pairing cannot be finished, the code is not spent (the phone can try again).
+/// 9: a sign-in that cannot be finished leaves no half-made phone; its code is spent, a new sign-in works.
 #[tokio::test]
-async fn a_pairing_that_fails_leaves_the_code_usable() {
+async fn a_sign_in_that_fails_leaves_no_phone_and_a_new_one_works() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let code = t.phone_code(&[&a.id], "P").await;
@@ -87,15 +87,24 @@ async fn a_pairing_that_fails_leaves_the_code_usable() {
         .unwrap()
         .execute_batch("CREATE TRIGGER no_room BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END")
         .unwrap();
-    let pair = || async { t.phone_signin(&code, json!({})).await.0 };
-    assert_eq!(pair().await, 500);
+    assert_eq!(t.phone_signin(&code, json!({})).await.0, 500);
+    let phones: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM phones", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(phones, 0, "no half-made phone");
     t.app
         .db
         .lock()
         .unwrap()
         .execute_batch("DROP TRIGGER no_room")
         .unwrap();
-    assert_eq!(pair().await, 201, "the code still works");
+    assert_eq!(t.phone_signin(&code, json!({})).await.0, 400, "spent");
+    let again = t.phone_code(&[&a.id], "P").await;
+    assert_eq!(t.phone_signin(&again, json!({})).await.0, 201);
 }
 
 /// 10: the same answer sent again by the same phone without a client_id is a duplicate, not 409.

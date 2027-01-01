@@ -54,7 +54,7 @@ async fn setup() -> Setup {
         .await;
     assert_eq!(s, 201, "{v}");
     let pk = sk(42);
-    let code = t.phone_code(&[&ws.id], "P").await;
+    let code = t.phone_code(&[&ws.id], "Test iPhone").await;
     let (s, v) = t
         .phone_signin(
             &code,
