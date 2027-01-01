@@ -14,7 +14,7 @@ enum NotificationAccess: Equatable {
 }
 
 enum SignOutWording {
-    static let base = "Disconnect this phone? You will need a new invitation to connect again."
+    static let base = "Disconnect this phone? To connect again, sign in with your relay account."
     /// Items not yet stored by the relay are lost on sign-out.
     static func text(for items: [OutboxItem]) -> String {
         let n = notSent(items)
@@ -245,7 +245,7 @@ enum SettingsRules {
     static func workspaces(_ count: Int) -> String { count == 0 ? "No workspaces" : count == 1 ? "1 workspace" : "\(count) workspaces" }
     /// "All online", "8 online · Home not reachable", "6 online · 3 not reachable"; without a connection the phone does not know.
     static func workspacesLine(_ all: [(name: String, status: WorkspaceStatus)]) -> String {
-        guard !all.isEmpty else { return "Add one with an invitation" }
+        guard !all.isEmpty else { return "Your relay admin adds them" }
         if all.contains(where: { $0.status == .offline }) { return WorkspaceStatus.offline.text() }
         let away = all.filter { !$0.status.isOnline }, online = all.count - away.count
         guard !away.isEmpty else { return all.count == 1 ? "Online" : "All online" }

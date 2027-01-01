@@ -34,7 +34,7 @@ GROUPS = {
     "workspace": "Workspaces",
     "helper": "Helpers",
 }
-FIRST = 2  # with nothing typed: the first two of each group, so all five show at once
+FIRST = 2  # with nothing typed: the first two of each group, so all four show at once
 MAX_GROUP = 8  # with words typed: at most this many per group
 MAX_MENTIONS = 8  # mentions on one message
 NAME_MAX = 80
@@ -170,7 +170,7 @@ def does(item: dict) -> str:
 
 
 def candidates(root: Path, q: str = "", purpose: str = "at", by: str | None = None) -> dict:
-    """The list: {groups: [{kind, name, items}]}. purpose "at" lists all five groups, "work" tickets and spaces
+    """The list: {groups: [{kind, name, items}]}. purpose "at" lists all four groups, "work" tickets and spaces
     only. Nothing typed: the first two of each group ("work": eight); words: every group searched (label and
     line), at most eight each."""
     if purpose not in ("at", "work"):

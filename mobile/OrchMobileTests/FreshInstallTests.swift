@@ -204,6 +204,6 @@ final class FreshInstallTests: XCTestCase {
         Keychain.save(creds)
         XCTAssertEqual(model(d).phase, .ready)
         XCTAssertNotNil(Keychain.load())
-        XCTAssertEqual(RelayError.unauthorized.localizedDescription, "This phone was signed out. Open the invitation you were sent to connect again.")
+        XCTAssertEqual(RelayError.unauthorized.localizedDescription, "This phone was signed out. Sign in again with your relay account.")
     }
 }

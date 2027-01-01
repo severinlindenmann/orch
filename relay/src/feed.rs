@@ -742,7 +742,7 @@ fn check_device_sig(c: &Connection, pid: &str, m: &Value, env: Option<&Value>) -
         return Err(err(
             StatusCode::FORBIDDEN,
             "no_key",
-            "This device has no signing key. Pair it again to answer, decide or mark as read.",
+            "This device has no signing key. Sign in on it again to answer, decide or mark as read.",
         ));
     };
     let bad = || {

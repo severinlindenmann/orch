@@ -273,7 +273,7 @@ function terminalTypingCard(settings) {
 function peoplePanel(settings) {
   const list = settings.people_list || {state:'off', people:[]};
   if (list.state === 'broken') return [h('div', {className:'card'}, h('div', {className:'card-row', 'data-key':'settings-people'},
-    h('div', {className:'grow'}, settingsText('h3', {}, 'The list of phones can’t be read'), settingsText('p', {className:'meta'}, 'No phone is let in until it is repaired. Move the file .orch/local/people.json away.'))))];
+    h('div', {className:'grow'}, settingsText('h3', {}, 'The list of phones can’t be read'), settingsText('p', {className:'meta'}, 'No phone is let in until it is repaired. Move the file .orch/local/people.json away, then cut off lost phones again.'))))];
   const me = clean(array(list.people)[0]?.name || state.people?.me || '');
   const owner = h('div', {className:'stack', 'data-key':'settings-people'}, h('div', {className:'card'}, h('div', {className:'card-row', 'data-key':'settings-people-owner'},
     me ? h('span', {className:'avatar', 'aria-hidden':'true'}, me[0].toUpperCase()) : null,

@@ -315,7 +315,7 @@ final class AppModel {
     var showsLoadingPlaceholder: Bool { !hasLoaded && !restoredFromSnapshot }
     static let installedMarkerKey = "installedMarker"
     static let credentialsUnavailableMessage = "orch can't read this phone's sign-in right now. Unlock your iPhone, then open orch again."
-    static let credentialsNotSavedMessage = "This iPhone couldn't save its sign-in, so setup did not finish. Restart your iPhone, then open a new invitation."
+    static let credentialsNotSavedMessage = "This iPhone couldn't save its sign-in, so setup did not finish. Restart your iPhone, then sign in again."
     static let pairAgainMessage = "This phone needs to sign in again with your relay account."
 
     init(useMock: Bool = AppModel.configuredMock, session: URLSession = .shared,

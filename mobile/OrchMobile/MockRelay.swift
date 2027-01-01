@@ -378,7 +378,7 @@ actor MockRelay: RelayAPI {
         let msg = JSONValue.object(m)
         // the relay's check (relay feed.rs check_device_sig): the key from the pairing, the signature, the same message
         guard let key = PhoneKey.current() else {
-            throw RelayError.api(status: 403, code: "no_key", message: "This device has no signing key. Pair it again to answer, decide or mark as read.")
+            throw RelayError.api(status: 403, code: "no_key", message: "This device has no signing key. Sign in on it again to answer, decide or mark as read.")
         }
         let pub = [UInt8](key.publicKey.rawRepresentation)
         guard let envAny = try? JSONSerialization.jsonObject(with: Data(env.canonical.utf8)),

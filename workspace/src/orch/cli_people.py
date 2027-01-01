@@ -42,7 +42,10 @@ def _out(args, data, text: str) -> None:
 
 def _list_text(v: dict) -> str:
     if v["state"] == "broken":
-        return "The list of cut off phones is damaged. Move the file .orch/local/people.json away."
+        return (
+            "The list of cut off phones is damaged. Move the file .orch/local/people.json away, "
+            "then cut off lost phones again."
+        )
     rows = [f"Owner: {p['name']}" for p in v["people"]] or ["Only you work here. You are the owner."]
     for ph in v.get("phones") or []:
         if ph["cut"]:

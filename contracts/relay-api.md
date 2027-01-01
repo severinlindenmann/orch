@@ -528,7 +528,7 @@ rule at runtime (no one deletes anything by hand):
   Its entry stays, and a new sign-in on the Mac brings the same device id back.
 - **Phone or browser removed**: its row and mutes go (as the admin's Remove does). Its token gets `401`; its
   person signs in on it again. A send to it is refused `403 not_allowed`, naming it:
-  `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
+  `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Its person signs in on it again …`
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
 - **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. A call

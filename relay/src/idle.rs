@@ -289,13 +289,8 @@ pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
             .flatten()
             .is_some();
         return if paired && dropped {
-            let again = if w == "browser" {
-                "let its person sign in again"
-            } else {
-                "pair it again with a new code"
-            };
             format!(
-                "The {w} \"{name}\" ({pid}) is not paired with {from}: {from} was taken off its list. In the relay admin, open Phones and browsers, remove this {w} and {again}, then run `orch relay refresh`."
+                "The {w} \"{name}\" ({pid}) is not paired with {from}: {from} was taken off its list. In the relay admin, open Phones and browsers, remove this {w} and let its person sign in again, then run `orch relay refresh`."
             )
         } else if paired {
             // a device reaches what its person may: the admin gives access on People, there is no list to tick
@@ -304,7 +299,7 @@ pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
             )
         } else {
             format!(
-                "The {w} \"{name}\" ({pid}) is signed out, so it gets nothing. Pair it again (relay admin > Phones), then run `orch relay refresh`."
+                "The {w} \"{name}\" ({pid}) is signed out, so it gets nothing. Its person signs in on it again, then run `orch relay refresh`."
             )
         };
     }
@@ -326,7 +321,7 @@ pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
                 "in the relay admin".into()
             };
             format!(
-                "The {w} \"{name}\" ({pid}) was removed {how}, so nothing is kept for it. Its person signs in again in the orch app, then run `orch relay refresh`."
+                "The {w} \"{name}\" ({pid}) was removed {how}, so nothing is kept for it. Its person signs in on it again, then run `orch relay refresh`."
             )
         }
         None => format!(

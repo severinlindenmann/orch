@@ -47,6 +47,11 @@ NOT_HERE = (
 BROWSER_ENV = "ORCH_BROWSER_PERSON"
 
 
+DAMAGED = (
+    "The people list is damaged. Move the file .orch/local/people.json away, then cut off lost phones again."
+)
+
+
 class Broken(Refused):
     """The people file is there but can't be read or is not in the expected form (fail closed)."""
 
@@ -113,7 +118,7 @@ def load(root: Path) -> dict | None:
     hit = _CACHE.get(str(p))
     if hit and hit[0] == key:
         if hit[1] is None:
-            raise Broken("The people list is damaged. Move the file .orch/local/people.json away.")
+            raise Broken(DAMAGED)
         return json.loads(json.dumps(hit[1]))
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
@@ -122,7 +127,7 @@ def load(root: Path) -> dict | None:
     good = doc if _valid(doc) else None
     _CACHE[str(p)] = (key, good)
     if good is None:
-        raise Broken("The people list is damaged. Move the file .orch/local/people.json away.")
+        raise Broken(DAMAGED)
     return json.loads(json.dumps(good))
 
 

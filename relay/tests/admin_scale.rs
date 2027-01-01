@@ -67,7 +67,7 @@ async fn seed() -> Seeded {
                 .collect();
             let (token, last) = match k % 3 {
                 0 => (Some("h"), Some(now)),
-                1 => (None, None),
+                1 => (None, Some(now)), // signed out today
                 _ => (Some("h"), Some(now - 10 * 86400)),
             };
             let person = (k % 5 != 0).then(|| format!("rp_{:016x}", k * 31 % PEOPLE));
@@ -361,7 +361,7 @@ async fn phones_come_a_page_at_a_time_with_filters_and_search() {
         .unwrap();
     assert!(p0["person"].is_null() && p0["person_name"].is_null());
 
-    for (state, want) in [("online", 0), ("waiting", 1), ("away", 2)] {
+    for (state, want) in [("online", 0), ("away", 2)] {
         let mut offset = 0;
         let mut n = 0;
         loop {
