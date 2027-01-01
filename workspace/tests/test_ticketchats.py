@@ -258,10 +258,10 @@ def test_a_finished_ticket_asks_nothing_in_chat(proj):
 
 
 def test_a_parked_ticket_asks_nothing_in_chat_until_it_comes_back(proj):
-    """ORCH-2431: a ticket that waits on a time asks nothing now; its question shows, without Needs you."""
+    """ORCH-2431: a ticket put off with Later asks nothing now; its question shows, without Needs you."""
     tid = _ticket(proj, "Later: companion")
     tickets.ask(proj, tid, "Which menu?", ["A", "B"], "A", AGENT)
-    tickets.wait(proj, tid, "2999-01-01T09:00:00Z", None, YOU)
+    tickets.wait(proj, tid, None, "external:Not now", YOU)  # what Later writes (ORCH-7022)
     (row,) = ticketchats.chats(proj)
     assert row["open_questions"] == 0 and row["last"]["text"] == "Which menu?"
     tickets.wait(proj, tid, None, None, YOU, clear=True)

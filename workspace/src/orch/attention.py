@@ -15,7 +15,8 @@ module.
 What waits (ORCH-5059, three groups the Review list is ordered by, facts only, no AI call): Work waits, Look
 at the result, Can wait. A result to look at is its own group. Any other card is "Work waits" when work
 stopped, when orch itself holds something on it (a release), when another ticket waits on its ticket
-(`orch wait <id> --on ticket:<this>`), or when its ticket still has an open step. Everything else can wait:
+(`orch wait <id> --on ticket:<this>`), or when its ticket still has an open step and does not wait for a
+time. Everything else can wait: a question on a ticket that waits for a time (ORCH-7022),
 a question on a ticket with nothing left to do, a new request that starts no work yet.
 
 `week(root)` counts, for the last 7 days, what tells whether quick answers were too quick: answers taken
@@ -136,11 +137,20 @@ def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None
     others = [k for k in waited_by or [] if isinstance(k, str) and k]
     if others:
         return out("work", f"holds {others[0]}" if len(others) == 1 else f"holds {len(others)} tickets")
+    if _waits_for_a_time(ticket):  # ORCH-7022: its work goes on at that time, not at the answer
+        return out("can_wait")
     steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict)]
     if any(not c.get("done") and not c.get("wont_do") for c in steps):
         pr = _open_pr(ticket)
         return out("work", f"holds {pr}" if pr else "holds a task")
     return out("can_wait")
+
+
+def _waits_for_a_time(ticket: dict) -> bool:
+    w = ticket.get("waiting_on")
+    if ticket.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") != "time":
+        return False
+    return str(w.get("until") or "") >= datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _open_pr(ticket: dict) -> str:
