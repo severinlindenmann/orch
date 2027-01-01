@@ -364,8 +364,12 @@ def scope(root: Path, phone: str) -> set[str] | None:
         doc = people.load(root)
     except people.Broken:
         return {phone}  # fail closed: only this phone's own drops
-    if doc is None:
+    if people.owner_phone(doc, phone, root):
         return None
+    if (theirs := people.relay_phones_of(root, doc, phone)) is not None:
+        return set(theirs)  # the relay says this phone is a member's: only that person's own drops
+    if doc is None:
+        return {phone}  # not the owner's after all: fail closed
     d = people._device(doc, phone)
     pid = (d or {}).get("person")
     owner = people.owner(doc)

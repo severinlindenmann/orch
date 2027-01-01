@@ -159,9 +159,24 @@ fn origin_of(u: &str) -> Option<String> {
     if u.starts_with(crate::mac::CALLBACK_SCHEME) {
         return Some(crate::mac::CALLBACK_SCHEME.to_string());
     }
+    if u.starts_with(crate::phonesignin::CALLBACK) {
+        return Some(crate::phonesignin::CALLBACK_SCHEME.to_string());
+    }
     url::Url::parse(u)
         .ok()
         .map(|u| u.origin().ascii_serialization())
+}
+
+/// The device name of a phone's sign-in flow (ORCH-6954), or None for any other flow.
+fn phone_flow(c: &Connection, f: &Flow) -> Option<String> {
+    if f.workspace != crate::phonesignin::PHONE_FLOW {
+        return None;
+    }
+    c.query_row("SELECT name FROM phone_flows WHERE flow=?1", [&f.id], |r| {
+        r.get(0)
+    })
+    .ok()
+    .or_else(|| Some("this phone".into()))
 }
 
 /// The device name of a Mac's sign-in flow (ORCH-4450), or None for any other flow.
@@ -281,9 +296,10 @@ fn start_page(
     status: StatusCode,
 ) -> Response {
     let mac = mac_flow(c, f);
+    let phone = phone_flow(c, f);
     let ws = if f.workspace == crate::webapp::APP_FLOW {
         "the orch web app".to_string()
-    } else if mac.is_some() {
+    } else if mac.is_some() || phone.is_some() {
         String::new()
     } else {
         store::ws_name(c, &f.workspace).unwrap_or_else(|| "your workspace".into())
@@ -316,6 +332,11 @@ fn start_page(
         format!("<p class=\"meta door-center\">or</p>{providers}")
     };
     let lead = match &mac {
+        // ORCH-6954: say plainly that a new phone gets in; the name is the phone's own word
+        None if phone.is_some() => format!(
+            "<p class=\"door-text\">Sign in to add the phone <strong>{}</strong>. It can then answer for you in your workspaces.</p>",
+            esc(phone.as_deref().unwrap_or_default())
+        ),
         // ORCH-4450: Companion's own sign-in window; it goes back to Companion, not to a web address
         Some(name) => format!(
             "<p class=\"door-text\">Sign in to use <strong>{}</strong> with orch. Then you go back to orch Companion.</p>",
@@ -418,6 +439,7 @@ async fn flow_page(
 fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
     if f.workspace == crate::webapp::APP_FLOW
         || f.workspace == crate::mac::MAC_FLOW
+        || f.workspace == crate::phonesignin::PHONE_FLOW
         || f.step == "code"
     {
         return None;
@@ -871,8 +893,9 @@ async fn oidc_back(
         );
     };
     let amr = vec![format!("oidc:{}", p.id)];
-    // a Mac always needs the relay's own code after an outside account (ORCH-4450)
-    let is_mac = fl.workspace == crate::mac::MAC_FLOW;
+    // a Mac or a phone always needs the relay's own code after an outside account (ORCH-4450)
+    let is_mac =
+        fl.workspace == crate::mac::MAC_FLOW || fl.workspace == crate::phonesignin::PHONE_FLOW;
     if p.second_factor && !is_mac {
         return done(&c, &fl, &person, &amr, &h);
     }

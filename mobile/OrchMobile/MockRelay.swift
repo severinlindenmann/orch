@@ -761,6 +761,17 @@ actor MockRelay: RelayAPI {
         return PairResponse(phoneId: "ph_iphone0001", token: "orn_mock", workspaces: [
             WorkspaceRef(id: Self.pilatus, name: "Pilatus Workspace"), WorkspaceRef(id: Self.reports, name: "Reports")])
     }
+    private var signInState = ""
+    func signInStart(challenge: String, state: String, name: String) async throws -> URL {
+        signInState = state
+        return URL(string: "https://relay.severin.io/signin/sf_mock")!
+    }
+    /// What the relay's page sends the app back to, for the mock and its tests.
+    func signInBack() -> URL { URL(string: "orch://signin/back?code=sc_mock&state=\(signInState)")! }
+    func signInToken(code: String, verifier: String, publicKey: String?) async throws -> PairResponse {
+        guard code == "sc_mock" else { throw RelayError.api(status: 400, code: "invalid_grant", message: "This sign-in has ended.") }
+        return try await pair(code: "pc_mock", name: "iPhone", publicKey: publicKey)
+    }
     func registerPush(apnsToken: String, sandbox: Bool) async throws { try await check() }
 
     func workspaces() async throws -> [Workspace] {

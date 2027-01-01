@@ -972,7 +972,8 @@ def flow_h(e):
     n.tick(P)
     n.tick(P)
     ended = [g for g in grants() if g.get("taken_back_at")]
-    check(len(ended) == 1 and ended[0]["id"] == live[0]["id"] and ended[0]["taken_back_by"] == "human:Personal iPhone",
+    check(len(ended) == 1 and ended[0]["id"] == live[0]["id"] and ended[0]["taken_back_by"] == live[0]["created_by"]
+          and ended[0]["taken_back_by"].startswith("human:relay.rp_"),  # the relay says whose phone it is (ORCH-6954)
           f"the phone did not hear the Take back (by the phone's own person): {ended}; Personal's list: "
           f"{e.orch(P, 'relay', 'always', '--all')[1][-300:]}")
     rc, out, _ = e.orch(P, "relay", "always")

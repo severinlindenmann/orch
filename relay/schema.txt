@@ -357,6 +357,8 @@ phone_client_ids.msg_id
 phone_client_ids.phone
 phone_drops.phone
 phone_drops.ws
+phone_flows.flow
+phone_flows.name
 phone_group_mutes.grp
 phone_group_mutes.host
 phone_group_mutes.phone
@@ -387,6 +389,7 @@ phones.person_id
 phones.sandbox
 phones.sign_key
 phones.sign_key_at
+phones.signed_in_gen
 phones.token_hash
 phones.web_push
 phones.workspaces

@@ -1147,6 +1147,37 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             relay.send_question(root, t, q)
 
 
+def _first_refusal(root: Path, asked: dict | None, phone: str, mid: str) -> bool:
+    """True the first time `phone` is refused on this question (any review round of a ticket counts as one).
+    A question goes to every phone, the refused one too, so it is asked again once per phone at most."""
+
+    def same(rec) -> bool:
+        return (
+            isinstance(rec, dict)
+            and rec.get("ticket") == asked.get("ticket")
+            and bool(rec.get("review")) == bool(asked.get("review"))
+            and (bool(asked.get("review")) or rec.get("question_id") == asked.get("question_id"))
+        )
+
+    def edit(sent) -> bool:
+        if any(same(rec) and phone in (rec.get("refused") or []) for rec in sent.values()):
+            return False
+        if isinstance(rec := sent.get(mid), dict):
+            rec["refused"] = [*(rec.get("refused") or []), phone]
+        return True
+
+    return isinstance(asked, dict) and _asked_edit(root, edit)
+
+
+def _open(root: Path, asked: dict | None) -> bool:
+    try:
+        t = tickets.load(root, str((asked or {}).get("ticket")))
+        q = next(x for x in t["questions"] if x.get("id") == (asked or {}).get("question_id"))
+    except (Refused, StopIteration, ValueError, KeyError, TypeError, OSError):
+        return False
+    return q.get("answer") is None
+
+
 def _people_check(root: Path, msg: dict, action: str):
     """The people check for a message from a phone (who_sent): (person, device), None when the list is off
     (nothing changes), or raises people.PhoneRefused (noted, never applied)."""
@@ -1169,9 +1200,15 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
         try:
             who = _people_check(root, msg, action)
         except people.PhoneRefused as e:
-            _ask_again(root, asked, str(msg.get("reply_to") or ""))
+            # only when another paired phone may do it (ORCH-6954): sent back to the refused phone alone, the
+            # question came back unanswered for ever
+            frm, mid = str(msg.get("from", "")), str(msg.get("reply_to") or "")
+            if people.someone_else_may(root, frm, action) and _first_refusal(root, asked, frm, mid):
+                _ask_again(root, asked, mid)
             return f"refused: {e}", None
-        if who is not None and action == "allow":
+        # a relay person's phone is remembered for every answer, to check what takes effect later. Only while
+        # the question is open: a late second answer never replaces the record of the one that counts
+        if who is not None and (action == "allow" or who[0].startswith("relay.")) and _open(root, asked):
             people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
         with people.acting(who), tickets.answered_on(_device_name(root, msg)):
             return _apply_answer_checked(root, msg, final)
