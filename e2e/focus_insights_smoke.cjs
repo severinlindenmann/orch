@@ -18,7 +18,7 @@
 //   node e2e/focus_insights_smoke.cjs --part focus-1   the first half of the Focus click-through (focus-2: the second)
 // AXE_CORE_JS=<axe.min.js>: the Focus click-through also runs axe-core and fails on a serious or critical finding.
 // Side by side (ORCH-6997): the pages part runs the screens and UX checks beside the dashboard tests, and a Focus part
-// runs the widths of a step in two lanes. SMOKE_LANES=1: one after the other (a computer that runs all parts at once).
+// runs the click-through in two processes, each with half the widths (own dashboard server and browser). SMOKE_LANES=1: one after the other (a computer that runs all parts at once).
 // SMOKE_BUDGET_S=<seconds>: stop with the page, test or click-through step that was running when the time is up, before
 // the CI job's own limit cancels it without a word (a cancelled job gives develop no verdict).
 'use strict';
@@ -28,6 +28,7 @@ const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { SCREENS, startExtra, playwright } = require('./focus_insights_shots.cjs');
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
+const { laneWidths } = require('./focus_d/clickthrough.cjs');
 
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
@@ -46,8 +47,9 @@ const LANES = Number(process.env.SMOKE_LANES || 2);
 // The time guard: what runs now (a screen, a test file, a click-through step through SMOKE_PROGRESS), one entry per
 // lane, and the children to stop when the time is up.
 const started = Date.now();
-const progressFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-progress-')), 'now.txt');
-process.on('exit', () => fs.rmSync(path.dirname(progressFile), { recursive: true, force: true }));
+const progressDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-progress-')); // one file per lane
+const progressFile = lane => path.join(progressDir, `${lane}.txt`);
+process.on('exit', () => fs.rmSync(progressDir, { recursive: true, force: true }));
 const now = new Map(); // lane -> what it runs
 const children = new Map(); // child -> the output it holds back
 let stopServers = () => {}; // the screens' fixture servers, while they run in this process
@@ -56,7 +58,7 @@ const running = () => [...now.values()].join('; and in ') || 'starting';
 if (budget > 0) {
   setTimeout(() => {
     let step = '';
-    try { step = fs.readFileSync(progressFile, 'utf8').trim(); } catch { /* the child wrote none */ }
+    try { step = fs.readdirSync(progressDir).map(f => fs.readFileSync(path.join(progressDir, f), 'utf8').trim()).join('; and at '); } catch { /* the children wrote none */ }
     // the child's whole process group: its fixture servers and its browser too, not only the node script
     // (Chromium ends by itself when its control pipe closes with the process that started it)
     for (const [child, held] of children) {
@@ -70,17 +72,17 @@ if (budget > 0) {
 }
 const at = (what, lane = 'main') => {
   now.set(lane, what);
-  if (lane === 'main') try { fs.rmSync(progressFile, { force: true }); } catch { /* only a hint */ }
+  try { fs.rmSync(progressFile(lane), { force: true }); } catch { /* only a hint */ }
 };
 const elapsed = () => `${Math.round((Date.now() - started) / 1000)} s`;
 
 /** Runs a node script with the job's output; resolves to its exit code. `whole`: its output is held back and written
  *  in one piece when it ends, so two lanes do not mix their lines. */
-function run(args, env, whole = false) {
+function run(args, env, whole = false, lane = 'main') {
   return new Promise(resolve => {
     const held = [];
     // a process group of its own (detached), so the time guard can stop everything it started
-    const child = spawn(process.execPath, args, { stdio: whole ? ['ignore', 'pipe', 'pipe'] : 'inherit', detached: process.platform !== 'win32', env: { ...process.env, SMOKE_PROGRESS: progressFile, ...env } });
+    const child = spawn(process.execPath, args, { stdio: whole ? ['ignore', 'pipe', 'pipe'] : 'inherit', detached: process.platform !== 'win32', env: { ...process.env, SMOKE_PROGRESS: progressFile(lane), ...env } });
     children.set(child, held);
     for (const out of [child.stdout, child.stderr]) if (out) out.on('data', d => held.push(d));
     child.on(whole ? 'close' : 'exit', code => {
@@ -154,15 +156,20 @@ async function screens() {
   return true;
 }
 
-// The click-through of the new Focus (draft D, e2e/focus_d): every ready step at 1280, 1920 and 390; `shard` = k/n.
+// The click-through of the new Focus (draft D, e2e/focus_d): every ready step at every width; `shard` = k/n. One
+// process per lane: the steps keep the stand-in server's state in the process, so lanes cannot share one.
 async function focus(shard) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'focus-d-'));
-  at(`Focus click-through${shard ? ` part ${shard}` : ''}`);
   // AXE_CORE_JS (CI sets it): axe-core on every step and width too, a serious or critical finding fails (#2420)
   const axe = process.env.AXE_CORE_JS ? ['--axe', process.env.AXE_CORE_JS] : [];
-  const code = await run([path.join(__dirname, 'focus_d', 'clickthrough.cjs'), '--out', out, ...(shard ? ['--shard', shard] : []), '--lanes', String(LANES), ...axe]);
+  const lanes = laneWidths(LANES);
+  const codes = await Promise.all(lanes.map((widths, l) => {
+    const lane = lanes.length > 1 ? `lane-${l + 1}` : 'main';
+    at(`Focus click-through${shard ? ` part ${shard}` : ''} at ${widths.join(' and ')} px`, lane);
+    return run([path.join(__dirname, 'focus_d', 'clickthrough.cjs'), '--out', path.join(out, lane), ...(shard ? ['--shard', shard] : []), '--widths', widths.join(','), ...axe], {}, lanes.length > 1, lane);
+  }));
   fs.rmSync(out, { recursive: true, force: true });
-  return code === 0;
+  return codes.every(code => code === 0);
 }
 
 // The dashboard tests (node --test files). They find Playwright through PW_DIR: the global install of the job.
@@ -172,7 +179,7 @@ async function dashboard(whole) {
   const failed = [];
   for (const name of DASH_TESTS) {
     at(`dashboard test e2e/${name}.cjs`, 'dashboard');
-    if (await run(['--test', path.join(__dirname, name + '.cjs')], { PW_DIR, SHOTS_DIR: path.join(shots, name) }, whole) !== 0) failed.push(name);
+    if (await run(['--test', path.join(__dirname, name + '.cjs')], { PW_DIR, SHOTS_DIR: path.join(shots, name) }, whole, 'dashboard') !== 0) failed.push(name);
   }
   now.delete('dashboard');
   fs.rmSync(shots, { recursive: true, force: true });

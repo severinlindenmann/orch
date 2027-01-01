@@ -6,8 +6,8 @@
 //   node e2e/focus_d/clickthrough.cjs --only 1,2,9               only these step numbers
 //   node e2e/focus_d/clickthrough.cjs --shard 2/2                every second ready step, starting with the second (CI
 //                                                                runs the parts in jobs of their own, ORCH-1654)
-//   node e2e/focus_d/clickthrough.cjs --lanes 2                  the widths of a step side by side in 2 lanes, each with
-//                                                                its own dashboard server and browser (ORCH-6997)
+//   node e2e/focus_d/clickthrough.cjs --widths 1920,390          only these widths (CI runs two such processes side by
+//                                                                side, ORCH-6997)
 //   node e2e/focus_d/clickthrough.cjs --only 18 --video          also a recording of each step: <out>/<picture>-<width>.webm
 //   node e2e/focus_d/clickthrough.cjs --list                     print the click-through, no browser
 //   node e2e/focus_d/clickthrough.cjs --write-md                 write e2e/focus_d/CLICKTHROUGH.md from the steps
@@ -39,7 +39,7 @@ const FILLED = () => [...document.querySelectorAll('.btn.primary')].filter(b => 
 }).map(b => `"${(b.getAttribute('aria-label') || b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`);
 
 function args(argv) {
-  const o = { target: 'dashboard', out: path.join(os.tmpdir(), 'focus-d-clickthrough'), repo: REPO, only: null, lanes: 1 };
+  const o = { target: 'dashboard', out: path.join(os.tmpdir(), 'focus-d-clickthrough'), repo: REPO, only: null, sizes: SIZES };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--list') o.list = true;
@@ -54,9 +54,10 @@ function args(argv) {
       o.shard = [+m[1], +m[2]];
     }
     else if (a === '--video') o.video = true;
-    else if (a === '--lanes') {
-      o.lanes = Number(argv[++i]);
-      if (!Number.isInteger(o.lanes) || o.lanes < 1) throw new Error('--lanes is a number from 1 up, such as 2');
+    else if (a === '--widths') {
+      const want = String(argv[++i]).split(',').map(Number);
+      if (!want.every(w => SIZES.some(([x]) => x === w))) throw new Error(`--widths takes some of ${SIZES.map(([w]) => w).join(',')}`);
+      o.sizes = SIZES.filter(([w]) => want.includes(w));
     }
     else if (a === '--axe') o.axe = argv[i + 1] && !argv[i + 1].startsWith('--') ? path.resolve(argv[++i]) : 'find';
     else throw new Error(`unknown option ${a}`);
@@ -79,16 +80,11 @@ function pick(o) {
   return { todo, listed: steps.filter(s => todo.includes(s) || (k === 1 && !ready.includes(s))) };
 }
 
-/** Runs fn(size, lane) for every size: the sizes are dealt to the lanes in order (first half, second half), the lanes
- *  run side by side and one lane runs its sizes one after the other. Resolves to fn's answers in the order of `sizes`. */
-async function sideBySide(sizes, lanes, fn) {
-  const per = Math.ceil(sizes.length / lanes.length);
-  const out = new Array(sizes.length);
-  const done = await Promise.allSettled(lanes.map(async (lane, l) => {
-    for (let i = l * per; i < Math.min(sizes.length, (l + 1) * per); i++) out[i] = await fn(sizes[i], lane);
-  }));
-  const broke = done.find(d => d.status === 'rejected'); // only once every lane has stopped
-  if (broke) throw broke.reason;
+/** The widths dealt to `lanes` processes that run side by side, neighbours together: every width in exactly one. */
+function laneWidths(lanes) {
+  const per = Math.ceil(SIZES.length / Math.max(1, lanes));
+  const out = [];
+  for (let i = 0; i < SIZES.length; i += per) out.push(SIZES.slice(i, i + per).map(([w]) => w));
   return out;
 }
 
@@ -280,7 +276,7 @@ async function main() {
 
   if (o.axe) o.axeSrc = axeSource(o.axe);
   const { todo, listed } = pick(o);
-  const draftUrls = {};
+  const urls = {};
   const servers = [];
   if (o.target === 'draft') {
     const file = path.join(o.repo, MOCKUP);
@@ -288,34 +284,26 @@ async function main() {
       console.log(`draft D mockup not found at ${file}: nothing to picture (pass --repo with a checkout that has it)`);
       return 0;
     }
-    draftUrls.draft = 'file://' + file;
+    urls.draft = 'file://' + file;
   }
   fs.mkdirSync(o.out, { recursive: true });
   const results = [];
-  const lanes = [];
-  let profile;
+  let browser, chrome, profile;
   try {
+    if (o.target === 'dashboard' && todo.length) {
+      servers.push(await serve('workspace-addons/dashboard', 'e2e/focus_insights/dashboard_server.py', 'focus-d-dash'));
+      urls.dash = servers[0].base;
+    }
     const { chromium } = playwright();
     profile = fs.mkdtempSync(path.join(os.tmpdir(), 'focus-d-prof-'));
-    // The steps change what the server holds (pins, names, answers), so every lane has a server of its own, and a
-    // browser of its own (the clipboard is one per browser).
-    for (let l = 0; l < Math.min(o.lanes, SIZES.length); l++) {
-      const lane = { urls: { ...draftUrls } };
-      lanes.push(lane);
-      if (o.target === 'dashboard' && todo.length) {
-        const server = await serve('workspace-addons/dashboard', 'e2e/focus_insights/dashboard_server.py', 'focus-d-dash');
-        servers.push(server);
-        lane.urls.dash = server.base;
-      }
-      // a fake microphone that is always allowed (step 19 speaks into the message box with it, ORCH-696)
-      // launch() + newContext(), never a profile folder: with one macOS may show a keychain window (AGENTS.md, 20 Nov)
-      lane.chrome = await headless.launch(chromium, { headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-      lane.browser = await lane.chrome.newContext(o.video ? { recordVideo: { dir: path.join(profile, 'video'), size: { width: 1280, height: 800 } } } : {});
-      if (o.target !== 'draft') await lane.browser.addInitScript(() => {
-        const f = window.fetch;
-        window.fetch = (u, opts) => f(typeof u === 'string' && u.startsWith('/api/state') ? u.replace(/([?&])have=[^&]*&?/, '$1').replace(/[?&]$/, '') : u, opts);
-      });
-    }
+    // a fake microphone that is always allowed (step 19 speaks into the message box with it, ORCH-696)
+    // launch() + newContext(), never a profile folder: with one macOS may show a keychain window (AGENTS.md, 20 Nov)
+    chrome = await headless.launch(chromium, { headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+    browser = await chrome.newContext(o.video ? { recordVideo: { dir: path.join(profile, 'video'), size: { width: 1280, height: 800 } } } : {});
+    if (o.target !== 'draft') await browser.addInitScript(() => {
+      const f = window.fetch;
+      window.fetch = (u, opts) => f(typeof u === 'string' && u.startsWith('/api/state') ? u.replace(/([?&])have=[^&]*&?/, '$1').replace(/[?&]$/, '') : u, opts);
+    });
     for (const s of listed) {
       if (!todo.includes(s)) {
         const why = s.waits ? `waits for: ${s.waits}` : 'not in draft D, today\'s page only';
@@ -323,20 +311,19 @@ async function main() {
         console.log(`${s.n}. ${s.waits ? 'PENDING' : 'skipped'}  ${s.title} (${why})`);
         continue;
       }
-      const per = await sideBySide(SIZES, lanes, async (size, lane) => {
+      const per = [];
+      for (const size of o.sizes) {
         progress(`Focus click-through step ${s.n} "${s.title}" at ${size[0]} px`);
-        return { w: size[0], problems: await runOne(lane.browser, s, size, o, lane.urls) };
-      });
+        per.push({ w: size[0], problems: await runOne(browser, s, size, o, urls) });
+      }
       const bad = per.filter(p => p.problems.length);
       results.push({ s, state: bad.length ? 'failed' : 'passed', per });
       console.log(`${s.n}. ${bad.length ? 'FAILED ' : 'passed '}  ${s.title}`);
       for (const b of bad) console.log(`     ${b.w}: ${[...new Set(b.problems)].join(' | ')}`);
     }
   } finally {
-    for (const lane of lanes) {
-      if (lane.browser) await lane.browser.close();
-      if (lane.chrome) await lane.chrome.close();
-    }
+    if (browser) await browser.close();
+    if (chrome) await chrome.close();
     servers.forEach(x => x.stop());
     if (profile) fs.rmSync(profile, { recursive: true, force: true });
   }
@@ -345,11 +332,11 @@ async function main() {
   const lines = [`# Focus draft D click-through: ${draft ? 'draft pictures' : 'dashboard run'}`, '',
     `${count('passed')} passed, ${count('failed')} failed, ${count('pending')} pending.`, '',
     '| Step | State | Pictures |', '| --- | --- | --- |',
-    ...results.map(r => `| ${r.s.n}. ${r.s.title} | ${r.state} | ${!r.per ? '' : SIZES.map(([w]) => shot(r.s, w, draft)).join(' ')} |`)];
+    ...results.map(r => `| ${r.s.n}. ${r.s.title} | ${r.state} | ${!r.per ? '' : o.sizes.map(([w]) => shot(r.s, w, draft)).join(' ')} |`)];
   fs.writeFileSync(path.join(o.out, 'report.md'), lines.join('\n') + '\n');
   console.log(`\n${count('passed')} passed, ${count('failed')} failed, ${count('pending')} pending. Pictures and report.md in ${o.out}`);
   return count('failed') ? 1 : 0;
 }
 
-module.exports = { markdown, pick, args, sideBySide };
+module.exports = { markdown, pick, args, laneWidths };
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const DIR = path.join(__dirname, '..', '..', '..', 'e2e', 'focus_d');
 const { STEPS, AREAS, SIZES, WIDGETS } = require(path.join(DIR, 'steps.cjs'));
-const { markdown, pick, args, sideBySide } = require(path.join(DIR, 'clickthrough.cjs'));
+const { markdown, pick, args, laneWidths } = require(path.join(DIR, 'clickthrough.cjs'));
 
 test('every part the owner listed has at least one step', () => {
   for (const area of AREAS) assert.ok(STEPS.some(s => s.area === area), `no step for ${area}`);
@@ -61,25 +61,15 @@ test('--shard k/n: the parts click every ready step exactly once, evenly, and on
   for (const bad of ['0/2', '3/2', '2', 'x/y']) assert.throws(() => args(['--shard', bad]), /--shard/);
 });
 
-test('--lanes: every width once, the lanes side by side and one lane one width at a time (ORCH-6997)', async () => {
-  const sizes = SIZES.map(([w]) => w), busy = new Set();
-  let most = 0;
-  const got = await sideBySide(sizes, ['a', 'b'], async (w, lane) => {
-    assert.ok(!busy.has(lane), 'one lane runs two widths at once');
-    busy.add(lane);
-    most = Math.max(most, busy.size);
-    await new Promise(r => setTimeout(r, 10));
-    busy.delete(lane);
-    return `${lane}${w}`;
-  });
-  assert.deepEqual(got, ['a1280', 'a1440', 'b1920', 'b390']);
-  assert.equal(most, 2);
-  assert.equal(args([]).lanes, 1);
-  assert.equal(args(['--lanes', '2']).lanes, 2);
-  assert.throws(() => args(['--lanes', '0']), /--lanes/);
+test('--widths: the lanes of a Focus part cover every width once, each in a process of its own (ORCH-6997)', () => {
+  assert.deepEqual(laneWidths(2), [[1280, 1440], [1920, 390]]);
+  assert.deepEqual(laneWidths(1), [[1280, 1440, 1920, 390]]);
+  assert.deepEqual(args([]).sizes, SIZES);
+  assert.deepEqual(args(['--widths', '1920,390']).sizes, SIZES.slice(2));
+  assert.throws(() => args(['--widths', '800']), /--widths/);
   const smoke = fs.readFileSync(path.join(DIR, '..', 'focus_insights_smoke.cjs'), 'utf8');
   assert.match(smoke, /SMOKE_LANES \|\| 2\)/, 'CI runs two lanes');
-  assert.match(smoke, /'--lanes', String\(LANES\)/);
+  assert.match(smoke, /laneWidths\(LANES\)/);
 });
 
 test('CI runs every part of the page smoke, each with a time guard under its job limit (ORCH-1654)', () => {
