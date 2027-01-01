@@ -8,6 +8,10 @@ all stay; probed under a Background job), and its children inherit it. What does
 process type of an app (POSIX_SPAWN_PROC_TYPE_APP_DEFAULT), also as an exec in place (POSIX_SPAWN_SETEXEC):
 same pid, same terminal and session, priority 31, and its children inherit that.
 
+Read is a program's base priority (libproc), not the current one `ps -o pri` shows: on a busy Mac the
+current one sinks (31 to 18, a clamped 20 down to 0), into the band's numbers too (ORCH-6975). The base
+priority stays: 31 an app, 20 clamped or a launchd job, 4 the band.
+
 low(pid)    True when that process runs in the background band (macOS; False elsewhere or when unsure).
 lift_self() When this process runs in the band, become the same command again outside it (never returns then).
             A no-op anywhere else, on any failure, and the second time (ENV marks a lifted process).
@@ -22,13 +26,12 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 from orch import config, hostslots
 
-BAND_MAX = 4  # `ps -o pri` of a process in the background band; an app's is 31, launchd's default 20
+BAND_MAX = 4  # base priority of a process in the background band; an app's is 31, launchd's default 20
 ENV = "ORCH_PRIORITY_LIFTED"
 ENV_BACK = "ORCH_PRIORITY_LOWERED"
 TASKPOLICY = "/usr/sbin/taskpolicy"
@@ -37,23 +40,56 @@ _APP_DEFAULT = 0x100  # POSIX_SPAWN_PROC_TYPE_APP_DEFAULT (spawn_private.h)
 _SETEXEC = 0x40  # POSIX_SPAWN_SETEXEC
 _SETSIGDEF = 0x04  # POSIX_SPAWN_SETSIGDEF
 _SETSIGMASK = 0x08  # POSIX_SPAWN_SETSIGMASK
+_LIST_THREADS = 6  # PROC_PIDLISTTHREADS (sys/proc_info.h)
+_THREAD_INFO = 5  # PROC_PIDTHREADINFO
+_MAX_THREADS = 256
+
+
+class _ThreadInfo(ctypes.Structure):  # struct proc_threadinfo
+    _fields_ = [
+        ("pth_user_time", ctypes.c_uint64),
+        ("pth_system_time", ctypes.c_uint64),
+        ("pth_cpu_usage", ctypes.c_int32),
+        ("pth_policy", ctypes.c_int32),
+        ("pth_run_state", ctypes.c_int32),
+        ("pth_flags", ctypes.c_int32),
+        ("pth_sleep_time", ctypes.c_int32),
+        ("pth_curpri", ctypes.c_int32),
+        ("pth_priority", ctypes.c_int32),
+        ("pth_maxpriority", ctypes.c_int32),
+        ("pth_name", ctypes.c_char * 64),
+    ]
+
+
+def _libproc():
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    lib.proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    return lib
 
 
 def priority(pid: int) -> int | None:
-    """The kernel priority `ps -o pri` shows for this process; None when it cannot be read."""
+    """The highest base priority among this process's threads; None when it cannot be read (gone, or another
+    user's)."""
     if sys.platform != "darwin" or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
     try:
-        r = subprocess.run(
-            ["/bin/ps", "-o", "pri=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"},
-        )
-        return int(r.stdout.strip()) if r.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+        lib = _libproc()
+        ids = (ctypes.c_uint64 * _MAX_THREADS)()
+        n = lib.proc_pidinfo(pid, _LIST_THREADS, 0, ids, ctypes.sizeof(ids))
+        found = []
+        for tid in ids[: max(n, 0) // ctypes.sizeof(ctypes.c_uint64)]:
+            info = _ThreadInfo()
+            size = ctypes.sizeof(info)
+            if lib.proc_pidinfo(pid, _THREAD_INFO, tid, ctypes.byref(info), size) == size:
+                found.append(info.pth_priority)  # a thread that just ended is left out
+        return max(found, default=None)
+    except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
         return None
 
 

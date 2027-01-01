@@ -75,6 +75,9 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
+    ("workspace/src/orch/people.py", "relay_person"): "the relay's phone record, not a ticket (ORCH-6954)",
+    ("workspace/src/orch/people.py", "_relay_silent"): "the relay's phone record, not a ticket",
+    ("workspace/src/orch/people.py", "_relay_decides"): "a phone tie of the people list, not a ticket",
     ("workspace/src/orch/cli.py", "_who_answered"): "a question of _show's shown ticket",
     ("workspace/src/orch/startnote.py", "line_recorded"): "compares it with orch's note, shows nothing",
     ("workspace/src/orch/startnote.py", "lines_of"): "compares it with orch's note, shows nothing",
@@ -332,7 +335,7 @@ SHOWN = {
         "_answer",
     ): "shown = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
     (
-        "workspace/src/orch/releasekeeper.py",
+        "workspace/src/orch/releasedeploy.py",
         "deploy_answer",
     ): "history.acted_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
     (

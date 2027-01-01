@@ -6,6 +6,7 @@ import sys
 
 import jsonschema
 import pytest
+from orch import normalprio
 
 from orch_monitor import act, cli, loop, lower, owned, page, rules, store
 from orch_monitor.sample import Proc
@@ -408,3 +409,10 @@ def test_the_next_ticket_is_offered_when_the_first_is_slowed(env):
     ctx = targets.Ctx(sample=env["now"], now=T0, owned=store.state(env["root"])["owned"], helper_pids={10, 20})
     assert targets.busiest(ctx, {})["ticket"] == env["tid"]
     assert targets.busiest(ctx, st)["names"] == ["cargo"]
+
+
+def test_the_band_is_read_from_the_base_priority(monkeypatch):
+    """ORCH-6975: a busy program's current priority sinks into the band's numbers; the base one does not."""
+    base = {1: 4, 2: 20, 3: 31}
+    monkeypatch.setattr(normalprio, "priority", base.get)
+    assert lower._low([1, 2, 3, 9]) == {1: True, 2: False, 3: False}  # 9 has ended: left out

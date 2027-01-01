@@ -286,6 +286,10 @@ def phones_view(root: Path, doc: dict) -> list[dict]:
     for ph in out:
         d = _device(doc, ph["id"]) or {}
         ph["person"], ph["cut"] = d.get("person"), bool(d.get("cut_at"))
+        # the relay says whose it is (ORCH-6954): nothing to tie here
+        rp = _relay_decides(root, doc, ph["id"]) if ph["paired"] else None
+        if rp and rp["label"] and rp["right"]:
+            ph["relay"] = {"name": _phone_name(rp["name"], "Someone"), "right": rp["right"]}
     return out
 
 
@@ -597,11 +601,63 @@ def _device(doc: dict, phone: str) -> dict | None:
     return None
 
 
-def owner_phone(doc: dict | None, phone: str) -> bool:
-    """ORCH-3059: the phone is the owner's own: no people list (one person), or the list ties this phone,
-    not cut off, to the owner."""
+def relay_person(root: Path, phone: str) -> dict | None:
+    """Who the relay says this phone belongs to (ORCH-6954): {label: `relay.rp_...` (None when unreadable),
+    name, right: owner | member | None}. None when the relay does not say (an older relay)."""
+    from orch import personid
+
+    p = _relay_phone(root, phone)
+    if p is None or "person" not in p:
+        return None
+    rp = p["person"] if isinstance(p["person"], dict) else {}
+    right = rp.get("right")
+    return {
+        "label": personid.signin_label("relay", rp.get("id")),
+        "name": rp.get("name"),
+        "right": right if right in ("owner", "member") else None,
+    }
+
+
+def _relay_silent(root: Path, phone: str) -> bool:
+    """The relay does not say whose `phone` is: it is listed without a person, or it is not listed and no
+    listed phone has one (an older relay, or no list read yet: as before, the relay itself lets only paired
+    phones in). A phone gone from a relay that names people is not silent."""
+    p = _relay_phone(root, phone)
+    return "person" not in p if p is not None else not any("person" in x for x in _relay_phones(root))
+
+
+def _relay_decides(root: Path, doc: dict | None, phone: str) -> dict | None:
+    """The relay's person when it decides for this phone. A tie made here to someone other than the owner
+    still counts (it can only narrow what that phone may do)."""
+    tied = (_device(doc, phone) or {}).get("person") if doc else None
+    if tied and tied != (owner(doc) or {}).get("id"):
+        return None
+    return relay_person(root, phone)
+
+
+def relay_phones_of(root: Path, doc: dict | None, phone: str) -> list[str] | None:
+    """`phone` and the other paired, uncut phones of its relay person, `phone` first. None: the relay does
+    not decide for `phone`."""
+    rp = _relay_decides(root, doc, phone)
+    if rp is None:
+        return None
+    rest = []
+    for p in _relay_phones(root):
+        pid = p.get("id")
+        if pid != phone and isinstance(pid, str) and PHONE_RE.fullmatch(pid):
+            other = _relay_decides(root, doc, pid)
+            if other and other["label"] == rp["label"] and not (_device(doc or {}, pid) or {}).get("cut_at"):
+                rest.append(pid)
+    return [phone, *(rest if rp["label"] else [])]
+
+
+def owner_phone(doc: dict | None, phone: str, root: Path | None = None) -> bool:
+    """ORCH-3059: the phone is the owner's own: the relay says so, or no people list (one person), or the
+    list ties this phone, not cut off, to the owner."""
+    if root is not None and (rp := _relay_decides(root, doc, phone)) is not None:
+        return rp["right"] == "owner" and not (_device(doc or {}, phone) or {}).get("cut_at")
     if doc is None:
-        return True
+        return root is None or _relay_silent(root, phone)
     d = _device(doc, phone)
     if d is None or d.get("cut_at") or not d.get("person"):
         return False
@@ -622,19 +678,30 @@ def may(doc: dict, pid: str, *rights: str) -> bool:
 
 
 def who_sent(root: Path, phone: str, action: str, *, paired: bool = True) -> tuple[str, str] | None:
-    """The person and device for a message from `phone` that wants to do `action`. None: the list is off, so
-    nothing changes (as before). Raises PhoneRefused when the list is on (or damaged: fail closed) and the
-    phone is unknown, not paired any more, not tied, cut, its person removed, or the person lacks a right."""
+    """The person and device for a message from `phone` that wants to do `action`.
+
+    A relay that says whose phone it is decides (ORCH-6954): the person is that sign-in (`relay.rp_...`), with
+    nothing to tie here. An owner of the workspace may do everything, a member everything but allow another
+    workspace. A phone cut here stays refused.
+
+    Else the list here decides. None: it is off, so nothing changes (as before). Raises PhoneRefused when the
+    list is on (or damaged: fail closed) and the phone is unknown, not paired any more, not tied, cut, its
+    person removed, or the person lacks a right."""
     try:
         doc = load(root)
     except Broken:
         raise PhoneRefused("the people list is damaged, so no phone is let in") from None
-    if doc is None:
-        return None
+    rp = _relay_decides(root, doc, phone)
+    if doc is None and rp is None:
+        if not (isinstance(phone, str) and PHONE_RE.fullmatch(phone)) or _relay_silent(root, phone):
+            return None
+        raise PhoneRefused("this phone is not paired with this workspace any more")
     if not isinstance(phone, str) or not PHONE_RE.fullmatch(phone):
         raise PhoneRefused("not a phone")
     if not paired:
         raise PhoneRefused("this phone is not paired with this workspace any more")
+    if rp is not None:
+        return _relay_who(root, doc, phone, action, rp), phone
     d = _device(doc, phone)
     if d is None or not d.get("person"):
         raise PhoneRefused("this phone is not tied to a person yet; the owner ties it in Settings, People")
@@ -649,6 +716,34 @@ def who_sent(root: Path, phone: str, action: str, *, paired: bool = True) -> tup
     if not may(doc, p["id"], *need):
         raise PhoneRefused(f"{p['name']} may not {ACTION_WORDS[action]} here")
     return p["id"], phone
+
+
+def _relay_who(root: Path, doc: dict | None, phone: str, action: str, rp: dict) -> str:
+    from orch import personid
+
+    if (_device(doc or {}, phone) or {}).get("cut_at"):
+        raise PhoneRefused("this phone was cut off")
+    if rp["label"] is None or rp["right"] is None:
+        raise PhoneRefused("the person of this phone has no access to this workspace")
+    if action not in ACTIONS:
+        raise PhoneRefused("unknown action")
+    if action == "allow" and rp["right"] != "owner":
+        raise PhoneRefused("only an owner of this workspace may allow that")
+    personid.remember(root, rp["label"], rp["name"])
+    return rp["label"]
+
+
+def someone_else_may(root: Path, phone: str, action: str) -> bool:
+    """Another paired phone than `phone` would be let in for `action` (asking again is then of use)."""
+    for other in _relay_phones(root):
+        pid = other.get("id")
+        if isinstance(pid, str) and pid != phone and PHONE_RE.fullmatch(pid):
+            try:
+                who_sent(root, pid, action)
+                return True
+            except PhoneRefused:
+                continue
+    return False
 
 
 @contextlib.contextmanager
@@ -699,14 +794,23 @@ def refused(root: Path, limit: int = 20) -> list[dict]:
     return out
 
 
-def paired_now(root: Path, phone: str) -> bool:
-    """The phone is in the relay's last snapshot of phones paired with this workspace (refresh writes it)."""
+def _relay_phones(root: Path) -> list[dict]:
+    """The phones of the relay's last snapshot (refresh writes it); [] without one."""
     snap = Path(root) / ".agents" / "skills" / "orch-relay" / "workspaces.json"
     try:
         phones = json.loads(snap.read_text(encoding="utf-8")).get("phones") or []
     except (OSError, ValueError, AttributeError):
-        return False
-    return any(isinstance(p, dict) and p.get("id") == phone for p in phones)
+        return []
+    return [p for p in phones if isinstance(p, dict)] if isinstance(phones, list) else []
+
+
+def _relay_phone(root: Path, phone: str) -> dict | None:
+    return next((p for p in _relay_phones(root) if p.get("id") == phone), None)
+
+
+def paired_now(root: Path, phone: str) -> bool:
+    """The phone is in the relay's last snapshot of phones paired with this workspace."""
+    return _relay_phone(root, phone) is not None
 
 
 def phone_may_start(root: Path, phone: str, queued_at: str | None = None) -> bool:
@@ -714,10 +818,14 @@ def phone_may_start(root: Path, phone: str, queued_at: str | None = None) -> boo
     uncut phone of a person who may start work, and only for work queued after the phone's latest tie (tying a
     cut phone again never revives what it queued before). Never raises."""
     try:
-        if load(root) is None:
-            return True  # list off
+        doc = load(root)
+        if doc is None:
+            if _relay_silent(root, phone):
+                return True  # list off and the relay names nobody
+            if not paired_now(root, phone):
+                return False  # the relay names people and no longer lists this phone
         who_sent(root, phone, "start", paired=paired_now(root, phone))
-        d = _device(load(root), phone) or {}
+        d = _device(doc or {}, phone) or {}
         if d.get("tied_at") and not queued_at:
             return False  # no time on the queued item: it can't be shown to come after the tie (fail closed)
         # same second as the tie counts as before it (times have 1 s steps): fail closed
@@ -737,6 +845,9 @@ def phones_of_writer(root: Path, phone: str) -> list[str] | None:
         doc = load(root)
     except Broken:
         return None
+    if (mine := relay_phones_of(root, doc, phone)) is not None:
+        # narrow whenever a paired phone is not this person's; all theirs: nothing to narrow
+        return mine if {p.get("id") for p in _relay_phones(root)} - set(mine) else None
     if doc is None or len([p for p in doc["people"] if not p.get("removed_at")]) < 2:
         return None
     d = _device(doc, phone)
@@ -853,13 +964,16 @@ def ticket_may_start(root: Path, tid: str) -> tuple[bool, str | None]:
     try:
         doc = load(root)
         if doc is None:
-            return True, None
+            if _relay_silent(root, phone):
+                return True, None
+            if not paired_now(root, phone):
+                return False, "this phone is not paired with this workspace any more"
         who_sent(root, phone, "start", paired=paired_now(root, phone))
     except PhoneRefused as e:
         return False, str(e)
     except Broken:
         return False, "the people list is damaged"
-    tied = (_device(doc, phone) or {}).get("tied_at")
+    tied = (_device(doc or {}, phone) or {}).get("tied_at")
     if tied and str(t.get("created_at") or "") <= str(tied):
         # made before the phone's latest tie (cut, then tied again, maybe to someone else): never revived
         return False, "this ticket came from the phone before it was tied again"
@@ -872,11 +986,12 @@ def start_allowed(root: Path, tid: str, by: str) -> tuple[bool, str | None]:
     their Start work right; a start by orch itself (automation, a slot opening) of a ticket a phone text made
     needs that phone's person to have it, now. The person at this computer, and the list off: as before."""
     try:
-        if load(root) is None:
-            return True, None
+        off = load(root) is None
     except Broken:
         return False, "the people list is damaged"
     if isinstance(by, str) and by.startswith("human:"):
+        if off:
+            return True, None
         if person_may(root, by, "start"):
             return True, None
         return False, f"{show(root, by)} may not start work here"
@@ -920,7 +1035,8 @@ def answer_still_ok(root: Path, tid: str, qid: str, by: str, *rights: str, via: 
     if not person_may(root, by, *rights):
         return False
     pid = by[6:] if isinstance(by, str) and by.startswith("human:") else None
-    if pid is None or not _ID_RE.fullmatch(pid):
+    relay_id = pid is not None and pid.startswith("relay.rp_")
+    if pid is None or not (relay_id or _ID_RE.fullmatch(pid)):
         return True
     try:
         phone = json.loads(_answers_path(root).read_text(encoding="utf-8")).get(f"{tid}/{qid}")
@@ -928,6 +1044,18 @@ def answer_still_ok(root: Path, tid: str, qid: str, by: str, *rights: str, via: 
         phone = None
     if not phone:
         return via != "phone"  # answered at this computer: person_may decided; a phone we can't name: no
+    if relay_id:
+        if via != "phone":
+            return True  # a relay sign-in on the dashboard
+        try:
+            doc = load(root)
+        except Broken:
+            return False
+        rp = _relay_decides(root, doc, phone)
+        if not rp or rp["label"] != pid or (_device(doc or {}, phone) or {}).get("cut_at"):
+            return False
+        # an allow (decide and start) is an owner's, also at the moment it takes effect
+        return rp["right"] == "owner" if {"decide", "start"} <= set(rights) else bool(rp["right"])
     try:
         doc = load(root)
     except Broken:

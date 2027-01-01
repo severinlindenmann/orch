@@ -463,11 +463,24 @@ def deploy_rows(root: Path, now: str | None = None) -> list[dict]:
     since = _utc(dep.get("at")) or _utc(dep.get("ask_at")) or at
     late = (at - since).total_seconds() >= DEPLOY_RED_H * 3600
     saved = isinstance(dep.get("qid"), str) and bool(dep["qid"])
-    if saved and not late:
+    by, asked, unsent = dep.get("by"), _utc(dep.get("asked")), dep.get("send_error")
+    if asked:  # handed to another workspace: its own day to install, then red (ORCH-6977)
+        since, late = asked, (at - asked).total_seconds() >= DEPLOY_RED_H * 3600
+    if saved and not late and not unsent:
         return []  # the deploy card itself is the row (a question of the role ticket)
     n, what = dep["n"], _clip(dep["what"], 60)
     host, err, nxt = dep.get("host"), dep.get("ask_error"), _utc(dep.get("ask_next"))
-    if saved:
+    if by and asked:
+        text = (
+            f"Release {n}: {_clip(str(by), 40)} was asked {since:%d %b %H:%M} UTC to install the {what} "
+            "server; it does not answer with this release yet."
+        )
+    elif by and unsent:
+        text = (
+            f"Release {n} changed the {what} server; the request to {_clip(str(by), 40)} was not sent "
+            f"({_clip(str(unsent), 200)}). The release keeper tries again."
+        )
+    elif saved:
         text = (
             f"Release {n} changed the {what} server and waits since {since:%d %b %H:%M} UTC: "
             "answer its deploy card."

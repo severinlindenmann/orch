@@ -1016,7 +1016,12 @@ class StateCache:
                 if state is None:  # as above
                     return
                 gen += moved
-            self._store(self._settled(state), sig, began, addons, gen=gen)
+            if not self._store(self._settled(state), sig, began, addons, gen=gen):
+                # ORCH-6983: thrown away, yet it may hold what the newer copy still names as late. The reading it
+                # took calls for no build of its own (it ended in time), so the page would keep "still loading".
+                with self.lock:
+                    if (self.state or {}).get("late"):
+                        self.dirty = True
 
     @contextlib.contextmanager
     def clicking(self):

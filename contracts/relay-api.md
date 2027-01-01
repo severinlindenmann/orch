@@ -1353,6 +1353,26 @@ starts (`old_browser_links_end`), and only for workspaces of their old list that
 rights when tied to one). Then their token gets `401 gone`. The admin page offers "Stop all old browser links now".
 An unused invitation can no longer be paired (`410`).
 
+## A phone signs in with the relay account (ORCH-6954)
+
+A phone does not need the admin's code: its person signs in on the relay's own page, as a Mac does (relay-signin.md,
+"A Mac signs in": public client with PKCE, password, then an authenticator code typed in this sign-in; an outside
+account is followed by the relay's code step; no one-click continue). The page says that a new phone is added.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/phone/signin` | no auth. `{code_challenge, code_challenge_method: "S256", state, name}` | `201 {url, expires}`. 10 starts per address per hour, 500 open in all |
+| POST | `/v1/phone/signin/token` | no auth. `{code, code_verifier, public_key?, msg?}` (`public_key`, `msg` as at pairing) | `201 {phone_id, token, name, workspaces, msg, person: {id, name}}`. The code works once, for 60 s. `400 invalid_grant`; `403 devices_off`; `403 too_many_phones` (10 per person) |
+
+The page goes back to `orch://signin/back?code=…&state=…` only. The phone belongs to that person and reaches what the
+person may (ORCH-4504). The same `public_key` of the same person keeps its `phone_id` and ends the old token. An admin
+Reset of the person removes every phone that signed in this way (phones the admin paired stay).
+
+**Whose phone it is.** Each phone in a workspace's directory (`GET /v1/refresh`, `workspaces.phones[]`) carries
+`person: {id, name, right}`, `right` = `owner` \| `member` \| `null` on that workspace. The workspace takes this as
+who the phone is (`human:relay.rp_…`, as a dashboard sign-in through the relay): an owner's phone may do everything, a
+member's everything but allow another workspace. A tie made in the workspace to another of its people still narrows.
+
 ## A person's Mac (ORCH-4450)
 
 orch Companion on a person's Mac can be asked by the helpers of the workspaces that person **owns**: take a

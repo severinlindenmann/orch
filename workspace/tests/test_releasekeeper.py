@@ -1,6 +1,7 @@
 """The release keeper (`orch github release`, ORCH-225; was the script release-keeper.py of ORCH-79): every
 read and write of a pass simulated. The pass-level tests are the script's 52 tests, carried over."""
 
+import io
 import json
 import os
 import re
@@ -4122,3 +4123,190 @@ def test_a_failed_job_is_red_without_any_cancel_note_being_read(tmp_path, monkey
     w = world(tmp_path, runs=_red_ci_runs(), jobs=jobs)
     monkeypatch.setattr(rk.cicancel, "called_off", lambda w, job_id: None)
     assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "red"
+
+
+# ---- ORCH-6977 (#5758): another workspace installs the server releases; the keeper holds no server key
+LIVE = "7" * 40  # what the health pages name
+HEALTH = "relay=https://relay.example.com/health,publish=https://publish.example.com/health"
+
+
+def handed(tmp_path, st, pages=HEALTH, **sim):
+    """One pass with github.release_deploy_by set."""
+    sim.setdefault("heads", dict(IDLE))
+    sim.setdefault("last_release", 30)
+    st = json.loads(json.dumps(st))
+    w = rk.World(
+        None, cfg(tmp_path, deploy_by="Operations", server_health=pages), json.loads(json.dumps(sim))
+    )
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    return json.loads(json.dumps({"state": st, "did": w.did, "lines": lines}, default=str))
+
+
+def install_release(tmp_path, **sim):
+    return handed(
+        tmp_path,
+        {"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=["relay/src/main.rs"],
+        built=BUILT,
+        fetched=FETCHED,
+        **sim,
+    )
+
+
+def dep_asked_card(**kw):
+    return {"n": 31, "what": "relay", "sha": DEV, "qid": "q7", "by": "Operations", "prep": {}, **kw}
+
+
+def answered(word):
+    q = {"id": "q7", "text": "Release 31 changed the relay server.", "answer": word, "answered_by": "human:o"}
+    return {"ORCH-79": {"id": "t1", "questions": [q]}}
+
+
+def test_without_a_server_key_the_card_asks_to_hand_the_install_over(tmp_path):
+    out = install_release(tmp_path, host_problem="the deploy key is not there", health={"relay": LIVE})
+    dep = out["state"]["deploy"]
+    assert "deploy-card:relay" in out["did"] and dep["by"] == "Operations" and "host" not in dep
+    args = rk.deploy_card_args("ORCH-79", dep)
+    q = "Release 31 changed the relay server. Shall I ask the Operations workspace to install it?"
+    assert args[1] == q
+    assert [args[i + 1] for i, a in enumerate(args) if a == "--option"] == [
+        "Ask Operations now",
+        "Already deployed",
+        "Later",
+    ]
+    assert not any("ssh" in a for a in args)
+
+
+@pytest.mark.parametrize("sim", [{"same_tree": {"relay": [LIVE]}}, {"older": {LIVE: [DEV]}}])
+def test_no_card_when_the_health_page_names_this_release_or_a_newer_one(tmp_path, sim):
+    out = install_release(tmp_path, health={"relay": LIVE}, **sim)
+    assert not out["state"].get("deploy") and not any(d.startswith("deploy-card") for d in out["did"])
+    assert f"deployed:relay {LIVE[:8]}" in out["did"]
+
+
+def test_the_card_says_when_a_server_version_could_not_be_read(tmp_path):
+    dep = install_release(tmp_path)["state"]["deploy"]
+    line = rk.prep_line("relay", dep["prep"]["relay"])
+    assert "could not be read from its health page" in line and "ssh" not in line
+
+
+def test_the_owners_yes_sends_one_request_and_waits_for_the_server(tmp_path):
+    st = {"deploy": dep_asked_card()}
+    out = handed(tmp_path, st, ticket=answered("Ask Operations now"))
+    assert [d for d in out["did"] if d.startswith("send:")] == ["send:Operations release 31"]
+    assert out["state"]["deploy"]["asked"]
+    again = handed(tmp_path, out["state"], ticket=answered("Ask Operations now"))
+    assert again["did"] == [] and any("does not run release 31 yet" in x for x in again["lines"])
+    done = handed(tmp_path, out["state"], health={"relay": DEV})
+    assert done["state"]["deploy"] is None and f"deployed:relay {DEV[:8]}" in done["did"]
+
+
+def test_without_a_health_page_the_sent_request_ends_the_wait(tmp_path):
+    out = handed(tmp_path, {"deploy": dep_asked_card()}, pages=None, ticket=answered("Ask Operations now"))
+    assert out["state"]["deploy"] is None and "send:Operations release 31" in out["did"]
+
+
+def test_a_request_that_could_not_be_sent_is_tried_again_later(tmp_path):
+    failed = {"returncode": 2, "stdout": "", "stderr": "Refused: Operations has not allowed this"}
+    w = rk.World(None, cfg(tmp_path, deploy_by="Operations"))
+    sent = []
+    w.orch = lambda a: sent.append(a) or subprocess.CompletedProcess(a, **failed)
+    w.ticket = lambda role: answered("Ask Operations now")["ORCH-79"]
+    w.running = lambda part, sha: None
+    st = {"deploy": dep_asked_card()}
+    out = rk.deploy_answered(w, st, "ORCH-79", st["deploy"])
+    assert "not sent to Operations" in out[0] and "asked" not in st["deploy"]
+    assert st["deploy"]["send_error"] == "Operations has not allowed this"
+    assert "next try" in rk.deploy_answered(w, st, "ORCH-79", st["deploy"])[0] and len(sent) == 1
+    assert sent[0][:3] == ["relay", "send", "Operations"]
+    assert sent[0][sent[0].index("--ticket") + 1] == "ORCH-79"
+
+
+def test_no_request_when_the_server_got_the_release_before_the_yes_was_read(tmp_path):
+    st = {"deploy": dep_asked_card()}
+    out = handed(tmp_path, st, ticket=answered("Ask Operations now"), health={"relay": DEV})
+    assert out["state"]["deploy"] is None and not any(d.startswith("send:") for d in out["did"])
+
+
+def test_a_deploy_that_waited_for_a_key_is_asked_or_closed(tmp_path):
+    st = {"deploy": {"n": 31, "what": "relay", "sha": DEV, "prep": {}, "host": "the deploy key is not there"}}
+    card = handed(tmp_path, st, health={"relay": LIVE})
+    assert card["did"] == ["deploy-card:relay"] and card["state"]["deploy"]["by"] == "Operations"
+    gone = handed(tmp_path, st, health={"relay": DEV})
+    assert gone["state"]["deploy"] is None and not any(d.startswith("deploy-card") for d in gone["did"])
+
+
+def test_the_request_names_what_to_install_and_passes_the_secret_check(tmp_path):
+    dep = dep_asked_card(
+        what="publish and relay",
+        sha="6c0e4adbf751ae61c2594e7a3902515e31b0810c",
+        prep={
+            "relay": {
+                "ready": True,
+                "run": 53037825351,
+                "sha256": "ac9044d4f7a6de3b77a16d7a86908defc355cbfaf935bb146a5faef1ca7eff5d",
+                "commit": "6c0e4adbf751ae61c2594e7a3902515e31b0810c",
+                "needs": ["data changes: schema.txt", "service files: INSTALL.md"],
+            },
+            "publish": {"ready": False, "why": "fetch failed"},
+        },
+    )
+    text, summary = rk.releasehandover.message(dep, "ORCH-79", "o/r", rk.releasehandover.health_urls(HEALTH))
+    for part in ("ORCH-79", "53037825351", "ac9044d4", "schema.txt", "answers: ok 6c0e4adb", "publish: no"):
+        assert part in text
+    assert len(summary) <= 200
+    assert rk.World(None, cfg(tmp_path)).secret_free(text)
+
+
+def test_the_health_page_is_read_and_only_a_known_commit_counts(tmp_path, monkeypatch):
+    repo = tmp_path / "clone"
+    (repo / "relay").mkdir(parents=True)
+
+    def git(*a):
+        env = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        r = subprocess.run(["git", "-C", str(repo), *env, *a], capture_output=True, text=True, check=True)
+        return r.stdout.strip()
+
+    def commit(text):
+        (repo / "relay" / "main.rs").write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", text)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    old, new = commit("one"), commit("two")
+    says = {}
+
+    def urlopen(url, timeout):
+        if says.get("now") is None:
+            raise OSError("no answer")
+        return io.BytesIO(says["now"].encode())
+
+    monkeypatch.setattr(rk.releasehandover.urllib.request, "urlopen", urlopen)
+
+    def running(release):
+        w = rk.World(None, cfg(tmp_path, deploy_by="Operations", server_health=HEALTH))
+        return w.running("relay", release)
+
+    says["now"] = f"ok {new[:8]}\n"
+    assert running(new)["sha"] == new and running(old)["sha"] == new  # this release, or a newer one
+    says["now"] = f"ok {old[:8]}"
+    assert running(new) is None
+    for unknown in ("ok 0123abcd", "ok", "<html>ok</html>", None):
+        says["now"] = unknown
+        assert running(new) is None  # no record either: the person is asked
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("github.release_deploy_by", "two words"),
+        ("github.release_server_health", "relay=http://relay.example.com/health"),
+        ("github.release_server_health", "https://relay.example.com/health"),
+    ],
+)
+def test_the_handover_settings_refuse_what_they_cannot_use(proj, key, value):
+    with pytest.raises(rk.Refused):
+        rk.set_setting(proj, key, value)

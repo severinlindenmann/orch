@@ -70,7 +70,10 @@ def _list_text(v: dict) -> str:
         rows.append(f"  {p['name']}{' (removed)' if p['removed'] else ''}  [{p['id']}]  {rights}")
     names = {p["id"]: p["name"] for p in v["people"]}
     for ph in v.get("phones") or []:
-        whose = "cut off" if ph["cut"] else names.get(ph["person"]) or "not tied yet"
+        if relay := ph.get("relay"):
+            whose = "cut off" if ph["cut"] else f"{relay['name']} (from the relay)"
+        else:
+            whose = "cut off" if ph["cut"] else names.get(ph["person"]) or "not tied yet"
         kind, gone = ph.get("kind") or "phone", "" if ph["paired"] else ", not paired"
         rows.append(f"  {kind} {ph['name']}  [{ph['id']}]  {whose}{gone}")
     return "People:\n" + "\n".join(rows)

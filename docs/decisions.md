@@ -770,6 +770,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its rules, skills and docs.** orch hands it to that space's helpers in the start text and links nothing into a tool's
   skill folder; it uses only a folder it made and remembered. The space's rules win over the workspace's, never give a
   permission; a workspace skill wins a name clash. It sorts, it does not lock.
+- 2027-01-01 (ORCH-6954, owner): **with a relay, people and phones are managed on the relay.** The relay tells each
+  workspace whose phone it is; nothing is tied in the workspace, and the phone's answers carry the same identity as a
+  dashboard sign-in through the relay. The phone app can sign in with the relay account. A workspace without a relay
+  has its owner.
 - 2026-12-31 (ORCH-6634, owner's yes on the list proposals-1-jan, points 28, 29, 31, 32, 35): **workspaces that work
   together.** The admin's link is the trust basis for a group's writer too: its first line is let in like a direct first
   message (RP3 A), only when the guarded copy of the list says this workspace takes its texts and has that key. Messages
