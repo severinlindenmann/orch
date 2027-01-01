@@ -576,10 +576,10 @@ def sync_closed(root: Path, now: float | None = None) -> list[str]:
 def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float | None = None) -> str | None:
     """The one "Question taken back" text for the question we sent as message `qmid` (see send_taken_back).
     `at` given (the sweep): a 403 (an older relay that closes only plain questions), 408, 429, a 5xx or no
-    status frees the record again, to be tried after CLOSE_RETRY seconds; any other 4xx (answered first,
-    taken back already, not ours) is final, only logged. A freed send is kept (`taken_back_retry`) and the
-    next try sends the very same message (id, time, reason): when the unclear first post was stored after
-    all, the relay answers "duplicate" instead of a 409 for a new id."""
+    status frees the record again, to be tried after CLOSE_RETRY seconds; a 409 (answered, expired or taken
+    back already) is final and no failure; any other 4xx (not ours) is final, only logged. A freed send is
+    kept (`taken_back_retry`) and the next try sends the very same message (id, time, reason): when the
+    unclear first post was stored after all, the relay answers "duplicate" instead of a 409 for a new id."""
     if reason is None:
         return None
 
@@ -617,8 +617,9 @@ def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float 
         if not sent.get("sent"):
             relay.log_send_failure(root, f"taken back {fixed['id']} not sent yet", "kept for the next try")
     except (Refused, OSError) as exc:
-        relay.log_send_failure(root, f"taken back {fixed['id']} failed", exc)
         status = getattr(exc, "status", None)
+        if status != 409:  # 409: the relay holds the card as closed already, nothing failed (ORCH-6992)
+            relay.log_send_failure(root, f"taken back {fixed['id']} failed", exc)
         final = isinstance(status, int) and 400 <= status < 500 and status not in (403, 408, 429)
         if not final:  # an older relay (403), busy (429), a server fault, a full disk: later again
             # The take-back command (`at` None) frees it too: it was left claimed for good, the sweep skips
