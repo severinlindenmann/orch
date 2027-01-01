@@ -185,6 +185,7 @@ PAGE_SMOKE_STEP = {
     "cmd": 'P="$HOME/.orch-check-pw" && npm install -s --no-audit --no-fund --prefix "$P" playwright@'
     + PLAYWRIGHT
     + ' && export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$P/browsers}"'
+    + " && export SMOKE_LANES=1"  # three parts at once is enough here: no lanes inside a part (ORCH-6997)
     + ' && "$P/node_modules/.bin/playwright" install chromium'
     + ' && export NODE_PATH="$P/node_modules" PW_DIR="$P/node_modules" && D="$(mktemp -d)" && rc=0'
     # the three parts CI runs as jobs of their own, here at once (ORCH-1124, 24 Nov: run one after another they took

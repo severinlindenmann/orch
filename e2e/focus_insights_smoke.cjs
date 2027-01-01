@@ -17,6 +17,8 @@
 //   node e2e/focus_insights_smoke.cjs --part pages     the screens, the UX checks and the dashboard tests
 //   node e2e/focus_insights_smoke.cjs --part focus-1   the first half of the Focus click-through (focus-2: the second)
 // AXE_CORE_JS=<axe.min.js>: the Focus click-through also runs axe-core and fails on a serious or critical finding.
+// Side by side (ORCH-6997): the pages part runs the screens and UX checks beside the dashboard tests, and a Focus part
+// runs the widths of a step in two lanes. SMOKE_LANES=1: one after the other (a computer that runs all parts at once).
 // SMOKE_BUDGET_S=<seconds>: stop with the page, test or click-through step that was running when the time is up, before
 // the CI job's own limit cancels it without a word (a cancelled job gives develop no verdict).
 'use strict';
@@ -39,39 +41,53 @@ if (!PARTS.includes(part) || argv.length > 2) {
   process.exit(2);
 }
 
-// The time guard: what runs now (a screen, a test file, a click-through step through SMOKE_PROGRESS), and the child
-// to stop when the time is up.
+const LANES = Number(process.env.SMOKE_LANES || 2);
+
+// The time guard: what runs now (a screen, a test file, a click-through step through SMOKE_PROGRESS), one entry per
+// lane, and the children to stop when the time is up.
 const started = Date.now();
 const progressFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-progress-')), 'now.txt');
 process.on('exit', () => fs.rmSync(path.dirname(progressFile), { recursive: true, force: true }));
-let now = 'starting';
-let child = null;
+const now = new Map(); // lane -> what it runs
+const children = new Map(); // child -> the output it holds back
 let stopServers = () => {}; // the screens' fixture servers, while they run in this process
 const budget = Number(process.env.SMOKE_BUDGET_S || 0);
+const running = () => [...now.values()].join('; and in ') || 'starting';
 if (budget > 0) {
   setTimeout(() => {
     let step = '';
     try { step = fs.readFileSync(progressFile, 'utf8').trim(); } catch { /* the child wrote none */ }
-    console.error(`\nPAGE SMOKE OUT OF TIME: stopped after ${budget} s (SMOKE_BUDGET_S) in ${now}${step ? `, at ${step}` : ''}.`);
     // the child's whole process group: its fixture servers and its browser too, not only the node script
     // (Chromium ends by itself when its control pipe closes with the process that started it)
-    if (child) try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    for (const [child, held] of children) {
+      if (held.length) fs.writeSync(1, Buffer.concat(held));
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    }
+    console.error(`\nPAGE SMOKE OUT OF TIME: stopped after ${budget} s (SMOKE_BUDGET_S) in ${running()}${step ? `, at ${step}` : ''}.`);
     try { stopServers(); } catch { /* exiting anyway */ }
     process.exit(1);
   }, budget * 1000).unref();
 }
-const at = what => {
-  now = what;
-  try { fs.rmSync(progressFile, { force: true }); } catch { /* only a hint */ }
+const at = (what, lane = 'main') => {
+  now.set(lane, what);
+  if (lane === 'main') try { fs.rmSync(progressFile, { force: true }); } catch { /* only a hint */ }
 };
 const elapsed = () => `${Math.round((Date.now() - started) / 1000)} s`;
 
-/** Runs a node script with the job's output; resolves to its exit code. */
-function run(args, env) {
+/** Runs a node script with the job's output; resolves to its exit code. `whole`: its output is held back and written
+ *  in one piece when it ends, so two lanes do not mix their lines. */
+function run(args, env, whole = false) {
   return new Promise(resolve => {
+    const held = [];
     // a process group of its own (detached), so the time guard can stop everything it started
-    child = spawn(process.execPath, args, { stdio: 'inherit', detached: process.platform !== 'win32', env: { ...process.env, SMOKE_PROGRESS: progressFile, ...env } });
-    child.on('exit', code => { child = null; resolve(code === null ? 1 : code); });
+    const child = spawn(process.execPath, args, { stdio: whole ? ['ignore', 'pipe', 'pipe'] : 'inherit', detached: process.platform !== 'win32', env: { ...process.env, SMOKE_PROGRESS: progressFile, ...env } });
+    children.set(child, held);
+    for (const out of [child.stdout, child.stderr]) if (out) out.on('data', d => held.push(d));
+    child.on(whole ? 'close' : 'exit', code => {
+      children.delete(child);
+      if (held.length) process.stdout.write(Buffer.concat(held));
+      resolve(code === null ? 1 : code);
+    });
   });
 }
 
@@ -144,31 +160,39 @@ async function focus(shard) {
   at(`Focus click-through${shard ? ` part ${shard}` : ''}`);
   // AXE_CORE_JS (CI sets it): axe-core on every step and width too, a serious or critical finding fails (#2420)
   const axe = process.env.AXE_CORE_JS ? ['--axe', process.env.AXE_CORE_JS] : [];
-  const code = await run([path.join(__dirname, 'focus_d', 'clickthrough.cjs'), '--out', out, ...(shard ? ['--shard', shard] : []), ...axe]);
+  const code = await run([path.join(__dirname, 'focus_d', 'clickthrough.cjs'), '--out', out, ...(shard ? ['--shard', shard] : []), '--lanes', String(LANES), ...axe]);
   fs.rmSync(out, { recursive: true, force: true });
   return code === 0;
 }
 
 // The dashboard tests (node --test files). They find Playwright through PW_DIR: the global install of the job.
-async function dashboard() {
+async function dashboard(whole) {
   const PW_DIR = process.env.PW_DIR || execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
   const shots = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-e2e-'));
   const failed = [];
   for (const name of DASH_TESTS) {
-    at(`dashboard test e2e/${name}.cjs`);
-    if (await run(['--test', path.join(__dirname, name + '.cjs')], { PW_DIR, SHOTS_DIR: path.join(shots, name) }) !== 0) failed.push(name);
+    at(`dashboard test e2e/${name}.cjs`, 'dashboard');
+    if (await run(['--test', path.join(__dirname, name + '.cjs')], { PW_DIR, SHOTS_DIR: path.join(shots, name) }, whole) !== 0) failed.push(name);
   }
+  now.delete('dashboard');
   fs.rmSync(shots, { recursive: true, force: true });
   if (failed.length) console.error('DASHBOARD E2E FAILED: ' + failed.join(', '));
   return !failed.length;
 }
 
+// The screens and UX checks, and the dashboard tests: side by side (each starts its own servers on free ports), or
+// one after the other with SMOKE_LANES=1. Side by side both run to their end, so one run names every failure.
+async function pages() {
+  if (LANES < 2) return await screens() && await dashboard(false);
+  const done = await Promise.all([screens().then(ok => { now.delete('main'); return ok; }), dashboard(true)]);
+  return done.every(Boolean);
+}
+
 (async () => {
   let ok = true;
-  if (part === 'all' || part === 'pages') ok = await screens();
+  if (part.startsWith('focus-')) ok = await focus(`${part.slice(6)}/${FOCUS_PARTS}`);
+  else ok = await pages();
   if (ok && part === 'all') ok = await focus(null);
-  if (ok && part.startsWith('focus-')) ok = await focus(`${part.slice(6)}/${FOCUS_PARTS}`);
-  if (ok && (part === 'all' || part === 'pages')) ok = await dashboard();
   console.log(`page smoke part ${part}: ${ok ? 'ok' : 'FAILED'} in ${elapsed()}`);
   process.exit(ok ? 0 : 1);
-})().catch(e => { console.error(`${e && e.stack || e}\n(in ${now})`); process.exit(1); });
+})().catch(e => { console.error(`${e && e.stack || e}\n(in ${running()})`); process.exit(1); });
