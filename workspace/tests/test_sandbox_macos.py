@@ -7,10 +7,12 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -806,3 +808,38 @@ def test_the_stand_in_for_ps_agrees_with_the_real_one(capsys):
     assert sandbox_ps.main(["aux"]) == 0 and "USER" in capsys.readouterr().out
     assert sandbox_ps.main(["-o", "nope"]) == 1
     assert sandbox_ps.main(["-p", "999999"]) == 1
+
+
+@mac
+@pytest.mark.parametrize("network", ["list", "open"])
+def test_the_live_view_of_the_browser_is_out_of_reach(tmp_path, network):
+    """ORCH-7003: the browser add-on shows its screen on a socket in the orch folder (for a long path,
+    in their temp folder). No limited helper connects to it, also with the network open."""
+    world = World(tmp_path, network)
+    connect = (
+        "import os,socket,sys; os.chdir(sys.argv[1]); s=socket.socket(socket.AF_UNIX); s.connect('b.sock'); "
+        "print('in')"
+    )
+    folders = [tempfile.mkdtemp(dir=world.home), tempfile.mkdtemp(prefix="orch-browse-")]
+    try:
+        for folder in folders:
+            here = os.getcwd()
+            server = socket.socket(socket.AF_UNIX)
+            try:
+                os.chdir(folder)  # a short name: a socket's path has room for about 100 bytes
+                server.bind("b.sock")
+                server.listen()
+                os.chdir(here)
+                free = subprocess.run(
+                    [sys.executable, "-c", connect, folder], capture_output=True, text=True, timeout=30
+                )
+                assert free.stdout == "in\n", free.stderr  # the socket answers a program that is not limited
+                r = world.py(connect, folder)
+                assert r.returncode and "in\n" not in r.stdout and "PermissionError" in r.stderr, r.stderr
+            finally:
+                os.chdir(here)
+                server.close()
+    finally:
+        shutil.rmtree(folders[1], ignore_errors=True)
+        for b in world.boxes:
+            b.end()

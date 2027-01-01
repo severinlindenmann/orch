@@ -369,6 +369,8 @@ class Client:
             if what == "answer":
                 return {}
             if what == "pass":
+                if sid in self.tab_of and (method == "Page.navigate" or method.startswith("Input.")):
+                    self.door.touched(self.tab_of[sid])
                 if method == "Page.bringToFront" and self.door.own_window:
                     return {}  # it would raise the window over what the person is doing
                 if method == "Target.setAutoAttach":
@@ -553,6 +555,8 @@ class Door:
         self.opening = 0
         self.persons: set[str] = set()  # pages of the person's time in control, also closed ones
         self.theirs = False  # what opens now is the person's: every helper's command is over
+        self.used_tabs: dict[str, int] = {}  # tab -> when something happened there last (a count)
+        self.films: dict[str, Callable[[str, dict], None]] = {}  # the live view's sessions (screencast.py)
 
     # ------------------------------------------------------------------ the browser's side
 
@@ -606,6 +610,9 @@ class Door:
 
     async def _event(self, m: dict) -> None:
         method, params = m.get("method", ""), m.get("params") or {}
+        if film := self.films.get(m.get("sessionId") or ""):
+            film(method, params)
+            return
         if method == "Browser.downloadWillBegin":
             frame = str(params.get("frameId") or "")
             self.coming[str(params.get("guid") or "")] = (
@@ -623,6 +630,7 @@ class Door:
             tid = params.get("targetId", "")
             self.infos.pop(tid, None)
             self.hosts.pop(tid, None)
+            self.used_tabs.pop(tid, None)
             ticket = self.owner.pop(tid, None)
             if ticket:
                 for c in self._discovering(ticket):
@@ -634,7 +642,10 @@ class Door:
             if info.get("type") != "page":
                 return
             tid = info["targetId"]
+            before = self.infos.get(tid, {})
             self.infos[tid] = info
+            if (before.get("url"), before.get("title")) != (info.get("url"), info.get("title")):
+                self.touched(tid)  # not when somebody only attached to it
             self.visited(str(info.get("url") or ""))
             ticket = self.owner.get(tid)
             if not ticket:
@@ -702,6 +713,7 @@ class Door:
     def claim(self, tid: str, ticket: str) -> None:
         """The tab is this ticket's from now on, and so is every tab it opened before anyone knew that."""
         self.owner[tid] = self.was[tid] = ticket
+        self.touched(tid)
         if self.theirs:  # a helper's tab that came late: never the person's, never left over their page
             self.persons.discard(tid)
             self._spawn(self._reject(tid))
@@ -716,6 +728,19 @@ class Door:
         for other, info in list(self.infos.items()):
             if info.get("openerId") == tid and other not in self.owner and other not in self.persons:
                 self.claim(other, ticket)
+
+    def touched(self, tid: str) -> None:
+        self.used_tabs[tid] = next(self.numbers)
+
+    def front(self, ticket: str = "") -> str:
+        """The tab the live view shows: the one of this ticket's (or, without one, of any ticket's) where something
+        happened last. Never a tab no ticket owns: those are the person's and the blank one."""
+        tabs = [
+            t
+            for t, k in self.owner.items()
+            if t in self.infos and t not in self.persons and (not ticket or k == ticket)
+        ]
+        return max(tabs, key=lambda t: self.used_tabs.get(t, 0), default="")
 
     def tabs_of(self, ticket: str) -> list[str]:
         return [t for t, k in self.owner.items() if k == ticket and t in self.infos]

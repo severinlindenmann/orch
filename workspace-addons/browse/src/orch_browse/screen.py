@@ -7,6 +7,9 @@ in the browser's private folder, for this user only: the caller says {"mode": "w
 asks one question, {"do": "state"|"renew"|"give"|"stop", "page", "epoch"}, and hears one line. The dashboard is the
 caller; it has the sign-in.
 
+On a Mac there is no screen of the browser's own: the same socket and the same questions, but the pictures come from
+the browser itself (screencast.py), a viewer only watches, and it says so with {"mode": "watch", "ticket"}.
+
 A watcher sends no input, stopped twice: x11vnc runs with -viewonly, and WatchFilter reads what the viewer says and
 passes on only whole messages that ask for pictures. The one view in control also passes keys and the mouse, each
 only while its page holds the lock that makes helpers wait (hold.py); what it holds down is let go when it ends.
@@ -237,6 +240,8 @@ def _asked(line: bytes) -> dict | None:
         return doc
     if not isinstance(doc, dict):
         return None
+    if doc.get("mode") == "watch" and set(doc) == {"mode", "ticket"}:
+        return doc if isinstance(doc["ticket"], str) and len(doc["ticket"]) <= 200 else None
     if doc in ({"do": "signins"}, {"do": "forget-all"}):
         return doc
     if set(doc) == {"do", "site"} and doc["do"] == "forget":
@@ -264,9 +269,11 @@ class Views:
         hold=None,
         stop: Callable[[], Awaitable[None]] | None = None,
         signins: Callable[[dict], Awaitable[dict]] | None = None,
+        film: Callable[[str, asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]] | None = None,
     ):
         self.where, self.program, self.hold, self.stop_browser = where, program, hold, stop
         self.signins = signins
+        self.film = film  # a Mac: watch only, no screen program
         self.address = paths.socket_path(folder)
         self.server: asyncio.Server | None = None
         self.tasks: set[asyncio.Task] = set()
@@ -306,6 +313,13 @@ class Views:
             raise NoView(NO_PROGRAM)
         return program, display, xauth
 
+    def _count(self, me: asyncio.Task) -> None:
+        """One more watcher, else NoView. Nothing waits between the count and here."""
+        if self.open >= MAX_VIEWS:
+            raise NoView(f"{MAX_VIEWS} people are watching already. Close another view first.")
+        self.tasks.add(me)
+        self.watchers.add(me)
+
     async def _viewer(self, reader, writer) -> None:
         def say(doc: dict) -> None:
             writer.write(json.dumps(doc).encode() + b"\n")
@@ -328,19 +342,23 @@ class Views:
                 if self.signins is None:
                     raise NoView("That request could not be read.")
                 return say(await self.signins(asked))
+            if self.film and (asked.get("mode") == "control" or asked.get("do") in ("give", "stop")):
+                raise NoView("On a Mac the live view only watches. Use the browser window on that computer.")
             if "do" in asked:
                 return say(await self.hold.answer(asked, self.stop_browser))
+            if self.film:
+                self.where()  # why there is no picture, else go on
+                self._count(me)
+                say({"ok": True})
+                return await self.film(asked.get("ticket", ""), reader, writer)
             self._ready()
             if asked["mode"] == "control":
                 self.tasks.add(me)
                 page = asked["page"]
                 await self.hold.take(page, asked["ticket"], asked["who"], asked["move"], reader.at_eof)
                 self.hold.view = me
-            elif self.open >= MAX_VIEWS:
-                raise NoView(f"{MAX_VIEWS} people are watching already. Close another view first.")
             else:
-                self.tasks.add(me)
-                self.watchers.add(me)  # nothing waits between the count above and here
+                self._count(me)
             program, display, xauth = self._ready()  # again: taking control takes a moment
             say({"ok": True})
             await self._show(command(program, display, xauth, bool(page)), reader, writer, page)
@@ -461,11 +479,17 @@ def _call(
 
 
 def connect(
-    root: Path, control: dict | None = None, gone: Callable[[], bool] = lambda: False
+    root: Path,
+    control: dict | None = None,
+    gone: Callable[[], bool] = lambda: False,
+    ticket: str | None = None,
 ) -> socket.socket:
     """For the dashboard: a connection that shows the workspace's browser. VNC (RFB) starts with its first byte. It
-    never starts the browser. control {"page", "ticket", "who", "move"}: the view types too, and helpers wait."""
+    never starts the browser. control {"page", "ticket", "who", "move"}: the view types too, and helpers wait.
+    ticket: a Mac's view (watch only), of that ticket's tab or ("") of the one used last; screencast.py's pictures."""
     asked = {"mode": "control", **control} if control else {"mode": "watch"}
+    if ticket is not None and not control:
+        asked["ticket"] = ticket
     return _call(root, asked, TAKE_SECONDS if control else ASK_SECONDS * 2, gone)[1]
 
 

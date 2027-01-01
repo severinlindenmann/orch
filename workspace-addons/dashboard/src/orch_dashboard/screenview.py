@@ -7,7 +7,10 @@ stream, never the page. Every step is bound to the sign-in that asked for the pa
 sign-in's sign-out, also while control is still on its way (ORCH-6113), and every few seconds the whole right to it is
 read afresh. Owner only: this browser shows the owner's signed-in sites.
 
-The stream is a row of parts: one byte kind (0 picture bytes, 1 JSON), four bytes length, the part. JSON: hello {stream,
+On a Mac the view only watches (ORCH-7003): no control pass, no input, no give back or stop, and the pictures are
+whole JPEGs (orch_browse.screencast), one part each (kind 2; an empty one: no page to show).
+
+The stream is a row of parts: one byte kind (0 picture bytes, 1 JSON, 2 one picture), four bytes length, the part. JSON: hello {stream,
 mode}, control {state, epoch, mine, since?, asking?}, beat, end {why}. What a person types is never logged or kept.
 """
 
@@ -40,12 +43,19 @@ NO_PASS = "That view is not open any more. Open it again."
 ENDED = "The view ended. Open it again."
 SIGNED_OUT = "You are signed out."
 BAD = "That request could not be read."
+WATCH_ONLY = "On a Mac the live view only watches. Use the browser window on that computer."
+PICTURE_MAX = 8 * 1024 * 1024
+
+
+def watch_only() -> bool:
+    return sys.platform == "darwin"
 
 
 class Stream:
     def __init__(self, given: dict):
         self.id = secrets.token_urlsafe(24)
-        self.tag, self.mode = given["tag"], given["mode"]
+        self.tag, self.mode, self.ticket = given["tag"], given["mode"], given["ticket"]
+        self.pictures = bytearray()  # a Mac: the part of a picture that has come so far
         self.sock = None
         self.n = 0
         self.busy = threading.Lock()
@@ -68,7 +78,7 @@ def _screen():
 
 def state(root: Path) -> dict | None:
     """{"tickets", "control"} while the workspace's browser runs and can be shown, else None. Reads one file."""
-    shared = browseview._part("shared") if sys.platform.startswith("linux") else None
+    shared = browseview._part("shared") if sys.platform in ("linux", "darwin") else None
     if shared is None or not browseview._on(root):
         return None
     try:
@@ -93,6 +103,7 @@ def state(root: Path) -> dict | None:
     return {
         "tickets": tickets,
         "control": str(st.get("control") or "helper"),
+        **({"watch_only": True} if watch_only() else {}),
         **({"first": True} if first else {}),  # nothing is signed in yet: the page says what to expect
         **({"asking": asking} if asking else {}),
     }
@@ -108,6 +119,8 @@ def new_pass(root: Path, body: dict, tag: str, who: str) -> tuple[int, str]:
         or not tag
     ):
         return 400, BAD
+    if watch_only() and (mode != "watch" or move):
+        return 403, WATCH_ONLY
     if ticket and (not browseview._TID.match(ticket) or browseview._ticket_status(root, ticket) == "missing"):
         return 404, "That ticket is not in this workspace."
     value, now = secrets.token_urlsafe(32), time.monotonic()
@@ -163,7 +176,8 @@ def stream(
     if s.mode == "control":
         control = {"page": s.id, **{k: given[k] for k in ("ticket", "who", "move")}}
     try:
-        s.sock = screen.connect(root, control, lambda: gone() or signed_out())
+        only = {"ticket": s.ticket} if watch_only() else {}
+        s.sock = screen.connect(root, control, lambda: gone() or signed_out(), **only)
     except shared.Refused as e:
         write(_say("end", why=SIGNED_OUT if signed_out() else str(e)))
         return
@@ -209,7 +223,18 @@ def _carry(root, s: Stream, screen, shared, write, gone, signed_out, may) -> str
             data = s.sock.recv(65536)
             if not data:
                 return ""
-            write(_part(0, data))
+            if not watch_only():
+                write(_part(0, data))
+                continue
+            s.pictures += data
+            while len(s.pictures) >= 4:
+                n = struct.unpack_from(">I", s.pictures)[0]
+                if n > PICTURE_MAX:
+                    return ENDED
+                if len(s.pictures) < 4 + n:
+                    break
+                write(_part(2, bytes(s.pictures[4 : 4 + n])))
+                del s.pictures[: 4 + n]
     return ENDED
 
 
@@ -222,7 +247,9 @@ def _mine(body: dict, tag: str) -> Stream | None:
 def send(root: Path, body: dict, tag: str) -> tuple[int, str]:
     """POST /api/browse/screen/input {stream, n, data}: the viewer's next bytes (base64, may be empty: still here). A gap
     or two at the same time end the view, so nothing arrives in another order. What a watcher may say is decided by
-    the browser's own process."""
+    the browser's own process. Never on a Mac: nothing goes to that browser."""
+    if watch_only():
+        return 403, WATCH_ONLY
     s = _mine(body, tag)
     if s is None:
         return 409, ENDED
@@ -264,7 +291,9 @@ def _ask(root: Path, do: str, page: str, epoch: int | None = None) -> tuple[int,
 
 def act(root: Path, body: dict, tag: str) -> tuple[int, str]:
     """POST /api/browse/screen/act {stream, action: give | stop, epoch}: the page that controls, or, while nobody
-    does, any open view of the owner."""
+    does, any open view of the owner. Never on a Mac."""
+    if watch_only():
+        return 403, WATCH_ONLY
     s = _mine(body, tag)
     if s is None:
         return 409, ENDED
