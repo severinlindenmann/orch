@@ -93,7 +93,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   copy.json {folder, since, place}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
                                   §5); its recovery code is in .orch/secrets/sync-copy.json
                                   (run/copy-restoring.json is there only while a restore has not ended: what it put in place, so it can
-                                  be done again); answers.lock: held for the moment an answer is saved
+                                  be done again; run/copy-missing.json: the files it went on without); answers.lock: held for the moment an answer is saved
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
                                   workspace), resident.json {pid, started} (used only while that process started then) and
@@ -197,6 +197,13 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
   open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
   `.orch/run/tend.lock`), with no repeat set up.
+- **A run a restart cut** (ORCH-6868, macOS and Linux): a helper run that began before the computer last started and
+  never ended goes on by itself (`orch run tend`, also `--wakes`), once per run and within 24 hours, also on a repeat and
+  on a ticket with no tasks yet. When the computer shuts down in order, the wrapper leaves
+  `.orch/run/cut/<ticket>.json` `{run, mode, at, idle}`; it counts only after the next start of the computer and goes when the
+  next run on the ticket begins. The next helper on the ticket, whoever starts it, is told to
+  look at what was already done before it repeats anything. Not after a person's Stop, with an open question or a wait, or cut again within 24
+  hours with no task finished since. `tend.json` keeps `cut:<ticket>` `{run, done, at}`.
 - **orch's own passes** (ORCH-5761): while `workflow.dispatcher` is on, `orch run tend` runs by itself (every 5 minutes,
   within a minute for a new ticket that can start), and while a Reviewer switch is on, `orch review tend` does (every
   15 minutes). The background service asks once a minute with `orch run own-passes --from <its name>`; `--repeat

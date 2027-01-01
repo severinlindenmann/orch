@@ -230,10 +230,10 @@ def test_groups_pass_only_cleaned_fields(ws, tmp_path):
 def test_our_own_lines_keep_their_mark(ws, tmp_path):
     """ORCH-6634: the page shows a line as "You" only with this mark, and only orch's own `true` counts."""
     line = {"seq": 1, "type": "text", "text": "Three", "shown": "You"}
-    log = [{"id": "m_1", **line, "mine": True}, {"id": "m_2", **line, "mine": "yes"}, {"id": "m_3", **line}]
+    log = [{"id": "m_1", **line, "you": True}, {"id": "m_2", **line, "you": "yes"}, {"id": "m_3", **line}]
     listing = {"hosted": [], "joined": [{"host": "ws_fin0000001", "id": "grp_t_zzzzzz", "log": log}]}
     g = load_groups(ws, str(fake(tmp_path, listing)))["joined"][0]
-    assert [x["mine"] for x in g["log"]] == [True, False, False]
+    assert [x["you"] for x in g["log"]] == [True, False, False]
 
 
 def test_group_share_op_builds_the_click_argv_and_is_strict(act_server, act_orch):

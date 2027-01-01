@@ -38,7 +38,8 @@ def _with_push_copy(root: Path, raw: bytes) -> bytes:
         msg = json.loads(raw)
     except ValueError:
         return raw
-    env = msgtrust.push_copy(root, msg) if isinstance(msg, dict) else None
+    names = onesend.serves(root, onesend.PUSH_GROUP)
+    env = msgtrust.push_copy(root, msg, names) if isinstance(msg, dict) else None
     return raw if env is None else json.dumps({**msg, "push_envelope": env}).encode("utf-8")
 
 

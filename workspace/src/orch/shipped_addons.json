@@ -22,6 +22,7 @@
   "docs_pages": [
    {
     "good": [
+     "On Mac and Linux a helper that a restart of the computer cut goes on by itself, once orch runs again.",
      "A script a helper adds runs only after you press Allow this script.",
      "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
     ],
@@ -1965,6 +1966,11 @@
      "refs",
      "ext.pull-requests"
     ]
+   },
+   "start-queue": {
+    "summary": "Start the merge queue again after it stopped",
+    "who": "people",
+    "writes": []
    }
   },
   "agents_block": "skills/orch-pull-requests/AGENTS-block.md",
@@ -2383,7 +2389,9 @@
   "docs_pages": [
    {
     "good": [
-     "On Windows a job runs only while you are signed in at the computer."
+     "On Windows a job runs only while you are signed in at the computer.",
+     "On Mac and Linux a job that ran when the computer restarted is started again. One you stopped stays stopped.",
+     "In the first 10 minutes after the computer started, nothing is asked about a job that fails."
     ],
     "icon": "box",
     "id": "services",

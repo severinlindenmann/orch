@@ -1377,6 +1377,7 @@ def _tell_declined(root: Path, mid: str) -> None:
         from orch import chat
 
         body = {"text": DECLINED, "update": {"kind": "ack"}, "general": True, "day": chat.day_key(root)}
+        body["request_state"] = "declined"
         _message(root, frm, "text", body, None, mid)
     except Refused:
         pass  # a one-way pair, or the message is gone: nothing to tell, nothing wrong

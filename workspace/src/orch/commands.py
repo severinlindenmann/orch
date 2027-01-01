@@ -286,7 +286,7 @@ def stop_run(root: Path, m: dict) -> str:
     start work here. Never a question, never an Always. The record says how it went and `sync` tells the
     phones. Called outside relay.lock (ending a helper takes seconds). The same Stop again changes nothing:
     its run is gone. Returns a plain note; bad input never raises."""
-    from orch import relay, runs, runs_live
+    from orch import relay, runs, runs_live, startnote
 
     own = _own(root)
     cmd = m.get("command") if isinstance(m.get("command"), dict) else {}
@@ -335,6 +335,7 @@ def stop_run(root: Path, m: dict) -> str:
             elif not _chat_fits(root, rec):
                 _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT)
             elif not now or now.get("run") != run:
+                startnote.ended(root, tid, run)  # a Stop holds whatever the record says (ORCH-6868)
                 _move(rec, "expired", by="orch", where="orch", reason=NOT_RUNNING)
             else:
                 _move(rec, "allowed", by=by, where="phone")

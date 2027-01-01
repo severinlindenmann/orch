@@ -50,11 +50,11 @@ from orch import (
     diag,
     history,
     holders,
-    modelpick,
     people,
     procs,
     runhooks,
     runs,
+    runs_switch,
     startnote,
     startrule,
     termserver,
@@ -65,6 +65,7 @@ from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits 
 from orch.lazy import lazy
 
 confirmscreen = lazy("orch.confirmscreen")
+phone_first = lazy("orch.phone_first")  # ORCH-6910: loaded only when a start or the line asks
 
 CROWDED_AT = 5  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
@@ -861,7 +862,7 @@ def line_hold(root: Path, tid: str) -> str | None:
         by = line_by(items[0])
         if brake.is_person(by):
             return None
-        why = auto_hold(root, tid, by)
+        why = None if phone_first.line_first(root, tid, items) else auto_hold(root, tid, by)
         if why is None and _start_held_by(root, tid):
             why = str(tickets.load(root, tid)["waiting_on"].get("ref") or "").rstrip(".") or None
         return why
@@ -883,7 +884,8 @@ def line_why(root: Path, tid: str) -> Hold | None:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items:
             return None
-        hold = may_start(root, tid, line_by(items[0]), line=True)
+        free = phone_first.line_first(root, tid, items)
+        hold = may_start(root, tid, line_by(items[0]), line=True, free=free)
         if hold is None and (why := _line_limit(root, tid)):  # ORCH-4784: its account is used up
             hold = Hold(why, whole_line=False)
         if hold is None and (why := line_hold(root, tid)):
@@ -893,11 +895,16 @@ def line_why(root: Path, tid: str) -> Hold | None:
 
 
 @contextlib.contextmanager
-def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
+def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False, phone: bool = False):
     """Around the claim of a start: for a start no person made, one process at a time looks at auto_hold
     and takes its place, so two starts at the same moment never both pass a limit of 2 (a hard limit).
     `queue(why)` puts the start in line; then runs.Busy says why it waits. A person's start passes, and so
-    does one with `skip` (more input for a helper already at work, the Chat, the Manager, a red develop)."""
+    does one with `skip` (more input for a helper already at work, the Chat, the Manager, a red develop).
+    phone (ORCH-6910): phone_first.place instead."""
+    if phone:
+        with phone_first.place(root, tid, by, queue):
+            yield
+        return
     if skip or brake.is_person(by):
         yield
         return
@@ -998,6 +1005,7 @@ def _queue_for_slot(
     start: how it starts (again()); queued again, the newer choices are added to the kept ones.
     A closed ticket never starts from the line (waiting_line), so it is refused in plain words (ORCH-4787)."""
     refuse_closed(root, tid)
+    first = not prepare and phone_first.waiting(root, tid)  # ORCH-6910: the person's phone goes first
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
@@ -1040,6 +1048,8 @@ def _queue_for_slot(
                 changed = True
             if _rank(i) != want or (want != 1 and "priority" not in i):
                 i["priority"], changed = PRIORITIES[want], True
+            if first and not i.get("first"):
+                i["first"], changed = True, True
             if start:
                 kept = i.get("start") if isinstance(i.get("start"), dict) else {}
                 if {**kept, **start} != i.get("start"):
@@ -1069,6 +1079,7 @@ def start_live(
     priority: str = "normal",
     model_hint: str | None = None,
     over_limit: bool = False,
+    phone: bool = False,
     start: dict | None = None,
     start_opts: dict | None = None,
     retry_of: str | None = None,
@@ -1082,7 +1093,7 @@ def start_live(
     mine = runs.snapshot(root, rec=cur).alive
     # an urgent start (red develop, ORCH-699) takes no new place; the Chat and the Manager never wait, not
     # for a busy computer or a limit, whoever started them (may_start)
-    free = over_limit or tickets.is_manager(root, tid)
+    free = over_limit or phone or tickets.is_manager(root, tid)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     hold = None if mine else may_start(root, tid, by, free=free)
     if hold:
@@ -1093,7 +1104,8 @@ def start_live(
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or free or tickets.is_general(root, tid),
+        skip=mine or (free and not phone) or tickets.is_general(root, tid),
+        phone=phone and not mine,
     ):  # fmt: skip
         before = tickets.load(root, tid)
         rec, copy_notes = runs.claim_routed(
@@ -1456,7 +1468,7 @@ def _calm(root: Path, tid: str, rec: dict) -> bool:
     return t - float(last.get("at", t)) >= CALM_SECONDS
 
 
-def deliver(root: Path, tid: str, stop=None) -> int:
+def deliver(root: Path, tid: str, stop=None, watcher: bool = False) -> int:
     """Tell the agent input waits, once, if (and only if) it said it is idle: type the notice line. Returns
     how many items wait. The items stay undelivered until the agent reads them (read_input). stop: the
     wrapper's stop flag; once set (or the run is being stopped) no key goes out."""
@@ -1472,14 +1484,21 @@ def deliver(root: Path, tid: str, stop=None) -> int:
         if not items or not session_exists(root, tid):
             return 0
         old = rec.get("submit") or {}
-        nudges = int(old.get("nudges") or 0)
+        nudges = max(int(old.get("nudges") or 0), int(rec.get("nudges") or 0))
         if nudges >= NUDGES:  # it took the notice and went idle without reading, twice: the wrapper ends it
             if not old.get("stale"):
-                rec["submit"] = {**old, "stale": True}
+                rec["submit"] = {"at": tickets.now(), **old, "stale": True}
                 runs._write(root, rec)
             return 0
         line = notice_line(tid, any(i.get("via") == "start" for i in items))
-        switch = _model_line(rec, root)
+        switch = runs_switch.model_line(rec, root)
+        if switch and not watcher:
+            # a hook or a sender: the tool may still wait for its own hook, so keys for its model list could
+            # go nowhere. The wrapper's watcher changes the model; no older notice may keep it waiting.
+            if rec.pop("submit", None) is not None:
+                rec["nudges"] = nudges
+                runs._write(root, rec)
+            return 0
         why = _hold_reason(root, tid, _dialog_rule(rec["agent"], root), _prompt_box(rec["agent"], root))
         _note_hold(root, tid, rec, why)
         if why:
@@ -1488,23 +1507,29 @@ def deliver(root: Path, tid: str, stop=None) -> int:
             )
         if (stop is not None and stop.is_set()) or (runs.read(root, tid) or {}).get("stop_requested"):
             return 0
-        if any(i.get("via") == "start" for i in items) and not _calm(root, tid, rec):
+        if rec.get("switched_at") and time.time() - rec["switched_at"] < runs_switch.MODEL_SWITCH_DELAY:
+            return 0
+        if (switch or rec.get("switched_at") or any(i.get("via") == "start" for i in items)) and not _calm(
+            root, tid, rec
+        ):
             return (
                 0  # the first task waits until the tool has stopped drawing notices (the watcher asks again)
             )
         if not runhooks.gate(root=root, tid=tid, run=rec["run"]):
             return 0
-        if switch:  # the ticket moved up: the same conversation goes on on the new model (a fixed line)
-            if not _type_line(root, tid, switch, QUICK):
-                return 0
-            time.sleep(MODEL_SWITCH_DELAY)
-            rec = runs.read(root, tid) or rec
-            rec["model"] = rec.pop("model_switch", {}).get("to")
-            runs._write(root, rec)
+        if switch:  # the ticket moved up: the same conversation goes on on the new model
+            # Alone in this pass: a notice typed right after the change was lost (31 Dec). The watcher types
+            # it once the screen stands still.
+            runs_switch.switch_locked(root, rec, switch)
+            return 0
+        shown = runs_switch.on_screen(
+            _pane_text(root, tid), line
+        )  # the turn before may have left the same line there
         if not _type_line(root, tid, line, QUICK):
             return 0
         rec = runs.read(root, tid) or rec
         rec.pop("hold", None)
+        rec.pop("switched_at", None)
         rec["live"] = {"state": "working", "since": tickets.now()}
         rec["renewed_at"] = tickets.now()
         rec["submit"] = {
@@ -1513,68 +1538,10 @@ def deliver(root: Path, tid: str, stop=None) -> int:
             "enters": 1,
             "nudges": nudges + 1,
             "live_since": rec["live"]["since"],
+            "shown": shown,
         }
         runs._write(root, rec)
         return len(items)
-
-
-MODEL_SWITCH_DELAY = 1.0  # the tool redraws after a model change: the notice waits this long
-
-
-def _model_line(rec: dict, root: Path) -> str | None:
-    """The fixed line that switches a live session's model (adapter live.model_line), when a switch waits."""
-    to = (rec.get("model_switch") or {}).get("to")
-    tmpl = adapters.load(rec["agent"], root).get("live", {}).get("model_line")
-    if to not in modelpick.MODELS or not tmpl:
-        return None
-    return tmpl.replace("{model}", to)
-
-
-def switch_model(root: Path, tid: str, model: str, by: str, up: bool = True) -> bool:
-    """The ticket moved up (or a person chose another model, up=False) while a live session runs: at its
-    next turn end orch types the adapter's fixed model line, then the notice for one fixed message saying so
-    (the reason stays in the history only: no caller's words go into the session). True when a live session
-    will switch; False when none runs or its tool cannot switch (then the next start uses the new model).
-    A one-step run cannot switch in the middle of its turn: after a move-up its wrapper takes the next turn
-    on the new model (runs.switch_next_turn, ORCH-5710); the answer here stays False."""
-    if model not in modelpick.MODELS:
-        return False
-    if up and runs.switch_next_turn(root, tid, model):
-        return False
-    with runs.locked(root, tid):
-        rec = runs.read(root, tid)
-        if not rec or rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
-            return False
-        if not adapters.load(rec["agent"], root).get("live", {}).get("model_line"):
-            return False
-        rec["model_switch"] = {"to": model, "at": tickets.now()}
-        runs._write(root, rec)
-    said = "moved up to" if up else "set to"
-    text = f"Model {said} {modelpick.LABELS[model]}. Go on with the ticket."
-    if model == "fable":
-        text += " " + runs.drafts_text(tid)
-    send(root, tid, by, text)
-    return True
-
-
-def want_model(root: Path, tid: str, model: str) -> bool:
-    """ORCH-4588: the Chat's next message asks for another model: a live helper session switches before
-    it reads it (the same fixed model line as switch_model), with no notice of its own (the message is the
-    input). True when a switch waits; False when none runs, it already runs on that model or its tool cannot
-    switch."""
-    if model not in modelpick.MODELS:
-        return False
-    with runs.locked(root, tid):
-        rec = runs.read(root, tid)
-        if not rec or rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
-            return False
-        if not adapters.load(rec["agent"], root).get("live", {}).get("model_line"):
-            return False
-        if (rec.get("model_switch") or {}).get("to", rec.get("model")) == model:
-            return False
-        rec["model_switch"] = {"to": model, "at": tickets.now()}
-        runs._write(root, rec)
-    return True
 
 
 def oneshot_waiting(root: Path, tid: str) -> list[dict]:
@@ -1621,6 +1588,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
         if rec is not None and mode == "live":
             rec = runs.read(root, tid) or rec
             rec.pop("submit", None)  # the agent has it: nothing more to check or type
+            rec.pop("nudges", None)
             rec["live"] = {"state": "working", "since": tickets.now()}
             rec["renewed_at"] = tickets.now()
             runs._write(root, rec)
@@ -1717,7 +1685,9 @@ def _box_rows(lines: list[str], cy: int) -> tuple[int, int]:
     return max(0, cy - 2), cy + 1
 
 
-def _look(root: Path, tid: str, line: str, dialog: str | None) -> tuple[bool | None, str, bool]:
+def _look(
+    root: Path, tid: str, line: str, dialog: str | None, shown: int = 0
+) -> tuple[bool | None, str, bool]:
     """(unsent, pane hash, lost). lost: the notice is nowhere on the visible pane (not in the box, not
     echoed above it): the tool dropped the typed keys. unsent: True when the notice line still sits in
     the prompt box, False when it does not, None when that cannot be told safely: copy mode, the tool's
@@ -1741,7 +1711,7 @@ def _look(root: Path, tid: str, line: str, dialog: str | None) -> tuple[bool | N
     lines = pane.stdout.split("\n")
     a, b = _box_rows(lines, cy)
     unsent = _squeeze(line) in _squeeze("".join(lines[a:b]))
-    lost = not unsent and _squeeze(line) not in _squeeze("".join(lines))
+    lost = not unsent and runs_switch.on_screen("".join(lines), line) <= shown
     return unsent, digest, lost
 
 
@@ -1779,7 +1749,7 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
             if age < SUBMIT_CHECK_SECONDS or not session_exists(root, tid):
                 return None
             dialog = _dialog_rule(rec["agent"], root)
-            unsent, digest, lost = _look(root, tid, s.get("line") or "", dialog)
+            unsent, digest, lost = _look(root, tid, s.get("line") or "", dialog, int(s.get("shown") or 0))
             if digest and digest != s.get("pane"):
                 s["pane"], s["quiet"] = digest, runs._iso(t)
             quiet = t - runs._parse(s.get("quiet") or s["at"])
@@ -1791,6 +1761,13 @@ def _check_submit(root: Path, tid: str, run: str, t: float, end, stop) -> str | 
                 and ((s.get("watchdog") and unsent is True) or s["unknown"] >= NONE_POLLS)
             )
         did = None
+        if not stuck and unsent is False and runs_switch.not_taken(root, rec, s, age, quiet, dialog):
+            rec["nudges"] = int(s.get("nudges") or 1)
+            rec.pop("submit", None)
+            rec["live"] = {"state": "idle", "since": tickets.now()}
+            runs._write(root, rec)
+            _log_submit(root, tid, run, f"not taken at {int(age)} s, the prompt is empty: idle, typed again")
+            return "not_taken"
         if (
             not stuck
             and unsent is True
@@ -1954,6 +1931,13 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
         memo.pop("blocked", None)
         return None
     state = (rec.get("live") or {}).get("state", "starting")
+    if (
+        state == "working"
+        and runs_switch.stands_still(root, rec, memo, t)
+        and runs_switch.idle_if_unchanged(root, rec)
+    ):
+        rec = runs.read(root, tid) or rec
+        state = "idle"
     if not (state in ("idle", "starting") or (state == "attention" and not rec.get("up"))):
         memo.pop("blocked", None)
         return None
@@ -1961,7 +1945,7 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
         _prompt_reached(root, rec, stop)  # orch answered first-run screens: is the tool at its prompt now?
         rec = runs.read(root, tid) or rec
         state = (rec.get("live") or {}).get("state", "starting")
-    if state == "idle" and deliver(root, tid, stop=stop):
+    if state == "idle" and deliver(root, tid, stop=stop, watcher=True):
         memo.pop("blocked", None)
         return "sent"
     since = memo.setdefault("blocked", t)
@@ -2503,6 +2487,7 @@ def event(
         runhooks.fire("event_line", root=root, tid=tid, run=run, kind=kind)
         return result
     elif kind == "working":  # a prompt went in (also one a person typed in the live session): never paste now
+        runs_switch.taken(root, tid, run)
         up("working")
         runhooks.fire("event_line", root=root, tid=tid, run=run, kind=kind)
         return 0
@@ -2539,11 +2524,9 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if not startrule.ask("answer", None, sender=not (by.startswith("agent:") or _quotes_a_held_call(q))):
         return None
-    # ORCH-6311: orch asked (a request, a task handed over, a talk that waits): the automation starts it
-    if q.get("kind") in ("relay:request", "relay:allow", "relay:loop"):
-        with contextlib.suppress(OSError):
-            runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
-            runs.wake_path(root).touch()
+    # ORCH-6913: orch asked. In its own process: a phone's answer holds relay.lock, which applying needs too
+    if q.get("kind") in startrule.ORCH_ASKED:
+        resume_soon(root, tid, q["id"], by)
     target = answer_target(root, tid, q)
     if target != tid:
         return _pass_to_asker(root, tid, target, q, by, wait)
@@ -2722,9 +2705,12 @@ def resume_soon(root: Path, tid: str, qid: str, by: str) -> None:
     except Exception as e:  # noqa: BLE001
         with contextlib.suppress(Exception):
             tickets.log(root, tid, f"The helper could not start: {e}", "orch")
+            runs.wake_path(root).touch()  # another workspace's request: the automation, if any, starts it
 
 
 def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
+    if q.get("kind") in startrule.ORCH_ASKED:
+        return lazy("orch.relayask").start_answered(root, tid, q, by)
     target = answer_target(root, tid, q)
     if target != tid:  # ORCH-2509: the helper that asked from another ticket (the answer waits there)
         rec = runs.read(root, target)
@@ -3003,13 +2989,14 @@ def note_ran(root: Path, tid: str) -> None:
 
 def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
-    input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
-    also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
-    the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
-    Every other stop holds nothing. `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
+    input waiting now does not restart the ticket by itself (stop_held). The hold file is kept also when no
+    input waits: nothing goes on until a person starts it (clear_held, ORCH-5709). No other stop holds.
+    `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
-        if run is not None and (not rec or rec.get("run") != run):
+        other = run is not None and (not rec or rec.get("run") != run)
+        startnote.ended(root, tid, run if other else None)  # first: it holds whatever the record says
+        if other:
             return False
         if rec:
             if hold:
@@ -3176,34 +3163,10 @@ def stop_closed(root: Path, tid: str, by: str | None) -> bool:
 
 
 def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
-    """After the owner removed a person or cut a phone (ORCH-1162): stop the running helpers that this change
-    concerns and that could not be started now (people.start_allowed with the run's own `by`): one a removed
-    person (`people_ids`) started, and one for a ticket a cut phone (`phones`) made. Other runs are left
-    alone. The run this command runs inside is never stopped from within; stop() is the identity-checked path.
-    Returns the tickets stopped; never raises."""
-    done: list[str] = []
-    try:
-        mine = {f"human:{p}" for p in people_ids}
-        for rec in records(root):
-            tid = rec.get("ticket")
-            try:
-                if not isinstance(tid, str) or not runs.snapshot(root, rec=rec).held:
-                    continue
-                by = str(rec.get("by") or "")
-                origin = ((tickets.load(root, tid).get("ext") or {}).get("relay")) or {}
-                from_cut = origin.get("origin") == "phone" and origin.get("from") in phones
-                if by not in mine and not from_cut:
-                    continue
-                ok, _ = people.start_allowed(root, tid, by)
-                if ok or os.environ.get("ORCH_TICKET") == tid or _inside_run(rec):
-                    continue
-                if stop(root, tid):
-                    done.append(tid)
-            except Exception:  # noqa: BLE001 - one stuck run never keeps the others running
-                continue
-    except Exception:  # noqa: BLE001 - unreadable run folder: nothing stopped, the cut holds
-        pass
-    return done
+    """runs_cut.stop_not_allowed (ORCH-1162), loaded only when a person or a phone was cut."""
+    from orch import runs_cut
+
+    return runs_cut.stop_not_allowed(root, people_ids, phones)
 
 
 ENV_FILE_SECONDS = (
@@ -3584,7 +3547,8 @@ def _pending_files(root: Path) -> list[os.DirEntry]:
 def waiting_line(
     root: Path, closed: list[str] | None = None, only: set[str] | None = None
 ) -> list[tuple[str, str]]:
-    """Tickets whose live start waits for a free slot, in the order they start: priority (high, normal,
+    """Tickets whose live start waits for a free slot, in the order they start: those for a message from
+    the person's phone first (ORCH-6910), then by priority (high, normal,
     low; _line_rank), then the ticket's own priority (two repairs at high: the more important ticket first),
     then the oldest first. [(ticket id, priority)]. A Done or Dropped ticket is never in it; `closed`
     collects those. `only`: these tickets and no others (an answer kept from before may name more)."""
@@ -3603,6 +3567,7 @@ def waiting_line(
         with contextlib.suppress(OSError):
             waiting.append(
                 (
+                    0 if phone_first.is_first(root, tid, items) else 1,
                     rank,
                     _own_rank(root, tid),
                     items[0]["at"],
@@ -3611,7 +3576,7 @@ def waiting_line(
                     tid,
                 )
             )
-    return [(w[-1], PRIORITIES[w[0]]) for w in sorted(waiting)]
+    return [(w[-1], PRIORITIES[w[1]]) for w in sorted(waiting)]
 
 
 def leave_line(root: Path, tid: str, unnoted: bool = False) -> bool:
@@ -3701,7 +3666,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
 
             if managerservice.leave_if_over(root, tid):
                 continue
-        hold = may_start(root, tid, by, line=True)
+        hold = may_start(root, tid, by, line=True, free=phone_first.line_first(root, tid, items))
         if hold and hold.whole_line:
             break
         if hold:

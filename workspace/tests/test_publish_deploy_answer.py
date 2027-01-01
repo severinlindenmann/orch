@@ -5,7 +5,9 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import socket
 import ssl
+import struct
 import sys
 import threading
 import time
@@ -48,6 +50,16 @@ class _Server(http.server.BaseHTTPRequestHandler):
         self._say(200, {})
 
     def do_PUT(self):
+        if self.mode == "reset":  # the app is arriving, no answer: what Windows makes of a lost "busy"
+            self.rfile.read(1)
+            linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)  # close = reset
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+            socket.socket(fileno=self.connection.detach()).close()
+            return
+        if self.mode == "gone":  # takes the whole app, then ends the connection without an answer
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.close_connection = True
+            return
         if self.mode == "slow":  # reads the whole app, answers after the client has left
             self.rfile.read(int(self.headers["Content-Length"]))
             time.sleep(1.5)
@@ -89,11 +101,26 @@ def test_a_busy_server_is_heard_while_the_app_is_still_being_sent(ws, server, mo
     monkeypatch.setattr(server, "mode", "busy")
     with pytest.raises(Refused) as e:
         _deploy(ws, _app(ws, size))
-    if sys.platform == "win32" and size and str(e.value) != BUSY:
+    if sys.platform == "win32" and str(e.value) != BUSY:
         # Windows throws an answer away that is still unread when the other side ends the connection
         assert "stopped taking the app before all of it was sent" in str(e.value) and e.value.status is None
         return
     assert str(e.value) == BUSY and e.value.status == 429
+
+
+def test_a_reset_instead_of_an_answer_is_not_called_unreachable(ws, server, monkeypatch):
+    """ORCH-6941: a small app is all sent before "busy" arrives, and Windows then throws that answer away."""
+    monkeypatch.setattr(server, "mode", "reset")
+    with pytest.raises(Refused) as e:
+        _deploy(ws, _app(ws))
+    assert "stopped taking the app before all of it was sent" in str(e.value) and e.value.status is None
+
+
+def test_a_server_that_took_the_whole_app_is_not_said_to_have_stopped_taking_it(ws, server, monkeypatch):
+    monkeypatch.setattr(server, "mode", "gone")
+    with pytest.raises(Refused) as e:
+        _deploy(ws, _app(ws))
+    assert "Publish can't be reached" in str(e.value)
 
 
 @pytest.fixture

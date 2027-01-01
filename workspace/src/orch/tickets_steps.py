@@ -884,7 +884,7 @@ def _failed_twice(item: dict) -> bool:
 def _up_after_failures(root: Path, tid: str, item: dict) -> None:
     """Two failed checks on one step: a ticket orch put on Sonnet moves up to Opus by itself. Never fails
     the record (a person's choice stays; a live session switches at its next turn end)."""
-    from orch import modelpick, runs_live
+    from orch import modelpick, runs_switch
 
     t = tickets.load(root, tid)
     cur = modelpick.chosen(t)
@@ -896,7 +896,7 @@ def _up_after_failures(root: Path, tid: str, item: dict) -> None:
         t, moved = tickets.move_up(root, tid, why, "orch")
         if moved:
             with contextlib.suppress(Exception):
-                runs_live.switch_model(root, tid, "opus", "orch")
+                runs_switch.switch_model(root, tid, "opus", "orch")
 
 
 def check_exists(root: Path, tid: str, cid: str) -> None:

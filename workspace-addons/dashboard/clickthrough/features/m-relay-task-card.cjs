@@ -23,7 +23,7 @@ module.exports = {
     const tickets = () => JSON.parse(orch('ticket', 'list', '--all', '--json'));
     const ticketOf = word => { const all = tickets(); return (Array.isArray(all) ? all : all.tickets).find(t => t.title.includes(word)); };
 
-    arrives('m_kitchentask' + stamp, 'delegate', { title: 'Order flour ' + stamp, text: 'Twenty kilos, for Friday.' });
+    arrives('m_kitchentsk' + stamp, 'delegate', { title: 'Order flour ' + stamp, text: 'Twenty kilos, for Friday.' });
     const task = ticketOf('Order flour ' + stamp);
     must(task, 'the task made no ticket');
     await open('#ticket/' + task.id);
@@ -33,6 +33,10 @@ module.exports = {
     must((await tiles.locator('strong').allInnerTexts()).join(',') === 'Do it,Decline', 'the task card has not the two tiles');
     await shot('task-card');
     await act('answer', () => tiles.filter({ hasText: 'Do it' }).click());
+
+    // ORCH-6913: Do it starts the helper at once, with no Automation here
+    await page.getByRole('button', { name: 'Stop', exact: true }).first().waitFor({ timeout: 30000 });
+    await shot('task-started');
 
     arrives('m_kitchenloop' + stamp, 'text', { text: 'And which brand of flour? ' + stamp, via: 'helper', hops: 3 },
       { ticket: task.id });

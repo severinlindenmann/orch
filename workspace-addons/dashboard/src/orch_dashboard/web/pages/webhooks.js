@@ -8,6 +8,8 @@
 // Text from outside (a call's preview, a file name, a delivery's words, a name) is set as text only, never as markup,
 // and no link in it is clickable (the core already writes https:// as https[:]//).
 const WH_STALE_MS = 20000;  // read again on a page draw when older; the server keeps the relay's answer for a minute
+const WH_LOOK_MS = 3000;  // ORCH-6918: while the page is open it looks this often; the server answers from what it keeps until a webhook was made
+const WH_NEW_MS = 5 * 60000;  // a webhook made this short ago, not called yet, is marked New
 const whUi = {data:null, at:0, loading:false, again:false, failed:false, filter:'all', q:'', opened:null, more:new Set(), openCalls:new Set(), quotes:new Set(), busy:new Set(), answered:new Set()};
 const whArr = v => Array.isArray(v) ? v : [];
 // the calls that wait for the person; one just answered here is gone at once, whatever an older list says (ORCH-6731)
@@ -25,9 +27,11 @@ const WH_REFUSED = {http_4xx:'The receiver refused it', http_5xx:'The receiver h
   timeout:'The receiver did not answer in time', refused:'The address is not allowed', no_answer:'Its address did not answer'};
 
 // ---- data
-async function webhooksLoad(fresh = false) {
+// `quiet`: a look by itself, which draws the page only when something is new
+async function webhooksLoad(fresh = false, quiet = false) {
   if (whUi.loading) { if (fresh) whUi.again = true; return; }
   whUi.loading = true;
+  const began = Date.now();
   try {
     const res = await fetch('/api/webhooks' + (fresh ? '?fresh=1' : ''), {cache:'no-store'});
     if (!res.ok) throw new Error(String(res.status));
@@ -35,9 +39,19 @@ async function webhooksLoad(fresh = false) {
     whUi.failed = false;
   } catch (_) { whUi.failed = true; }
   whUi.at = Date.now();
+  whUi.took = whUi.at - began;
   whUi.loading = false;
   if (whUi.again) { whUi.again = false; return webhooksLoad(true); }
-  if (route().kind === 'webhooks') render();
+  if (route().kind === 'webhooks' && !(quiet && whSeen() === whUi.seen)) render();
+}
+const whIsNew = w => w.state === 'active' && !w.last_call_at && Date.now() - whMs(w.created_at) < WH_NEW_MS;
+// what the page shows, without the time of the answer (`whUi.seen`: when it was last drawn)
+const whSeen = () => JSON.stringify([whUi.failed, {...whUi.data, at:0}, whArr(whUi.data?.incoming).filter(whIsNew).map(w => w.id)]);
+// A look every few seconds while the page is open and seen: a slow or failed answer is not asked for again at once.
+function whLook() {
+  if (route().kind !== 'webhooks') { clearInterval(whUi.timer); whUi.timer = 0; return; }
+  if (document.hidden || whUi.loading || Date.now() - whUi.at < (whUi.failed ? WH_STALE_MS : Math.min(whUi.took || 0, WH_STALE_MS))) return;
+  webhooksLoad(false, true);
 }
 
 // ---- words
@@ -116,7 +130,7 @@ function whStateBadge(it) {
   const w = it.w;
   if (it.dir === 'out') return w.state === 'failing' ? whBadge('failed', 'Failing · ' + (w.fails_in_a_row || 0) + ' in a row') : w.state === 'reading' ? whBadge('done', 'Reads by itself') : whBadge('done', 'Delivering');
   if (it.waiting && (w.state === 'active' || w.state === 'used')) return whBadge('needs', it.waiting + ' waiting for you');  // a turned-off one says so
-  return w.state === 'used' ? whBadge('paused', 'Used once') : w.state === 'off' ? whBadge('paused', 'Turned off') : w.state === 'gone' ? whBadge('paused', 'Removed') : whBadge('done', 'Active');
+  return w.state === 'used' ? whBadge('paused', 'Used once') : w.state === 'off' ? whBadge('paused', 'Turned off') : w.state === 'gone' ? whBadge('paused', 'Removed') : whIsNew(w) && !it.events.length ? whBadge('done', 'New') : whBadge('done', 'Active');
 }
 
 // ---- what was sent: outside text, plain and quoted; capped to a few lines until "Show all of it"
@@ -213,7 +227,7 @@ function whItem(it) {
   const open = whUi.opened.has(it.id), all = whUi.more.has(it.id), w = it.w, out = it.dir === 'out';
   const shown = all ? it.events : it.events.slice(0, 3);
   const last = it.last ? (out ? 'last delivery ' : 'last call ') + whLow(Number.isNaN(new Date(it.last).getTime()) ? '' : whWhen(new Date(it.last).toISOString()))
-    : w.state === 'off' ? 'turned off on ' + whDay(w.off_at) : out ? 'no deliveries yet' : 'no calls yet';
+    : w.state === 'off' ? 'turned off on ' + whDay(w.off_at) : out ? 'no deliveries yet' : whIsNew(w) ? 'made just now' : 'no calls yet';
   const kindShort = !out && WH_KIND_SHORT[w.kind] ? WH_KIND_SHORT[w.kind] + ' · ' : '';
   const goes = out ? h('span', {}, whGets(w)) : h('span', {className:'truncate'}, whTicketLink(w) || 'No ticket');
   const counts = out ? whCount(it.events.length, 'delivery', 'deliveries') : whCount(it.events.length, 'call', 'calls');
@@ -238,8 +252,10 @@ function whItem(it) {
 
 // ---- the page
 function webhooksPage() {
+  if (!whUi.timer && typeof setInterval === 'function') whUi.timer = setInterval(whLook, WH_LOOK_MS);
   if (!whUi.loading && Date.now() - whUi.at > WH_STALE_MS) webhooksLoad();
   const d = whUi.data;
+  whUi.seen = whSeen();
   const ask = h('a', {className:'btn outline sm', href:'#chat', 'data-key':'wh-ask'}, iconEl('chat'), 'Ask a helper to make one');
   if (!d) {
     const top = heading('Webhooks', 'Addresses other services call to start work here, and what this workspace sends out.');

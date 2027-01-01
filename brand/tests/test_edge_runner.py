@@ -666,11 +666,14 @@ def test_the_release_keepers_test_runs_always_run_on_github_machines():
 
 def test_clock_jobs_get_twice_the_time_on_orch_edge():
     wf = (ROOT / ".github" / "workflows" / "clock.yml").read_text()
-    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 15 || 24 }}" in wf
+    assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 22 || 24 }}" in wf
     # the workspace part has 11 minutes on GitHub's machines (ORCH-2427: 4.5-7.2 of 8, one timeout at 8.2), and the
     # add-on suites too (ORCH-4628: 5.4-7.5 of 8, one timeout at 96% of the dashboard suite)
     assert "timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 8 || 16 }}" not in wf
-    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}") == 2
+    # ORCH-6922: a slow GitHub machine ran every add-on suite 2-2.5x longer (about 13 minutes), so that step has 16
+    assert wf.count("timeout-minutes: ${{ matrix.machine == 'ubuntu-latest' && 11 || 16 }}") == 1
+    step = wf.split("- name: Add-on suites", 1)[1].split("- name:", 1)[0]
+    assert "\n        timeout-minutes: 16\n" in step
     assert "timeout-minutes: 8\n" not in wf and "timeout-minutes: 12\n" not in wf
 
 

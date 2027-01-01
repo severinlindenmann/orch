@@ -1330,7 +1330,13 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
         (s, &me["serves"]),
         (
             200,
-            &json!(["fanout", "chat_seq", "push_copy", "stop_ticket"])
+            &json!([
+                "fanout",
+                "chat_seq",
+                "push_copy",
+                "stop_ticket",
+                "push_group"
+            ])
         )
     );
     let (s, snap) = t.call(&w, "GET", "/v1/refresh", None).await;
@@ -1338,7 +1344,13 @@ async fn whoami_and_refresh_always_say_the_relay_serves_fanout() {
         (s, &snap["serves"]),
         (
             200,
-            &json!(["fanout", "chat_seq", "push_copy", "stop_ticket"])
+            &json!([
+                "fanout",
+                "chat_seq",
+                "push_copy",
+                "stop_ticket",
+                "push_group"
+            ])
         )
     );
     let (s, _) = t
@@ -1622,7 +1634,13 @@ async fn a_signed_note_keeps_the_hosts_seq_and_a_read_mark_up_to_it_is_taken() {
         (s, &me["serves"]),
         (
             200,
-            &json!(["fanout", "chat_seq", "push_copy", "stop_ticket"])
+            &json!([
+                "fanout",
+                "chat_seq",
+                "push_copy",
+                "stop_ticket",
+                "push_group"
+            ])
         )
     );
     // the item signed without `seq`, the host's `seq` on top

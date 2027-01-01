@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import addons, chat, chatlist, chatmeter, chatpick, people, runs, spaces, tickets
+from orch import addons, chat, chatlist, chatmeter, chatpick, people, runs, runs_switch, spaces, tickets
 from orch.errors import Refused
 
 ME = "human:marco"
@@ -261,11 +261,10 @@ def test_a_live_helper_switches_before_the_message(proj, monkeypatch):
     monkeypatch.setattr(runs, "state", lambda r: "alive")
     wrote = {}
     monkeypatch.setattr(runs, "_write", lambda root, r: wrote.update(r))
-    from orch import runs_live
 
-    assert runs_live.want_model(proj, gid, "sonnet") is False  # already on it
-    assert runs_live.want_model(proj, gid, "opus") is True and wrote["model_switch"]["to"] == "opus"
-    assert runs_live.want_model(proj, gid, "gpt") is False
+    assert runs_switch.want_model(proj, gid, "sonnet") is False  # already on it
+    assert runs_switch.want_model(proj, gid, "opus") is True and wrote["model_switch"]["to"] == "opus"
+    assert runs_switch.want_model(proj, gid, "gpt") is False
 
 
 # ---------------------------------------------------------------- the Memory meter

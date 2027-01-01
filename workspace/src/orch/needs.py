@@ -270,7 +270,7 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
             continue
         title = _clip(t.get("title", t["id"]), 200)
         for q in t.get("questions") or []:
-            if q.get("answer") is not None:
+            if q.get("answer") is not None or tickets.asked_elsewhere(q):
                 continue
             rows.append(
                 {

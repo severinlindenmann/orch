@@ -608,12 +608,32 @@ def seal_v2(root: Path, msg: dict) -> dict:
 PUSH_SCHEMA = "orch.push/1"
 
 
-def push_copy(root: Path, msg: dict) -> dict | None:
+def push_group(said: dict) -> dict | None:
+    """Who wrote a line of a group, and the group's name (ORCH-6914, contracts/msgsig.md "Who wrote in a
+    group"): of a group's message, or of a ticket page whose newest chat line a member wrote. Names only."""
+    body = said.get("body") if isinstance(said.get("body"), dict) else {}
+    if said.get("kind") == "state":
+        state = said.get("state") if isinstance(said.get("state"), dict) else {}
+        page = state.get("ticket_view") if isinstance(state.get("ticket_view"), dict) else {}
+        lines = [x for x in page.get("history_tail") or [] if isinstance(x, dict) and x.get("chat") is True]
+        if said.get("subtype") != "ticket" or not lines or lines[-1].get("role") != "agent":
+            return None
+        title, who = page.get("title"), lines[-1].get("member")
+    else:
+        g = body.get("group") if isinstance(body.get("group"), dict) else {}
+        title, members = g.get("title"), [x for x in g.get("members") or [] if isinstance(x, dict)]
+        who = next((x for x in members if x.get("ws") == body.get("by")), None)
+    out = {"title": title, "ws": who.get("ws"), "name": who.get("name")} if isinstance(who, dict) else {}
+    return out if out and all(isinstance(x, str) for x in out.values()) else None
+
+
+def push_copy(root: Path, msg: dict, names: bool = False) -> dict | None:
     """The envelope over what a push may show of a sealed `orch.msg/2` message (ORCH-5809, contracts/msgsig.md
     "Push copy"): the summary and an update's title, nothing else, for the purpose `push` so it can never pass
     as a message. The words are read from the message's signed bytes, and only when this workspace's own key
     made that envelope: a saved outbox file is never taken on its word. None otherwise, or when the message is
-    not one the relay pushes."""
+    not one the relay pushes. names: the relay takes who wrote in which group too (push_group); a ticket page
+    then gets a copy of these names alone."""
     from orch import signkey
 
     try:
@@ -626,12 +646,14 @@ def push_copy(root: Path, msg: dict) -> dict | None:
         ):
             return None
         said = msgsig.read_strict_json(e.signed)
-        if said.get("schema") != V2_SCHEMA or said.get("kind") not in ("message", "request"):
+        group = push_group(said) if names else None
+        page = said.get("kind") == "state" and group is not None  # the names alone, never a line's words
+        if said.get("schema") != V2_SCHEMA or not (page or said.get("kind") in ("message", "request")):
             return None
-        copy = {
-            "schema": PUSH_SCHEMA,
-            **{k: said.get(k) for k in ("id", "from", "created_at", "kind", "summary")},
-        }
+        fields = ("id", "from", "created_at", "kind", *(() if page else ("summary",)))
+        copy = {"schema": PUSH_SCHEMA, **{k: said.get(k) for k in fields}}
+        if group:
+            copy["group"] = group
         body = said.get("body")
         upd = body.get("update") if isinstance(body, dict) else None
         if isinstance(upd, dict) and isinstance(upd.get("title"), str):

@@ -483,14 +483,17 @@ function holdsPlace(node) {
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {
-  const old = [...target.childNodes], used = new Set();
+  // ORCH-6874: the kit's button under a scrolled-up chat is no part of the page's tree: it is left where it stands (taken
+  // out in the middle of a press, the click was lost) and counts for no place
+  const own = () => [...target.childNodes].filter(n => !n.classList?.contains('jump-end'));
+  const old = own(), used = new Set();
   for (const fresh of [...source.childNodes]) {
     const key = nodeKey(fresh);
     // A select enhanced by kit/select.js sits inside a .ui-select wrapper: match the wrapper to the plain select of the new tree.
     const base = n => n.classList?.contains('ui-select') ? n.querySelector('select') || n : n;
     const existing = old.find(n => !used.has(n) && n.nodeType === fresh.nodeType && base(n).nodeName === fresh.nodeName && (key ? nodeKey(base(n)) === key : !nodeKey(base(n))));
     const node = existing || fresh;
-    const at = target.childNodes[used.size];
+    const at = own()[used.size];
     if (node !== at && existing && at && holdsPlace(node)) {
       // ORCH-2557: the node keeps its place and the ones still in front of it go behind it (they are placed or removed later)
       const ahead = [];
@@ -597,6 +600,8 @@ function pageRoute() {
   if (/^#chat\/ws_[a-z0-9]{10}$/.test(hash) && !snapshot) return {kind:'chat', hash};
   // a ticket's chat on the Chats page (pages/ticketchat.js, ORCH-1168)
   if (/^#chat\/t_[a-z0-9]{6,16}$/.test(hash) && !snapshot && (state?.chat || state?.general || Array.isArray(state?.ticket_chats))) return {kind:'chat', hash};
+  // a group's chat (pages/chat.js, ORCH-6913): Answer on Home opens the group that asks
+  if (/^#chat\/grp_t_[a-z0-9]{6,16}$/.test(hash) && !snapshot && state?.groups) return {kind:'chat', hash};
   // one chat with your helper (pages/helperchats.js, ORCH-4585)
   if (/^#chat\/m_[a-z0-9]{10,64}$/.test(hash) && !snapshot && state?.chat) return {kind:'chat', hash};
   if (['#chat', '#general'].includes(hash) && (state?.chat || state?.general)) return {kind:'chat', hash:'#chat'};

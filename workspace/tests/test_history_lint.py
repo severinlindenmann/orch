@@ -260,6 +260,7 @@ PERSON_OK = {
 # (file, function) -> readers that take the shown ticket at their entry (history.shown_ticket / shown_json /
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
+    ("workspace/src/orch/phone_first.py", "waiting"): "shown = history.acted_ticket(root, stored) first",
     ("workspace/src/orch/relayask.py", "apply_sends"): "t = history.shown_ticket(root, t) before answered_by",
     (
         "workspace/src/orch/relayask.py",
@@ -314,6 +315,10 @@ SHOWN = {
         "workspace/src/orch/relayask.py",
         "apply_answers",
     ): "t = history.acted_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    (
+        "workspace/src/orch/groupquestions.py",
+        "apply",
+    ): "the questions come from history.acted_ticket(root, t) before answered_by is read (ORCH-6913)",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",
         "act_on_answers",

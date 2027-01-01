@@ -43,7 +43,7 @@ module.exports = {
     }
     await open('#home');
     python(SEED, workspace);
-    await until(s => (s.groups?.joined || []).some(g => g.title === 'Menu for Friday' && g.log.filter(x => x.mine).length === 2), 'the group with both own lines');
+    await until(s => (s.groups?.joined || []).some(g => g.title === 'Menu for Friday' && g.log.filter(x => x.you).length === 2), 'the group with both own lines');
     const pick = async () => {  // at 390 the page opens on a chat and "‹ Chat" shows the list
       const back = page.getByRole('button', { name: '‹ Chat' }).first();
       if (await back.isVisible().catch(() => false)) await back.click();

@@ -366,6 +366,13 @@ def test_the_next_step_names_the_number(proj, run, fake_start, monkeypatch):
     run("session", "new", "empty", "--another")
     monkeypatch.setattr(runs_live, "interrupt", lambda root, tid: True)
     code, out, err = run("session", "stop", "empty", "2")
+    assert code == 2 and "Open it: orch session new empty 2" in (out + err)  # its terminal is gone
+    two = tickets.session_id(proj, "empty", 2)
+    rec = runs.read(proj, two)
+    rec["live"] = {"state": "idle", "since": tickets.now()}  # the tool is up, in a terminal of its own
+    runs._write(proj, rec)
+    monkeypatch.setattr(runs_live, "session_exists", lambda root, tid: tid == two)
+    code, out, err = run("session", "stop", "empty", "2")
     assert code == 0 and "orch session end empty 2" in (out + err)
     code, out, err = run("session", "end", "empty", "2")
     assert code == 0 and "start it again any time: orch session new empty 2" in (out + err)

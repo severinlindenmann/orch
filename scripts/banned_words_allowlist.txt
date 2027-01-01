@@ -109,6 +109,8 @@ workspace/src/orch/relay_questions.py  # lines moved out of relay.py, listed abo
 workspace/src/orch/relay_send.py  # lines moved out of relay.py, listed above (owner 27 Dec 2026, ORCH-4927 q2)
 workspace/src/orch/relay_phone.py  # lines moved out of relay.py, listed above (owner 27 Dec 2026, ORCH-4927 q2)
 workspace/src/orch/relay_pairing.py  # lines moved out of relay.py, listed above (owner 27 Dec 2026, ORCH-4927 q2)
+workspace/src/orch/relay_relink.py   # makes waiting messages again after a new link, with their envelope (owner 1 Jan 2027, ORCH-6634 q2)
+workspace/tests/test_relay_relink.py # its tests (owner 1 Jan 2027, ORCH-6634 q2)
 contracts/relay-api.md               # documents the answer's envelope (ORCH-1204 c9)
 contracts/phone-api.schema.json      # the answer's envelope field (ORCH-1204 c9)
 relay/Cargo.lock                     # crate names of the Ed25519 library (ed25519, signature)
@@ -165,6 +167,7 @@ mobile/OrchMobileTests/PhoneFeedFreshTests.swift
 # The words of a push whose message has details (ORCH-5809, on the owner's signed push ORCH-1296): its tests only, they
 # build the msgsig envelope (wire field `signed`).
 relay/tests/push_copy.rs
+relay/tests/ticket_news.rs            # one test builds the msgsig envelope of a push copy, as push_copy.rs does (ORCH-6914)
 workspace/tests/test_push_copy.py
 mobile/OrchMobileUITests/PushWordsUITests.swift
 

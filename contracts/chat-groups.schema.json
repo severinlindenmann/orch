@@ -825,8 +825,10 @@
             "image/webp",
             "text/plain",
             "text/markdown",
-            "text/csv"
-          ]
+            "text/csv",
+            "application/octet-stream"
+          ],
+          "description": "application/octet-stream (ORCH-6914) = every other kind, for example a spreadsheet: `name` says what it is."
         },
         "artifact_id": {
           "type": "string",
