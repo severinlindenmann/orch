@@ -1,6 +1,6 @@
 import XCTest
 
-/// Signs the app in against a REAL local relay (ORCH-6954), as a person does: the relay's address in the app, then name,
+/// Sign-in of the app against a REAL local relay (ORCH-6954), as a person does: the relay's address in the app, then name,
 /// password and a code on the relay's own page. `signin` is what the host gives (e2e/lib.py `signin_info`); the code is
 /// one of the person's recovery codes, so the test needs no clock. Each call uses up one (`codeAt`).
 extension XCTestCase {

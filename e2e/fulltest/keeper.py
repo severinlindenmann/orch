@@ -114,7 +114,7 @@ def person(e, ws: str, *words: str) -> dict:
 
 
 def people(e, ws: str) -> str:
-    """Anna owns the workspace, with a sign-in of their own; the other person's name (person.py signs Lea in)."""
+    """Anna owns the workspace, with a sign-in of their own; the other person's name (person.py does the sign-in of Lea)."""
     person(e, ws, "make", OWNER)
     return WRITER
 

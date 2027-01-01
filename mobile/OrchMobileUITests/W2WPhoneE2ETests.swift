@@ -6,7 +6,7 @@ import XCTest
 /// Two more tests walk what a person does every day: a question from its notification and from the list, and a second workspace.
 /// Nobody passes a message by hand: a host step is only what a workspace does by itself (an automation pass,
 /// `tick`) or what its helper does (hand a task to Fernscout, ask a question). The first test, in order:
-///   1. sign the phone in as a person with a right on Management,
+///   1. sign in the phone as a person with a right on Management,
 ///   2. the person writes Management; each side accepts the other's key once; the helper's answer shows on the phone,
 ///   3. a new topic from the phone becomes a ticket; Management's helper hands its task to Fernscout and asks the
 ///      person a question; the person answers it on the phone,

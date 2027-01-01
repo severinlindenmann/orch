@@ -483,7 +483,7 @@ def lane_n(env, out: Path) -> Lane:
     def pair(st):
         got = lib.sign_in_phone(e, "E2E three-workspace phone", list(ids.values()))
         ph.update(id=got.id, token=got.token)
-    L.step("N00", "Sign one phone in whose person has all three workspaces", pair)
+    L.step("N00", "Sign in one phone whose person has all three workspaces", pair)
 
     def ph_call(method, path, body=None):
         return lib.http(method, e.rel.url + path, {"X-Orch-Phone": ph["id"], "Authorization": f"Bearer {ph['token']}"}, body)
@@ -627,7 +627,7 @@ def lane_u(env, out: Path, rcv: Receiver) -> Lane:
     def pair_phone(st):
         phone["id"] = lib.sign_in_phone(e, "E2E scripted phone", [pil_id]).id
         e.sh(["orch", "relay", "refresh"], cwd=e.ws("Pilatus"), timeout=60)
-    L.step("U02b", "Sign a scripted phone in (subscribers see what workspaces send to phones)", pair_phone, expect="phone signed in")
+    L.step("U02b", "Sign in a scripted phone (subscribers see what workspaces send to phones)", pair_phone, expect="phone signed in")
 
     def real_update(st):
         for i in range(3):

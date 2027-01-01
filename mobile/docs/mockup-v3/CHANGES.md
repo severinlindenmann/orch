@@ -1,4 +1,4 @@
-# 1 Jan Signing in is the only way in (ORCH-6954)
+# 1 Jan Sign-in is the only way in (ORCH-6954)
 - First screen: the relay's address and **Sign in**; then the relay's own page (name, password, code from the authenticator app). No QR code, no invitation link, no "If you are the admin" steps. "No account yet? Ask your relay admin to add you."
 - Settings has no **Add workspace**: the relay admin gives the person a workspace and it shows up by itself. The empty list says so.
 - Remove from this phone: "To get it back, sign out and sign in again on this phone."

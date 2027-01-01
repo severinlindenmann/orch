@@ -26,7 +26,7 @@ test('not connected: the next step is written inline; pairing is not offered in 
   assert.ok(!/disabled:true/.test(panel), 'no disabled pair button');
   assert.ok(!/Pair a phone/.test(src + app), 'no pairing entry point in the workspace');
   assert.ok(!/phonePairDialog|'phone-pair'/.test(src + app));
-  // ORCH-6954: a phone is added by signing in on it; no code, no link
+  // ORCH-6954: a phone is added by a sign-in on it; no code, no link
   assert.match(panel, /sign in with that account/);
   assert.doesNotMatch(panel, /phone code|scan/i);
   assert.match(panel, /phone-relay-admin/);
