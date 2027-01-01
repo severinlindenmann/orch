@@ -1386,7 +1386,7 @@ button.live-pt:hover{color:var(--brand)}
 .live-where>.badge{flex:none;max-width:100%}
 .live-where-link{display:flex;gap:var(--s2);align-items:center;min-width:0;max-width:100%;margin-left:auto}
 .live-where-link .meta{flex:none;margin:0}.live-where-link .btn{min-width:0;max-width:min(22rem,100%)}.live-where-link .btn svg{flex:none}
-.live-ask{display:grid;gap:var(--s2);margin:var(--s2) 0}.live-ask-q{margin:0;font-weight:600;overflow-wrap:anywhere}.live-ask-why{margin:0;overflow-wrap:anywhere}.live-ask-opts,.live-ask-line{display:flex;flex-wrap:wrap;gap:var(--s2)}.live-ask-line .input{flex:1;min-width:0}
+.live-ask{display:grid;gap:var(--s2);margin:var(--s2) 0}.live-ask-q{margin:0;font-weight:600;overflow-wrap:anywhere}.live-ask-why{margin:0;overflow-wrap:anywhere}.live-ask-opts,.live-ask-line{display:flex;flex-wrap:wrap;gap:var(--s2)}.live-ask-line .input{flex:1 1 7rem;min-width:0}
 /* ORCH-4704: the plan of a plan card asked by a helper without a ticket page (the Manager), then it scrolls */
 .live-ask-doc{max-height:calc(var(--s8) * 5);overflow:auto;overflow-wrap:anywhere}
 /* ORCH-2197: the OK card (a helper waits for an OK on its screen): the command shows, a few rows, then it scrolls */
@@ -1493,6 +1493,11 @@ button.live-pt:hover{color:var(--brand)}
   .live-pb[data-live-body]:has(>.live-ask:not([hidden]))>.live-msg .composer-row .composer-line{flex-wrap:nowrap;gap:var(--s1)}
   .live-pb[data-live-body]:has(>.live-ask:not([hidden]))>.live-msg .composer-row .composer-line textarea{order:0;flex:1 1 0;min-width:0}
   .live-pb[data-live-body]:has(>.live-ask:not([hidden]))>.live-msg .composer-row .composer-line>[type=submit]{flex:none;width:min-content}
+  /* ORCH-6972: a stopped helper's Send is "Continue helper (Opus)", which left a 39 px circle to type in beside it:
+     there the words keep at least 7rem, else the button goes under them */
+  .live-pb[data-live-body]:has(>.live-ask:not([hidden]))>.live-msg[data-live-msg$=":stopped"] .composer-row .composer-line{flex-wrap:wrap}
+  .live-pb[data-live-body]:has(>.live-ask:not([hidden]))>.live-msg[data-live-msg$=":stopped"] .composer-row .composer-line textarea{flex:1 1 7rem}
+  .live-pb[data-live-body]:has(>.live-ask:not([hidden]))>.live-msg[data-live-msg$=":stopped"] .composer-row .composer-line>[type=submit]{flex:1 0 auto}
 }
 /* four panes beside a page: about 200 px each. The clip gives its place to the words; files still go in by paste or drop */
 @container live-pane (max-width:239px){
@@ -2129,8 +2134,8 @@ button.gtree-row:hover{background:var(--surface-2)}
 .live-why-q{margin:0}
 .live-why-opts,.live-why-act{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
 .live-why-act>.start-fix{margin-top:0}
-.live-why-line{display:flex;gap:var(--s2);align-items:center}
-.live-why-line .input{flex:1;min-width:0}
+.live-why-line{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}  /* ORCH-6972: four panes left 25 px beside Send */
+.live-why-line .input{flex:1 1 7rem;min-width:0}
 .live-why-line>.live-why-q{flex:1}
 .live-why-link{color:var(--brand)}
 .live-ended{display:grid;gap:var(--s3)}

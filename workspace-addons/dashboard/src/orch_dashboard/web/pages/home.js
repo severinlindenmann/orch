@@ -251,10 +251,13 @@ function changeRow(t) {
   return listRow('change-' + t.id, [window.DashHelpers.keyTag(t, h), clean(t.title)], t.bring_back?.empty ? 'No changes to apply' : 'Apply the changes?', action);
 }
 // One group per ticket; a single question asked the same way (same words, same choices) on several tickets is one group.
+// ORCH-6972: the backup's question about one missing ticket (Leave deleted | OK) stands in Needs you, not at the foot.
+// It is not a card of Review, so Home adds it to its own number, as it does the Spaces' rows.
+const isAskRow = row => row?.kind === 'sync:deleted' && needActs(row).length > 1;
 function homeNeeds(rows) {
   const groups = new Map(), out = [], byQuestion = new Map();
   for (const row of rows) {
-    const key = isHelperRow(row) ? row.id : isFactoryDraftRow(row) ? 'draft:' + row.ticket : row.ticket || row.id;  // work that stopped never hides behind a question of its ticket
+    const key = isHelperRow(row) || isAskRow(row) ? row.id : isFactoryDraftRow(row) ? 'draft:' + row.ticket : row.ticket || row.id;  // work that stopped never hides behind a question of its ticket
     if (!groups.has(key)) groups.set(key, {row, count:0, same:[], asked:0});
     const g = groups.get(key);
     if (g.row !== row && !g.row.answer?.question && row.answer?.question && !isHelperRow(g.row)) g.row = row;  // a question leads its ticket's row
@@ -704,7 +707,7 @@ function spaceWaitRow({space:sp, n}) {
     h('div', {className:'grow'}, h('h3', {}, sp.icon ? h('span', {'aria-hidden':'true'}, sp.icon + ' ') : null, clean(sp.name)), h('p', {className:'meta'}, n + ' waiting in this Space')),
     h('a', {className:'btn outline sm', href:'#space/' + sp.id + '/review', 'data-key':'needs-space-open-' + sp.id}, 'Open'));
 }
-function needsCard(items, waiting, filled, spaces = []) {
+function needsCard(items, waiting, filled, spaces = [], asks = []) {
   const rows = [];
   // ORCH-4802: an open question holds up work, so it stands before the finished results (each kept in the core's order)
   for (const i of [...items].sort((a, b) => !!b.question - !!a.question)) {
@@ -719,10 +722,10 @@ function needsCard(items, waiting, filled, spaces = []) {
   const all = rest ? h('div', {className:'card-row', 'data-key':'needs-all', 'data-counts':String(rest)},
     h('span', {className:'meta grow'}, rows.length ? '' : waiting + (waiting === 1 ? ' thing waits' : ' things wait') + ' in Review'),
     h('a', {className:'btn ghost sm', href:'#review', 'data-key':'review-all'}, 'All ' + waiting + ' in Review →')) : null;
-  const inSpaces = spaces.map(spaceWaitRow), total = waiting + spaces.reduce((k, x) => k + x.n, 0);
+  const inSpaces = spaces.map(spaceWaitRow), total = waiting + asks.length + spaces.reduce((k, x) => k + x.n, 0);
   return h('section', {className:'card home-card', 'data-key':'needs-card'},
     h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'needs-count'}, String(total))),
-    rows.length || all || inSpaces.length ? [rows, all, inSpaces] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
+    asks.length || rows.length || all || inSpaces.length ? [asks, rows, all, inSpaces] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
 }
 // Working now: the helpers at work, each "Step x of y · the task". No minutes or live lines (those move every few
 // seconds and stay in Live); Watch opens the helper in the Live layer without leaving Home.
@@ -820,7 +823,7 @@ function rowTickets(card) {
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
   // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
-  const spaces = snapshot ? [] : spacesWaiting(), needCount = mainCount + spaces.reduce((k, x) => k + x.n, 0);
+  const spaces = snapshot ? [] : spacesWaiting(), asks = groups.filter(g => isAskRow(g.row)), needCount = mainCount + asks.length + spaces.reduce((k, x) => k + x.n, 0);
   // a ticket waiting for review is the person's result, never an idle helper (ORCH-407)
   const helpers = window.DashHelpers.helperRows(all, state.runs, state.counts).filter(r => !(r.ticket.status === 'review' && ['idle', 'stuck'].includes(r.state)));
   const stopped = stuck.filter(g => g.row.kind !== 'reviewer:unsure');
@@ -840,7 +843,7 @@ function home() {
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
   // row, changes to put live, the notes, the merge queue and what is parked
   // a background add-on that does not run is the row of Blocked now (stoppedServicesRow), never a second one here (ORCH-5407)
-  const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
+  const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isAskRow(g.row) && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
   const parked = parkedList();
   const own = notices.filter(r => r.own_line === true), notes = notices.filter(r => r.own_line !== true);
   const also = [...array(state.people_waiting).map(waitingPersonRow), ...own.map(ownLineRow), ...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
@@ -877,7 +880,8 @@ function home() {
   // a read-only copy has no run data: no Working now card
   const working = helpers.filter(r => ['working', 'starting'].includes(window.DashHelpers.helperShown(r).state) && !r.finished);
   // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
-  const needs = snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces);
+  const needs = snapshot && !waiting && !asks.length ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces,
+    asks.map(g => noteRow(g.row)));
   // ORCH-6227 (owner picked D4): what is new on the pinned tickets, after Needs you. No ticket is said twice: what has a
   // row above is left out here, and a pinned ticket is left out of Working now.
   const above = new Set([...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket), ...rowTickets(needs)]);
