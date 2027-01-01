@@ -364,7 +364,7 @@
    {
     "good": [
      "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
-     "On a Mac you can watch the browser on the ticket and the Browser page. To use it, go to its minimised window on that computer.",
+     "On a Mac you watch and control it on the ticket and the Browser page, and its window stays minimised. A site that opens a window of its own can still bring it to the front there.",
      "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
      "No AI call in any of this: a program decides who has the browser."
     ],
