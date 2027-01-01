@@ -59,3 +59,29 @@ def test_a_copilot_package_in_the_home_fails_and_is_removed(tmp_path):
     (tmp_path / "a" / "b" / ".cache" / "copilot").mkdir(parents=True)
     assert agent_guard.sweep(tmp_path) == [tmp_path / "a" / "b" / ".cache" / "copilot"]
     assert agent_guard.check(tmp_path) is None
+
+
+def test_the_sweep_lists_each_folder_once_and_keeps_its_depth(tmp_path, monkeypatch):
+    # a full run leaves about 170,000 folders: one walk per footprint and depth took minutes (ORCH-6984)
+    hits = [
+        tmp_path / "t" / "Library" / "Caches" / "copilot",
+        tmp_path / "a" / "b" / "c" / ".cache" / "copilot",
+    ]
+    misses = [tmp_path / ".cache" / "copilot", tmp_path / "a" / "b" / "c" / "d" / ".cache" / "copilot"]
+    for p in hits + misses:
+        p.mkdir(parents=True)
+    listed, real = [], os.scandir
+
+    def spy(p="."):
+        if not isinstance(p, int):  # rmtree lists by file handle, which is no walk of the sweep
+            listed.append(str(p))
+        return real(p)
+
+    monkeypatch.setattr(os, "scandir", spy)
+    found = agent_guard.sweep(tmp_path)
+    monkeypatch.undo()
+    assert sorted(found) == sorted(hits)
+    assert len(listed) == len(set(listed))
+    assert not any(p.exists() for p in hits) and all(p.exists() for p in misses)
+    for p in misses:
+        shutil.rmtree(p)  # or the run's own sweep, which starts higher up, finds them
