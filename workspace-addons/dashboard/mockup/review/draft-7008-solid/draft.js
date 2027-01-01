@@ -75,7 +75,7 @@
     script: [
       [/night ferry.*cheap|cheap.*night ferry/i, { mode: 'ask', text: 'No. The night ferry is €148 for two, the day ferry €104. But on the night ferry you sleep on board, so one hotel night of about €90 falls away.' }],
       [/hotel.*cheap|cheap.*hotel/i, { mode: 'ask', text: 'Probably. Near the port the cheapest is Casa Cala at €82. A little further away there are rooms from about €70.', offer: { label: 'Look for a cheaper one', act: 'cheaper' } }],
-      [/hotel/i, { mode: 'change', act: 'hotel' }],
+      [/^(please |and |also )?(add|find|look for|put|include|book)\b.*hotel/i, { mode: 'change', act: 'hotel' }],
     ],
     acts: {
       hotel: { steps: ['Reads the trip page', 'Looks for hotels near the port of Palermo', 'Compares two for the night of 6 May', 'Adds them to the page'],
@@ -102,7 +102,7 @@
       { k: 'me', text: 'Make a new Home page: fewer words, what waits for me on top.', t: 'Mon 09:00' },
       { k: 'h', text: 'I split it into six tickets. Each has its own helper; I keep them together and tell you where it stands.' },
       { k: 'res', n: 1 },
-      { k: 'h', text: 'The words and the two layouts are finished. Build the layout cannot start before you choose one. Both pictures are at the right.' },
+      { k: 'h', text: 'The words and the two layouts are finished. Build the layout cannot start before you choose one. {pics}' },
     ],
     files: [['Layout A', 'Picture'], ['Layout B', 'Picture'], ['Words for the page', 'Text']],
     hist: [['Mon 09:00', 'You asked for it'], ['Mon 09:04', 'The lead made six tickets'], ['today 09:58', 'Build the layout stopped with a question']],
@@ -114,12 +114,12 @@
   add('p43', 'ticket', 'PIL-43', 'Two layouts drawn', 'e40', 'done', { ask: 'Draw two layouts for the new Home page.', doneWhen: 'yesterday', say: 'Two layouts, both as pictures: three columns, and one list.',
     res: { title: 'Two layouts', say: 'Layout A has three columns, Layout B is one list.', parts: text1('The two', 'Layout A: three columns, what waits on the left. Layout B: one list, what waits on top.') }, tasks: ['Draw three columns', 'Draw one list', 'Make both pictures'] });
   add('p44', 'ticket', 'PIL-44', 'Build the layout', 'e40', 'ask', { ask: 'Build the new Home page from the layout I choose.', t: 'today 09:50', t2: 'today 09:58', holds: 'Holds up 2 tickets.',
-    sayQ: 'Everything is ready to build. Which layout do we build? Both pictures are at the right. I suggest Layout A: what waits for you stays in view on a wide screen.',
+    sayQ: 'Everything is ready to build. Which layout do we build? {pics} I suggest Layout A: what waits for you stays in view on a wide screen.',
     ans: 'Layout A shows three columns side by side, so what waits for you stays in view. Layout B is one list: calmer, but you scroll more.',
     did: ['Read the words', 'Looked at both layouts'], tasks: ['Read the words and the layouts', 'Build the layout you choose', 'Put in the words and pictures', 'Check it on a phone'],
-    q: { text: 'Which layout do we build?', pics: true, opts: [
-      { id: 'a', name: 'Layout A', say: 'Three columns', img: '../assets/layout-a.png', sug: true, then: 'work', reply: 'Layout A it is. I build the three columns now.', steps: ['Sets up the page', 'Builds the three columns', 'Puts in the words and pictures', 'Checks it on a phone'] },
-      { id: 'b', name: 'Layout B', say: 'One list', img: '../assets/layout-b.png', then: 'work', reply: 'Layout B it is. I build the one list now.', steps: ['Sets up the page', 'Builds the one list', 'Puts in the words and pictures', 'Checks it on a phone'] }] } });
+    q: { text: 'Which layout do we build?', pics: true, advice: 'I would take Layout A: what waits for you stays in view on a wide screen. Layout B is calmer, but you scroll more.', opts: [
+      { id: 'a', name: 'Layout A', rx: /three columns|columns/i, say: 'Three columns', img: '../assets/layout-a.png', sug: true, then: 'work', reply: 'Layout A it is. I build the three columns now.', steps: ['Sets up the page', 'Builds the three columns', 'Puts in the words and pictures', 'Checks it on a phone'] },
+      { id: 'b', name: 'Layout B', rx: /one list|the list/i, say: 'One list', img: '../assets/layout-b.png', then: 'work', reply: 'Layout B it is. I build the one list now.', steps: ['Sets up the page', 'Builds the one list', 'Puts in the words and pictures', 'Checks it on a phone'] }] } });
   add('p45', 'ticket', 'PIL-45', 'Phone version', 'e40', 'quiet', { ask: 'Make the new Home page work on a phone.', quietWhy: 'waits for Build the layout', say: 'I start as soon as Build the layout is finished.', tasks: ['One column', 'Big enough to tap', 'Check on two phones'] });
   add('p46', 'ticket', 'PIL-46', 'Move the old pages over', 'e40', 'quiet', { ask: 'Move what is on the old Home page to the new one.', quietWhy: 'waits for Build the layout', say: 'I start as soon as Build the layout is finished.', tasks: ['List what is on the old page', 'Move it over', 'Check nothing is lost'] });
 
@@ -158,8 +158,9 @@
     ans: 'The letter has five lines: the new address, the first day there (2 March), and that the phone number stays.',
     did: ['Wrote the letter', 'Made the list of 412 customers'], tasks: ['Write the letter', 'Make the list of customers', 'Send it'],
     res: { title: 'Letter: we are moving', say: 'Five lines, ready to send.', parts: text1('The letter', 'From 2 March you find us at Seestrasse 14. Same team, same phone number, more room. Our last day at the old shop is 27 February. We look forward to seeing you.') },
-    q: { text: 'Send the letter to all 412 customers?', real: true, opts: [
-      { id: 'send', name: 'Send to 412 customers', then: 'done', fixed: true, said: 'You sent the letter to 412 customers', reply: 'Sent to 412 customers. Two addresses came back as wrong; I put them in the list.' },
+    q: { text: 'Send the letter to all 412 customers?', real: true, what: 'Send the letter to ', scope: { who: 'all 412 customers', short: '412 customers' },
+      advice: 'I would send it: the letter is short and the move is in eight weeks. Nothing goes out before you press the button.', opts: [
+      { id: 'send', name: 'Send to 412 customers', then: 'done', fixed: true, said: 'Sent to 412 customers', reply: 'Two addresses came back as wrong; I put them in the list.' },
       { id: 'no', name: 'Not yet', then: 'quiet', quiet: 'the letter waits for your yes', said: 'You said: not yet', reply: 'Nothing is sent. The letter waits here until you say so.' }] } });
   add('p54', 'ticket', 'PIL-54', 'New sign for the door', 'shop', 'work', { ask: 'Make a sign for the new door with our name and the opening hours.', t: 'today 09:55',
     live: ['Measures the door from your photo', 'Draws the sign at door size', 'Tries two colours', 'Makes the file for the printer'], at: 1, tasks: ['Measure the door', 'Draw the sign', 'Make the print file'] });
@@ -167,8 +168,8 @@
     sayQ: 'I could not go on: the provider’s page did not open, three times in ten minutes. Nothing is ordered yet.',
     ans: 'Nothing is ordered. I had chosen the plan with 500 Mbit for CHF 59 a month and was about to fill in the address.',
     did: ['Compared three plans', 'Chose one', 'Opened the order page'], tasks: ['Compare the plans', 'Order for 1 March', 'Put the date in the plan'],
-    q: { text: 'The provider’s page did not open. Try again?', problem: true, opts: [
-      { id: 'again', name: 'Try again', then: 'work', said: 'You said: try again', reply: 'I try again now.', steps: ['Opens the provider’s page', 'Fills in the new address', 'Orders for 1 March'] },
+    q: { text: 'The provider’s page did not open. Try again?', problem: true, advice: 'I would try again: pages like this are often back after a few minutes. Nothing is ordered yet.', opts: [
+      { id: 'again', name: 'Try again', then: 'work', said: 'Trying again', reply: 'Trying again: I open the provider’s page once more.', steps: ['Opens the provider’s page', 'Fills in the new address', 'Orders for 1 March'] },
       { id: 'leave', name: 'Leave it for now', then: 'quiet', quiet: 'stopped by you', said: 'You said: leave it for now', reply: 'I leave it. Write here when I should try again.' }] } });
   add('p57', 'ticket', 'PIL-57', 'Pack list for the stock room', 'shop', 'done', { ask: 'Make a pack list for the stock room from my photos.', doneWhen: 'Mon', say: 'The pack list is ready: 38 boxes, by shelf.',
     res: { title: 'Pack list', say: '38 boxes, by shelf.', parts: text1('The list', 'Shelf A: 9 boxes. Shelf B: 12 boxes. Shelf C: 11 boxes. Loose things: 6 boxes.') }, tasks: ['Count the shelves', 'Write the list'] });
@@ -191,9 +192,9 @@
     sayQ: 'The list has 1,204 people. 38 of them never opened one of our mails in two years. I suggest leaving them out: fewer mails land as unwanted.',
     ans: '38 of the 1,204 people never opened a mail from us in two years. Leaving them out changes nothing for the others.',
     did: ['Read the customer list', 'Counted who opens our mails'], tasks: ['Read the customer list', 'Take out who does not want mail', 'Make the send list'],
-    q: { text: 'Keep the 38 people who never opened a mail?', opts: [
-      { id: 'out', name: 'Leave them out', sug: true, then: 'work', reply: 'I leave them out and finish the list.', steps: ['Takes the 38 out', 'Checks the list once more', 'Saves the send list'] },
-      { id: 'keep', name: 'Keep them', then: 'work', reply: 'I keep them and finish the list.', steps: ['Keeps all 1,204', 'Checks the list once more', 'Saves the send list'] }] } });
+    q: { text: 'Keep the 38 people who never opened a mail?', advice: 'I would leave them out: fewer mails land as unwanted, and nothing changes for the others.', opts: [
+      { id: 'out', name: 'Leave them out', rx: /leave.*out|without them|take.*out|drop them/i, sug: true, then: 'work', reply: 'I leave them out and finish the list.', steps: ['Takes the 38 out', 'Checks the list once more', 'Saves the send list'] },
+      { id: 'keep', name: 'Keep them', rx: /keep (them|all)|all of them|everyone/i, then: 'work', reply: 'I keep them and finish the list.', steps: ['Keeps all 1,204', 'Checks the list once more', 'Saves the send list'] }] } });
   add('p74', 'ticket', 'PIL-74', 'Price tags for the window', 'sale', 'work', { ask: 'Make price tags for the 24 things in the window, with the sale price.', t: 'today 09:48',
     live: ['Reads the price list', 'Sets the sale prices on the tags', 'Makes one page to print'], at: 1, tasks: ['Read the price list', 'Set the sale prices', 'One page to print'],
     fin: { title: 'Price tags', say: '24 tags on one page, ready to print.', why: '24 price tags on one page, ready to print.', done: 'The price tags are ready: 24 tags on one page, old price crossed out, sale price large.', got: ['24 tags', 'Old and sale price', 'One page to print'],
@@ -224,11 +225,12 @@
     sayQ: 'I found four plans between CHF 19 and CHF 39. Which one fits depends on one thing I cannot see.',
     ans: 'There are four plans between CHF 19 and CHF 39 a month. The cheapest has 5 GB of data.',
     did: ['Read your bill', 'Found four cheaper plans'], tasks: ['Read the bill', 'Find cheaper plans', 'Pick one with you'],
-    q: { text: 'How much data do you use in a month?', opts: [
-      { id: 'a', name: 'Under 5 GB', then: 'work', reply: 'Then the plan for CHF 19 is enough. I write down how to switch.', steps: ['Takes the plan for CHF 19', 'Checks how to keep your number', 'Writes down how to switch'] },
-      { id: 'b', name: '5 to 20 GB', then: 'work', reply: 'Then the plan for CHF 29 fits. I write down how to switch.', steps: ['Takes the plan for CHF 29', 'Checks how to keep your number', 'Writes down how to switch'] },
-      { id: 'c', name: 'More', then: 'work', reply: 'Then the plan without a limit for CHF 39. I write down how to switch.', steps: ['Takes the plan for CHF 39', 'Checks how to keep your number', 'Writes down how to switch'] },
-      { id: 'd', name: 'I do not know', then: 'work', reply: 'No problem. I read it from your last three bills.', steps: ['Reads your last three bills', 'Adds up the data', 'Takes the plan that fits'] }] } });
+    q: { text: 'How much data do you use in a month?', advice: 'I cannot see that from here. If you are not sure, choose “I do not know” and I read it from your last three bills.',
+      whyAsk: 'The cheapest plan has 5 GB. If you use more than that it gets expensive again, so your answer decides which plan fits.', opts: [
+      { id: 'a', name: 'Under 5 GB', rx: /under 5|less than 5|\b[0-4] ?gb|very little|almost none/i, then: 'work', reply: 'Then the plan for CHF 19 is enough. I write down how to switch.', steps: ['Takes the plan for CHF 19', 'Checks how to keep your number', 'Writes down how to switch'] },
+      { id: 'b', name: '5 to 20 GB', rx: /\b([5-9]|1\d|20) ?gb/i, then: 'work', reply: 'Then the plan for CHF 29 fits. I write down how to switch.', steps: ['Takes the plan for CHF 29', 'Checks how to keep your number', 'Writes down how to switch'] },
+      { id: 'c', name: 'More than 20 GB', rx: /\bmore\b|\b(2[1-9]|[3-9]\d|\d{3,}) ?gb|unlimited|a lot/i, then: 'work', reply: 'Then the plan without a limit for CHF 39. I write down how to switch.', steps: ['Takes the plan for CHF 39', 'Checks how to keep your number', 'Writes down how to switch'] },
+      { id: 'd', name: 'I do not know', rx: /do(n.?t| not) know|no idea|not sure/i, then: 'work', reply: 'No problem. I read it from your last three bills.', steps: ['Reads your last three bills', 'Adds up the data', 'Takes the plan that fits'] }] } });
   add('p33', 'ticket', 'PIL-33', 'Receipts 2026 for the tax form', null, 'work', { ask: 'Sort my 2026 receipts for the tax form.', t: 'today 08:30',
     live: ['Reads receipt 41 of 96', 'Sorts them by month', 'Adds up each kind', 'Writes the list for the tax form'], at: 0, tasks: ['Read all 96 receipts', 'Sort by month', 'Add up each kind', 'List for the tax form'] });
   add('p35', 'ticket', 'PIL-35', 'Birthday dinner for Mara', null, 'quiet', { ask: 'Book a table for eight for Mara’s birthday, Saturday evening, somewhere quiet.', t: 'Tue 12:00',
@@ -265,7 +267,11 @@
     quietOpen: false,   // the quiet rows of the list
     order: [], grp: {}, // the list as it was drawn last: frozen while you are here
     bottom: {},
-    g: { log: [], at: null, write: null, handed: [] }, // G: the chat with your main helper, and the thing that is open (at)
+    g: { log: [], at: null, write: null, handed: [] }, // the chat with your main helper (G's Home, E's first row), and in G the thing that is open (at)
+    arm: null,          // a real act one step before it happens: "Send now" / "Not yet"
+    handled: 0,         // how many you answered or finished here: from then on the count says "5 left"
+    from: null,         // you came up from a ticket to its epic or space: "Back to <ticket>"
+    jump: null,         // the list scrolls to a group once
   };
   let frozen = false;   // pictures of a state do not tick
   let firstSend = true;
@@ -273,7 +279,7 @@
   const under = (it) => kids(it).reduce((a, k) => a.concat([k], under(k)), []);
   const run = (it) => it.chat.find((m) => m.k === 'work' && m.state === 'run');
   const latest = (it) => it.results[it.results.length - 1];
-  const waits = (it) => it.state === 'ask' || it.state === 'look';
+  const waits = (it) => !!it && (it.state === 'ask' || it.state === 'look');
   const count = (st) => ALL.filter((id) => (st === 'wait' ? waits(T[id]) : st === 'quiet' ? (T[id].state === 'quiet' || T[id].state === 'done') : T[id].state === st) && !ui.fresh.includes(id)).length;
   const now = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const kindIcon = (it) => ic(it.kind === 'ticket' ? 'ticket' : it.kind === 'epic' ? 'cards' : it.kind === 'space' ? 'space' : 'chat');
@@ -282,7 +288,13 @@
   const hist = (it, text) => it.hist.push(['today ' + now(), text]);
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
   /* the open question of this thing, or of a ticket inside it: one question, shown once, counted once */
-  const asker = (it) => (it.q && !it.q.picked && (it.state === 'ask' || it.state === 'problem')) ? it : under(it).find((k) => k.q && !k.q.picked && (k.state === 'ask' || k.state === 'problem')) || null;
+  const optOf = (q) => q.picked === '*skip' ? SKIPPED : q.opts.find((x) => x.id === q.picked);
+  const SKIPPED = { id: '*skip', name: 'to skip it', said: 'You skipped the question', then: 'quiet', quiet: 'you skipped the question', reply: 'Fine, I wait. The question is here when you want it.' };
+  const grpOf = (it) => it.state === 'done' ? 'quiet' : it.state;
+  const countWords = () => { const n = count('wait'); return !n ? 'Nothing waits' : ui.handled ? n + ' left' : plural(n, 'waits', 'wait') + ' for you'; };
+  const endLine = () => 'That was all that waits. ' + (count('work') ? plural(count('work'), 'is', 'are') + ' working, I tell you when one is ready.' : 'Nobody is working right now.');
+  const holdLine = () => { const n = ALL.filter((id) => T[id].state === 'ask').length; return n ? plural(n, 'holds', 'hold') + ' up work' : count('wait') ? plural(count('wait'), 'is', 'are') + ' ready to look at' : 'Nothing waits for you'; };
+  const asker = (it) => (it.q && !it.q.picked && (it.state === 'ask' || it.state === 'problem')) ? it : under(it).find((k) => k.q && !k.q.picked && k.state === 'ask') || null; // a ticket's problem stays at the ticket
 
   /* the order of the list. It is made once and again only when you ask for it ("1 new"): nothing moves under your hands. */
   function sortList() {
@@ -294,8 +306,7 @@
   function nextOf(id) {
     const q = queue(); if (!q.length) return null;
     const at = q.indexOf(id); const rest = at < 0 ? q : q.slice(at + 1).concat(q.slice(0, at));
-    const own = T[id] ? under(T[id]).map((k) => k.id) : [];
-    return rest.find((x) => x !== id && !T[x].later && !own.includes(x)) || rest.find((x) => x !== id) || null;
+    return rest.find((x) => x !== id && !T[x].later) || rest.find((x) => x !== id) || null;
   }
   function prevOf(id) { const q = queue(); const at = q.indexOf(id); if (!q.length) return null; return at < 0 ? q[q.length - 1] : q[(at - 1 + q.length) % q.length] === id ? null : q[(at - 1 + q.length) % q.length]; }
 
@@ -303,24 +314,24 @@
   function stateOf(it) {
     const s = it.state;
     if (s === 'ask') return { st: 'you', strong: 'Your turn', rest: 'stopped until you answer' };
-    if (s === 'look') return { st: 'you', strong: 'Your turn', rest: 'finished, have a look' };
+    if (s === 'look') return { st: 'look', strong: 'Your turn', rest: 'finished, have a look' };
     if (s === 'work') { const w = run(it); return { st: 'work', strong: 'Working', rest: w ? 'step ' + Math.min(w.at + 1, w.steps.length) + ' of ' + w.steps.length : '' }; }
     if (s === 'problem') return { st: 'bad', strong: 'Stopped', rest: it.why, colon: true };
-    if (s === 'done') return { st: 'done', strong: 'Done', rest: '' };
+    if (s === 'done') { const w = it.lead ? under(it).filter((k) => k.state === 'work').length : 0; return { st: 'done', strong: 'Done', rest: w ? w + ' still working' : '' }; }
     if (it.lead) {
       const u = under(it); const a = u.filter(waits).length; const w = u.filter((k) => k.state === 'work').length;
       if (asker(it)) return { st: 'you', strong: 'Your turn', rest: 'one ticket has a question' };
-      if (a) return { st: 'you', strong: 'Your turn', rest: plural(a, 'ticket waits', 'tickets wait') + ' for you' };
+      if (a) return { st: 'look', strong: 'Your turn', rest: plural(a, 'ticket waits', 'tickets wait') + ' for you' };
       if (w) return { st: 'work', strong: 'Working', rest: plural(w, 'ticket', 'tickets') };
     }
     return { st: 'quiet', strong: 'Quiet', rest: it.quietWhy || '' };
   }
   const stateWords = (it) => { const s = stateOf(it); return s.strong + (s.rest ? (s.colon ? ': ' : ' · ') + s.rest : ''); };
-  const mark = (st) => st === 'you' ? '<span class="d-mark" data-st="you" aria-hidden="true"></span>' : st === 'work' ? '<span class="d-mark" data-st="work" aria-hidden="true"><span class="spinner"></span></span>'
+  const mark = (st) => st === 'you' || st === 'look' ? '<span class="d-mark" data-st="' + st + '" aria-hidden="true"></span>' : st === 'work' ? '<span class="d-mark" data-st="work" aria-hidden="true"><span class="spinner"></span></span>'
     : '<span class="d-mark" data-st="' + st + '" aria-hidden="true">' + (st === 'bad' ? ic('triangle-alert', 14) : st === 'done' ? ic('check', 14) : '') + '</span>';
   /* why a row is in the list, in one line */
   function rowWhy(it) {
-    if (it.q && it.q.picked) { const o = it.q.opts.find((x) => x.id === it.q.picked); return (o.said || 'You chose ' + o.name) + (it.state === 'work' ? ' · working' : ''); }
+    if (it.q && it.q.picked) { const o = optOf(it.q); return (o.said || 'You chose ' + o.name) + (it.state === 'work' ? ' · working' : ''); }
     if (it.state === 'ask') return it.q.text + (it.holds ? ' ' + it.holds : '');
     if (it.state === 'look') return it.why || latest(it).say;
     if (it.state === 'work') { const w = run(it); return w ? w.steps[Math.min(w.at, w.steps.length - 1)] : 'Working'; }
@@ -329,50 +340,125 @@
     const s = stateOf(it); return s.st === 'quiet' ? (it.quietWhy ? 'Quiet · ' + it.quietWhy : (it.why || 'Quiet')) : stateWords(it);
   }
 
+  /* a row of the list that changed since the list was put in order keeps its place and says so */
+  const moved = (it) => ui.grp[it.id] != null && ui.grp[it.id] !== grpOf(it);
+  const rowText = (it) => (moved(it) && !(it.q && it.q.picked) && it.state !== 'done' ? 'Now ' + stateOf(it).strong.toLowerCase() + ' · ' + rowWhy(it).replace(/^./, (c) => c.toLowerCase()) : rowWhy(it));
+
   /* ================= the pretend helper ================= */
   const THANKS = /^(thanks|thank you|thx|ok|okay|great|perfect|nice|super|good|cool|fine|👍)[\s.!,]*(thanks|thank you)?[\s.!]*$/i;
   const ASKS = /\?\s*$|^(is|are|was|were|do|does|did|can|could|would|will|what|why|how|which|when|where|who|show|tell)\b/i;
+  const NEVER = /^(oh[, ]+|actually[, ]+|no[, ]+|wait[, ]+)*(never ?mind|forget it|cancel( it| that)?|stop( it| that| now)?|leave it)[\s.!]*$/i;
+  const GOON = /^(ok[, ]+|yes[, ]+|please[, ]+)*(go on|continue|carry on|resume|keep going)[\s.!]*$/i;
+  const NO = /^(no|nope|nah|not really|no thanks)[\s.!]*$/i;
+  const SKIP = /^(please )?skip( this| the| that)?( question| one)?[\s.!]*$/i;
+  const FILL = /^(h+m+|u+h+|e+h+|well|so|hi|hello|hey|yes|yep|maybe)[\s.!?,]*$/i;
+  const ADVICE = /what would you|what do you (think|suggest)|you suggest|recommend|not sure|\bh+m+\b|which (one|should)|should i|your pick|you choose|up to you/i;
+  const WHYNOT = /not (yet )?(finished|done|ready)|still (not|open|working)|how long|when (is|will)|what (holds|takes)|so long/i;
+  /* a clear change: a verb that changes something, and what */
+  const CLEAR = /^(please\s+|can you\s+|could you\s+|ok[, ]+|and\s+|also\s+|then\s+|now\s+)*(add|change|make|remove|look for|use|put|set|move|replace|write|find|book|cut|take out|delete|rename|shorten|try|swap|translate|turn|fix|update|include|drop|compare|check|draw)\s+(?!(it|that|this)[\s.!]*$)\S+/i;
+  /* sending something out of the house is a real act: never on words */
+  const OUT = /\b(send|mail|e-?mail|forward|post|publish|share)\b(?:\s+\w+){0,3}?\s+(?:to|with)\s+((?:the\s+|my\s+)?[\w-]+)/i;
+  const clip = (t, n) => t.length > n ? t.slice(0, n - 1).trim() + '…' : t;
+  const matchOpt = (q, low) => { const nth = ['first', 'second', 'third', 'fourth']; return q.opts.find((o, i) => low === o.name.toLowerCase() || low.includes(o.name.toLowerCase()) || (o.rx && o.rx.test(low)) || new RegExp('^(the )?' + nth[i] + '( one)?$').test(low)); };
+  /* why is this not finished: the plain state of the thing */
+  function whyNot(it) {
+    const w = run(it); const a = asker(it);
+    if (it.state === 'work' && w) return 'It is at step ' + Math.min(w.at + 1, w.steps.length) + ' of ' + w.steps.length + ': ' + low1(w.steps[Math.min(w.at, w.steps.length - 1)]) + '. I tell you when it is ready.';
+    if (a) return (a !== it ? a.title + ' waits' : 'It waits') + ' for you: ' + a.q.text;
+    if (it.state === 'look') return 'It is finished: Result ' + latest(it).n + ' is ready. It waits only for you to look. Press Done on the result when it is right.';
+    if (it.state === 'done') return 'It is done.';
+    if (it.lead) return stateWords(it) + '.';
+    return it.quietWhy ? 'It is quiet: ' + it.quietWhy + '.' : 'Nothing is open here.';
+  }
   /* how the helper takes your words. There is no switch: it says so in its first line. */
   function guess(it, text) {
-    const t = text.trim();
-    if (THANKS.test(t)) return { mode: 'none' };
+    const t = text.trim(); const low = t.toLowerCase().replace(/[.!]/g, '').trim();
     const own = asker(it);
-    if (own) {
-      const low = t.toLowerCase().replace(/[.!]/g, '').trim();
-      const nth = ['first', 'second', 'third', 'fourth'];
-      const hit = own.q.opts.find((o, i) => low === o.name.toLowerCase() || low.includes(o.name.toLowerCase()) || low === 'the ' + nth[i] + ' one' || low === 'the ' + nth[i] || low === nth[i]);
-      if (hit) return own.q.real && hit.fixed ? { mode: 'real', own } : { mode: 'answer', own, opt: hit };
-      if (own.q.real && /^(yes|send|go|do it)/i.test(low)) return { mode: 'real', own };
+    if (own) { // an open question stays until it is answered, or skipped by name. Anything else is talk.
+      const q = own.q; const hit = matchOpt(q, low);
+      if (q.real) {
+        const only = /\bonly\b.*\b(in|from)\s+([A-Z][\w-]+)/.exec(t);
+        if (only) return { mode: 'scope', own, place: only[2] };
+        if (/\b(everyone|everybody|all of them|all customers|all 412)\b/i.test(low) && q.scope.place) return { mode: 'scope', own, place: null };
+        if ((hit && hit.fixed) || /^(ok[, ]+|yes[, ]+)*(yes|send|go|do it|ok do it)\b/i.test(low)) return { mode: 'real', own };
+      }
+      if (hit) return { mode: 'answer', own, opt: hit };
+      if (SKIP.test(t)) return { mode: 'answer', own, opt: SKIPPED };
+      const mine = own === it;
+      if (NO.test(t)) return { mode: 'talk', own, text: 'Then nothing starts. ' + q.advice + ' To leave it, write “Skip this question”.' };
+      if (ADVICE.test(t)) return { mode: 'talk', own, text: q.advice };
+      if (mine && !THANKS.test(t)) return { mode: 'talk', own, text: ASKS.test(t) ? (/why|matter|what for/i.test(t) && q.whyAsk ? q.whyAsk : WHYNOT.test(t) ? whyNot(it) : own.ans) : 'I wait for your answer before I do anything. ' + q.advice };
     }
+    if (THANKS.test(t)) return { mode: 'none' };
+    if (NEVER.test(t)) return { mode: 'never' };
+    if (GOON.test(t)) return { mode: 'goon' };
+    /* words that go against an answer already given: ask, with the button */
+    const prev = [it].concat(under(it)).find((k) => k.q && k.q.picked && k.q.picked !== '*skip' && !optOf(k.q).fixed && !k.q.problem);
+    if (prev && prev.q.whyAsk && /\bwhy\b|matter|what for/i.test(t)) return { mode: 'ask', text: prev.q.whyAsk };
+    if (prev) { const h = matchOpt(prev.q, low); if (h && h.id !== prev.q.picked) return { mode: 'ask', took: 'Nothing changed yet.', text: 'You chose ' + optOf(prev.q).name + '. Change it to ' + low1(h.name) + '?', offer: { label: 'Change to ' + h.name, act: '*repick', own: prev.id, opt: h.id } }; }
+    const out = OUT.exec(t);
+    if (out) return { mode: 'out', who: out[2].replace(/^./, (c) => c.toUpperCase()), rest: t.slice(0, out.index).replace(/[\s,]*(and|then|,)?\s*$/i, '').trim() };
     const sc = (it.script || []).find((r) => r[0].test(t));
     if (sc) return Object.assign({}, sc[1]);
-    return { mode: ASKS.test(t) ? 'ask' : 'change' };
+    if (WHYNOT.test(t)) return { mode: 'ask', text: whyNot(it) };
+    if (NO.test(t)) return { mode: 'none', text: 'Fine, I leave it as it is.' };
+    if (ASKS.test(t) || ADVICE.test(t)) return { mode: 'ask' };
+    if (CLEAR.test(t)) return { mode: 'change' };
+    if (FILL.test(t) || t.length < 3) return { mode: 'none', text: 'Say what to change, or ask me about it.' };
+    return { mode: 'ask', took: 'Nothing started.', text: 'I am not sure what to change. Is it this?', offer: { label: 'Change it: “' + clip(t, 40) + '”', act: '*do', text: t } };
   }
   function later(fn, ms) { if (frozen) fn(); else setTimeout(fn, ms); }
-  function strip(id, text, undo) { ui.strip = { id, text, undo, next: nextOf(id) }; }
+  function strip(id, text, undo) { ui.strip = { id, text, undo }; }
 
   function send(id, raw) {
     const it = T[id]; const text = (raw == null ? ui.text[id] || '' : raw).trim();
     if (!text) return;
-    ui.text[id] = ''; ui.bottom[id] = true; ui.strip = null;
+    ui.text[id] = ''; ui.bottom[id] = true; ui.strip = null; ui.arm = null;
     const g = guess(it, text);
     const me = { k: 'me', text, t: now() };
-    if (it.state === 'done' && g.mode !== 'none') { it.state = 'quiet'; it.quietWhy = ''; it.chat = it.chat.filter((m) => !m.doneNote); it.chat.push({ k: 'note', text: 'Open again' }); hist(it, 'You wrote: it is open again'); }
+    const acts = !['none', 'never', 'goon', 'talk', 'real', 'scope'].includes(g.mode);
+    if (it.state === 'done' && acts && !(g.mode === 'answer')) { it.state = 'quiet'; it.quietWhy = ''; it.chat = it.chat.filter((m) => !m.doneNote); it.chat.push({ k: 'note', text: 'Open again' }); hist(it, 'You wrote: it is open again'); }
     it.chat.push(me);
     if (firstSend && !frozen) { firstSend = false; setTimeout(() => finishOther('p74'), NEW_MS); }
-    if (g.mode === 'none') { it.chat.push({ k: 'h', took: 'Nothing started.' }); return render(); }
-    if (g.mode === 'real') { it.chat.push({ k: 'h', took: 'Nothing started.', text: 'I do not send on words alone. Press the button when you are sure.' }); return render(); }
-    if (g.mode === 'answer') { pick(g.own.id, g.opt.id, id, true); return render(); }
     const w = run(it);
-    if (w) { // the helper is busy: your words wait until it reads them
+    if (g.mode === 'none') { it.chat.push({ k: 'h', took: 'Nothing started.', text: g.text }); return render(); }
+    if (g.mode === 'talk') { it.chat.push({ k: 'h', took: 'Only an answer, the question stays open.', text: g.text }); return render(); }
+    if (g.mode === 'real') { it.chat.push({ k: 'h', took: 'Nothing is sent.', text: 'I don’t send on words alone. Here is the button.' }); return render(); }
+    if (g.mode === 'scope') { rescope(g.own, g.place); it.chat.push({ k: 'h', took: 'Nothing is sent.', text: g.place ? 'That changes who gets it: 38 of the 412 customers are in ' + g.place + '. So I ask again.' : 'Back to all 412 customers. So I ask again.' }); return render(); }
+    if (g.mode === 'answer') { pick(g.own.id, g.opt.id, id, true); return render(); }
+    if (g.mode === 'never') {
+      if (w) it.chat.push({ k: 'h', took: 'Nothing is stopped yet.', text: 'Should I stop this work?', offer: { label: 'Stop', act: '*stop' } });
+      else it.chat.push({ k: 'h', took: 'Nothing started.', text: 'Fine. Nothing changed.' });
+      return render();
+    }
+    if (g.mode === 'goon') {
+      const old = stoppedWork(it);
+      if (w) it.chat.push({ k: 'h', took: 'It is working.', text: 'Nothing was stopped. ' + whyNot(it) });
+      else if (old) return resume(id);
+      else it.chat.push({ k: 'h', took: 'Nothing started.', text: 'Nothing is stopped here. ' + whyNot(it) });
+      return render();
+    }
+    if (w && !(g.offer && g.offer.act === '*repick')) { // the helper is busy: your words wait until it reads them
       me.wait = 'wait'; render();
-      return later(() => { me.wait = 'read'; it.chat.push(g.mode === 'ask' ? { k: 'h', took: 'Only an answer, the work goes on.', text: g.text || it.ans || 'I am in the middle of it. More when this step is finished.' } : { k: 'h', text: 'Read. I take it into this work.' }); ui.bottom[id] = true; render(); }, READ_MS);
+      return later(() => { if (me.wait !== 'wait' || w.state !== 'run') return; me.wait = 'read'; it.chat.push(g.mode === 'ask' ? { k: 'h', took: 'Only an answer, the work goes on.', text: g.text || it.ans || 'I am in the middle of it. More when this step is finished.', offer: g.offer } : g.mode === 'out' ? { k: 'h', took: 'Read.', text: 'I don’t send by myself. Ask me again when this work is finished, and you get the button.' } : { k: 'h', text: 'Read. I take it into this work.' }); ui.bottom[id] = true; render(); }, READ_MS);
+    }
+    if (g.mode === 'out') { // "send it to Tom": named, and a button. The rest of the sentence is taken as usual.
+      it.chat.push({ k: 'h', took: 'Nothing is sent.', text: 'I don’t send by myself. Here is the button.' });
+      it.chat.push({ k: 'act', what: 'Send ' + (latest(it) ? '“' + latest(it).title + '”' : 'this') + ' to ', who: g.who });
+      if (g.rest && CLEAR.test(g.rest)) return startChange(it, null, g.rest);
+      if (g.rest && !FILL.test(g.rest)) it.chat.push({ k: 'h', took: 'Nothing started.', text: 'And the rest, is it this?', offer: { label: 'Change it: “' + clip(g.rest, 40) + '”', act: '*do', text: g.rest } });
+      return render();
     }
     if (g.mode === 'ask') {
-      it.chat.push({ k: 'h', took: 'Only an answer, nothing changed.', text: g.text || it.ans || 'In short: ' + (it.why || (latest(it) || {}).say || 'nothing is open here.'), offer: g.offer });
+      it.chat.push({ k: 'h', took: g.took || 'Only an answer, nothing changed.', text: g.text || it.ans || 'In short: ' + (it.why || (latest(it) || {}).say || 'nothing is open here.'), offer: g.offer });
       return render();
     }
     startChange(it, g.act ? it.acts[g.act] : null, text);
+  }
+  /* a real act asked again for other people */
+  function rescope(own, place) {
+    const q = own.q; q.scope = place ? { who: '38 customers in ' + place, short: '38 customers in ' + place, place } : { who: 'all 412 customers', short: '412 customers' };
+    q.text = q.what + q.scope.who + '?'; const o = q.opts.find((x) => x.fixed); o.name = 'Send to ' + q.scope.short; o.said = 'Sent to ' + q.scope.short; o.reply = place ? 'Only the ' + q.scope.short + ' got it. The others did not.' : 'Two addresses came back as wrong; I put them in the list.';
   }
   /* a change: live steps as the last line of the chat, then a new numbered result in the panel */
   function startChange(it, act, text) {
@@ -409,58 +495,82 @@
   function stop(id) {
     const it = T[id]; const w = run(it); if (!w) return;
     w.state = 'stopped'; ui.watch[id] = false;
-    if (w.bg) { it.state = 'quiet'; it.quietWhy = 'stopped by you'; it.chat.push({ k: 'h', text: 'Stopped. Nothing is lost. Write what to do next, or let me go on.', offer: { label: 'Go on', act: '*resume' } }); }
-    else { it.state = it.back || 'look'; it.chat.push({ k: 'h', text: 'Stopped. Nothing changed' + (latest(it) ? ', Result ' + latest(it).n + ' stays.' : '.') }); }
+    it.chat.forEach((m) => { if (m.k === 'me' && m.wait === 'wait') m.wait = 'unread'; }); // what the helper has not read is not read
+    if (w.bg) { it.state = 'quiet'; it.quietWhy = 'stopped by you'; it.chat.push({ k: 'h', took: 'Stopped.', text: 'Nothing is lost. Write what to do next, or let me go on.', offer: { label: 'Go on', act: '*resume' } }); }
+    else { it.state = it.back || 'look'; it.chat.push({ k: 'h', took: 'Stopped.', text: 'Nothing changed' + (latest(it) ? ', Result ' + latest(it).n + ' stays.' : '.') }); }
     hist(it, 'You stopped the work'); ui.bottom[id] = true; render();
   }
+  const stoppedWork = (it) => it.chat.slice().reverse().find((m) => m.k === 'work' && m.state === 'stopped' && !m.resumed);
   function resume(id) {
-    const it = T[id]; const old = it.chat.slice().reverse().find((m) => m.k === 'work' && m.state === 'stopped'); if (!old) return;
+    const it = T[id]; const old = stoppedWork(it); if (!old) return;
     it.chat.forEach((m) => { if (m.offer && m.offer.act === '*resume') m.offer = null; });
-    it.state = 'work'; it.quietWhy = ''; it.chat.push({ k: 'work', state: 'run', bg: true, steps: old.steps, at: Math.min(old.at, old.steps.length - 1) });
-    hist(it, 'The helper goes on'); ui.bottom[id] = true; render();
+    old.resumed = true;
+    const w = Object.assign({}, old, { state: 'run', resumed: false, at: Math.min(old.at, old.steps.length - 1) });
+    if (!w.bg) it.back = it.state;
+    it.state = 'work'; it.quietWhy = ''; it.chat.push({ k: 'h', took: 'Going on where it stopped.' }); it.chat.push(w);
+    hist(it, helperOf(it).replace(/^t/, 'T') + ' goes on'); ui.bottom[id] = true; render();
+    if (!w.bg && !frozen) tickChange(it, w);
   }
+  function resend(id, i) { const it = T[id]; const m = it.chat[i]; if (!m || m.wait !== 'unread') return; m.wait = 'again'; send(id, m.text); }
   function undoChange(id, n) {
     const it = T[id]; if (latest(it).n !== n || n < 2) return;
     it.results.pop(); it.chat.forEach((m) => { if (m.k === 'res' && m.n === n) { m.gone = true; if (m.w) m.w.state = 'undone'; } });
     it.chat.push({ k: 'note', text: 'Undone. Result ' + (n - 1) + ' is back.' });
     ui.resn[id] = n - 1; it.why = latest(it).say; hist(it, 'You took Result ' + n + ' back'); ui.bottom[id] = true; render();
   }
-  function offer(id, act) {
-    const it = T[id];
-    if (act === '*resume') return resume(id);
-    it.chat.forEach((m) => { if (m.offer && m.offer.act === act) { m.offered = m.offer.label; m.offer = null; } });
-    startChange(it, it.acts[act], it.acts[act].title);
+  function offer(id, i) {
+    const it = T[id]; const m = it.chat[i]; const of = m && m.offer; if (!of) return;
+    m.offer = null;
+    if (of.act === '*resume') return resume(id);
+    if (of.act === '*stop') return stop(id);
+    if (of.act === '*do') return startChange(it, null, of.text);
+    if (of.act === '*repick') { unpick(of.own, true); return pick(of.own, of.opt, id); }
+    startChange(it, it.acts[of.act], it.acts[of.act].title);
   }
   /* an answer: by a button above the box or by writing. One question, one state: every place that shows it changes at once. */
   function pick(ownId, optId, ctxId, quiet) {
-    const own = T[ownId]; const q = own.q; const o = q.opts.find((x) => x.id === optId); if (!o || q.picked) return;
-    q.picked = optId; q.back = own.state; q.backWhy = own.quietWhy;
-    const line = { k: 'picked', own: ownId, text: o.said || 'You chose ' + o.name, fixed: !!o.fixed };
+    const own = T[ownId]; const q = own.q; const o = optId === '*skip' ? SKIPPED : q.opts.find((x) => x.id === optId); if (!o || q.picked) return;
+    q.picked = optId; q.back = own.state; q.backWhy = own.quietWhy; ui.arm = null;
+    const line = { k: 'picked', own: ownId, text: (o.said || 'You chose ' + o.name) + (o.fixed ? ' · ' + now() : ''), fixed: !!o.fixed || !!q.problem };
     own.chat.push(line);
     if (o.then === 'work') { own.state = 'work'; q.work = { k: 'work', state: 'run', bg: true, steps: o.steps, at: 0 }; own.chat.push({ k: 'h', text: o.reply, q: true }); own.chat.push(q.work); }
-    else { own.state = o.then; own.quietWhy = o.quiet || ''; own.chat.push({ k: 'h', text: o.reply, q: true }); if (o.then === 'done') own.chat.push({ k: 'note', text: 'Done', q: true }); }
+    else { own.state = o.then; own.quietWhy = o.quiet || ''; own.chat.push({ k: 'h', text: o.reply, q: true }); if (o.then === 'done') own.chat.push({ k: 'note', text: 'Done · today ' + now(), q: true }); }
     own.later = false;
-    if (ctxId && ctxId !== ownId) { const c = T[ctxId]; c.chat.push(line); c.chat.push({ k: 'h', text: own.title + (o.then === 'work' ? ' goes on: ' : ': ') + o.reply, q: ownId }); ui.bottom[ctxId] = true; }
+    if (ctxId && ctxId !== ownId && T[ctxId]) { const c = T[ctxId]; c.chat.push(line); c.chat.push({ k: 'h', text: own.title + (o.then === 'work' ? ' goes on: ' : ': ') + o.reply, q: ownId }); ui.bottom[ctxId] = true; }
     hist(own, line.text); ui.bottom[ownId] = true;
-    strip(ctxId || ownId, 'Answered');
+    if (!q.problem && optId !== '*skip' && optId !== 'no') ui.handled += 1;
+    strip(ctxId || ownId, q.problem ? o.said : optId === '*skip' ? 'Skipped' : o.fixed ? o.said : 'Answered');
     if (!quiet) render();
   }
-  function unpick(ownId) {
+  function unpick(ownId, quiet) {
     const own = T[ownId]; const q = own.q; if (!q.picked) return;
     ALL.forEach((id) => { T[id].chat = T[id].chat.filter((m) => !(m.k === 'picked' && m.own === ownId) && m.q !== ownId && m !== q.work && !(id === ownId && m.q === true)); });
+    if (!q.problem && q.picked !== '*skip' && q.picked !== 'no') ui.handled = Math.max(0, ui.handled - 1);
     q.picked = null; q.work = null; own.state = q.back; own.quietWhy = q.backWhy || ''; ui.watch[ownId] = false;
+    if (quiet) return;
     own.chat.push({ k: 'note', text: 'The question is open again' }); hist(own, 'You opened the question again');
     ui.strip = null; ui.bottom[ownId] = true; ui.bottom[ui.sel] = true; render();
   }
+  /* a real act (send, pay): first the button with the act and its number, then one plain step, in place */
+  function actGo(key, ctx) {
+    const p = key.split(':'); ui.arm = null;
+    if (p[0] === 'q') return pick(p[1], T[p[1]].q.opts.find((o) => o.fixed).id, ctx);
+    const it = T[p[1]]; const m = it.chat[+p[2]]; m.state = 'sent'; m.when = now(); hist(it, 'You sent it to ' + m.who); ui.bottom[it.id] = true; render();
+  }
+  function actNo(key, ctx) {
+    const p = key.split(':'); ui.arm = null;
+    if (p[0] === 'q') return pick(p[1], 'no', ctx);
+    T[p[1]].chat[+p[2]].state = 'no'; render();
+  }
   /* a real end, never a locked one */
   function done(id) {
-    const it = T[id]; it.back = it.state; it.state = 'done'; it.wasLater = it.later; it.later = false;
+    const it = T[id]; it.wasWait = waits(it); it.back = it.state; it.state = 'done'; it.wasLater = it.later; it.later = false;
+    const w = it.lead ? under(it).filter((k) => k.state === 'work').length : 0;
     it.chat.push({ k: 'note', text: 'Done · today ' + now(), doneNote: true }); hist(it, 'You said it is done');
-    strip(id, 'Done', 'undone'); ui.bottom[id] = true; render();
+    if (it.wasWait) ui.handled += 1;
+    strip(id, w ? 'Done for now, ' + w + ' still working.' : 'Done', 'undone'); ui.bottom[id] = true; render();
   }
-  function undone(id) { const it = T[id]; it.state = it.back || 'quiet'; it.later = it.wasLater; it.chat = it.chat.filter((m) => !m.doneNote); it.hist.pop(); ui.strip = null; render(); }
-  function putLater(id) { const it = T[id]; it.later = true; strip(id, 'Later: it waits at the end of the line', 'unlater'); render(); }
-  function unlater(id) { T[id].later = false; ui.strip = null; render(); }
+  function undone(id) { const it = T[id]; if (it.wasWait) ui.handled = Math.max(0, ui.handled - 1); it.state = it.back || 'quiet'; it.later = it.wasLater; it.chat = it.chat.filter((m) => !m.doneNote); it.hist.pop(); ui.strip = null; render(); }
   /* while you are somewhere else another helper finishes: it waits under "1 new", nothing moves */
   function finishOther(id) {
     const it = T[id]; const w = run(it); if (!w || !it.fin) return;
@@ -474,7 +584,7 @@
   /* "1 new": now the list takes it in */
   function takeNew() {
     const ids = ui.fresh.slice(); ui.fresh = []; sortList();
-    if (DRAFT === 'g') ids.forEach((id) => { ui.g.log.push({ k: 'h', text: 'New: ' + T[id].title + ' is finished. Have a look when you like.' }); hand(id); });
+    ids.forEach((id) => { ui.g.log.push({ k: 'h', text: 'New: ' + T[id].title + ' is finished. Have a look when you like.' }); if (DRAFT === 'g') hand(id); });
     ui.bottom.main = true; render();
   }
   /* the helpers that work in the background move on, one at a time; only their words change */
@@ -484,12 +594,10 @@
     const it = T[ids[liveTick.i]]; const w = run(it);
     if (w.at >= w.steps.length - 1) return;
     w.at += 1;
-    const shown = DRAFT === 'g' ? ui.g.at : ui.sel;
+    const shown = DRAFT === 'g' ? ui.g.at || lastCard() : ui.sel === 'main' ? lastCard() : ui.sel;
     if (shown === it.id || (T[shown] && under(T[shown]).includes(it))) return render();
-    root.querySelectorAll('[data-live="' + it.id + '"]').forEach((el) => { el.textContent = rowWhy(it); });
-    root.querySelectorAll('[data-livebar]').forEach((el) => { el.textContent = barLive(); });
+    root.querySelectorAll('[data-live="' + it.id + '"]').forEach((el) => { el.textContent = el.dataset.liveRow != null ? rowText(it) : rowWhy(it); });
   }
-  function barLive() { const ids = ALL.filter((id) => T[id].state === 'work'); if (!ids.length) return ''; const it = T[ids[(liveTick.i || 0) % ids.length]]; return it.title + ': ' + rowWhy(it).replace(/^./, (c) => c.toLowerCase()); }
 
   /* ================= the one chat part: head, lines, question, box ================= */
   const picSvg = () => '<svg class="d-map" viewBox="0 0 320 132" role="img" aria-label="Map: the sea route from Naples to Palermo">' +
@@ -501,6 +609,9 @@
     '<g class="d-map-ship" transform="translate(176 56)"><path d="M0 8h26l-5 8H5z"/><path d="M7 8V2h10v6"/></g></svg>';
   const act = (name, id, arg) => ' data-act="' + name + '"' + (id != null ? ' data-id="' + id + '"' : '') + (arg != null ? ' data-arg="' + esc(arg) + '"' : '');
   const low1 = (s) => s.replace(/^./, (c) => c.toLowerCase());
+  /* where the pictures of a choice are: in the question when the panel is not in sight, else at the right */
+  const txt = (t, it) => esc(t).replace(' {pics}', it && asker(it) && asker(it).q.pics ? (drawer() ? ' Both pictures are here.' : ' Both pictures are at the right.') : '');
+  const says = (t, it) => '<div class="thread-line-text chat-message-text"><article class="fv-md"><p>' + txt(t, it) + '</p></article></div>';
 
   function stateLine(it, extra) {
     const s = stateOf(it);
@@ -508,79 +619,116 @@
       (it.later && waits(it) ? ' · later' : '') + (extra ? ' · ' + esc(extra) : '') + '</span></p>';
   }
   function head(it, o) {
-    const s = it.state; const up = it.parent ? T[it.parent] : null;
-    const acts = [];
-    if (s === 'work') acts.push('<button type="button" class="btn outline sm"' + act('stop', it.id) + '>' + ic('stop', 14) + 'Stop</button>');
-    if (s === 'ask' || s === 'look' || s === 'problem') acts.push(it.later ? '' : '<button type="button" class="btn ghost sm"' + act('later', it.id) + '>Later</button>');
-    if (s !== 'work' && s !== 'done') acts.push('<button type="button" class="btn ghost sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>');
+    const up = it.parent ? T[it.parent] : null; const from = ui.from && ui.from.at === it.id && T[ui.from.id] ? T[ui.from.id] : null;
+    const stop = it.state === 'work' ? '<button type="button" class="btn outline sm d-stop-head"' + act('stop', it.id) + '>' + ic('stop', 14) + 'Stop</button>' : '';
     const tabs = panelTabs(it);
     const open = tabs ? '<button type="button" class="btn ghost sm d-head-open"' + act('sheet', it.id, 'panel') + '>' + ic(it.lead ? 'list' : 'page', 14) + (it.lead ? 'Tickets' : 'Result') + '</button>' : '';
     return '<header class="chat-thread-head d-head"><div class="chat-head-top">' +
       (o.back ? '<button type="button" class="btn ghost sm d-back' + (o.backAlways ? ' is-always' : '') + '"' + act(o.back[0]) + '>' + ic('chevron-left', 14) + esc(o.back[1]) + (o.backNew && ui.fresh.length ? '<span class="badge needs d-back-new">' + ui.fresh.length + ' new</span>' : '') + '</button>' : '') +
       '<span class="avatar chat-avatar d-kindpic" aria-hidden="true"><span class="ic-wrap">' + kindIcon(it) + '</span></span>' +
       '<div class="chat-head-text">' +
-      '<div class="d-over">' + (up ? '<button type="button" class="d-up"' + act('go', up.id) + ' aria-label="Back to ' + esc(kindWord(up).toLowerCase() + ' ' + up.title) + '">' + ic('chevron-left', 12) + '<span class="truncate">' + esc(up.title) + '</span></button>' : '') +
+      '<div class="d-over">' + (from ? '<button type="button" class="d-up d-backto"' + act('go', from.id) + '>' + ic('chevron-left', 12) + '<span class="truncate">Back to ' + esc(from.title) + '</span></button>'
+        : up ? '<button type="button" class="d-up"' + act('go', up.id) + ' aria-label="Up to ' + esc(kindWord(up).toLowerCase() + ' ' + up.title) + '">' + ic('chevron-left', 12) + '<span class="truncate">' + esc(up.title) + '</span></button>' : '') +
       '<span class="meta d-key">' + esc(it.kind === 'space' ? 'Space' : it.kind === 'chat' ? 'Chat' : (it.kind === 'epic' ? 'Epic · ' : '') + it.key) + '</span></div>' +
       '<' + o.h + ' class="truncate" id="d-title" tabindex="-1">' + esc(it.title) + '</' + o.h + '>' + stateLine(it) + '</div>' +
-      '<span class="d-head-acts">' + open + acts.join('') + '</span></div></header>';
+      (open || stop ? '<span class="d-head-acts">' + open + stop + '</span>' : '') + '</div></header>';
   }
-  function workBlock(it, w, wi) {
-    const key = it.id + ':' + wi; const isOpen = ui.fold[key] != null ? ui.fold[key] : (w.state === 'run' && !w.bg);
+  /* the helper's screen: a drawing. Small in the chat while it works, large in the panel (phone: large in place) */
+  function screen(it, w) {
+    const at = Math.min(w.at, w.steps.length - 1); const page = (it.screen || [])[at] || it.title;
+    return '<span class="d-prev-bar"><i></i><i></i><i></i><span class="meta truncate">' + esc(page) + '</span></span><span class="d-screen-b"><strong>' + esc(page) + '</strong>' +
+      '<span class="d-screen-l" data-w="5"></span><span class="d-screen-l" data-w="4"></span><span class="d-screen-l is-now" data-w="' + (2 + at % 3) + '"></span><span class="d-screen-l" data-w="3"></span></span>';
+  }
+  function workBlock(it, w, wi, o) {
+    const key = it.id + ':' + wi; const live = w.state === 'run'; const isOpen = ui.fold[key] != null ? ui.fold[key] : live;
     const n = w.steps.length; const at = Math.min(w.at == null ? n : w.at, n);
     const li = !isOpen ? '' : '<ol class="work-l" id="wl-' + it.id + '-' + wi + '">' + w.steps.map((s, i) => {
-      const st = w.state === 'run' ? (i < at ? 'done' : i === at ? 'now' : 'todo') : w.state === 'stopped' ? (i < at ? 'done' : 'todo') : 'done';
-      if (st === 'todo' && w.state === 'run' && !w.bg) return '';
+      const st = live ? (i < at ? 'done' : i === at ? 'now' : 'todo') : w.state === 'stopped' ? (i < at ? 'done' : 'todo') : 'done';
+      if (st === 'todo' && live && !w.bg) return '';
       return '<li class="work-step' + (st === 'now' && !w.bg ? ' is-new' : '') + '" data-s="' + (st === 'todo' ? '' : st) + '"><div class="work-step-b"><span class="ic-wrap">' + (st === 'now' ? '<span class="spinner"></span>' : st === 'done' ? ic('check') : ic('minus')) + '</span><span class="grow work-step-w">' + esc(s) + '</span></div></li>';
     }).join('') + '</ol>';
-    const word = w.state === 'run' ? 'Working · ' + low1(w.steps[Math.min(at, n - 1)]) : w.state === 'stopped' ? 'Stopped at step ' + Math.min(at + 1, n) + ' of ' + n : 'Worked ' + (w.took || n + ' s') + ' · ' + plural(n, 'step', 'steps');
-    return '<article class="chat-answer chat-message d-work"><div class="work" data-state="' + (w.state === 'run' ? 'live' : w.state === 'stopped' ? 'stopped' : 'done') + '"><div class="work-top">' +
-      '<button type="button" class="btn ghost sm work-h"' + act('fold', it.id, wi) + ' aria-expanded="' + isOpen + '"><span class="work-i">' + (w.state === 'run' ? '<span class="spinner"></span>' : '<span class="ic-wrap">' + ic(w.state === 'stopped' ? 'stop' : 'check') + '</span>') + '</span>' +
-      '<span' + (w.state === 'run' ? ' role="status"' : '') + '>' + esc(word) + '</span><span class="ic-wrap">' + ic('chevron-down', 12) + '</span></button>' +
-      (w.state === 'run' ? '<button type="button" class="btn ghost xs work-watch"' + act('watch', it.id) + ' aria-pressed="' + !!ui.watch[it.id] + '">' + ic('monitor', 12) + '<span>' + (ui.watch[it.id] ? 'Watching' : 'Watch') + '</span></button>' : '') +
-      '</div>' + li + '</div></article>';
+    const big = !!ui.watch[it.id];
+    const mini = !live || !isOpen ? '' : '<button type="button" class="d-mini"' + act('watch', it.id) + ' aria-pressed="' + big + '" aria-label="The helper’s screen, live. ' + (big ? 'Make it small' : 'Make it large') + '">' + screen(it, w) +
+      '<span class="d-mini-cap">' + ic(big ? 'full-exit' : 'expand', 12) + '<span class="d-mini-w" data-w="small">Make it large</span><span class="d-mini-w" data-w="right">Large at the right</span><span class="d-mini-w" data-w="here">Make it small</span></span></button>';
+    const word = live ? 'Working · ' + low1(w.steps[Math.min(at, n - 1)]) : w.state === 'stopped' ? 'Stopped at step ' + Math.min(at + 1, n) + ' of ' + n : 'Worked ' + (w.took || n + ' s') + ' · ' + plural(n, 'step', 'steps');
+    return '<article class="chat-answer chat-message d-work"><div class="work" data-state="' + (live ? 'live' : w.state === 'stopped' ? 'stopped' : 'done') + '"><div class="work-top">' +
+      '<button type="button" class="btn ghost sm work-h"' + act('fold', it.id, wi) + ' aria-expanded="' + isOpen + '"><span class="work-i">' + (live ? '<span class="spinner"></span>' : '<span class="ic-wrap">' + ic(w.state === 'stopped' ? 'stop' : 'check') + '</span>') + '</span>' +
+      '<span' + (live ? ' role="status"' : '') + '>' + esc(word) + '</span><span class="ic-wrap">' + ic('chevron-down', 12) + '</span></button>' +
+      (live && !(o && o.card) ? '<span class="grow"></span><button type="button" class="btn outline sm d-stop-block"' + act('stop', it.id) + '>' + ic('stop', 14) + 'Stop</button>' : '') +
+      '</div>' + (isOpen && live ? '<div class="d-live"' + (big ? ' data-large' : '') + '>' + li + mini + '</div>' : li) + '</div></article>';
   }
-  function resLine(it, m) {
+  /* the result in the chat IS the review card: picture, title, one line, what you got, what is new; Later and Done stand on it */
+  const panelTab = (it) => { const t0 = panelTabs(it); if (!t0) return null; const tabs = ui.watch[it.id] && run(it) ? ['watch'].concat(t0) : t0; return tabs.includes(ui.tab[it.id]) ? ui.tab[it.id] : tabs[0]; };
+  const shownRight = (it, n) => !drawer() && panelTab(it) === 'result' && (ui.resn[it.id] || latest(it).n) === n;
+  const hasCard = (it) => !!latest(it) && it.chat.some((m) => m.k === 'res' && !m.gone && m.n === latest(it).n);
+  function resLine(it, m, o) {
+    o = o || {};
     const r = it.results.find((x) => x.n === m.n);
     if (m.gone || !r) return '<p class="meta d-note">Result ' + m.n + ' · taken back</p>';
-    const cur = (ui.resn[it.id] || latest(it).n) === m.n;
-    return '<article class="chat-answer chat-message d-resline"><button type="button" class="d-rescard"' + act('show', it.id, m.n) + (cur ? ' aria-current="true"' : '') + '><span class="d-rescard-i">' + ic('page') + '</span>' +
-      '<span class="d-rescard-t"><strong>Result ' + m.n + '</strong><span class="truncate">' + esc(r.title) + '</span></span><span class="d-rescard-go">Show' + ic('chevron-right', 12) + '</span></button>' +
-      (m.w && latest(it).n === m.n && it.state !== 'work' ? '<button type="button" class="btn ghost xs d-undo"' + act('undo', it.id, m.n) + '>' + ic('undo', 12) + 'Undo this change</button>' : '') + '</article>';
+    if (latest(it).n !== m.n) return '<article class="chat-answer chat-message d-resline"><button type="button" class="d-resold"' + act('show', it.id, m.n) + '>' + ic('page', 14) + '<span class="truncate">Result ' + m.n + ' · ' + esc(r.title) + '</span><span class="d-rescard-go">Open' + ic('chevron-right', 12) + '</span></button></article>';
+    const right = shownRight(it, m.n); const s = it.state;
+    const nw = m.n > 1 ? r.parts.find((p) => p.fresh) : null;
+    const fresh = nw ? '<p class="d-rc-new"><span class="badge active">New</span><span>' + esc(nw.head + (nw.rows ? ': ' + nw.rows[0][0] + ', ' + nw.rows[0][2] : '')) + '</span></p>' : '';
+    const acts = o.card ? '' : (waits(it) && !it.later ? '<button type="button" class="btn ghost sm"' + act('later', it.id) + '>Later</button>' : '') +
+      (s !== 'work' && s !== 'done' ? '<button type="button" class="btn outline sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>' : '');
+    const foot = '<footer class="d-rc-f">' + (right ? '<span class="meta d-rc-right">Shown at the right</span>' : '<button type="button" class="btn outline sm d-rc-open"' + act('show', it.id, m.n) + '>Open' + ic('chevron-right', 14) + '</button>') +
+      '<span class="grow"></span>' + acts + '</footer>';
+    const undo = m.w && s !== 'work' ? '<button type="button" class="btn ghost xs d-undo"' + act('undo', it.id, m.n) + '>' + ic('undo', 12) + 'Undo this change</button>' : '';
+    const label = '<span class="meta">Result ' + m.n + (it.results.length > 1 ? ' · newest' : '') + '</span><strong>' + esc(r.title) + '</strong>';
+    if (right) return '<article class="chat-answer chat-message d-rc d-rc--short" data-rc="' + it.id + '" data-n="' + m.n + '"><div class="d-rc-top"><span class="d-rescard-i">' + ic('page') + '</span><div class="d-rc-t">' + label + fresh + undo + '</div></div>' + foot + '</article>';
+    return '<article class="chat-answer chat-message d-rc" data-rc="' + it.id + '" data-n="' + m.n + '"><div class="d-rc-top">' +
+      (it.id === 'trip' ? '<button type="button" class="d-rc-pic"' + act('show', it.id, m.n) + ' aria-label="Open Result ' + m.n + ' large">' + picSvg() + '</button>' : '<span class="d-rescard-i">' + ic('page') + '</span>') +
+      '<div class="d-rc-t">' + label + '<span class="d-rc-say">' + esc(r.say) + '</span><ul class="d-rc-got">' + (r.got || []).slice(0, 3).map((g) => '<li>' + ic('check', 14) + '<span>' + esc(g) + '</span></li>').join('') + '</ul>' + fresh + undo + '</div></div>' + foot + '</article>';
   }
-  function logLines(it, from) {
-    const out = it.chat.map((m, i) => {
+  /* a real act: its own block, the act and its number in the button, then one plain step in place */
+  function actBlock(key, a) {
+    const armed = ui.arm === key;
+    return '<div class="d-act" role="group" aria-label="This cannot be taken back" data-actblock="' + key + '"><span class="d-act-i" aria-hidden="true">' + ic('send') + '</span><div class="d-act-b"><p>' + (a.who || '') + '<strong>' + esc(a.text) + '</strong> <span class="meta">It cannot be taken back.</span></p><div class="d-ask-o">' +
+      (armed ? '<button type="button" class="btn primary sm"' + act('actgo', null, key) + ' data-ctx="' + a.ctx + '">Send now</button><button type="button" class="btn ghost sm"' + act('actno', null, key) + ' data-ctx="' + a.ctx + '">Not yet</button>'
+        : '<button type="button" class="btn outline sm"' + act('arm', null, key) + '>' + ic('send', 14) + esc(a.label) + '</button><button type="button" class="btn ghost sm"' + act('actno', null, key) + ' data-ctx="' + a.ctx + '">Not yet</button>') +
+      '</div></div></div>';
+  }
+  function logLines(it, from, o) {
+    const lastMe = it.chat.map((m) => m.k).lastIndexOf('me'); // a button the helper offers is for its newest words only
+    return it.chat.map((m, i) => {
       if (i < (from || 0)) return '';
       if (m.k === 'me') return '<article class="thread-line msg-row mine chat-message chat-out"><div class="chat-mine"><div class="msg-bubble"><div class="thread-line-text chat-message-text">' + esc(m.text) + '</div><span class="msg-time">' + esc(m.t) + '</span></div></div></article>' +
-        (m.wait ? '<p class="meta d-after" role="status">' + (m.wait === 'wait' ? '<span class="spinner"></span>Waits for ' + helperOf(it) + ' to read it' : ic('check', 12) + 'Read') + '</p>' : '');
-      if (m.k === 'h') {
-        const stopBtn = m.w && m.w.state === 'run' ? ' · <button type="button" class="btn ghost xs d-inline"' + act('stop', it.id) + '>Stop</button>' : '';
-        return '<article class="chat-answer chat-message">' + (it.lead && !m.took ? '<span class="meta d-who">Lead</span>' : '') +
-          (m.took ? '<p class="d-took">' + esc(m.took) + stopBtn + '</p>' : '') +
-          (m.text ? '<div class="thread-line-text chat-message-text"><article class="fv-md"><p>' + esc(m.text) + '</p></article></div>' : '') +
-          (m.offer ? '<button type="button" class="btn outline sm d-offer"' + act('offer', it.id, m.offer.act) + '>' + esc(m.offer.label) + '</button>' : '') + '</article>';
-      }
-      if (m.k === 'work') return workBlock(it, m, i);
-      if (m.k === 'res') return resLine(it, m);
+        (m.wait === 'wait' ? '<p class="meta d-after" role="status"><span class="spinner"></span>Waits for ' + helperOf(it) + ' to read it</p>' : m.wait === 'read' ? '<p class="meta d-after" role="status">' + ic('check', 12) + 'Read</p>'
+          : m.wait === 'unread' ? '<p class="meta d-after d-after--no" role="status">Not read<span aria-hidden="true">·</span><button type="button" class="btn ghost xs d-inline"' + act('resend', it.id, i) + '>Send again</button></p>' : '');
+      if (m.k === 'h') return '<article class="chat-answer chat-message">' + (it.lead && !m.took ? '<span class="meta d-who">Lead</span>' : '') +
+          (m.took ? '<p class="d-took">' + esc(m.took) + '</p>' : '') + (m.text ? says(m.text, it) : '') +
+          (m.offer && i > lastMe ? '<button type="button" class="btn outline sm d-offer"' + act('offer', it.id, i) + '>' + esc(m.offer.label) + '</button>' : '') + '</article>';
+      if (m.k === 'work') return workBlock(it, m, i, o);
+      if (m.k === 'res') return resLine(it, m, o);
+      if (m.k === 'act') return m.state === 'sent' ? '<p class="d-note d-note--ok">' + ic('check', 14) + '<span>Sent to ' + esc(m.who) + ' · ' + m.when + '</span></p>' : m.state === 'no' ? '<p class="meta d-note">Not sent to ' + esc(m.who) + '</p>'
+        : '<article class="chat-answer chat-message">' + actBlock('m:' + it.id + ':' + i, { text: m.what + m.who + '?', label: 'Send to ' + m.who, ctx: it.id }) + '</article>';
       if (m.k === 'picked') return '<p class="d-note d-note--ok">' + ic('check', 14) + '<span>' + esc(m.text) + '</span>' + (m.fixed || !m.own ? '' : '<span aria-hidden="true">·</span><button type="button" class="btn ghost xs d-inline"' + act('unpick', m.own) + '>Change</button>') + '</p>';
       if (m.k === 'note') return '<p class="meta d-note">' + esc(m.text) + '</p>';
       if (m.k === 'kid') { const k = T[m.id]; const s = stateOf(k); // a ticket inside shows as a line with the same light
         return '<button type="button" class="d-trow d-kid"' + act('go', k.id) + '>' + mark(s.st) + '<span class="d-trow-t"><strong class="truncate">' + esc(k.title) + '</strong><span class="meta"' + (k.state === 'work' ? ' role="status" data-live="' + k.id + '"' : '') + '>' + esc(k.state === 'work' ? rowWhy(k) : stateWords(k)) + '</span></span>' + ic('chevron-right', 14) + '</button>'; }
       return '';
     }).join('');
-    return out;
   }
   /* a question belongs to the box: it stands right above it, with its answers */
-  function askDock(it) {
+  function askDock(it, o) {
     const own = asker(it); if (!own) return '';
-    const q = own.q;
+    const q = own.q; const who = own !== it ? '<span class="d-ask-who">' + esc(own.title) + ' asks: </span>' : '';
+    if (q.real) return actBlock('q:' + own.id, { who, text: q.text, label: q.opts.find((x) => x.fixed).name, ctx: it.id });
+    const here = q.pics && drawer(); // the panel is not in sight: each answer is its picture
+    const laterBtn = !(o && o.card) && own === it && it.state === 'ask' && !it.later && !hasCard(it) ? '<span class="grow"></span><button type="button" class="btn ghost sm"' + act('later', it.id) + '>Later</button>' : '';
     return '<div class="d-ask" role="group" aria-label="Question for you" data-kind="' + (q.problem ? 'bad' : 'you') + '"><p class="d-ask-t">' + mark(q.problem ? 'bad' : 'you') +
-      '<span>' + (own !== it ? '<span class="d-ask-who">' + esc(own.title) + ' asks: </span>' : '') + '<strong>' + esc(q.text) + '</strong></span></p><div class="d-ask-o">' +
-      q.opts.map((o) => '<button type="button" class="btn outline sm"' + act('pick', own.id, o.id) + ' data-ctx="' + it.id + '">' + esc(o.name) + (o.sug ? '<span class="meta">suggested</span>' : '') + '</button>').join('') +
-      (q.pics ? '<button type="button" class="btn ghost sm d-ask-pics"' + act('sheet', it.id, 'panel') + '>' + ic('image', 14) + 'See the pictures</button>' : '') + '</div></div>';
+      '<span>' + who + '<strong>' + esc(q.text) + '</strong></span></p><div class="d-ask-o' + (here ? ' d-ask-o--pics' : '') + '">' +
+      q.opts.map((x) => here ? '<button type="button" class="d-ask-pic"' + act('pick', own.id, x.id) + ' data-ctx="' + it.id + '"><img src="' + x.img + '" alt="' + esc(x.say) + '" loading="eager"><span><strong>' + esc(x.name) + '</strong><span class="meta">' + esc(x.say) + (x.sug ? ' · suggested' : '') + '</span></span></button>'
+        : '<button type="button" class="btn outline sm"' + act('pick', own.id, x.id) + ' data-ctx="' + it.id + '">' + esc(x.name) + (x.sug ? '<span class="meta">suggested</span>' : '') + '</button>').join('') + laterBtn + '</div></div>';
   }
-  function stripLine(it, nextFn) {
+  /* after Done, Later or an answer: what happened, Undo, how many are left, and the next one. It never moves by itself. */
+  const nextBtn = (id, a, word) => id ? '<button type="button" class="btn outline sm d-next"' + act(a || 'go', id) + ' aria-label="' + (word || 'Next') + ': ' + esc(T[id].title) + '"><span>' + (word || 'Next') + ':&nbsp;</span><span class="truncate">' + esc(T[id].title) + '</span>' + ic('chevron-right', 14) + '</button>' : '';
+  const leads = (id, a) => count('wait') ? nextBtn(nextOf(id), a) : '<span class="d-end">' + esc(endLine()) + '</span>';
+  function stripLine(it, lead) {
     const s = ui.strip; if (!s || s.id !== it.id) return '';
-    return '<div class="d-strip"><span class="d-strip-t" role="status">' + ic('check', 14) + esc(s.text) + '</span>' + (s.undo ? '<button type="button" class="btn ghost xs d-inline"' + act(s.undo, it.id) + '>Undo</button>' : '') + '<span class="grow"></span>' + (nextFn ? nextFn(it) : '') + '</div>';
+    const n = count('wait');
+    return '<div class="d-strip"><span class="d-strip-t" role="status">' + ic('check', 14) + esc(s.text) + '</span>' + (s.undo ? '<button type="button" class="btn ghost xs d-inline"' + act(s.undo, it.id) + '>Undo</button>' : '') +
+      (n ? '<span class="meta d-strip-n">' + n + ' left</span>' : '') + '<span class="grow"></span>' + (lead ? lead(it) : '') + '</div>';
   }
   function composer(key, label, ph, small) {
     const id = 'box-' + key; const has = (ui.text[key] || '').trim();
@@ -594,16 +742,16 @@
     const who = it.lead ? 'the lead' : 'the helper';
     return asker(it) ? 'Answer, or ask about it' : it.state === 'work' ? 'Write to ' + who + ' while it works' : it.state === 'done' ? 'Write, and it is open again' : 'Ask, or say what to change';
   }
-  /* o: h (heading tag), back ([act, word]), next (html of what leads on) */
+  /* o: h (heading tag), back ([act, word]), lead (what leads on, after something happened), bar (a line that always stands above the box) */
   function chatPart(it, o) {
     const lines = logLines(it);
     return '<div class="chat-page d-chat" data-chat="' + it.id + '"><div class="chat-main">' + head(it, o) +
       '<div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="' + it.id + '" tabindex="0">' +
       (lines || '<div class="empty-state"><span class="ico">' + ic('chat') + '</span><p>Write what you need. A ticket is made when work starts.</p></div>') + '</div>' +
-      '<div class="chat-composer-area d-dock">' + stripLine(it, o.next) + askDock(it) + composer(it.id, 'Message about ' + it.title, boxWords(it)) + '</div></div></div>';
+      '<div class="chat-composer-area d-dock">' + stripLine(it, o.lead) + (o.bar ? o.bar(it) : '') + askDock(it) + composer(it.id, 'Message about ' + it.title, boxWords(it)) + '</div></div></div>';
   }
 
-  /* ================= the panel at the right: the one home of the result ================= */
+  /* ================= the panel at the right: the result, large ================= */
   function panelTabs(it) { return it.kind === 'chat' && !it.results.length ? null : it.lead ? ['tickets', 'result', 'files', 'history'] : ['result', 'tasks', 'files', 'history']; }
   const TABW = { watch: 'Watch', tickets: 'Tickets', result: 'Result', tasks: 'Tasks', files: 'Files', history: 'History' };
   function partHtml(p) {
@@ -641,19 +789,16 @@
     return '<ul class="d-rows d-rows--tickets">' + kids(it).map((k) => { const s = stateOf(k);
       return '<li><button type="button" class="d-trow"' + act('go', k.id) + '>' + mark(s.st) + '<span class="d-trow-t"><strong class="truncate">' + esc(k.title) + '</strong><span class="meta"' + (k.state === 'work' ? ' data-live="' + k.id + '"' : '') + '>' + esc(k.state === 'work' ? rowWhy(k) : stateWords(k)) + '</span></span>' + ic('chevron-right', 14) + '</button></li>'; }).join('') + '</ul>';
   }
-  /* the helper's screen, while it works */
+  /* the helper's screen, large */
   function tabWatch(it) {
     const w = run(it); if (!w) return '<div class="empty-state"><p>Nothing to watch: ' + helperOf(it) + ' is not working.</p></div>';
-    const at = Math.min(w.at, w.steps.length - 1); const page = (it.screen || [])[at] || it.title;
-    return '<div class="d-screen" data-screen="' + it.id + '"><div class="d-prev-bar"><i></i><i></i><i></i><span class="meta">' + esc(page) + '</span></div><div class="d-screen-b"><strong>' + esc(page) + '</strong>' +
-      '<span class="d-screen-l" data-w="5"></span><span class="d-screen-l" data-w="4"></span><span class="d-screen-l is-now" data-w="' + (2 + at % 3) + '"></span><span class="d-screen-l" data-w="3"></span></div>' +
-      '<p class="d-screen-now" role="status"><span class="spinner"></span>' + esc(w.steps[at]) + '</p></div>' +
+    return '<div class="d-screen" data-screen="' + it.id + '">' + screen(it, w) + '<p class="d-screen-now" role="status"><span class="spinner"></span>' + esc(w.steps[Math.min(w.at, w.steps.length - 1)]) + '</p></div>' +
       '<p class="meta d-screen-say">You see what the helper sees. You can write while it works.</p>';
   }
   function panel(it) {
     const tabs0 = panelTabs(it); if (!tabs0) return '';
     const watching = ui.watch[it.id] && run(it); const tabs = watching ? ['watch'].concat(tabs0) : tabs0;
-    let tab = ui.tab[it.id]; if (!tabs.includes(tab)) tab = tabs[0];
+    const tab = panelTab(it);
     const own = asker(it); const q = own && own.q.pics ? own.q : null;
     const pics = q ? '<div class="d-pics" role="group" aria-label="The choices as pictures">' + q.opts.map((o) => '<figure class="d-pic"><img src="' + o.img + '" alt="' + esc(o.name + ': ' + o.say) + '" loading="eager"><figcaption><strong>' + esc(o.name) + '</strong><span class="meta">' + esc(o.say) + (o.sug ? ' · suggested' : '') + '</span></figcaption></figure>').join('') + '</div>' : '';
     const body = { watch: tabWatch, tickets: tabTickets, result: tabResult, tasks: tabTasks, files: tabFiles, history: tabHistory }[tab](it);
@@ -664,55 +809,35 @@
   }
 
   /* ================= the list (E's left side, F's sheet): by turn, each row says why ================= */
-  function row(id, liveRow) {
+  function row(id) {
     const it = T[id]; const s = stateOf(it); const up = it.parent ? T[it.parent] : null;
-    return '<button type="button" class="chat-list-row d-row"' + act('go', id) + (id === ui.sel ? ' aria-current="true"' : '') + '>' + mark(s.st) +
-      '<span class="chat-row-text">' + (up ? '<small class="d-row-in">' + esc(up.title) + '</small>' : '') + '<strong>' + esc(it.title) + '</strong><small class="d-row-why"' + (liveRow || it.state === 'work' ? ' data-live="' + id + '"' : '') + '>' + esc(rowWhy(it)) + '</small></span>' +
+    return '<button type="button" class="chat-list-row d-row"' + act('go', id) + (id === ui.sel ? ' aria-current="true"' : '') + (moved(it) ? ' data-moved' : '') + '>' + mark(s.st) +
+      '<span class="chat-row-text">' + (up ? '<small class="d-row-in">' + esc(up.title) + '</small>' : '') + '<strong>' + esc(it.title) + '</strong><small class="d-row-why" data-live="' + id + '" data-live-row>' + esc(rowText(it)) + '</small></span>' +
       (it.later && waits(it) ? '<span class="badge d-row-tag">Later</span>' : '') + '</button>';
   }
   function listPart(o) {
-    const sec = (grp, name, st) => { const ids = ui.order.filter((id) => ui.grp[id] === grp && !ui.fresh.includes(id)); return ids.length ? '<h2 class="chat-hist-day d-sec" data-st="' + st + '"><span>' + name + '</span><span class="d-sec-n">' + count(grp) + '</span></h2>' + ids.map((id) => row(id)).join('') : ''; };
+    /* a heading counts the rows under it: a row that changed keeps its place and says "Now working" until the list is put in order */
+    const sec = (grp, name, st) => { const ids = ui.order.filter((id) => ui.grp[id] === grp && !ui.fresh.includes(id)); return ids.length ? '<h2 class="chat-hist-day d-sec" data-st="' + st + '" data-grp="' + grp + '"><span class="d-sec-w">' + mark(st) + name + '</span><span class="d-sec-n">' + ids.length + '</span></h2>' + ids.map((id) => row(id)).join('') : ''; };
     const quiet = ui.order.filter((id) => ui.grp[id] === 'quiet');
     const tops = []; quiet.forEach((id) => { let t = T[id]; while (t.parent) t = T[t.parent]; const name = T[id].parent || T[id].lead ? t.title : T[id].kind === 'chat' ? 'Chats without a ticket' : 'Tickets on their own'; let g = tops.find((x) => x[0] === name); if (!g) tops.push(g = [name, []]); g[1].push(id); });
-    const nNew = ui.fresh.length;
+    const nNew = ui.fresh.length; const nMoved = ALL.filter((id) => moved(T[id])).length;
+    const main = o.main ? '<button type="button" class="chat-list-row d-row d-row-main"' + act('go', 'main') + (ui.sel === 'main' ? ' aria-current="true"' : '') + '><span class="avatar chat-avatar chat-helper-pic d-row-pic" aria-hidden="true"><span class="ic-wrap">' + ic('spark', 14) + '</span></span>' +
+      '<span class="chat-row-text"><strong>Your helper</strong><small class="d-row-why">' + esc(holdLine()) + '</small></span></button>' : '';
     return '<div class="d-list-head"><' + o.h + ' class="chat-list-title">' + o.title + '</' + o.h + '>' + (o.close ? '<button type="button" class="btn ghost sm"' + act('closesheet') + '>' + ic('x', 14) + 'Close</button>' : '<button type="button" class="btn outline sm"' + act('newchat') + '>' + ic('plus', 14) + 'New chat</button>') + '</div>' +
-      '<p class="d-list-sum"><span class="d-sum-you">' + mark('you') + '<strong data-count="wait">' + plural(count('wait'), 'waits', 'wait') + ' for you</strong></span><span class="meta">' + count('work') + ' working</span>' +
-      '</p><div class="d-list-body">' + (nNew ? '<button type="button" class="btn outline sm d-newpill"' + act('takenew') + '>' + ic('up', 14) + nNew + ' new</button>' : '') +
-      '<nav class="d-list-rows" aria-label="All conversations" data-scroll="list">' +
-      sec('ask', 'Stopped until you answer', 'you') + sec('look', 'Finished, have a look', 'you') + sec('work', 'Working', 'work') + sec('problem', 'Stopped by a problem', 'bad') +
+      '<p class="d-list-sum"><button type="button" class="btn ghost sm d-sum-you" data-st="' + (count('wait') ? 'you' : 'quiet') + '"' + act('jump', null, 'ask') + '>' + mark(count('wait') ? 'you' : 'quiet') + '<strong data-count="wait">' + (count('wait') ? plural(count('wait'), 'waits', 'wait') + ' for you' : 'Nothing waits') + '</strong></button><button type="button" class="btn ghost sm d-sum-work"' + act('jump', null, 'work') + '>' + count('work') + ' working</button>' +
+      (nNew ? '<span class="grow"></span><button type="button" class="btn outline sm d-newpill"' + act('takenew') + '>' + nNew + ' new</button>' : nMoved ? '<span class="grow"></span><button type="button" class="btn ghost xs d-inline d-sort"' + act('takenew') + '>Put in order</button>' : '') +
+      '</p><div class="d-list-body">' +
+      '<nav class="d-list-rows" aria-label="All conversations" data-scroll="list">' + main +
+      sec('ask', 'Stopped until you answer', 'you') + sec('look', 'Finished, have a look', 'look') + sec('work', 'Working', 'work') + sec('problem', 'Stopped by a problem', 'bad') +
       '<button type="button" class="d-quiet"' + act('quiet') + ' aria-expanded="' + ui.quietOpen + '">' + ic(ui.quietOpen ? 'chevron-down' : 'chevron-right', 14) + '<span>' + quiet.length + ' quiet</span></button>' +
       (ui.quietOpen ? tops.map((g) => '<h2 class="chat-hist-day d-sec"><span>' + esc(g[0]) + '</span></h2>' + g[1].map((id) => row(id)).join('')).join('') : '') + '</nav></div>';
   }
 
-  /* ================= what leads to the next thing: the only part that differs ================= */
-  const nextBtn = (id, word) => id ? '<button type="button" class="btn outline sm d-next"' + act('go', id) + '><span>' + (word || 'Next') + ':&nbsp;</span><span class="truncate">' + esc(T[id].title) + '</span>' + ic('chevron-right', 14) + '</button>' : '';
+  /* ================= the chat with your main helper: G's Home, and the first row of E's list ================= */
   const newPill = () => ui.fresh.length ? '<button type="button" class="btn outline sm d-newpill"' + act('takenew') + '>' + ui.fresh.length + ' new</button>' : '';
-  const attrs = (it) => (panelTabs(it) ? '' : ' data-nopanel') + (ui.sheet ? ' data-sheet="' + ui.sheet + '"' : '');
-
-  /* E: the list leads */
-  function layoutE() {
-    const it = T[ui.sel];
-    return '<section class="d-app dE" data-view="' + ui.view + '"' + attrs(it) + '><aside class="chat-page d-list" aria-label="Chat">' + listPart({ h: 'h1', title: 'Chat' }) + '</aside>' +
-      chatPart(it, { h: 'h2', back: ['list', 'Chat'], backNew: true, next: () => nextBtn(ui.strip.next) }) + panel(it) + '</section>';
-  }
-
-  /* F: the page leads. No list in sight: a slim bar under every page, and the whole list one click away. */
-  function layoutF() {
-    const it = T[ui.sel]; const q = queue(); const at = q.indexOf(it.id); const nx = nextOf(it.id); const pv = prevOf(it.id);
-    const where = at >= 0 ? (at + 1) + ' of ' + q.length : q.length ? plural(q.length, 'waits', 'wait') : 'nothing waits';
-    const bar = '<div class="d-fbar" role="group" aria-label="What waits for you, and who works now"><span class="d-fbar-turn">' + mark('you') + '<strong>Your turn</strong><span data-count="bar">' + where + '</span></span>' +
-      '<button type="button" class="btn ghost sm d-fbar-back"' + (pv ? act('go', pv) + ' title="' + esc(T[pv].title) + '"' : ' disabled') + ' aria-label="Back' + (pv ? ': ' + esc(T[pv].title) : '') + '">' + ic('chevron-left', 14) + '<span class="d-fbar-w">Back</span></button>' +
-      (nx ? '<button type="button" class="btn outline sm d-next"' + act('go', nx) + ' aria-label="Next: ' + esc(T[nx].title) + '"><span>Next</span><span class="d-fbar-w truncate">: ' + esc(T[nx].title) + '</span>' + ic('chevron-right', 14) + '</button>' : '') +
-      newPill() + '<span class="grow"></span>' +
-      '<button type="button" class="btn ghost sm d-fbar-work"' + act('sheet', it.id, 'all-work') + '><span class="spinner"></span><span>' + count('work') + ' working</span><span class="d-fbar-live truncate" role="status" data-livebar>' + esc(barLive()) + '</span></button>' +
-      '<button type="button" class="btn ghost sm d-fbar-all"' + act('sheet', it.id, 'all') + ' aria-haspopup="dialog" aria-expanded="' + (ui.sheet === 'all') + '">' + ic('list', 14) + 'All</button></div>';
-    const sheet = ui.sheet === 'all' ? '<div class="d-scrim"' + act('closesheet') + '></div><div class="chat-page d-list d-all" role="dialog" aria-modal="true" aria-label="All conversations">' + listPart({ h: 'h2', title: 'All', close: true }) + '</div>' : '';
-    return '<section class="d-app dF"' + attrs(it) + '>' + chatPart(it, { h: 'h1' }) + panel(it) + bar + sheet + '</section>';
-  }
-
-  /* G: your helper leads. Home is the chat with your main helper; it hands you one thing at a time. */
+  const attrs = (it) => (it && panelTabs(it) ? '' : ' data-nopanel') + (ui.sheet ? ' data-sheet="' + ui.sheet + '"' : '');
   const lastCard = () => { const c = ui.g.log.filter((e) => e.k === 'card').pop(); return c ? c.id : null; };
-  function hand(id) { ui.g.log.push({ k: 'card', id, from: T[id].chat.length }); ui.sel = id; ui.g.write = null; ui.strip = null; ui.bottom.main = true; }
+  function hand(id) { ui.g.log.push({ k: 'card', id, from: T[id].chat.length }); if (DRAFT === 'g') ui.sel = id; ui.g.write = null; ui.strip = null; ui.bottom.main = true; }
   function gAsk(kind) {
     const ids = kind === 'wait' ? queue() : ui.order.filter((id) => kind === 'quiet' ? (T[id].state === 'quiet' || T[id].state === 'done') : T[id].state === kind);
     const n = ids.length;
@@ -721,7 +846,7 @@
     ui.g.log.push({ k: 'h', text: say, rows: ids }); ui.bottom.main = true;
   }
   function gFind(low) {
-    const skip = ['show', 'that', 'with', 'what', 'about', 'please', 'give', 'open', 'ticket', 'have', 'from', 'your', 'this', 'does', 'where', 'the', 'most', 'working', 'work', 'wait', 'waits', 'quiet', 'done', 'stopped'];
+    const skip = ['show', 'that', 'with', 'what', 'about', 'please', 'give', 'open', 'ticket', 'have', 'from', 'your', 'this', 'does', 'where', 'the', 'most', 'working', 'work', 'wait', 'waits', 'quiet', 'done', 'stopped', 'send', 'make', 'finished', 'first', 'should', 'would'];
     const words = low.split(/[^a-z0-9-]+/).filter((w) => w.length > 3 && !skip.includes(w));
     const asks = /^(show|open|give|hand|bring|where|how is|what about)\b/.test(low);
     let best = null, score = 0;
@@ -733,11 +858,18 @@
     ui.text.main = ''; const L = ui.g.log; const low = text.toLowerCase();
     L.push({ k: 'me', text, t: now() });
     if (firstSend && !frozen) { firstSend = false; setTimeout(() => finishOther('p74'), NEW_MS); }
-    const hit = gFind(low);
+    const hit = gFind(low); const cur = T[lastCard()]; const about = cur ? 'About ' + cur.title + ': ' : '';
+    const own = cur ? asker(cur) : null;
     if (THANKS.test(text)) L.push({ k: 'h', took: 'Nothing started.' });
     else if (hit) { L.push({ k: 'h', text: 'Here it is.' }); hand(hit); }
-    else if (/\b(next|go on)\b/.test(low)) { const n = nextOf(lastCard()); if (n) { L.push({ k: 'h', text: 'Here is the next one.' }); hand(n); } else L.push({ k: 'h', text: 'Nothing else waits for you.' }); }
+    else if (/\bnext\b/.test(low)) { const n = nextOf(lastCard()); if (n) { L.push({ k: 'h', text: 'Here is the next one.' }); hand(n); } else L.push({ k: 'h', text: endLine() }); }
+    else if (/\bfirst\b|start with|where (do|should) i start/.test(low)) { const f = queue()[0]; if (f) { L.push({ k: 'h', text: 'Start with ' + T[f].title + (T[f].holds ? ': it ' + low1(T[f].holds) : '.') }); hand(f); } else L.push({ k: 'h', text: endLine() }); }
     else if (/hold|important|urgent|most/.test(low)) { L.push({ k: 'h', text: 'Build the layout holds up the most: two tickets wait for it.' }); hand('p44'); }
+    else if (cur && WHYNOT.test(text)) L.push({ k: 'h', took: 'Only an answer, nothing changed.', text: about + low1(whyNot(cur)) });
+    else if (cur && ADVICE.test(text)) L.push({ k: 'h', took: 'Only an answer, nothing changed.', text: about + (own ? own.q.advice : cur.ans || whyNot(cur)) });
+    else if (NO.test(text) || NEVER.test(text) || FILL.test(text)) L.push({ k: 'h', took: 'Nothing started.', text: cur ? cur.title + ' stays as it is.' : '' });
+    else if (GOON.test(text)) L.push({ k: 'h', took: 'Nothing started.', text: 'Nothing is stopped. For the next one that waits, press Next.' });
+    else if (OUT.test(text) || CLEAR.test(text)) L.push({ k: 'h', took: 'Nothing started.', text: (OUT.test(text) ? 'I don’t send by myself, and a ' : 'A ') + 'change goes to its ticket, so it is clear what changes.' + (cur ? ' Is it about this one?' : ' Name the ticket and I bring it.'), btn: cur ? { id: cur.id, label: 'Write about ' + cur.title } : null });
     else if (/work|busy|doing/.test(low)) gAsk('work');
     else if (/problem|stuck|stopped/.test(low)) gAsk('problem');
     else if (/quiet|done|finished/.test(low)) gAsk('quiet');
@@ -746,48 +878,82 @@
     ui.bottom.main = true; render();
   }
   function gCard(e) {
-    const it = T[e.id]; const q = queue(); const at = q.indexOf(it.id); const up = it.parent ? T[it.parent] : null; const s = stateOf(it);
-    const since = logLines(it, e.from);
+    const it = T[e.id]; const up = it.parent ? T[it.parent] : null; const s = stateOf(it);
+    const since = logLines(it, e.from, { card: true });
     const lastH = it.chat.slice(0, e.from).reverse().find((m) => m.k === 'h' && m.text); const lastR = it.chat.slice(0, e.from).reverse().find((m) => m.k === 'res' && !m.gone);
-    const intro = (lastH ? '<article class="chat-answer chat-message"><div class="thread-line-text chat-message-text"><article class="fv-md"><p>' + esc(lastH.text) + '</p></article></div></article>' : '') + (lastR ? resLine(it, lastR) : '');
+    const intro = (lastH ? '<article class="chat-answer chat-message">' + says(lastH.text, it) + '</article>' : '') + (lastR ? resLine(it, lastR, { card: true }) : '');
     const st = it.state; const writing = ui.g.write === it.id;
     const foot = '<button type="button" class="btn outline sm"' + act('gwrite', it.id) + ' aria-expanded="' + writing + '">' + ic('comment', 14) + 'Write about this</button><button type="button" class="btn ghost sm"' + act('go', it.id) + '>Open' + ic('chevron-right', 14) + '</button><span class="grow"></span>' +
       (st === 'work' ? '<button type="button" class="btn ghost sm"' + act('stop', it.id) + '>' + ic('stop', 14) + 'Stop</button>' : '') +
       ((st === 'ask' || st === 'look' || st === 'problem') && !it.later ? '<button type="button" class="btn ghost sm"' + act('later', it.id) + '>Later</button>' : '') +
       (st !== 'work' && st !== 'done' ? '<button type="button" class="btn ghost sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>' : '');
     return '<article class="card d-gcard" data-st="' + s.st + '" data-card="' + it.id + '"><header class="d-gcard-h"><span class="avatar chat-avatar d-kindpic" aria-hidden="true"><span class="ic-wrap">' + kindIcon(it) + '</span></span>' +
-      '<div class="d-gcard-t"><h2 class="truncate">' + esc(it.title) + '</h2><span class="meta truncate">' + esc((up ? up.title + ' · ' : '') + (it.kind === 'space' ? 'Space' : it.key || 'Chat')) + '</span></div>' + (at >= 0 ? '<span class="meta d-gcard-n">' + (at + 1) + ' of ' + q.length + '</span>' : '') + '</header>' +
-      stateLine(it, st === 'ask' && it.holds ? low1(it.holds).replace(/\.$/, '') : '') + '<div class="d-gcard-b">' + intro + since + '</div>' + askDock(it) +
+      '<div class="d-gcard-t"><h2 class="truncate">' + esc(it.title) + '</h2><span class="meta truncate">' + esc((up ? up.title + ' · ' : '') + (it.kind === 'space' ? 'Space' : it.key || 'Chat')) + '</span></div></header>' +
+      stateLine(it, st === 'ask' && it.holds ? low1(it.holds).replace(/\.$/, '') : '') + '<div class="d-gcard-b">' + intro + since + '</div>' + askDock(it, { card: true }) +
       '<footer class="d-gcard-f">' + foot + '</footer>' + (writing ? composer(it.id, 'Message about ' + it.title, 'Write about ' + it.title, true) : '') + '</article>';
   }
   function gEntry(e, i, last) {
     if (e.k === 'me') return '<article class="thread-line msg-row mine chat-message chat-out"><div class="chat-mine"><div class="msg-bubble"><div class="thread-line-text chat-message-text">' + esc(e.text) + '</div><span class="msg-time">' + esc(e.t) + '</span></div></div></article>';
-    if (e.k === 'h') return '<article class="chat-answer chat-message">' + (e.took ? '<p class="d-took">' + esc(e.took) + '</p>' : '') + (e.text ? '<div class="thread-line-text chat-message-text"><article class="fv-md"><p>' + esc(e.text) + '</p></article></div>' : '') +
+    if (e.k === 'h') return '<article class="chat-answer chat-message">' + (e.took ? '<p class="d-took">' + esc(e.took) + '</p>' : '') + (e.text ? says(e.text) : '') +
+      (e.btn && i > last ? '<button type="button" class="btn outline sm d-offer"' + act('gwrite', e.btn.id, 'on') + '>' + esc(e.btn.label) + '</button>' : '') +
       (e.chips ? '<div class="d-chips">' + [['work', count('work') + ' working'], ['problem', count('problem') + ' stopped by a problem'], ['quiet', count('quiet') + ' quiet'], ['wait', 'All ' + count('wait') + ' that wait']].map((c) => '<button type="button" class="btn ghost sm"' + act('gask', null, c[0]) + '>' + c[1] + '</button>').join('') + '</div>' : '') +
       (e.rows && e.rows.length ? '<ul class="d-rows d-rows--tickets d-grows">' + e.rows.map((id) => { const k = T[id]; const s = stateOf(k); return '<li><button type="button" class="d-trow"' + act('go', id) + '>' + mark(s.st) + '<span class="d-trow-t"><strong class="truncate">' + esc(k.title) + '</strong><span class="meta"' + (k.state === 'work' ? ' data-live="' + id + '"' : '') + '>' + esc(rowWhy(k)) + '</span></span>' + ic('chevron-right', 14) + '</button></li>'; }).join('') + '</ul>' : '') + '</article>';
     if (e.k === 'card') {
       if (i === last) return gCard(e);
-      const it = T[e.id]; const s = stateOf(it);
-      return '<button type="button" class="d-trow d-gline"' + act('go', e.id) + '>' + mark(s.st) + '<span class="d-trow-t"><strong class="truncate">' + esc(it.title) + '</strong><span class="meta">' + esc(rowWhy(it)) + '</span></span><span class="meta">Open</span>' + ic('chevron-right', 14) + '</button>';
+      const it = T[e.id]; const s = stateOf(it); // a card you had in hand folds to one line
+      return '<button type="button" class="d-trow d-gline"' + act('go', e.id) + '>' + mark(s.st) + '<span class="d-gline-t truncate"><strong>' + esc(it.title) + '</strong><span class="meta"> · ' + esc(low1(rowWhy(it))) + '</span></span><span class="meta">Open</span>' + ic('chevron-right', 14) + '</button>';
     }
     return '';
   }
+  /* o: h, back. One box at a time: while a card's own box is open, the main box is one quiet line. */
+  function homePart(o) {
+    const L = ui.g.log; const last = L.map((e) => e.k).lastIndexOf('card'); const cur = last >= 0 ? T[L[last].id] : null;
+    const s = ui.strip && cur && ui.strip.id === cur.id ? ui.strip : null; const n = count('wait');
+    const lead = cur ? '<div class="d-strip d-gnext">' + (s ? '<span class="d-strip-t" role="status">' + ic('check', 14) + esc(s.text) + '</span>' + (s.undo ? '<button type="button" class="btn ghost xs d-inline"' + act(s.undo, cur.id) + '>Undo</button>' : '') : '') +
+      (n && (s || ui.handled) ? '<span class="meta d-strip-n">' + n + ' left</span>' : '') + '<span class="grow"></span>' + leads(cur.id, 'ghand') + '</div>' : '';
+    const writing = cur && ui.g.write === cur.id;
+    return '<div class="chat-page d-chat d-home" data-chat="main"><div class="chat-main">' +
+      '<header class="chat-thread-head d-head"><div class="chat-head-top">' + (o.back ? '<button type="button" class="btn ghost sm d-back"' + act(o.back[0]) + '>' + ic('chevron-left', 14) + esc(o.back[1]) + '</button>' : '') +
+      '<span class="avatar chat-avatar chat-helper-pic" aria-hidden="true"><span class="ic-wrap">' + ic('spark') + '</span></span><div class="chat-head-text"><' + o.h + ' class="truncate" id="d-title" tabindex="-1">Your helper</' + o.h + '>' +
+      '<div class="d-head-meta"><p class="d-state" data-st="' + (n ? 'you' : 'quiet') + '">' + mark(n ? 'you' : 'quiet') + '<span><strong data-count="wait">' + (n ? plural(n, 'waits', 'wait') + ' for you' : 'Nothing waits') + '</strong> · ' + count('work') + ' working</span></p></div></div></div></header>' +
+      '<div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="main" tabindex="0">' + L.map((e, i) => gEntry(e, i, last)).join('') + lead + '</div>' +
+      '<div class="chat-composer-area d-dock">' + (ui.fresh.length && DRAFT === 'g' ? '<div class="d-strip">' + newPill() + '<span class="meta">finished while you were here</span></div>' : '') +
+      (writing ? '<button type="button" class="d-mainline"' + act('gwrite', cur.id, 'off') + '>' + ic('spark', 14) + '<span>Ask your helper something else</span></button>' : composer('main', 'Message to your helper', 'Ask your helper, or name a ticket')) + '</div></div></div>';
+  }
+
+  /* ================= what leads to the next thing: the only part that differs ================= */
+  /* E: everything in one place. The list leads; its first row is the chat with your helper. */
+  function layoutE() {
+    const list = '<aside class="chat-page d-list" aria-label="Chat">' + listPart({ h: 'h1', title: 'Chat', main: true }) + '</aside>';
+    if (ui.sel === 'main') { const cur = T[lastCard()]; return '<section class="d-app dE" data-view="' + ui.view + '"' + attrs(cur) + '>' + list + homePart({ h: 'h2', back: ['list', 'Chat'] }) + (cur ? panel(cur) : '') + '</section>'; }
+    const it = T[ui.sel];
+    /* on a phone the way on always stands above the box */
+    const bar = () => '<div class="d-ebar">' + (count('wait') ? '<span class="d-ebar-n">' + mark('you') + '<span data-count="bar">' + esc(countWords()) + '</span></span><span class="grow"></span>' + nextBtn(nextOf(it.id)) : '<span class="d-end">' + esc(endLine()) + '</span>') + '</div>';
+    return '<section class="d-app dE" data-view="' + ui.view + '"' + attrs(it) + '>' + list + chatPart(it, { h: 'h2', back: ['list', 'Chat'], backNew: true, lead: () => leads(it.id), bar }) + panel(it) + '</section>';
+  }
+
+  /* F: the page leads. No list in sight: a slim bar under every page, and the whole list one click away. */
+  function layoutF() {
+    const it = T[ui.sel]; const nx = nextOf(it.id); const pv = prevOf(it.id); const n = count('wait');
+    const bar = '<div class="d-fbar" role="group" aria-label="What waits for you">' + (n ? '<span class="d-fbar-turn">' + mark('you') + '<strong data-count="bar"><span class="d-cnt-long">' + esc(countWords()) + '</span><span class="d-cnt-short">' + n + (ui.handled ? ' left' : ' wait') + '</span></strong></span>' : '') +
+      (n ? '<button type="button" class="btn ghost sm d-fbar-back"' + (pv ? act('go', pv) + ' title="' + esc(T[pv].title) + '"' : ' disabled') + ' aria-label="Back' + (pv ? ': ' + esc(T[pv].title) : '') + '">' + ic('chevron-left', 14) + '<span class="d-fbar-w">Back</span></button>' + nextBtn(nx)
+        : '<span class="d-end">' + esc(endLine()) + '</span>') +
+      newPill() + '<span class="grow"></span>' +
+      '<button type="button" class="btn ghost sm d-fbar-work"' + act('sheet', it.id, 'all-work') + '>' + count('work') + ' working</button>' +
+      '<button type="button" class="btn ghost sm d-fbar-all"' + act('sheet', it.id, 'all') + ' aria-haspopup="dialog" aria-expanded="' + (ui.sheet === 'all') + '">' + ic('list', 14) + 'All</button></div>';
+    const sheet = ui.sheet === 'all' ? '<div class="d-scrim"' + act('closesheet') + '></div><div class="chat-page d-list d-all" role="dialog" aria-modal="true" aria-label="All conversations">' + listPart({ h: 'h2', title: 'All', close: true }) + '</div>' : '';
+    return '<section class="d-app dF"' + attrs(it) + '>' + chatPart(it, { h: 'h1' }) + panel(it) + bar + sheet + '</section>';
+  }
+
+  /* G: your helper leads. Home is the chat with your main helper; it hands you one thing at a time. */
   function layoutG() {
     if (ui.g.at) {
       const it = T[ui.g.at]; const n = count('wait');
       return '<section class="d-app dG"' + attrs(it) + '>' + chatPart(it, { h: 'h1', back: ['home', 'Your helper'], backAlways: true, backNew: true,
-        next: () => '<button type="button" class="btn outline sm d-next"' + act('home') + '>' + ic('chevron-left', 14) + '<span>Back to your helper' + (n ? ' · ' + plural(n, 'waits', 'wait') : '') + '</span></button>' }) + panel(it) + '</section>';
+        lead: () => '<button type="button" class="btn outline sm d-next"' + act('home') + '>' + ic('chevron-left', 14) + '<span>Back to your helper</span></button>' }) + panel(it) + '</section>';
     }
-    const L = ui.g.log; const last = L.map((e) => e.k).lastIndexOf('card'); const cur = last >= 0 ? T[L[last].id] : null;
-    const nx = cur ? nextOf(cur.id) : queue()[0]; const s = ui.strip && cur && ui.strip.id === cur.id ? ui.strip : null;
-    const lead = cur ? '<div class="d-strip d-gnext">' + (s ? '<span class="d-strip-t" role="status">' + ic('check', 14) + esc(s.text) + '</span>' + (s.undo ? '<button type="button" class="btn ghost xs d-inline"' + act(s.undo, cur.id) + '>Undo</button>' : '') : '') + '<span class="grow"></span>' +
-      (nx ? '<button type="button" class="btn outline sm d-next"' + act('ghand', nx) + '><span>Next:&nbsp;</span><span class="truncate">' + esc(T[nx].title) + '</span>' + ic('chevron-right', 14) + '</button>' : '<span class="meta">That was all that waits.</span>') + '</div>' : '';
-    return '<section class="d-app dG" data-home' + (cur ? attrs(cur) : ' data-nopanel') + '><div class="chat-page d-chat d-home"><div class="chat-main">' +
-      '<header class="chat-thread-head d-head"><div class="chat-head-top"><span class="avatar chat-avatar chat-helper-pic" aria-hidden="true"><span class="ic-wrap">' + ic('spark') + '</span></span><div class="chat-head-text"><h1 class="truncate" id="d-title" tabindex="-1">Your helper</h1>' +
-      '<div class="d-head-meta"><p class="d-state" data-st="you">' + mark('you') + '<span><strong data-count="wait">' + plural(count('wait'), 'waits', 'wait') + ' for you</strong> · ' + count('work') + ' working</span></p></div></div></div></header>' +
-      '<div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="main" tabindex="0">' + L.map((e, i) => gEntry(e, i, last)).join('') + lead + '</div>' +
-      '<div class="chat-composer-area d-dock">' + (ui.fresh.length ? '<div class="d-strip">' + newPill() + '<span class="meta">finished while you were here</span></div>' : '') + composer('main', 'Message to your helper', 'Ask your helper, or name a ticket') + '</div></div></div>' +
-      (cur ? panel(cur) : '') + '</section>';
+    const cur = T[lastCard()];
+    return '<section class="d-app dG" data-home' + attrs(cur) + '>' + homePart({ h: 'h1' }) + (cur ? panel(cur) : '') + '</section>';
   }
 
   /* ================= drawing ================= */
@@ -796,16 +962,17 @@
   root.addEventListener('pointerdown', () => { down = true; }, true);
   ['pointerup', 'pointercancel'].forEach((n) => window.addEventListener(n, () => { down = false; if (pending) { pending = false; setTimeout(render, 0); } }, true));
   const selOf = (el) => '[data-act="' + el.dataset.act + '"]' + (el.dataset.id ? '[data-id="' + el.dataset.id + '"]' : '') + (el.dataset.arg ? '[data-arg="' + el.dataset.arg + '"]' : '');
+  const keep = {}; // where each list and chat was scrolled to: coming back keeps the place
   function render(focusSel) {
     if (down) { pending = true; return; }
     const a = document.activeElement; const inRoot = a && root.contains(a);
     const fk = focusSel ? { sel: focusSel } : !inRoot ? null : a.dataset.text ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : a.dataset.act ? { sel: selOf(a) } : a.id ? { id: a.id } : { lost: true };
-    const keep = {};
-    root.querySelectorAll('[data-log],[data-scroll]').forEach((el) => { const k = el.dataset.log ? 'l' + el.dataset.log : 's' + el.dataset.scroll; keep[k] = el.scrollTop; if (el.dataset.log && el.scrollHeight - el.scrollTop - el.clientHeight < 24) ui.bottom[el.dataset.log] = true; });
+    root.querySelectorAll('[data-log],[data-scroll]').forEach((el) => { if (!el.getClientRects().length) return; const k = el.dataset.log ? 'l' + el.dataset.log : 's' + el.dataset.scroll; keep[k] = el.scrollTop; if (el.dataset.log && el.scrollHeight - el.scrollTop - el.clientHeight < 24) ui.bottom[el.dataset.log] = true; });
     root.innerHTML = LAYOUT[DRAFT]();
     root.querySelectorAll('[data-log]').forEach((el) => { const id = el.dataset.log; if (ui.bottom[id] || keep['l' + id] == null) el.scrollTop = el.scrollHeight; else el.scrollTop = keep['l' + id]; });
     root.querySelectorAll('[data-scroll]').forEach((el) => { const k = 's' + el.dataset.scroll; if (keep[k] != null) el.scrollTop = keep[k]; });
     ui.bottom = {};
+    if (ui.jump) { const h = root.querySelector('.d-list-rows .d-sec[data-grp="' + ui.jump + '"]') || (ui.jump === 'ask' ? root.querySelector('.d-list-rows .d-sec[data-grp="look"]') : null); if (h) { const box = h.closest('.d-list-rows'); box.scrollTop = h.offsetTop - box.offsetTop; } ui.jump = null; }
     if (fk) {
       let el = fk.id ? document.getElementById(fk.id) : fk.sel ? root.querySelector(fk.sel) : null;
       if (el && (el.disabled || !el.getClientRects().length)) el = null;
@@ -814,7 +981,7 @@
     }
     frame();
   }
-  /* the menu count, the crumb and which menu entry is the current one */
+  /* the menu count, the crumb, which menu entry is the current one; in E the phone's tab bar steps away inside a chat */
   function frame() {
     const n = count('wait'); const it = T[DRAFT === 'g' ? ui.g.at || '' : ui.sel];
     document.querySelectorAll('[data-d-count]').forEach((c) => { c.textContent = n; c.hidden = n === 0; c.title = plural(n, 'waits', 'wait') + ' for you'; c.setAttribute('aria-label', c.title); });
@@ -822,14 +989,36 @@
     const where = !it ? 'Home' : it.kind === 'space' ? 'Spaces › ' + it.title : it.kind === 'chat' ? 'Chats' : 'Tickets › ' + it.key;
     if (crumb) crumb.textContent = DRAFT === 'e' ? 'Chat' : DRAFT === 'g' ? (it ? 'Home › ' + (it.key || it.title) : 'Home') : where;
     if (DRAFT === 'f') document.querySelectorAll('[data-d-nav]').forEach((a) => { const on = a.dataset.dNav === (it.kind === 'space' ? it.id : it.kind === 'chat' ? '' : 'tickets'); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    document.body.toggleAttribute('data-d-inchat', DRAFT === 'e' && ui.view === 'chat');
+    const tb = document.querySelector('.topbar'); if (tb) document.body.style.setProperty('--d-top', Math.round(tb.getBoundingClientRect().bottom) + 'px'); // a top bar that wraps on a narrow phone still leaves the box on screen
   }
 
+  /* ================= every chat has its own address: #PIL-21. The browser's Back works. ================= */
+  const slug = (id) => id === 'main' ? 'helper' : !T[id] ? '' : T[id].kind === 'ticket' || T[id].kind === 'epic' ? T[id].key : T[id].kind === 'space' ? T[id].title.replace(/\s+/g, '-') : id;
+  const bySlug = (h) => h.toLowerCase() === 'helper' ? 'main' : ALL.find((id) => slug(id).toLowerCase() === h.toLowerCase());
+  function addr(id, swap) {
+    const h = id ? '#' + slug(id) : ''; if ((location.hash || '') === h) return;
+    try { history[swap ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + h); } catch (err) { /* a file opened from disk */ }
+  }
+  function fromAddr() {
+    const id = bySlug(decodeURIComponent(location.hash.slice(1)));
+    if (id && (id !== 'main' || DRAFT === 'e')) return go(id, true);
+    ui.sheet = null; ui.strip = null;
+    if (DRAFT === 'g') { ui.g.at = null; return render('#box-main'); }
+    if (DRAFT === 'e') { if (phone()) { ui.view = 'list'; return render(); } return go('main', true); }
+    go(START, true);
+  }
+  window.addEventListener('popstate', fromAddr);
+
   /* ================= what a click does ================= */
-  function go(id) {
-    if (!T[id]) return;
-    ui.sheet = null; ui.strip = null; ui.sel = id; ui.bottom[id] = true; ui.view = 'chat';
+  function go(id, still) {
+    if (!T[id] && !(id === 'main' && DRAFT === 'e')) return;
+    const prev = DRAFT === 'g' ? ui.g.at : ui.sel;
+    ui.from = T[id] && T[prev] && under(T[id]).includes(T[prev]) ? { at: id, id: prev } : ui.from && ui.from.at === id ? ui.from : null;
+    ui.sheet = null; ui.strip = null; ui.arm = null; ui.sel = id; ui.bottom[id] = true; ui.view = 'chat';
     if (DRAFT === 'g') ui.g.at = id;
     if (ui.fresh.includes(id)) { ui.fresh = ui.fresh.filter((x) => x !== id); }
+    if (!still) addr(id);
     render(phone() ? '#d-title' : '#box-' + id);
   }
   function newChat() {
@@ -845,27 +1034,33 @@
     const id = b.dataset.id, arg = b.dataset.arg;
     switch (b.dataset.act) {
       case 'go': go(id); break;
-      case 'list': ui.view = 'list'; ui.strip = null; render('.d-row[aria-current]'); break;
-      case 'home': ui.g.at = null; ui.sel = lastCard() || ui.sel; ui.sheet = null; ui.strip = null; render('#box-main'); break;
+      case 'list': ui.view = 'list'; ui.strip = null; addr(null); render('.d-row[aria-current]'); break;
+      case 'home': ui.g.at = null; ui.sheet = null; ui.strip = null; addr(null); render('#box-main'); break;
       case 'show': ui.resn[id] = +arg; ui.tab[id] = 'result'; if (drawer() && ui.sheet !== 'panel') openSheet('panel', b); else render(); break;
       case 'tab': ui.tab[id] = arg; render(); break;
-      case 'sheet': if (arg === 'panel') { if (asker(T[id]) && b.classList.contains('d-ask-pics')) ui.tab[id] = ui.tab[id] || panelTabs(T[id])[0]; openSheet('panel', b); } else openSheet('all', b); break;
+      case 'sheet': if (arg === 'panel') openSheet('panel', b); else { ui.jump = arg === 'all-work' ? 'work' : null; openSheet('all', b); } break;
       case 'closesheet': closeSheet(); break;
+      case 'jump': ui.jump = arg; render(); break;
       case 'fold': ui.fold[id + ':' + arg] = b.getAttribute('aria-expanded') !== 'true'; render(); break;
-      case 'watch': ui.watch[id] = !ui.watch[id]; ui.tab[id] = ui.watch[id] ? 'watch' : null; if (ui.watch[id] && drawer()) openSheet('panel', b); else render(); break;
+      /* the helper's screen, large: in the panel; on a phone in place, so the message box stays below it */
+      case 'watch': ui.watch[id] = !ui.watch[id]; ui.bottom[id] = true; ui.bottom.main = true; if (phone()) render(); else { ui.tab[id] = ui.watch[id] ? 'watch' : null; if (ui.watch[id] && drawer()) openSheet('panel', b); else render(); } break;
       case 'stop': stop(id); break;
-      case 'later': putLater(id); break;
-      case 'unlater': unlater(id); break;
+      case 'resend': resend(id, +arg); break;
+      case 'later': T[id].later = true; strip(id, 'Later: it waits at the end of the line', 'unlater'); render(); break;
+      case 'unlater': T[id].later = false; ui.strip = null; render(); break;
       case 'done': done(id); break;
       case 'undone': undone(id); break;
       case 'undo': undoChange(id, +arg); break;
-      case 'offer': offer(id, arg); break;
+      case 'offer': offer(id, +arg); break;
       case 'pick': pick(id, arg, b.dataset.ctx); break;
       case 'unpick': unpick(id); break;
+      case 'arm': ui.arm = arg; render('[data-act="actgo"]'); break;
+      case 'actgo': actGo(arg, b.dataset.ctx); break;
+      case 'actno': actNo(arg, b.dataset.ctx); break;
       case 'takenew': takeNew(); break;
       case 'quiet': ui.quietOpen = !ui.quietOpen; render(); break;
       case 'newchat': newChat(); break;
-      case 'gwrite': ui.g.write = ui.g.write === id ? null : id; ui.bottom.main = true; render(ui.g.write ? '#box-' + id : null); break;
+      case 'gwrite': ui.g.write = arg === 'off' ? null : arg === 'on' ? id : ui.g.write === id ? null : id; ui.bottom.main = true; render(ui.g.write ? '#box-' + id : '#box-main'); break;
       case 'ghand': ui.g.log.push({ k: 'h', text: 'Here is the next one.' }); hand(id); render('#box-main'); break;
       case 'gask': gAsk(arg); render(); break;
     }
@@ -875,6 +1070,7 @@
   root.addEventListener('keydown', (ev) => {
     const t = ev.target;
     if (ev.key === 'Escape' && ui.sheet) { ev.preventDefault(); return closeSheet(); }
+    if (ev.key === 'Escape' && ui.arm) { ev.preventDefault(); ui.arm = null; return render(); }
     if (t.getAttribute && t.getAttribute('role') === 'tab' && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) { const n = ev.key === 'ArrowRight' ? t.nextElementSibling : t.previousElementSibling; if (n) { ev.preventDefault(); n.focus(); n.click(); } return; }
     if (t.dataset && t.dataset.text && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit(t.dataset.text); }
   });
@@ -883,32 +1079,48 @@
   document.addEventListener('click', (ev) => { const a = ev.target.closest('[data-d-go]'); if (a) { ev.preventDefault(); go(a.dataset.dGo); } });
 
   /* ================= a state by address, for pictures ================= */
-  /* ?s=start|asked|working|watch|result2|epic|answered|space|done|all|new */
+  /* ?s=start|asked|working|watch|result2|epic|answered|space|act|done|end|all|new, and for E also helper */
   function preset(s) {
     frozen = true;
-    const open = (id) => { ui.sel = id; if (DRAFT === 'g') ui.g.at = id; };
-    const trip = () => { if (DRAFT === 'g') { ui.text.main = 'Show me the trip page'; gSend(); ui.g.write = 'trip'; } else ui.sel = 'trip'; };
+    const open = (id) => { ui.sel = id; ui.view = 'chat'; if (DRAFT === 'g') ui.g.at = id; };
+    const trip = () => { if (DRAFT === 'g') { ui.text.main = 'Show me the trip page'; gSend(); ui.g.write = 'trip'; } else open('trip'); };
     if (['asked', 'working', 'result2', 'done', 'new'].includes(s)) trip();
     if (['asked', 'working', 'result2', 'new'].includes(s)) send('trip', 'Is the night ferry cheaper?');
     if (s === 'working' || s === 'result2') { send('trip', 'Add a hotel near the port'); const w = run(T.trip); if (s === 'working') w.at = 2; else finishChange(T.trip, w); }
-    if (s === 'watch') { open('p52'); ui.watch.p52 = true; ui.tab.p52 = 'watch'; ui.fold['p52:1'] = true; if (drawer()) ui.sheet = 'panel'; }
+    if (s === 'watch') { open('p52'); ui.watch.p52 = true; ui.tab.p52 = 'watch'; if (drawer() && !phone()) ui.sheet = 'panel'; }
     if (s === 'epic') open('e40');
     if (s === 'answered') { if (DRAFT === 'g') pick('p44', 'a', 'p44', true); else { open('e40'); pick('p44', 'a', 'e40', true); } }
     if (s === 'space') open('shop');
+    if (s === 'act') { open('p53'); ui.arm = 'q:p53'; }
     if (s === 'done') done('trip');
+    if (s === 'end') { // all seven, one after the other
+      pick('p44', 'a', 'p44', true); pick('p53', 'send', 'p53', true); pick('p73', 'out', 'p73', true); pick('p30', 'b', 'p30', true);
+      if (DRAFT === 'g') { ['p53', 'p73', 'p30', 'trip', 'shop', 'p71'].forEach((id) => hand(id)); } else open('p71');
+      ['trip', 'shop', 'p71'].forEach((id) => done(id));
+    }
+    if (s === 'helper' && DRAFT === 'e') { ui.sel = 'main'; ui.view = 'chat'; }
     if (s === 'all') { if (DRAFT === 'e') ui.view = 'list'; else if (DRAFT === 'f') ui.sheet = 'all'; else gAsk('wait'); }
     if (s === 'new') finishOther('p74');
     frozen = s === 'working';
   }
+  const START = DRAFT === 'e' ? 'main' : 'trip';
   sortList();
   ui.g.log.push({ k: 'h', text: 'Good morning, Anna. 7 wait for you, 4 of them hold up work. I hand you one at a time, those first.', chips: true });
-  hand('p44'); ui.sel = DRAFT === 'g' ? 'p44' : 'trip';
+  hand('p44'); ui.sel = DRAFT === 'g' ? 'p44' : START;
+  if (DRAFT === 'e' && phone()) ui.view = 'list'; // on a phone E opens on the list
+  /* E at a normal screen: the menu is closed to its icons, so the list gets room and titles are readable */
+  const rail = () => { const sh = document.querySelector('.shell'); if (!sh || DRAFT !== 'e') return; if (window.innerWidth < 1600 && !phone()) sh.dataset.side = 'rail'; else delete sh.dataset.side; };
+  rail();
   const s = new URLSearchParams(location.search).get('s');
   if (s && s !== 'start') preset(s);
+  const h0 = bySlug(decodeURIComponent(location.hash.slice(1)));
+  if (h0 && (h0 !== 'main' || DRAFT === 'e')) { ui.sel = h0; ui.view = 'chat'; if (DRAFT === 'g') ui.g.at = h0; }
+  else addr(DRAFT === 'g' ? ui.g.at : DRAFT === 'e' && ui.view === 'list' ? null : ui.sel, true);
   render();
   const stick = () => root.querySelectorAll('[data-log]').forEach((el) => { el.scrollTop = el.scrollHeight; });
   window.addEventListener('load', stick); if (document.fonts && document.fonts.ready) document.fonts.ready.then(stick);
   if (!frozen) setInterval(liveTick, LIVE_MS);
-  window.addEventListener('resize', () => { if (ui.sheet === 'panel' && !drawer()) { ui.sheet = null; render(); } });
+  let wasDrawer = drawer(), wasPhone = phone();
+  window.addEventListener('resize', () => { rail(); frame(); if (wasDrawer === drawer() && wasPhone === phone()) return; wasDrawer = drawer(); wasPhone = phone(); if (ui.sheet === 'panel' && !drawer()) ui.sheet = null; render(); });
   window.d7008s = { T, ALL, ui, count, queue }; // for the click-through script
 })();

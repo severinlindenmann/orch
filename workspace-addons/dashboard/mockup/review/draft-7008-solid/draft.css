@@ -2,7 +2,7 @@
    (design system rule 3). When the owner picks, the chosen looks move into the master and this folder is deleted. */
 
 /* ---------- the page: one fixed frame, so the message box is always on screen ---------- */
-body.d7008s main.page{padding:0;gap:0;height:calc(100dvh - var(--topbar-height));min-height:0;overflow:hidden}
+body.d7008s main.page{padding:0;gap:0;height:calc(100dvh - var(--d-top,var(--topbar-height)));min-height:0;overflow:hidden}
 body.d7008s #d7008s{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;min-width:0}
 body.d7008s #d7008s *{box-sizing:border-box}
 body.d7008s :where(#d7008s) :is(h1,h2,h3,p,ul,ol,dl,dd,figure){margin:0}
@@ -26,16 +26,17 @@ body.d7008s .d-chat .chat-log{gap:var(--s4)}
 body.d7008s .d-chat .chat-log>.chat-answer{padding:0}
 body.d7008s .d-chat .chat-log:focus-visible{outline-offset:calc(var(--s1) * -1)}
 
-/* the state, in words and a shape: a diamond is your turn, a ring turns while it works */
+/* the state, in words and a shape: a filled diamond holds up work, a hollow one is ready to look at, a ring turns while it works */
 body.d7008s .d-mark{display:inline-grid;place-items:center;flex:none;width:var(--s4);height:var(--s4);color:var(--text-faint)}
 body.d7008s .d-mark[data-st=you]::before{content:"";width:var(--s2);height:var(--s2);background:var(--needs-you);transform:rotate(45deg);border-radius:1px}
+body.d7008s .d-mark[data-st=look]::before{content:"";width:var(--s2);height:var(--s2);border:1.5px solid var(--needs-you);transform:rotate(45deg);border-radius:1px}
 body.d7008s .d-mark[data-st=quiet]::before{content:"";width:var(--s2);height:var(--s2);border:1.5px solid var(--text-faint);border-radius:50%}
 body.d7008s .d-mark[data-st=bad]{color:var(--danger)}
 body.d7008s .d-mark[data-st=done]{color:var(--success)}
 body.d7008s .d-mark .spinner{width:var(--s3);height:var(--s3)}
 body.d7008s .d-state{display:flex;align-items:center;gap:var(--s2);min-width:0;font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
 body.d7008s .d-state strong{font-weight:600;color:var(--text)}
-body.d7008s .d-state[data-st=you] strong{color:var(--warning)}
+body.d7008s .d-state:is([data-st=you],[data-st=look]) strong{color:var(--warning)}
 body.d7008s .d-state[data-st=bad] strong{color:var(--danger)}
 
 /* the head */
@@ -49,7 +50,8 @@ body.d7008s .d-up+.d-key::before{content:"·";margin-right:var(--s2);color:var(-
 body.d7008s .d-chat .d-up{display:inline-flex;align-items:center;gap:var(--s1);min-width:0;min-height:var(--s4);margin-left:calc(var(--s1) * -1);padding:0 var(--s1);border:0;border-radius:var(--r1);background:none;color:var(--text-muted);font-size:var(--fs-meta);line-height:var(--s4);cursor:pointer}
 body.d7008s .d-chat .d-up:hover{color:var(--text);background:var(--surface-2)}
 body.d7008s .d-head-acts{display:flex;align-items:center;gap:var(--s1);flex:none}
-body.d7008s .d-head-open,body.d7008s .d-back,body.d7008s .d-ask-pics{display:none}
+body.d7008s .d-head-open,body.d7008s .d-back,body.d7008s .d-stop-block{display:none}
+body.d7008s .d-chat .d-backto{color:var(--text)}
 body.d7008s .d-back.is-always{display:inline-flex;flex:none;border:1px solid var(--border)}
 body.d7008s .d-back-new{margin-left:var(--s1)}
 
@@ -62,27 +64,54 @@ body.d7008s .d-inline.btn{padding:0 var(--s1);color:var(--text);text-decoration:
 body.d7008s .d-after{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);margin-top:calc(var(--s3) * -1);color:var(--text-muted)}
 body.d7008s .d-after .spinner{width:var(--s3);height:var(--s3)}
 body.d7008s .d-after .ic{color:var(--success)}
+body.d7008s .d-after--no{gap:var(--s1);color:var(--text)}
 body.d7008s .d-note{display:flex;align-items:center;justify-content:center;gap:var(--s1);flex-wrap:wrap;font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
 body.d7008s .d-note--ok{color:var(--text)}
 body.d7008s .d-note--ok .ic{color:var(--success)}
 body.d7008s .d-work .work-top{flex-wrap:wrap;justify-self:stretch}
 body.d7008s .d-work .work-h{flex:0 1 auto;max-width:100%;height:auto;white-space:normal;text-align:left}
-body.d7008s .d-work .work-watch[aria-pressed=true]{color:var(--text);background:var(--surface-2)}
-/* the result in the chat: one card line; its home is the panel */
+body.d7008s .d-live{display:flex;align-items:flex-start;gap:var(--s4);min-width:0}
+body.d7008s .d-live>.work-l{flex:1;min-width:0}
+body.d7008s .d-mini{display:grid;flex:none;width:calc(var(--s9) * 3);padding:0;border:1px solid var(--border-strong);border-radius:var(--radius);overflow:hidden;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+body.d7008s .d-mini:hover{border-color:var(--brand)}
+body.d7008s .d-mini:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+body.d7008s .d-mini .d-prev-bar>.meta{min-width:0}
+body.d7008s .d-mini .d-screen-b{min-height:0;gap:var(--s2);padding:var(--s3);font-size:var(--fs-meta);line-height:var(--s4)}
+body.d7008s .d-mini .d-screen-l{height:var(--s1)}
+body.d7008s .d-mini-cap{display:flex;align-items:center;gap:var(--s1);padding:var(--s1) var(--s2);border-top:1px solid var(--border);font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
+body.d7008s .d-mini-w{display:none}
+body.d7008s .d-mini[aria-pressed=false] .d-mini-w[data-w=small],body.d7008s .d-mini[aria-pressed=true] .d-mini-w[data-w=right]{display:inline}
+body.d7008s .d-mini[aria-pressed=true]{border-color:var(--brand)}
+/* the result in the chat is the review card: picture, title, one line, what you got, what is new; Later and Done stand on it */
 body.d7008s .d-resline{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s1)}
-body.d7008s .d-rescard{display:flex;align-items:center;gap:var(--s3);width:100%;max-width:calc(var(--s9) * 7);min-height:var(--s9);padding:var(--s2) var(--s3);border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);color:var(--text);text-align:left;cursor:pointer}
-body.d7008s .d-rescard:hover{border-color:var(--brand)}
-body.d7008s .d-rescard[aria-current=true]{background:var(--surface-2)}
+body.d7008s .d-resold{display:inline-flex;align-items:center;gap:var(--s2);max-width:100%;min-height:var(--s6);padding:0 var(--s2);margin-left:calc(var(--s2) * -1);border:0;border-radius:var(--r1);background:none;color:var(--text-muted);font:inherit;font-size:var(--fs-meta);text-align:left;cursor:pointer}
+body.d7008s .d-resold:hover{color:var(--text);background:var(--surface-2)}
+body.d7008s .d-resold:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+body.d7008s .d-rc{display:grid;width:100%;max-width:calc(var(--s9) * 9);border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);overflow:hidden}
+body.d7008s .d-chat .chat-log>.d-rc,body.d7008s .d-gcard-b>.d-rc{padding:0}
+body.d7008s .d-rc-top{display:flex;align-items:flex-start;gap:var(--s3);min-width:0;padding:var(--s3)}
+body.d7008s .d-rc-pic{display:block;flex:none;width:calc(var(--s9) * 3);padding:0;border:1px solid var(--border);border-radius:var(--r1);overflow:hidden;background:var(--bg);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+body.d7008s .d-rc-pic:hover{border-color:var(--brand)}
+body.d7008s .d-rc-pic:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+body.d7008s .d-rc-t{display:grid;gap:2px;flex:1;min-width:0}
+body.d7008s .d-rc-say{color:var(--text-muted)}
+body.d7008s .d-rc-got{display:grid;gap:2px;margin-top:var(--s1)}
+body.d7008s .d-rc-got li{display:flex;align-items:flex-start;gap:var(--s2)}
+body.d7008s .d-rc-got .ic{flex:none;margin-top:3px;color:var(--success)}
+body.d7008s .d-rc-new{display:flex;align-items:flex-start;gap:var(--s2);margin-top:var(--s1)}
+body.d7008s .d-rc-new .badge{flex:none}
+body.d7008s .d-rc-f{display:flex;align-items:center;gap:var(--s2);min-height:var(--s7);padding:var(--s1) var(--s2) var(--s1) var(--s3);border-top:1px solid var(--border);background:var(--surface-2)}
+body.d7008s .d-rc-right{margin-right:var(--s1)}
+body.d7008s .d-rc--short .d-rc-top{align-items:center;padding:var(--s2) var(--s3)}
 body.d7008s .d-rescard-i{display:inline-grid;place-items:center;flex:none;width:var(--s6);height:var(--s6);border-radius:var(--radius);background:var(--surface-3);color:var(--text-muted)}
-body.d7008s .d-rescard-t{display:grid;flex:1;min-width:0}
-body.d7008s .d-rescard-t>span{color:var(--text-muted);font-size:var(--fs-meta);line-height:var(--s4)}
-body.d7008s .d-rescard-go{display:inline-flex;align-items:center;gap:var(--s1);flex:none;color:var(--brand);font-size:var(--fs-meta);font-weight:500}
-body.d7008s .d-undo{color:var(--text-muted)}
+body.d7008s .d-rescard-go{display:inline-flex;align-items:center;gap:var(--s1);flex:none;color:var(--brand);font-weight:500}
+body.d7008s .d-undo{justify-self:start;margin:var(--s1) 0 0 calc(var(--s2) * -1);color:var(--text-muted)}
 
 /* the dock: what happened, the open question, the box */
 body.d7008s .d-dock{gap:var(--s2)}
-body.d7008s .d-strip{display:flex;align-items:center;gap:var(--s2);min-height:var(--s6);min-width:0;font-size:var(--fs-meta);color:var(--text-muted)}
-body.d7008s .d-strip-t{display:inline-flex;align-items:center;gap:var(--s1);min-width:0}
+body.d7008s .d-strip{display:flex;align-items:center;gap:var(--s1) var(--s2);flex-wrap:wrap;min-height:var(--s6);min-width:0;font-size:var(--fs-meta);color:var(--text-muted)}
+body.d7008s .d-strip-t{display:inline-flex;align-items:center;gap:var(--s1);flex:none;white-space:nowrap}
+body.d7008s .d-strip>.d-end{flex:1 1 100%}
 body.d7008s .d-strip-t .ic{color:var(--success);flex:none}
 body.d7008s .d-next{gap:0;min-width:0;max-width:calc(var(--s9) * 5)}
 body.d7008s .d-next>span:first-child{flex:none}
@@ -96,6 +125,21 @@ body.d7008s .d-ask-t .d-mark{margin-top:2px}
 body.d7008s .d-ask-who{color:var(--text-muted)}
 body.d7008s .d-ask-o{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 body.d7008s .d-ask .btn.outline{background:var(--surface)}
+body.d7008s .d-ask-o--pics{align-items:stretch}
+body.d7008s .d-ask-pic{display:grid;flex:1 1 0;min-width:0;max-width:calc(var(--s9) * 4);padding:0;border:1px solid var(--border-strong);border-radius:var(--radius);overflow:hidden;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+body.d7008s .d-ask-pic:hover{border-color:var(--brand)}
+body.d7008s .d-ask-pic:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+body.d7008s .d-ask-pic img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;object-position:top left;border-bottom:1px solid var(--border)}
+body.d7008s .d-ask-pic>span{display:grid;padding:var(--s1) var(--s2)}
+/* a real act looks different from an answer: its own block, and the act with its number in the button */
+body.d7008s .d-act{display:flex;align-items:flex-start;gap:var(--s3);padding:var(--s3);border:1px solid var(--border-strong);border-left:3px solid var(--info);border-radius:var(--radius);background:var(--surface-2)}
+body.d7008s .d-act-i{display:inline-grid;place-items:center;flex:none;width:var(--s6);height:var(--s6);border-radius:50%;background:var(--info-soft);color:var(--info)}
+body.d7008s .d-act-b{display:grid;gap:var(--s2);flex:1;min-width:0}
+body.d7008s .d-act .btn.outline{background:var(--surface)}
+body.d7008s .d-strip-n{flex:none;white-space:nowrap}
+body.d7008s .d-strip-n::before{content:"·";margin-right:var(--s2)}
+body.d7008s .d-end{min-width:0;color:var(--text)}
+body.d7008s .d-ebar{display:none}
 body.d7008s .d-box .composer-foot{display:flex;align-items:center;gap:var(--s2)}
 
 /* ---------- the panel at the right: the one home of the result ---------- */
@@ -180,11 +224,19 @@ body.d7008s .d-screen-say{margin-top:var(--s3)}
 /* ---------- the list: E's left side, F's sheet ---------- */
 body.d7008s .d-list.chat-page{display:flex;flex-direction:column;height:auto;min-height:0;min-width:0;overflow:hidden;border-right:1px solid var(--border)}
 body.d7008s .d-list-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);flex:none;padding:var(--s4) var(--s4) var(--s2)}
-body.d7008s .d-list-sum{display:flex;align-items:center;gap:var(--s1) var(--s3);flex-wrap:wrap;flex:none;padding:0 var(--s4) var(--s3);border-bottom:1px solid var(--border)}
-body.d7008s .d-sum-you{display:inline-flex;align-items:center;gap:var(--s2);color:var(--warning)}
+body.d7008s .d-list-sum{display:flex;align-items:center;gap:var(--s1) var(--s4);flex-wrap:wrap;flex:none;padding:0 var(--s4) var(--s3);border-bottom:1px solid var(--border)}
+body.d7008s .d-list-sum .btn{padding:0 var(--s2);margin:0 calc(var(--s2) * -1) 0 calc(var(--s2) * -1)}
+body.d7008s .d-list-sum .d-sum-you{gap:var(--s2);color:var(--warning)}
+body.d7008s .d-list-sum .d-sum-you[data-st=quiet]{color:var(--text-muted)}
+body.d7008s .d-list-sum .d-sum-work{margin-left:0;color:var(--text-muted);font-weight:400}
+body.d7008s .d-list-sum .d-sort{margin:0;color:var(--text-muted)}
+body.d7008s .d-list-sum .d-newpill{margin:0;padding:0 var(--s3)}
+body.d7008s .d-list-sum .btn{white-space:nowrap;flex:none}
+body.d7008s .d-sec-w{display:inline-flex;align-items:center;gap:var(--s2);min-width:0}
+body.d7008s .d-row-main{align-items:center;margin-top:var(--s2)}
+body.d7008s .d-row-pic{width:var(--s5);height:var(--s5);margin:0 calc(var(--s1) * -1)}
 body.d7008s .d-newpill.btn{flex:none;border-color:var(--warning);color:var(--warning)}
 body.d7008s .d-list-body{position:relative;display:flex;flex-direction:column;flex:1;min-height:0}
-body.d7008s .d-list-body>.d-newpill{position:absolute;z-index:2;top:var(--s2);left:50%;transform:translateX(-50%);background:var(--surface);box-shadow:var(--lift-shadow)}
 body.d7008s .d-list-rows{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;padding:0 var(--s2) var(--s4)}
 body.d7008s .d-list.chat-page .d-sec{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);flex:none;margin:var(--s4) var(--s2) var(--s1);font-size:var(--fs-meta);line-height:var(--s4);font-weight:500;color:var(--text-muted)}
 body.d7008s .d-sec-n{font-variant-numeric:tabular-nums}
@@ -202,11 +254,9 @@ body.d7008s .d-fbar{display:flex;align-items:center;gap:var(--s2);grid-column:1/
 body.d7008s .d-fbar-turn{display:inline-flex;align-items:center;gap:var(--s2);flex:none;margin-right:var(--s2);white-space:nowrap;color:var(--text-muted)}
 body.d7008s .d-fbar-turn strong{color:var(--warning)}
 body.d7008s .d-fbar .btn{flex:none}
-body.d7008s .d-fbar .d-next{flex:0 0 auto}
-body.d7008s .d-fbar-work.btn{flex:0 1 auto;min-width:0;max-width:46%;gap:var(--s2);overflow:hidden}
-body.d7008s .d-fbar-work .spinner{flex:none;width:var(--s3);height:var(--s3)}
-body.d7008s .d-fbar-work>span:nth-child(2){flex:none}
-body.d7008s .d-fbar-live{color:var(--text-muted);font-size:var(--fs-meta)}
+body.d7008s .d-fbar .d-next{flex:0 1 auto}
+body.d7008s .d-fbar .d-end{flex:0 1 auto;padding:var(--s1) 0;font-size:var(--fs-meta);line-height:var(--s4)}
+body.d7008s .d-cnt-short{display:none}
 body.d7008s .d-scrim{position:absolute;inset:0;z-index:20;background:var(--scrim)}
 body.d7008s .d-all.d-list.chat-page{position:absolute;z-index:21;left:var(--s4);top:var(--s4);bottom:calc(var(--s8) + var(--s2));width:min(calc(var(--s9) * 7),calc(100% - var(--s6)));border:1px solid var(--border-strong);border-radius:12px;background:var(--bg);box-shadow:var(--lift-shadow)}
 
@@ -217,22 +267,28 @@ body.d7008s .d-grows{max-width:calc(var(--s9) * 9);margin-top:var(--s2);border:1
 body.d7008s .d-gline,body.d7008s .d-kid{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 body.d7008s .d-kid{max-width:calc(var(--s9) * 7)}
 body.d7008s .d-gcard{display:grid;width:100%;border-color:var(--border-strong);overflow:visible}
-body.d7008s .d-gcard[data-st=you]{border-color:var(--warning)}
+body.d7008s .d-gcard:is([data-st=you],[data-st=look]){border-color:var(--warning)}
+body.d7008s .d-gcard .d-stop-block{display:none}
+body.d7008s .d-gline-t{flex:1;min-width:0}
+body.d7008s .d-mainline{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--s7);padding:0 var(--s3);border:1px dashed var(--border-strong);border-radius:var(--radius);background:none;color:var(--text-muted);font:inherit;text-align:left;cursor:pointer}
+body.d7008s .d-mainline:hover{color:var(--text);border-color:var(--text-muted)}
+body.d7008s .d-mainline:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 body.d7008s .d-gcard-h{display:flex;align-items:center;gap:var(--s3);padding:var(--s3) var(--s4) var(--s2)}
 body.d7008s .d-gcard-t{display:grid;flex:1;min-width:0}
 body.d7008s .d-gcard-t h2{font-size:16px;line-height:22px;font-weight:600}
-body.d7008s .d-gcard-n{flex:none}
 body.d7008s .d-gcard>.d-state{padding:0 var(--s4)}
 body.d7008s .d-gcard-b{display:grid;gap:var(--s3);padding:var(--s3) var(--s4)}
 body.d7008s .d-gcard-b:empty{display:none}
 body.d7008s .d-gcard-b>.chat-answer{padding:0}
 body.d7008s .d-gcard>.d-ask{margin:0 var(--s4) var(--s3)}
-body.d7008s .d-gcard-f{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;padding:var(--s2) var(--s4);border-top:1px solid var(--border)}
+body.d7008s .d-gcard-f .btn.ghost .ic{display:none}
+body.d7008s .d-gcard-f{display:flex;align-items:center;gap:var(--s1);flex-wrap:wrap;padding:var(--s2) var(--s4);border-top:1px solid var(--border)}
 body.d7008s .d-gcard>.d-box{margin:0 var(--s4) var(--s4)}
 body.d7008s .d-gcard>.d-box form{display:flex;align-items:center;gap:var(--s2)}
 body.d7008s .d-gcard>.d-box .composer-field{flex:1;width:auto}
 body.d7008s .d-gcard>.d-box .composer-foot>.grow,body.d7008s .d-gcard>.d-box .d-attach{display:none}
 body.d7008s .d-gnext{justify-content:flex-end}
+body.d7008s .d-strip>.grow{flex:1 1 0}
 
 /* ---------- a wide screen: the result gets more room ---------- */
 @media(min-width:1600px){
@@ -246,29 +302,29 @@ body.d7008s .d-gnext{justify-content:flex-end}
   body.d7008s .dE .d-panel{display:none}
   body.d7008s .dE[data-sheet=panel] .d-panel,body.d7008s .dE[data-sheet=panel] .d-scrim{display:flex}
   body.d7008s .dE .d-panel-h{display:flex}
-  body.d7008s .dE :is(.d-head-open,.d-ask-pics){display:inline-flex}
+  body.d7008s .dE .d-head-open{display:inline-flex}
 }
 @media(max-width:1099px){
   body.d7008s .dF,body.d7008s .dG{grid-template-columns:minmax(0,1fr)}
   body.d7008s :is(.dF,.dG) .d-panel{display:none}
   body.d7008s :is(.dF,.dG)[data-sheet=panel] :is(.d-panel,.d-scrim){display:flex}
   body.d7008s :is(.dF,.dG) .d-panel-h{display:flex}
-  body.d7008s :is(.dF,.dG) :is(.d-head-open,.d-ask-pics){display:inline-flex}
-  body.d7008s .d-fbar-live{display:none}
-  body.d7008s .d-fbar .d-next{flex:0 1 auto}
+  body.d7008s :is(.dF,.dG) .d-head-open{display:inline-flex}
 }
 @media(max-width:960px){
   body.d7008s .dE,body.d7008s .dE[data-nopanel]{grid-template-columns:minmax(0,1fr)}
   body.d7008s .dE[data-view=list]>.d-chat,body.d7008s .dE[data-view=chat]>.d-list{display:none}
   body.d7008s .dE .d-list.chat-page{border-right:0}
   body.d7008s .dE .d-back{display:inline-flex;flex:none}
-  body.d7008s .d-fbar-work.btn{display:none}
+  body.d7008s .dE .d-ebar{display:flex;align-items:center;gap:var(--s2);min-width:0;min-height:var(--s6);font-size:var(--fs-meta)}
+  body.d7008s .d-ebar-n{display:inline-flex;align-items:center;gap:var(--s2);flex:none;color:var(--warning);font-weight:600}
+  body.d7008s .dE .d-strip :is(.d-next,.d-end,.d-strip-n){display:none}
 }
 @media(max-width:720px){
   body.d7008s .d-app[data-sheet=panel] .d-panel{width:100%;border-left:0;box-shadow:none}
   body.d7008s .d-all.d-list.chat-page{inset:0;width:auto;border:0;border-radius:0}
-  body.d7008s main.page{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s2) - env(safe-area-inset-bottom))}
-  body.d7008s #d7008s .btn,body.d7008s .d-chat .d-up,body.d7008s .d-tabs button,body.d7008s .d-list.chat-page .d-quiet{min-height:var(--touch)}
+  body.d7008s main.page{height:calc(100dvh - var(--d-top,var(--topbar-height)) - var(--touch) - var(--s2) - env(safe-area-inset-bottom))}
+  body.d7008s #d7008s .btn,body.d7008s .d-chat .d-up,body.d7008s .d-tabs button,body.d7008s .d-list.chat-page .d-quiet,body.d7008s .d-resold,body.d7008s .d-mainline{min-height:var(--touch)}
   body.d7008s #d7008s .btn.icon{min-width:var(--touch)}
   body.d7008s .d-chat .chat-log,body.d7008s .d-chat .d-dock,body.d7008s .d-chat .d-head{padding-left:var(--s3);padding-right:var(--s3)}
   body.d7008s .d-head{padding-top:var(--s1);padding-bottom:0}
@@ -286,8 +342,32 @@ body.d7008s .d-gnext{justify-content:flex-end}
   body.d7008s .d-ask{padding:var(--s2) var(--s3)}
   body.d7008s .d-strip{flex-wrap:wrap}
   body.d7008s .d-fbar{gap:var(--s1);padding:0 var(--s2) 0 var(--s3)}
-  body.d7008s .d-fbar-w,body.d7008s .d-fbar-turn strong{display:none}
+  body.d7008s .d-fbar-back .d-fbar-w,body.d7008s .d-fbar-work,body.d7008s .d-cnt-long{display:none}
+  body.d7008s .d-cnt-short{display:inline}
+  body.d7008s .d-fbar .d-next{flex:1 1 0;max-width:none;justify-content:flex-start}
+  body.d7008s .d-fbar .d-next>.truncate{flex:1;text-align:left}
+  body.d7008s .d-fbar>.grow{display:none}
+  body.d7008s .d-fbar .d-end{flex:1}
+  body.d7008s .d-fbar:has(.d-newpill) .d-fbar-back{display:none}
   body.d7008s .d-fbar-turn{margin-right:0}
+  body.d7008s .d-stop-head{display:none}
+  body.d7008s .d-stop-block{display:inline-flex}
+  body.d7008s[data-d-inchat] .tabbar{display:none}
+  body.d7008s[data-d-inchat] main.page{height:calc(100dvh - var(--d-top,var(--topbar-height)) - env(safe-area-inset-bottom))}
+  body.d7008s .d-live{gap:var(--s3)}
+  body.d7008s .d-mini{width:calc(var(--s9) * 2 + var(--s4))}
+  body.d7008s .d-mini .d-screen-b{padding:var(--s2)}
+  body.d7008s .d-mini[aria-pressed=true] .d-mini-w[data-w=right]{display:none}
+  body.d7008s .d-mini[aria-pressed=true] .d-mini-w[data-w=here]{display:inline}
+  body.d7008s .d-live[data-large]{flex-direction:column-reverse;align-items:stretch}
+  body.d7008s .d-live[data-large] .d-mini{width:100%}
+  body.d7008s .d-live[data-large] .d-mini .d-screen-b{min-height:calc(var(--s9) * 2);padding:var(--s4);font-size:inherit;line-height:inherit}
+  body.d7008s .d-rc-pic{width:calc(var(--s9) + var(--s7))}
+  body.d7008s .d-gcard .d-rc-say{display:none}
+  body.d7008s .d-rc-top{padding:var(--s2) var(--s3)}
+  body.d7008s .d-rc-f{padding-left:var(--s2)}
+  body.d7008s .d-act{padding:var(--s2) var(--s3)}
+  body.d7008s .d-ask-pic img{aspect-ratio:2/1}
   body.d7008s .d-home .d-head{padding-bottom:var(--s2)}
   body.d7008s .d-gcard-h{padding-left:var(--s3);padding-right:var(--s3)}
   body.d7008s .d-gcard-f{gap:0;padding:0 var(--s1)}
