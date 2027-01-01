@@ -20,7 +20,7 @@ ROOM = 1000  # a ceiling further above the file than this was forgotten when a t
 LARGER = {
     "worktrees.py": 5000,
     "addons.py": 4975,
-    "releasekeeper.py": 4690,
+    "releasekeeper.py": 4550,
     "chat_groups.py": 4380,
     "phone_view.py": 4200,
     "record.py": 2900,
