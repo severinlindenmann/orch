@@ -807,6 +807,18 @@ def _guard_send(root: Path, to: str, ticket: str | None, reply_to: str | None) -
     relayask.refuse_helper_send(root, ticket, reply_to)
 
 
+def check_reply_to(reply_to: str | None) -> None:
+    """A reply names the message it answers. Anything else (a person's or a ticket's id) the relay refuses,
+    and the ticket proposal only logs that: refuse it here, before anything is sent or saved."""
+    from orch import msgsig
+
+    if reply_to and not msgsig._RE_MSG.fullmatch(reply_to):
+        raise Refused(
+            "--reply-to takes the id of the message you answer (it starts with m_), not a person or a "
+            "ticket. Leave it out when you have none."
+        )
+
+
 def send_text(
     root: Path,
     target: str,
@@ -839,6 +851,7 @@ def send_text(
     refs: cards for the History (local only, never on the wire)."""
     from orch import chat, onesend, phone_view
 
+    check_reply_to(reply_to)
     out = text if wire is None else wire
     body: dict = {"text": out}
     try:
