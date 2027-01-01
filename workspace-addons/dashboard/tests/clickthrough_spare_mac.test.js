@@ -15,8 +15,10 @@ const temp = t => {
   return dir;
 };
 const posix = { skip: process.platform === 'win32' && 'the spare Macs are called from a Mac' };
-/** A stand-in for extra-power: `run -- <words>`, body decides what happens with them. */
-const tool = (dir, body) => { const f = path.join(dir, 'extra-power'); fs.writeFileSync(f, `shift 2\n${body}\n`); return f; };
+/** Drops extra-power's own words, up to and with `--`. */
+const OWN_WORDS = 'while [ "$1" != -- ]; do shift; done; shift';
+/** A stand-in for extra-power: `run --name <copy> -- <words>`, body decides what happens with them. */
+const tool = (dir, body) => { const f = path.join(dir, 'extra-power'); fs.writeFileSync(f, `${OWN_WORDS}\n${body}\n`); return f; };
 
 test('--spare-mac passes the other options on, without itself and --out', () => {
   const o = args(['--only', 'home,checks', '--spare-mac', '--out', 'pics', '--size', '390x844', '--quarantined']);
@@ -62,6 +64,27 @@ test('no spare Mac set up, or one that goes away: the run happens here', posix, 
     assert.equal(await spareMac.run(['sh', '-c', 'echo ran; exit 1'], { cwd: dir, out: dir, print: l => text.push(l), tool: use }), 1);
     assert.match(text[0], says);
     assert.equal(text[1], 'ran');
+  }
+});
+
+// ORCH-6981: every helper's working folder ends in /orch, so all of them shared one copy and stood in line for it.
+test('the copy of a helper is named after its ticket folder, of any other worktree after its own folder', () => {
+  const helper = id => path.join('/home', 'x', '.orch-work', '31864d0c', id, 'orch');
+  assert.equal(spareMac.copyName(helper('t_2xpjd4')), 't_2xpjd4');
+  assert.notEqual(spareMac.copyName(helper('t_1uq41z')), spareMac.copyName(helper('t_2xpjd4')));
+  assert.equal(spareMac.copyName(path.join(path.dirname(helper('t_2xpjd4')), 'second')), 't_2xpjd4-second');
+  assert.equal(spareMac.copyName(path.join('/home', 'x', 'wt', 'bud-295')), 'bud-295');
+  assert.equal(spareMac.copyName(path.join('/home', 'x', 'orch')), 'orch');
+});
+
+test('extra-power gets the name of the working folder, and a name of the caller wins', posix, async t => {
+  const dir = path.join(temp(t), 't_2xpjd4', 'orch');
+  fs.mkdirSync(dir, { recursive: true });
+  const use = path.join(dir, 'extra-power'), said = path.join(dir, 'said');
+  fs.writeFileSync(use, `echo "$1 $2 $3 $4" > '${said}'\n`);
+  for (const [more, name] of [[{}, 't_2xpjd4'], [{ name: 'story' }, 'story']]) {
+    assert.equal(await spareMac.run(['true'], { cwd: dir, tool: use, ...more }), 0);
+    assert.equal(fs.readFileSync(said, 'utf8').trim(), `run --name ${name} --`);
   }
 });
 
@@ -124,8 +147,8 @@ function desk(t) {
   git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'base');
   fs.writeFileSync(path.join(repo, 'brand', 'new.md'), 'x'); git('add', '-A'); git('commit', '-qm', 'change');
   const on = path.join(dir, 'on'), off = path.join(dir, 'off'), there = path.join(dir, 'there');
-  fs.writeFileSync(on, `shift 4; rm -rf '${there}'; cp -R '${repo}' '${there}'; rm -rf '${there}/.git'; cd '${there}' && exec env ${spareMac.FROM}=another-desk "$@"\n`);
-  fs.writeFileSync(off, 'shift 2; exec "$@"\n');
+  fs.writeFileSync(on, `${OWN_WORDS}; shift 2; rm -rf '${there}'; cp -R '${repo}' '${there}'; rm -rf '${there}/.git'; cd '${there}' && exec env ${spareMac.FROM}=another-desk "$@"\n`);
+  fs.writeFileSync(off, `${OWN_WORDS}; exec "$@"\n`);
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   for (const k of ['GITHUB_ACTIONS', 'EXTRA_POWER', spareMac.FROM]) delete env[k];
   const call = (mac, words, more = {}) => {
