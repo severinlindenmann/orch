@@ -20,7 +20,7 @@
   const ENTER = 0xFF0D, TAB = 0xFF09, BACKSPACE = 0xFF08, HELD = [0xFFE3, 0xFFE4, 0xFFE7, 0xFFE8, 0xFFEB, 0xFFEC];
   // A Mac's view: the keys sent as keys (the rest arrive as the text they make), and how much goes in one line
   const NAMED = ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
-  const BATCH = 40, TEXT_MAX = 2000, MOVE_EVERY = 40, DRAG = 8;
+  const BATCH = 40, TEXT_MAX = 2000, MOVE_EVERY = 40, DRAG = 8, SETTLE = 700;
 
   /* What the box says: {say, pick, off, lead, line, more, kind, acts, end}. acts: [words, look, what it does]. */
   function paint(mode, phase, c, why, only) {
@@ -77,7 +77,7 @@
 
     let mode = 'watch', phase = 'connecting', why = '', ctl = null, link = null, rfb = null, channel = null, run = 0, tries = 0, timer = 0, disposed = false, drawn = '';
     let empty = false, decoding = false, next = null;  // a Mac: no page; one picture is decoded at a time
-    let front = '', queue = [], later = 0, picked = 0, held = '', last = {x: 0, y: 0}, spot = 0, touched = null;  // spot: where the last click was, across  // a Mac in control
+    let front = '', listed = '', coming = '', chosen = '', quiet = 0, queue = [], later = 0, picked = 0, held = '', last = {x: 0, y: 0}, spot = 0, touched = null;  // spot: where the last click was, across  // a Mac in control
 
     function show() {
       const p = paint(mode, phase, ctl, why, o.pictures ? {empty} : null), sig = JSON.stringify(p);
@@ -114,7 +114,7 @@
       if (rfb) { try { rfb.disconnect(); } catch (e) { /* it ended already */ } }
       if (link) link.close();
       rfb = link = channel = null; ctl = null; next = null; empty = false; decoding = false;
-      clearTimeout(later); later = 0; queue = []; front = ''; held = ''; touched = null;
+      clearTimeout(later); later = 0; queue = []; front = listed = coming = chosen = ''; quiet = 0; held = ''; touched = null;
       tabs.replaceChildren(); closeList();
       if (o.pictures) pic.replaceChildren();  // no picture stays after the view ends
     }
@@ -122,7 +122,7 @@
     /* A picture of a Mac's view. Only the newest waits while one is decoded. */
     function picture(bytes, here) {
       if (!bytes.length) { empty = true; phase = 'live'; tries = 0; next = null; pic.replaceChildren(); show(); return; }
-      next = bytes;
+      next = bytes; next.of = coming;  // the page this picture is of
       if (!decoding) decode(here);
     }
     async function decode(here) {
@@ -142,6 +142,7 @@
         if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; }
         canvas.getContext('2d').drawImage(img, 0, 0);
         img.close();
+        if (bytes.of && bytes.of === listed) front = listed;  // it is on the screen now: it may be typed into
         empty = false; phase = 'live'; tries = 0;
         show();
       }
@@ -218,7 +219,8 @@
       }
     }
     function put(ev) {
-      if (!hands()) return;
+      // a page that just came up by itself takes nothing for a moment: it was not what the person was typing into
+      if (!hands() || Date.now() < quiet) return;
       const end = queue[queue.length - 1];
       if (ev.t === 'move' && end && end.t === 'move') queue.pop();  // only where the pointer is now
       queue.push(ev);
@@ -299,14 +301,23 @@
 
     /* The person's pages, each named by its site, and the drop-down list of the page (it is not in the picture). */
     function pages(d) {
+      if (d.closed) { note.textContent = 'The site showed a pop-up box. It was closed.'; return; }
+      if (typeof d.shown === 'string') { coming = d.shown; return; }
       if (d.tabs) {
-        queue = []; front = String(d.front || '');  // what was meant for the page before never goes to this one
-        held = '';
-        closeList();
+        const now = String(d.front || '');
+        if (now !== listed) {  // another page: nothing goes to it before its picture is drawn
+          quiet = listed && now !== chosen ? Date.now() + SETTLE : 0;
+          listed = now; front = ''; chosen = ''; coming = '';
+          queue = []; held = '';
+          closeList();
+        }
         tabs.replaceChildren(...d.tabs.map(t => {
-          const item = make('li', ''), b = make('button', 'bview-tab', [t.site, t.title].filter(Boolean).join(' · ') || 'New page');
-          b.type = 'button'; b.setAttribute('aria-current', String(t.id === front));
-          b.addEventListener('click', () => { if (t.id !== front) one({t: 'tab', id: t.id}); field.focus({preventScroll: true}); });
+          // the site from the address, in an element of its own: a title cannot pass for it
+          const item = make('li', ''), b = make('button', 'bview-tab');
+          b.append(make('span', 'bview-tab-site', t.site || 'No web address'));
+          if (t.title) b.append(make('span', 'bview-tab-title', t.title));
+          b.type = 'button'; b.setAttribute('aria-current', String(t.id === listed));
+          b.addEventListener('click', () => { if (t.id !== listed) { chosen = t.id; one({t: 'tab', id: t.id}); } field.focus({preventScroll: true}); });
           item.append(b);
           return item;
         }));

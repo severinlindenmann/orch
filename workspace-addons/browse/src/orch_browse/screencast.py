@@ -8,8 +8,10 @@ browser, and a watcher that sends anything is ended. A watcher only ever sees a 
 opened in the window.
 
 The one view in control (hold.py: helpers wait) shows the person's own pages instead, and also hears, with the top bit
-of the length set, JSON: {"tabs": [{"id", "site", "title"}], "front": id} and {"pick": {"id", "options", "selected"}}
-(a drop-down list: the browser draws it outside the picture, so the view draws it). It says lines of JSON:
+of the length set, JSON: {"tabs": [{"id", "site", "title"}], "front": id}; {"shown": id} before the first picture of a
+page (the view types into a page only once it has drawn it); {"pick": {"id", "options", "selected"}} (a drop-down list:
+the browser draws it outside the picture, so the view draws it); {"closed": "dialog"} (a site's pop-up box, which the
+picture does not show and which would freeze the page, was closed). It says lines of JSON:
 {"at": tab, "w", "h", "events": [...]} (takeover.check_batch; w and h are the picture's size), or one event
 {"t": "tab", "id"} or {"t": "pick", "id", "index"}. What is typed goes to the browser and nowhere else.
 """
@@ -63,6 +65,10 @@ class Ended(Exception):
     """Somebody else controls now."""
 
 
+class Moved(Exception):
+    """Another page is filmed now: what was meant for the one before goes nowhere."""
+
+
 class _Film:
     """One tab, filmed for one viewer. Only the newest picture is kept, and every one is answered: the browser sends
     the next only then."""
@@ -73,8 +79,11 @@ class _Film:
         self.picture: bytes | None = None
         self.number = 0
         self.size = (0, 0)  # the page's size in its own pixels, as of the last picture
+        self.dialog: Callable[[dict], None] | None = None  # in control: a site's pop-up box opened
 
     def _event(self, method: str, params: dict) -> None:
+        if method == "Page.javascriptDialogOpening" and self.dialog:
+            self.dialog(params)
         if method != "Page.screencastFrame":
             return
         with contextlib.suppress(KeyError, ValueError, TypeError):
@@ -125,11 +134,30 @@ class _Hands:
         self.list: dict | None = None  # {"id", "node", "tab"}: the drop-down list that is open in the view
         self.say: list[dict] = []  # for the viewer
         self.number = 0
+        self.closing: set[asyncio.Task] = set()
+        film.dialog = self._dialog
 
-    async def _call(self, method: str, params: dict) -> dict:
+    def _dialog(self, params: dict) -> None:
+        # Cancel for a question; an alert only has OK, and "leave this page?" lets the person's own click through
+        accept = params.get("type") in ("alert", "beforeunload")
+
+        async def close(sid: str) -> None:
+            with contextlib.suppress(*GONE):
+                await self.door.link.call("Page.handleJavaScriptDialog", {"accept": accept}, sid)
+
+        job = asyncio.ensure_future(close(self.film.sid))
+        self.closing.add(job)
+        job.add_done_callback(self.closing.discard)
+        self.say.append({"closed": "dialog"})
+        self.new.set()
+
+    async def _call(self, method: str, params: dict, sid: str) -> dict:
+        """On the page the input was meant for, and only while the person still controls."""
         if not self.may():
             raise Ended
-        return await self.door.link.call(method, params, self.film.sid)
+        if sid != self.film.sid:
+            raise Moved
+        return await self.door.link.call(method, params, sid)
 
     async def release(self) -> None:
         """Let go of what is held, on the page it was pressed on. Also after control ended: nothing stays down."""
@@ -154,7 +182,7 @@ class _Hands:
         if not self.film.sid or at != self.film.tab or not isinstance(events, list):
             return  # meant for a page that is not shown any more: never typed into another one
         one = events[0] if len(events) == 1 and isinstance(events[0], dict) else {}
-        with contextlib.suppress(*GONE):
+        with contextlib.suppress(*GONE, Moved):
             if one.get("t") == "tab":
                 if isinstance(one.get("id"), str):
                     self.door.choose(one["id"])
@@ -171,18 +199,18 @@ class _Hands:
             clean = takeover.check_batch(events, w, h)
         except takeover.Refused:
             return
-        tab, (vw, vh) = self.film.tab, self.film.size
+        sid, (vw, vh) = self.film.sid, self.film.size
         for ev in clean:
             # a release always passes, so nothing stays held
             if not self.rate.take() and ev["t"] not in ("up", "down", "key"):
                 continue
-            if self.film.tab != tab:
+            if self.film.sid != sid:
                 return
             buttons = self.pressed.mask()
             if ev["t"] == "down":
                 self.close_list()
                 buttons |= takeover.BUTTONS[ev["button"]]
-                if ev["button"] == "left" and await self._open_list(ev["x"] * vw / w, ev["y"] * vh / h):
+                if ev["button"] == "left" and await self._open_list(ev["x"] * vw / w, ev["y"] * vh / h, sid):
                     self.swallow = True
                     continue
             elif ev["t"] == "up":
@@ -192,37 +220,54 @@ class _Hands:
                 buttons &= ~takeover.BUTTONS[ev["button"]]
             method, params = takeover.to_cdp(ev, w, h, vw, vh, buttons)
             self.pressed.note(ev, method, params)
-            await self._call(method, params)
+            await self._call(method, params, sid)
 
-    async def _open_list(self, x: float, y: float) -> bool:
+    async def _open_list(self, x: float, y: float, sid: str) -> bool:
         """A drop-down list under the pointer: the view gets its lines, and the click never reaches it (the list the
         browser would open is not in the picture, and keys do not pick from it)."""
         try:
             at = {"x": int(x), "y": int(y), "includeUserAgentShadowDOM": False}
-            node = (await self._call("DOM.getNodeForLocation", at))["backendNodeId"]
-            there = (await self._call("DOM.resolveNode", {"backendNodeId": node}))["object"]["objectId"]
+            node = (await self._call("DOM.getNodeForLocation", at, sid))["backendNodeId"]
+            there = (await self._call("DOM.resolveNode", {"backendNodeId": node}, sid))["object"]["objectId"]
             ask = {"objectId": there, "functionDeclaration": LIST_AT, "returnByValue": True}
-            got = (await self._call("Runtime.callFunctionOn", ask))["result"].get("value")
+            got = (await self._call("Runtime.callFunctionOn", ask, sid))["result"].get("value")
         except (Refuse, KeyError):
             return False  # nothing there
-        if not isinstance(got, dict):
+        got = _list(got)
+        if got is None:
             return False
+        if sid != self.film.sid:
+            raise Moved
         self.number += 1
-        self.list = {"id": self.number, "node": there, "tab": self.film.tab}
+        self.list = {"id": self.number, "node": there, "sid": sid}
         self.say.append({"pick": {"id": self.number, **got}})
         self.new.set()
         return True
 
     async def _pick(self, one: dict) -> None:
         lst, index = self.list, one.get("index")
-        if not lst or lst["id"] != one.get("id") or lst["tab"] != self.film.tab:
+        if not lst or lst["id"] != one.get("id") or lst["sid"] != self.film.sid:
             return
         self.close_list()
         if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < OPTIONS_MAX:
             await self._call(
                 "Runtime.callFunctionOn",
                 {"objectId": lst["node"], "functionDeclaration": PICK, "arguments": [{"value": index}]},
+                lst["sid"],
             )
+
+
+def _list(got) -> dict | None:
+    """The list as the view gets it: the script ran in the page's own world, so nothing it says is taken as it is."""
+    if not isinstance(got, dict) or not isinstance(got.get("options"), list):
+        return None
+    options = [
+        {"label": str(o.get("label", ""))[:200], "group": str(o.get("group", ""))[:200], "off": bool(o.get("off"))}
+        for o in got["options"][:OPTIONS_MAX]
+        if isinstance(o, dict)
+    ]
+    selected = got.get("selected")
+    return {"selected": selected if isinstance(selected, int) else -1, "options": options}
 
 
 def _site(url: str) -> str:
@@ -241,7 +286,9 @@ def _tabs(door: Door) -> dict:
     tabs = []
     for t in door.persons_tabs()[-TABS_MAX:]:
         site, title = _site(str(t.get("url") or "")), str(t.get("title") or "")
-        if site and title.startswith(site.partition("://")[2] or site):  # the address again, not a title
+        # no web address (about:, blob:, data:): no title either, or the page could name itself after any site.
+        # And a title that only repeats the address says nothing
+        if not site or title.startswith(site.partition("://")[2] or site):
             title = ""
         tabs.append({"id": t["targetId"], "site": site, "title": title[:80]})
     return {"tabs": tabs, "front": tabs[-1]["id"] if tabs else ""}
@@ -280,6 +327,7 @@ async def show(
     said.add_done_callback(lambda _t: new.set())
     blank = False
     told: dict = {}
+    shown = ""  # the page the viewer was last told its pictures are of
 
     async def send(part: bytes, kind: int = 0) -> None:
         writer.write(struct.pack(">I", len(part) | kind) + part)
@@ -298,6 +346,7 @@ async def show(
                     await hands.release()
                     hands.close_list()
                 await film.stop()
+                shown = ""
                 if want:
                     try:
                         await film.start(want)
@@ -318,6 +367,9 @@ async def show(
             new.clear()
             picture, film.picture = film.picture, None
             if picture and not said.done():
+                if hands and shown != film.tab:
+                    shown = film.tab
+                    await send(json.dumps({"shown": shown}).encode(), TEXT)
                 await send(picture)
                 await film.seen()
     finally:

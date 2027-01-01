@@ -200,11 +200,12 @@ test('a Mac in control: clicks and keys go up as lines of JSON for the page show
   const l = links.at(-1), screen = v.el.children[1], pic = screen.children[0], field = screen.children[1], list = screen.children[2];
   assert.equal(l.mode, 'control');
   l.on.page({tabs: [{id: 'A', site: 'example.com', title: 'Sign in'}], front: 'A'});
+  l.on.page({shown: 'A'});
   l.on.picture(new Uint8Array([1]));
   await settle();
   l.on.control({state: 'person', epoch: 2, mine: true});
   assert.equal(v.el.dataset.full, 'true');
-  assert.match(v.el.textContent, /example\.com · Sign in/);
+  assert.match(v.el.textContent, /example\.comSign in/);
   const ev = more => ({button: 0, detail: 1, clientX: 100, clientY: 50, preventDefault() {}, stopImmediatePropagation() {}, ...more});
   pic.emit('mousedown', ev()); pic.emit('mouseup', ev());
   assert.deepEqual(l.sent.map(b => [b.at, b.w, b.h]), [['A', 1000, 500], ['A', 1000, 500]]);
@@ -225,13 +226,40 @@ test('a Mac in control: clicks and keys go up as lines of JSON for the page show
   all(list, 'button')[0].emit('click', {});
   assert.deepEqual(l.sent.map(b => b.events), [[{t: 'pick', id: 7, index: 0}]]);
   assert.equal(list.hidden, true);
-  // another page in front: what was meant for the one before does not follow
+  // another page in front: nothing goes to it, or follows from before, until its own picture is drawn
+  let clock = 1000;
+  const realNow = Date.now;
+  Date.now = () => clock;
   l.sent.length = 0;
   pic.emit('mousemove', ev());
-  l.on.page({tabs: [{id: 'A', site: 'example.com', title: 'Sign in'}, {id: 'B', site: 'accounts.example', title: ''}], front: 'B'});
+  l.on.page({tabs: [{id: 'A', site: 'example.com', title: 'Sign in'}, {id: 'B', site: '', title: ''}], front: 'B'});
   timers.at(-1).f();
+  const enter = () => v.el.emit('keydown', ev({key: 'Enter', target: field}));
+  clock += 5000;
+  enter();
+  l.on.picture(new Uint8Array([2]));  // still a picture of A, on its way
+  await settle();
+  enter();
   assert.deepEqual(l.sent, []);
-  press(v, 'example.com · Sign in');
-  assert.deepEqual(l.sent.map(b => [b.at, b.events[0]]), [['B', {t: 'tab', id: 'A'}]]);
+  assert.match(v.el.textContent, /No web address/);
+  l.on.page({shown: 'B'});
+  l.on.picture(new Uint8Array([3]));
+  await settle();
+  enter();
+  assert.equal(l.sent[0].at, 'B');
+  // one that comes up by itself also waits a moment after its picture
+  l.sent.length = 0;
+  l.on.page({tabs: [{id: 'B', site: '', title: ''}, {id: 'C', site: 'accounts.example', title: ''}], front: 'C'});
+  l.on.page({shown: 'C'});
+  l.on.picture(new Uint8Array([4]));
+  await settle();
+  enter();
+  assert.deepEqual(l.sent, []);
+  clock += 800;
+  enter();
+  assert.equal(l.sent[0].at, 'C');
+  Date.now = realNow;
+  l.on.page({closed: 'dialog'});
+  assert.match(v.el.textContent, /The site showed a pop-up box\. It was closed\./);
   v.dispose();
 });

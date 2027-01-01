@@ -36,6 +36,7 @@
       if (mac) {
         if (mode === 'control') {
           on.page({tabs: [{id: 'a', site: 'office-partners.example', title: 'Sign in'}, {id: 'b', site: 'office-partners.example', title: 'Delivery times'}], front: 'a'});
+          on.page({shown: 'a'});
         }
         picture().then(bytes => {
           on.picture(bytes);

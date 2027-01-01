@@ -276,6 +276,7 @@ def test_the_pictures_go_on_when_the_tab_moves_to_another_site():
 FORM = """<body style="margin:0"><input id=a style="position:absolute;left:10px;top:10px;width:200px;height:30px">
 <select id=s style="position:absolute;left:10px;top:60px;width:200px;height:30px"><option>Switzerland
 <optgroup label=Asia><option>Japan</optgroup></select>
+<button id=q onclick="document.title = 'asked ' + confirm('sure?')" style="position:absolute;left:10px;top:160px;width:200px;height:30px">Ask</button>
 <a href="{popup}" target=_blank style="position:absolute;left:10px;top:110px;width:200px;height:30px">Other way</a>
 <script>s.onchange = () => document.title = 'picked ' + s.value</script>"""
 
@@ -322,7 +323,7 @@ def test_in_control_the_person_types_picks_from_a_list_and_is_followed_to_a_new_
                 shows = asyncio.create_task(
                     screencast.show(door, "t_abc123", reader, writer, lambda: state["may"])
                 )
-                seen = {"tabs": None, "pick": None, "size": None}
+                seen = {"tabs": None, "pick": None, "size": None, "closed": None, "shown": None}
 
                 async def hear():
                     while True:
@@ -375,6 +376,10 @@ def test_in_control_the_person_types_picks_from_a_list_and_is_followed_to_a_new_
                     put(front, {"t": "pick", "id": pick["id"], "index": 1})
                     await _until_value(value, front, "document.title", "picked Japan")
 
+                    put(front, *click(50, 175, scale))  # a pop-up box would freeze the page: closed, with Cancel
+                    await _until_value(value, front, "document.title", "asked false")
+                    assert seen["closed"] == "dialog" and seen["shown"] == front
+
                     put(front, *click(50, 125, scale))
                     await _until(lambda: len(seen["tabs"]) == 2 and seen["front"] != front)
                     other = seen["front"]
@@ -424,3 +429,54 @@ async def _until_value(value, tid, expression, want):
     async with asyncio.timeout(15):
         while await value(tid, expression) != want:
             await asyncio.sleep(0.1)
+
+
+def test_a_page_cannot_name_itself_or_shape_the_list():
+    door = a_door(own_window=True)
+    for tid, url, title in (
+        ("web", "https://example.com/a", "Sign in"),
+        ("blank", "about:blank", "accounts.google.com"),
+        ("blob", "blob:https://evil.example/1", "accounts.google.com"),
+        ("plain", "http://example.org/", "x"),
+    ):
+        door.infos[tid] = {"targetId": tid, "url": url, "title": title}
+        door.persons.add(tid)
+        door.followed.append(tid)
+    assert [(t["site"], t["title"]) for t in screencast._tabs(door)["tabs"]] == [
+        ("example.com", "Sign in"),
+        ("", ""),
+        ("", ""),
+        ("http://example.org", "x"),
+    ]
+    assert screencast._list({"options": "x"}) is None and screencast._list(None) is None
+    got = screencast._list({"id": 99, "selected": "0", "options": [None, {"label": "a" * 999, "more": 1}]})
+    assert got == {"selected": -1, "options": [{"label": "a" * 200, "group": "", "off": False}]}
+
+
+def test_input_for_a_page_that_was_left_goes_nowhere():
+    calls = []
+
+    class Link:
+        async def call(self, method, params, sid):
+            calls.append((method, sid))
+            if method == "DOM.getNodeForLocation":
+                film.sid = "the-popup"  # another page comes to the front while the click is looked at
+            return {"backendNodeId": 1, "object": {"objectId": "n"}, "result": {"value": None}}
+
+    async def go():
+        door = a_door()
+        door.link = Link()
+        film = screencast._Film(door, asyncio.Event())
+        film.tab, film.sid, film.size = "A", "first", (100, 100)
+        return door, film
+
+    async def run():
+        nonlocal film
+        _door, film = await go()
+        hands = screencast._Hands(_door, film, lambda: True, asyncio.Event())
+        down = {"t": "down", "x": 1, "y": 1, "button": "left", "count": 1}
+        await hands.line(json.dumps({"at": "A", "w": 100, "h": 100, "events": [down]}).encode())
+
+    film = None
+    asyncio.run(run())
+    assert calls == [("DOM.getNodeForLocation", "first")]

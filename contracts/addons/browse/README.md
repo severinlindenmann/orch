@@ -342,12 +342,15 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   - **In control** (the same hold as on Linux): the person's window opens minimised, and the view shows only the pages
     orch opened for the person and the ones those opened; a new one is shown at once. A part with the top bit of the
     length set is JSON: `{tabs: [{id, site, title}], front}` (the site from the page's address) and `{pick: {id, options,
-    selected}}`. The viewer sends lines of JSON: `{at, w, h, events}` (`takeover.check_batch`, picture pixels; dropped
+    selected}}`, `{shown: id}` before the first picture of a page (the view types into a page only once that is drawn,
+    and a page that came up by itself takes nothing for 700 ms) and `{closed: "dialog"}` (a site's alert or confirm is
+    closed, a question with Cancel: it is not in the picture). A page without a web address is named as such, without its
+    title. The viewer sends lines of JSON: `{at, w, h, events}` (`takeover.check_batch`, picture pixels; dropped
     when `at` is not the page shown), or one `{t: "tab", id}` or `{t: "pick", id, index}`. Every call is checked against
     the hold right before it goes, and what is held down is let go when the view ends. A click on a drop-down list
     (`select`, not a list box) never reaches it: the browser's own list is not in the picture, so the view draws the
     options and the value is set on the page with `input` and `change` events.
-  - Not on a Mac yet: a site's own dialog (alert, confirm), a file chooser, a passkey prompt and a drop-down list inside a
+  - Not on a Mac yet: a file chooser, a passkey prompt and a drop-down list inside a
     frame of another site do not show in the view (the browser's window on that computer has them). A site that opens a
     window of its own can bring it to the front there.
 - **Through the dashboard** (`screenview.py`; Linux and Mac, the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
