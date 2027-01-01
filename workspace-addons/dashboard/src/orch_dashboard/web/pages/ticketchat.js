@@ -411,8 +411,9 @@ async function tcSay(t, typed, files = []) {
   const id = t.id;
   if (tcShared(tcGroupOf(t)) && !tcGroupOf(t).closed) {
     const to = tcMentions(t, typed);
-    const ok = await chatOperation('group.say', {ticket:id, text:typed, ...(to.length ? {to} : {})}, 'Could not send your message.');
-    return ok ? {ok:true, text:''} : {ok:false, text:'Not sent. Try again.'};
+    const out = {};  // a refused text (a key in it) says why: trying again as it is never works
+    const ok = await chatOperation('group.say', {ticket:id, text:typed, ...(to.length ? {to} : {})}, 'Could not send your message.', out);
+    return ok ? {ok:true, text:''} : {ok:false, text:out.why || 'Not sent. Try again.'};
   }
   let text = typed;
   if (files.length && typeof ticketAttachFiles === 'function') {

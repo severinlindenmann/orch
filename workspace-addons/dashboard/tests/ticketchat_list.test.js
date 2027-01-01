@@ -71,3 +71,20 @@ test('ORCH-5723: the open chat keeps its row while its ticket has no chat line a
   vm.runInContext("chatUi.open = 't_review01'", c);
   assert.deepEqual(listed(c), ['t_review01'], 'another chat opened: it leaves the list again');
 });
+
+// ORCH-6972: a group chat said "Not sent. Try again." for a key in the text, though the server had the reason (a plain
+// sentence with 422) and trying again never works.
+test('ORCH-6972: a refused group message says why under the box and in the note', async () => {
+  const c = context(tickets), said = [];
+  const why = 'The message has a GitHub token in its text at column 12, so nothing was sent. Remove it and send again.';
+  c.state.groups = {hosted:[{ticket:'t_working1', members:[{ws:'ws_a', host:true}, {ws:'ws_b', name:'Printshop'}]}]};
+  c.window.orch = {toast:text => said.push(text)};
+  c.window.orchAct = async () => ({ok:false, status:422, text:why});
+  const r = await vm.runInContext("tcSay({id:'t_working1'}, 'my token x')", c);
+  assert.equal(r.ok, false);
+  assert.equal(r.text, why);
+  assert.deepEqual(said, ['Could not send your message: ' + why]);
+  // no reason (no answer at all): the plain line as before
+  c.window.orchAct = async () => ({ok:false});
+  assert.equal((await vm.runInContext("tcSay({id:'t_working1'}, 'hello')", c)).text, 'Not sent. Try again.');
+});
