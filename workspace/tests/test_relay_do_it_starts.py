@@ -109,13 +109,14 @@ def test_a_person_who_may_not_start_work_starts_nothing(proj, run, rel, helper, 
     assert helper == [] and _states(rel) == ["waiting"]
 
 
-def test_the_relay_away_does_not_hold_the_start(proj, run, rel, helper, monkeypatch):
-    t, q = _comes(proj, run, rel, "text")
+@pytest.mark.parametrize("type_", ["delegate", "text"])
+def test_the_relay_away_does_not_hold_the_start(proj, run, rel, helper, monkeypatch, type_):
+    t, q = _comes(proj, run, rel, type_)
 
     def away(*a, **k):
         raise relay.Refused("Can't reach the relay right now.")
 
-    monkeypatch.setattr(relay, "_message", away)
+    monkeypatch.setattr(relay, "_api", away)
     _answers(run, t, q, "Do it")
     assert helper == [(t["id"], ME)]
 

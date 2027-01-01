@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from orch import group_authors, groupquestions, relay
+from orch import group_authors, group_own, groupquestions, relay
 
 
 def connectable(root: Path, g: dict) -> list[dict]:
@@ -62,6 +62,7 @@ def view(root: Path) -> dict:
         )
     joined = []
     known = group_authors.known_names(root)
+    unsent = relay.not_sent(root) if any(j.get("mine") for j in st["joined"].values()) else {}
     for j in st["joined"].values():
         joined.append(
             {
@@ -75,7 +76,7 @@ def view(root: Path) -> dict:
                 "card": j.get("card"),
                 "chat_before": group_authors.shown_before(known, j),
                 "seq_max": j.get("seq_max", 0),
-                "log": [group_authors.shown_line(known, j, x) for x in j["log"][-50:]],
+                "log": group_own.shown(j, [group_authors.shown_line(known, j, x) for x in j["log"]], unsent),
                 "asks": asks.get((j["host"], j["id"])),
             }
         )

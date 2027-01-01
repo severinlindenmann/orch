@@ -706,7 +706,7 @@ def run_group(args, root: Path, out) -> None:
         who = _proven_person(args)
         if who is None:  # ORCH-6913: it waits under Needs you, a helper does not answer past the person
             raise Refused("Another workspace asks your person this. Only they answer it, under Needs you.")
-        m = cg.answer(root, args.message, args.text, person=True)
+        m = cg.answer(root, args.message, args.text)
         groupquestions.answered_elsewhere(root, args.message)  # its ticket does not ask it again (ORCH-6913)
         out(args, m, "Answer sent.")
     elif sub == "send-file":

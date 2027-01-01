@@ -1145,8 +1145,22 @@ pub(crate) const DEVICE_VISIBLE: &str = "stored_at>=:since AND seq IN (
     SELECT f.seq FROM fan_rows f JOIN json_each(:workspaces) j ON f.ws=j.value
     WHERE f.dev=1 AND f.seq>:after)";
 
+/// ORCH-6634: a question (any request) that was still open when the device paired: no settled state and no answer
+/// from before (`old_settled`: one that came by the old path has no state). `m` = the messages row, `since` the
+/// pairing time, `since_at` the same as the item states write it. One settled later stays, so its state never
+/// stands alone.
+pub(crate) fn open_ask(m: &str, since: &str, since_at: &str) -> String {
+    format!(
+        "({m}.type LIKE 'm2:request:%' AND NOT EXISTS (SELECT 1 FROM item_state i
+            WHERE i.item={m}.id AND i.value NOT IN ('open','read') AND COALESCE(i.at,'')<{since_at})
+          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to={m}.id AND a.stored_at<{since}
+            AND a.type IN ('m2:message:answer','m2:message:decision')))"
+    )
+}
+
 /// One page of a device's feed (§12.2): rows it is a target of through a workspace on its list (read now), stored
 /// since it paired (a web app browser: since the person's first device, `webapp::reads`), after `after`, oldest first.
+/// Questions that were open when it paired come too, else a new person reads "Nothing waits for you" (ORCH-6634).
 fn page(
     c: &Connection,
     key: &crate::crypto::Key,
@@ -1160,10 +1174,17 @@ fn page(
     let since = crate::webapp::reads(c, pid)?.since;
     let list = serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into());
     let mut st = c.prepare(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE {DEVICE_VISIBLE} ORDER BY seq LIMIT :limit"
+        "SELECT {MSG_COLS} FROM messages WHERE (stored_at>=:since OR {}) AND seq IN (
+            SELECT f.seq FROM fan_rows f JOIN json_each(:workspaces) j ON f.ws=j.value
+            WHERE f.dev=1 AND f.seq>:after) ORDER BY seq LIMIT :limit",
+        open_ask("messages", ":since", ":since_at")
     ))?;
     let mut out: Vec<store::Msg> = st
-        .query_map(rusqlite::named_params! {":after": after, ":workspaces": list, ":since": since, ":limit": limit as i64 + 1}, msg_from_row)?
+        .query_map(
+            rusqlite::named_params! {":after": after, ":workspaces": list, ":since": since,
+            ":since_at": fmt_time(since), ":limit": limit as i64 + 1},
+            msg_from_row,
+        )?
         .collect::<Result<_, _>>()?;
     let more = out.len() > limit;
     out.truncate(limit);

@@ -134,7 +134,7 @@ def _send(root: Path, tid: str, q: dict, chat_groups) -> str:
     about = _about(q)
     who = str(about.get("who") or "the other workspace")
     try:
-        chat_groups.answer(root, about["message"], str(q["answer"]), relayask._send_id(tid, q["id"]), True)
+        chat_groups.answer(root, about["message"], str(q["answer"]), relayask._send_id(tid, q["id"]))
     except LockBusy:
         raise  # nothing left yet: the next pass sends it
     except Refused as e:
