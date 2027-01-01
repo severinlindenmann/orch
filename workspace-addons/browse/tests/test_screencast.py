@@ -9,12 +9,18 @@ import json
 import struct
 import sys
 import threading
+import time
+import urllib.request
+from pathlib import Path
 
 import pytest
 from conftest import browser_ready
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "e2e"))
+import headless
+
 from orch_browse import door as g
-from orch_browse import screen, screencast
+from orch_browse import realbrowser, screen, screencast
 
 unix = pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
 
@@ -149,25 +155,28 @@ real = pytest.mark.skipif(
 )
 
 
-def filmed(tmp_path, then):
+def _address(port: int) -> str:
+    for _ in range(100):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
+                return json.load(r)["webSocketDebuggerUrl"]
+        except OSError:
+            time.sleep(0.1)
+    raise AssertionError("the browser did not open its port")
+
+
+def filmed(then):
     """A headless Chromium with the door following it; then(door, picture) reads what show() sends."""
     from playwright.async_api import async_playwright
 
     async def go():
         async with async_playwright() as p:
-            context = await p.chromium.launch_persistent_context(
-                str(tmp_path / "profile"),
-                args=["--remote-debugging-port=0", "--use-mock-keychain", "--password-store=basic"],
-            )
+            port = realbrowser.free_port()
+            browser = await headless.launch(p.chromium, args=[f"--remote-debugging-port={port}"])
             try:
-                port_file = tmp_path / "profile" / "DevToolsActivePort"
-                for _ in range(100):
-                    if port_file.exists() and len(port_file.read_text().split()) == 2:
-                        break
-                    await asyncio.sleep(0.1)
-                port, path = port_file.read_text().split()
+                address = await asyncio.to_thread(_address, port)
                 door = a_door()
-                reads = await door.follow(f"ws://127.0.0.1:{port}{path}")
+                reads = await door.follow(address)
                 mine, far = await asyncio.open_unix_connection(sock=(pair := _pair())[0])
                 their_reader, their_writer = await asyncio.open_unix_connection(sock=pair[1])
 
@@ -187,7 +196,7 @@ def filmed(tmp_path, then):
                     reads.cancel()
                     await door.link.ws.close()
             finally:
-                await context.close()
+                await browser.close()
 
     def _pair():
         import socket
@@ -199,7 +208,7 @@ def filmed(tmp_path, then):
 
 @unix
 @real
-def test_the_tab_in_use_arrives_as_pictures_and_anything_said_ends_it(tmp_path):
+def test_the_tab_in_use_arrives_as_pictures_and_anything_said_ends_it():
     async def then(door, picture, their_writer, shows):
         assert await picture() == b""  # no helper's tab yet: the blank one is never shown
         page = "data:text/html,<body style='background:rgb(200,0,0)'><h1>hello</h1>"
@@ -219,7 +228,7 @@ def test_the_tab_in_use_arrives_as_pictures_and_anything_said_ends_it(tmp_path):
         async with asyncio.timeout(10):
             await shows
 
-    filmed(tmp_path, then)
+    filmed(then)
 
 
 class _Red(http.server.BaseHTTPRequestHandler):
@@ -236,7 +245,7 @@ class _Red(http.server.BaseHTTPRequestHandler):
 
 @unix
 @real
-def test_the_pictures_go_on_when_the_tab_moves_to_another_site(tmp_path):
+def test_the_pictures_go_on_when_the_tab_moves_to_another_site():
     web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Red)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     port = web.server_address[1]
@@ -263,7 +272,7 @@ def test_the_pictures_go_on_when_the_tab_moves_to_another_site(tmp_path):
             assert (await picture()).startswith(b"\xff\xd8")
 
     try:
-        filmed(tmp_path, then)
+        filmed(then)
     finally:
         web.shutdown()
         web.server_close()
