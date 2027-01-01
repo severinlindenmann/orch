@@ -161,9 +161,10 @@ test('watch only (a Mac): no Control, no noVNC, nothing is sent, pictures are dr
   assert.match(v.el.textContent, /You are watching\. Nothing you press reaches the browser\./);
   links[0].on.picture(new Uint8Array(0));
   assert.match(v.el.textContent, /No page is open in the browser right now\./);
-  assert.equal(pic.children.length, 0);
+  assert.deepEqual([pic.children.length, v.el.children[1].hidden], [0, true]);
   links[0].on.picture(new Uint8Array([0xff, 0xd8]));
   await settle();
+  assert.equal(v.el.children[1].hidden, false);
   links[0].on.end({why: 'You are signed out.'});
   assert.equal(pic.children.length, 0, 'no picture stays after the view ends');
   assert.deepEqual(links[0].sent, []);

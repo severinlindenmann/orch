@@ -71,6 +71,7 @@
 
     function show() {
       const p = paint(mode, phase, ctl, why, o.watchOnly ? {empty} : null), sig = JSON.stringify(p);
+      screen.hidden = !!o.watchOnly && empty && phase === 'live';  // no page: no empty box
       el.dataset.state = phase; el.dataset.control = mode === 'control' && phase === 'live' ? 'person' : 'helper';
       if (mode === 'control' && phase === 'live') el.dataset.full = 'true'; else delete el.dataset.full;
       if (sig === drawn) return;
