@@ -705,7 +705,8 @@ def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
     the sender's own ticket (its result text or a result file), or a text that says no reply is needed or
     only confirms that something arrived. It is noted; the ticket stays finished and no helper starts, else
     two workspaces wake each other for nothing.
-    Never when it asks for something, may be an answer we wait for, or belongs to a task we handed over."""
+    A finish counts by their own ticket, or by the link to a message of ours they had answered before
+    (ORCH-7017). Never when it asks for something or may be an answer we wait for."""
     from orch import thanks
 
     if tickets.load(root, tid).get("status") not in ("review", "done"):
@@ -717,12 +718,22 @@ def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
         or relay._open_no_answer(root, tid, msg["from"])
     ):
         return False
-    if msg.get("type") == "file":
-        return rule == "their_ticket" and words.startswith(relay.RESULT_FILE)
     kind = _update_kind(msg["body"])
-    if kind is None:
+    if msg.get("type") != "file" and kind is None:
         return thanks.no_reply(words) or thanks.only_ack(words)
-    return kind == "result" and rule == "their_ticket"
+    finish = words.startswith(relay.RESULT_FILE) if msg.get("type") == "file" else kind == "result"
+    return finish and (rule == "their_ticket" or (rule == "reply" and _had_answered(root, msg)))
+
+
+def _had_answered(root: Path, msg: dict) -> bool:
+    """ORCH-7017: the message of ours `msg` names was answered before this one came. Never a task we handed
+    over: its result is what we wait for, whatever they wrote before."""
+    e = _sent_line(root, msg)
+    return (
+        e is not None
+        and e.get("type") not in ("delegate", "start")
+        and relay._answered(root, e, relay.pickups(root))
+    )
 
 
 CHAT_LINE_WHY = "a line a person typed"
