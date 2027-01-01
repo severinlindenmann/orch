@@ -424,3 +424,23 @@ test('ORCH-4920: a standing line and a standing merge queue are rows of Blocked 
   assert.equal(key(calm.home(), 'line-stands'), undefined);
   assert.doesNotMatch(text(calm.home()), /blocked/i);
 });
+
+// ORCH-6972: the backup's question about one missing ticket was folded away as "1 backup note, nothing to do", since
+// one of its two choices is OK.
+test('ORCH-6972: the question about a missing ticket file stands in Needs you with both choices', () => {
+  const missing = ticket => ({id:'sync:deleted:t9', source:'sync', kind:'sync:deleted', ticket, since:at, title:'Backup needs you', tone:'needs-you',
+    text:'A ticket file is missing: Plan the trip. Restored it.', answer:{question:'q1', options:['Leave deleted', 'OK']},
+    actions:[{label:'Leave deleted', verb:'leave-deleted', target:'t9'}, {label:'OK', verb:'restored', target:'t9'}]});
+  assert.equal(helpers.isNotice(missing(null)), false);
+  assert.equal(helpers.isNotice({source:'relay', actions:[{label:'OK', verb:'done'}]}), true, 'an OK alone is still a note');
+  const list = [{id:'o1', title:'Plan the trip', status:'ready'}], quiet = {counts:{needs_you:{stopped:0, queue:[], items:[]}, in_progress:[], not_started:['o1']}};
+  for (const ticket of [null, 'o1']) {  // a ticket in Backlog comes without its id
+    const page = homeCtx(list, [missing(ticket)], quiet).home(), box = key(page, 'needs-card');
+    assert.ok(key(box, 'need-sync:deleted:t9'), 'in the Needs you card');
+    assert.deepEqual(nodes(box).map(n => n.dataset?.key).filter(Boolean), ['need-sync:deleted:t9-act-Leave deleted', 'need-sync:deleted:t9-act-OK']);
+    assert.equal(text(key(box, 'needs-count')), '1');
+    assert.ok(!key(box, 'needs-none'));
+    assert.ok(!key(page, 'needs-notes'), 'not folded');
+    assert.equal(nodes(page).filter(n => n.attrs?.['data-key'] === 'need-sync:deleted:t9').length, 1, 'once');
+  }
+});

@@ -429,7 +429,9 @@
     const r = row || {}, acts = arr(r.actions);
     if (r.answer && r.answer.question && !acts.some(a => a && String(a.label).toLowerCase() === 'ok')) return false;
     if (!r.source || r.source === 'core' || r.kind === 'overdue-wait' || r.kind === 'addon:not-running') return false;
-    if (acts.some(a => a && String(a.label).toLowerCase() === 'ok')) return true;
+    // an OK beside another choice (Leave deleted | OK) is a question, never a note (ORCH-6972)
+    const ok = a => !!a && String(a.label).toLowerCase() === 'ok';
+    if (acts.some(ok)) return acts.every(a => ok(a) || !!a?.later);
     return !r.answer && !acts.length && r.tone === 'warn';
   }
   /* A helper's changes waiting to be added: shown as "Changes to add" from the ticket, not as a second row. */
@@ -441,7 +443,7 @@
      is added by needsToday, ORCH-1687).
      results is a number or a list. */
   function needsYouCount(rows, results = 0) {
-    const asked = new Set(arr(rows).filter(r => r && r.ticket && r.answer && r.answer.question && !isNotice(r) && !isBringBack(r))
+    const asked = new Set(arr(rows).filter(r => r && r.ticket && r.answer && r.answer.question && r.kind !== 'sync:deleted' && !isNotice(r) && !isBringBack(r))
       .map(r => r.ticket + ':' + r.answer.question)).size;
     return asked + (Array.isArray(results) ? results.length : Number(results) || 0);
   }
