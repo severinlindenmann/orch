@@ -7,6 +7,9 @@ import UIKit
 protocol RelayAPI: Sendable {
     /// `publicKey`: this phone's own signing key (PhoneKey), registered with the relay by this pairing (ORCH-1204).
     func pair(code: String, name: String, publicKey: String?) async throws -> PairResponse
+    /// Sign in with the relay account (ORCH-6954): the page to open, then the phone's token for the page's code.
+    func signInStart(challenge: String, state: String, name: String) async throws -> URL
+    func signInToken(code: String, verifier: String, publicKey: String?) async throws -> PairResponse
     func registerPush(apnsToken: String, sandbox: Bool) async throws
     func workspaces() async throws -> [Workspace]
     func questions() async throws -> [Question]
@@ -184,6 +187,17 @@ struct URLSessionRelayClient: RelayAPI {
         // `msg`: what this phone reads (message-standard.md §7.2); an older relay ignores the field
         struct Req: Encodable { let code: String; let name: String; let publicKey: String?; var msg = V2Caps.phone }
         let d = try await request("POST", "/v1/phone/pair", body: Req(code: code, name: name, publicKey: publicKey), auth: false)
+        return try JSONCoding.decoder.decode(PairResponse.self, from: d)
+    }
+    func signInStart(challenge: String, state: String, name: String) async throws -> URL {
+        struct Req: Encodable { let codeChallenge: String; var codeChallengeMethod = "S256"; let state: String; let name: String }
+        struct Res: Decodable { let url: URL }
+        let d = try await request("POST", "/v1/phone/signin", body: Req(codeChallenge: challenge, state: state, name: name), auth: false)
+        return try JSONCoding.decoder.decode(Res.self, from: d).url
+    }
+    func signInToken(code: String, verifier: String, publicKey: String?) async throws -> PairResponse {
+        struct Req: Encodable { let code: String; let codeVerifier: String; let publicKey: String?; var msg = V2Caps.phone }
+        let d = try await request("POST", "/v1/phone/signin/token", body: Req(code: code, codeVerifier: verifier, publicKey: publicKey), auth: false)
         return try JSONCoding.decoder.decode(PairResponse.self, from: d)
     }
     func registerPush(apnsToken: String, sandbox: Bool) async throws {
