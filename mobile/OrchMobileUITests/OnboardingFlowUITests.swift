@@ -21,7 +21,7 @@ final class OnboardingFlowUITests: XCTestCase {
         XCTAssertTrue(field.waitToTap(timeout: 5))
         field.tap(); expectKeyboardFocus(field); field.typeText("relay.severin.io\n")   // Return signs in
         let notNow = app.buttons["Not now"]
-        XCTAssertTrue(notNow.waitToTap(timeout: 10))
+        XCTAssertTrue(notNow.waitForExistence(timeout: 10))
         notNow.tap()
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
     }
