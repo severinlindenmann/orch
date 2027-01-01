@@ -711,7 +711,7 @@ def flow_f(e):
     check(row and _state(row[0]) == "Finished", f"Management's conversation does not say Finished after the new start: {row}")
     # 4. no phone is paired with Personal: a message "to the phones" reaches nobody
     # (ORCH-2550: it was told "Message sent to the phones.")
-    line = "No phone is paired with this workspace, so no phone got this {}. To pair one: ask your admin"
+    line = "No phone is paired with this workspace, so no phone got this {}. To add one: install the orch app"
     rc, out, err = e.orch(P, "relay", "send", "phones", "F4 hello phone", by="agent:e2e", ok=False)
     check(rc == 0 and out.startswith(line.format("message")) and "Message sent to the phones." not in out,
           f"with no paired phone, Personal is not told that no phone got its message: {rc} {out[:200]!r} {err[:200]!r}")
