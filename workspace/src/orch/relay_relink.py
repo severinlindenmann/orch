@@ -115,6 +115,8 @@ def _remake(root: Path, msg: dict) -> dict | None:
     Refused, in words for the person, when it cannot go out under the new link."""
     from orch import commands, msgtrust, relay, signkey
 
+    if msg.get("from") is None:
+        return None  # it names no link, old or new: the relay says what is wrong with it, as before
     cfg = relay._cfg(root)
     me, old = cfg["workspace"], msg.get("from")
     if old == me:
