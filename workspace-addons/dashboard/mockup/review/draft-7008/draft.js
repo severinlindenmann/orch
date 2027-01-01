@@ -343,7 +343,7 @@
   function composer(it, o) {
     o = o || {}; const id = 'box-' + it.id; const g = guess(it, ui.text[it.id] || '');
     const about = ui.point[it.id] ? latest(it).parts.find((p) => p.id === ui.point[it.id]) : null;
-    const ph = o.ph || (it.state === 'closed' ? 'Write, and it is live again' : it.kind === 'ticket' ? 'Ask, or say what to change' : 'Ask the lead, or say what to change');
+    const ph = o.ph || (it.state === 'closed' ? 'Write, and it is live again' : 'Ask, or say what to change');
     return '<div class="chat-composer-area d-box' + (o.small ? ' d-box--small' : '') + ((ui.text[it.id] || '').trim() ? ' has-text' : '') + '" data-box="' + it.id + '">' + (o.noStrip ? '' : decisionStrip(it)) +
       '<div class="chat-box-host attachment-composer composer-box"><form data-form="' + it.id + '">' +
       (about ? '<div class="staged-files d-about" role="group" aria-label="Your message is about"><span class="chip active">About ' + esc(about.label) + '<button type="button" class="btn ghost icon xs" data-act="point" data-id="' + it.id + '" data-arg="' + about.id + '" aria-label="Not about ' + esc(about.label) + '">' + ic('x', 12) + '</button></span></div>' : '') +
@@ -360,7 +360,7 @@
   function stateDot(it) { return it.state === 'yours' ? '<span class="dot needs" role="img" aria-label="Waits for you"></span>' : it.state === 'theirs' ? '<span class="dot working" role="img" aria-label="The helper is working"></span>' : '<span class="dot idle" role="img" aria-label="Done for now"></span>'; }
   function toast() {
     if (!ui.toast) return '';
-    return '<div class="toasts d-toasts"><div class="toast" role="status"><span class="grow">' + esc(ui.toast.text) + '</span><button type="button" class="btn ghost sm" data-act="undone" data-id="' + ui.toast.undo + '">Undo</button></div></div>';
+    return '<div class="d-donebar" role="status">' + ic('check', 14) + '<span class="truncate">' + esc(ui.toast.text) + '</span><button type="button" class="btn ghost sm" data-act="undone" data-id="' + ui.toast.undo + '">Undo</button></div>';
   }
   function stepper(it) {
     const list = yours(); const at = list.indexOf(it.id);
@@ -395,7 +395,7 @@
     return '<section class="dB" data-tab="' + ui.tab + '"><header class="dB-bar">' + stepper(it) + allMenu() + '<div class="dB-title"><span class="d-kind">' + kindIcon(it) + '<span>' + esc(it.kindWord + (it.kind === 'space' ? '' : ' · ' + it.key)) + '</span></span><h1 class="truncate">' + esc(it.title) + '</h1></div>' +
       '<span class="grow"></span>' + resBar(it) + doneBtn(it) + '</header>' +
       '<div class="dB-body"><div class="dB-stage" data-scroll="stage"><div class="dB-sheet"><p class="meta dB-tip">' + ic('target', 14) + (canPoint ? 'Click any part and write what you think of it.' : 'This is an older result. The newest one can be pointed at.') + '</p><p class="dB-say">' + esc(shown(it).say) + '</p>' + resView(it, { point: true }) + decisionFull(it) + '</div></div>' +
-      '<aside class="chat-page d-chat dB-side" aria-label="Your points"><div class="chat-main"><h2 class="dB-side-h">Your points</h2><div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="' + it.id + '" tabindex="0">' + (chatLog(it) || '') + '</div>' + '<nav class="segmented dB-tabs" aria-label="Show"><button type="button" class="btn sm" data-act="tab" data-arg="result" aria-pressed="' + (ui.tab === 'result') + '">Result</button><button type="button" class="btn sm" data-act="tab" data-arg="points" aria-pressed="' + (ui.tab === 'points') + '">Your points</button></nav>' + composer(it, { ph: 'Click a part, or write about the whole result' }) + '</div></aside></div></section>';
+      '<aside class="chat-page d-chat dB-side" aria-label="Your points"><div class="chat-main"><h2 class="dB-side-h">Your points</h2><div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="' + it.id + '" tabindex="0">' + (chatLog(it) || '') + '</div>' + '<nav class="segmented dB-tabs" aria-label="Show"><button type="button" class="btn sm" data-act="tab" data-arg="result" aria-pressed="' + (ui.tab === 'result') + '">Result</button><button type="button" class="btn sm" data-act="tab" data-arg="points" aria-pressed="' + (ui.tab === 'points') + '">Your points</button></nav>' + composer(it, { ph: 'Click a part, or write here' }) + '</div></aside></div></section>';
   }
 
   /* ---------- C: one running conversation ---------- */
@@ -437,7 +437,7 @@
     const focus = act && act.dataset && act.dataset.text ? { id: act.id, s: act.selectionStart, e: act.selectionEnd } : null;
     const keep = {};
     root.querySelectorAll('[data-log],[data-scroll]').forEach((el) => { keep[el.dataset.log ? 'l' + el.dataset.log : 's' + el.dataset.scroll] = el.scrollTop; });
-    root.innerHTML = LAYOUT[DRAFT]() + toast();
+    root.innerHTML = toast() + LAYOUT[DRAFT]();
     root.querySelectorAll('[data-log]').forEach((el) => {
       const id = el.dataset.log;
       if (ui.bottom[id] || keep['l' + id] == null) el.scrollTop = el.scrollHeight; else el.scrollTop = keep['l' + id];
@@ -499,7 +499,7 @@
   });
   root.addEventListener('submit', (ev) => { ev.preventDefault(); const f = ev.target.closest('[data-form]'); if (f) send(f.dataset.form); });
 
-  /* ---------- a state by address, for pictures: ?s=start|asked|working|result2|epic|answered|space|closed|done|new ---------- */
+  /* ---------- a state by address, for pictures: ?s=start|asked|working|result2|epic|answered|space|closed|done|new, &t=words in the box, &p=part pointed at ---------- */
   function preset(s) {
     frozen = true;
     const say = (id, text) => { ui.text[id] = text; send(id); };
@@ -519,6 +519,10 @@
   }
   const s = new URLSearchParams(location.search).get('s');
   if (s && s !== 'start') preset(s);
+  const typed = new URLSearchParams(location.search).get('t'); // words already in the box, for pictures
+  if (typed) ui.text[ui.sel] = typed;
+  const pointed = new URLSearchParams(location.search).get('p'); // a part already pointed at (draft B), for pictures
+  if (pointed) ui.point[ui.sel] = pointed;
   render();
   if (DRAFT === 'c' && s && { epic: 'e', answered: 'e', space: 's', closed: 'c' }[s]) { const p = root.querySelector('[data-post="' + { epic: 'e', answered: 'e', space: 's', closed: 'c' }[s] + '"]'); if (p) p.scrollIntoView({ block: 'start' }); }
   const stick = () => root.querySelectorAll('[data-log]').forEach((el) => { el.scrollTop = el.scrollHeight; });
