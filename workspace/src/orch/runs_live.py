@@ -65,6 +65,7 @@ from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits 
 from orch.lazy import lazy
 
 confirmscreen = lazy("orch.confirmscreen")
+linekept = lazy("orch.linekept")  # imports this module
 phone_first = lazy("orch.phone_first")  # ORCH-6910: loaded only when a start or the line asks
 
 CROWDED_AT = 5  # with no limit set: this many open sessions make idle ones on finished tickets close early
@@ -335,11 +336,15 @@ def _waits_for_later(root: Path, tid: str, items: list[dict]) -> bool:
     """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
     then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
     (a start that waited) must not start it early. Unlike a start a person asked for while it already
-    waited: that one starts at once when a place is free, so it keeps the place in line it was promised."""
+    waited, or anyone asked for with `orch run start` (linekept.py): that one starts at once when a place is
+    free, so it keeps the place in line it was promised. It is known by the wait it was asked over
+    (over_wait: a wait until a time says nothing about when it was set)."""
     with contextlib.suppress(Exception):
         t = tickets.load(root, tid)
         w = t.get("waiting_on") or {}
         if t.get("status") != "waiting" or w.get("kind") not in LATER_WAITS or w.get("start"):
+            return False
+        if any(i.get("over_wait") == w for i in items):
             return False
         since = w.get("at")
         return not (since and any(str(i.get("person_at") or "") >= since for i in items))
@@ -1033,12 +1038,15 @@ def _queue_for_slot(
             made = True
         # ORCH-5430: a person starts a ticket that waits for later: from now on it stands in line all the same
         kept_now = history.is_person_line(by) and _waits_for_later(root, tid, mine)
+        over = linekept.wait_of(root, tid) if history.is_person_line(by) else None
         changed = False
         for i in mine:
             if made and by in MANAGED:  # `by` names the tool when this process runs inside one
                 i["own"], changed = by, True
             if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
                 i["person_at"], changed = runs._iso(time.time()), True
+            if over and i.get("over_wait") != over:
+                i["over_wait"], changed = over, True
             if made:
                 i["seq"], changed = time.time_ns(), True  # the second in "at" and a coarse file time tie
             if made and prepare and not i.get("prepare"):
