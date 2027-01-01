@@ -197,11 +197,16 @@ def closed_without_a_result(e):
     mid = e.orchj(M, "relay", "delegate", n.ids[F], "IN6 count the pots", "--check", "Count", "--ticket", t,
                   by="agent:e2e")["id"]
     n.tick(F)
-    _allow(n, "Do it")
-    e.orch(F, "relay", "inbox")
-    e.orch(F, "relay", "done", mid)  # the task is a ticket here, no helper worked it yet
-    ft = _copy(n, mid)
-    e.person(F, "ticket", "status", ft["id"], "dropped")
+    idle = n.logs[F].with_suffix(".idle")
+    idle.write_text("x")  # Do it starts a helper at once (ORCH-6913): this one ends without working the task
+    try:
+        _allow(n, "Do it")
+        e.orch(F, "relay", "inbox")
+        e.orch(F, "relay", "done", mid)  # the task is a ticket here, no helper worked it
+        ft = _copy(n, mid)
+        e.person(F, "ticket", "status", ft["id"], "dropped")
+    finally:
+        idle.unlink()
     n.tick(F)
     check("Told Management: the task was closed without a result" in _hist(n.ticket(F, ft["id"])),
           f"Fernscout did not say it: {_hist(n.ticket(F, ft['id']))[-4:]}")
