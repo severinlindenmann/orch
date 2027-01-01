@@ -13,7 +13,7 @@
   what the sorting is not sure about (inbox_start, ORCH-6224).
 - **Nothing is lost:** a limit, an error or a finished space leaves the item in the Inbox with the reason.
 - **One file only a person changes:** `.orch/inbox/spaces.json` {gatekeeper, levels: {space: level}, rules:
-  [{source, from, space}]}.
+  [{source, from, space, to?}]}. `to` (ORCH-7007): the own mail address a rule is for, whoever sent it.
 
 A item's space lives on its line in the list: {id, via person|rule, by?, state, why, to?, title?, day?,
 start?, lead?}.
@@ -140,24 +140,36 @@ def set_level(root: Path, ref: str, value: str, *, by: str) -> dict:
     return {"space": sp["id"], "name": sp["name"], "level": value}
 
 
+def _key(x: dict) -> tuple[str, str, str]:
+    """(source, from, to) of a rule, or the rule an item would get. ORCH-7007: a mail that says which own address
+    it came to is ruled by that address. `from` is then only the script that handed it in, for every address."""
+    source = str(x.get("source") or "")
+    to = str(x.get("to") or x.get("mail_to") or "") if source == "mail" else ""
+    return source, "" if to else str(x.get("from") or ""), to
+
+
 def rule_for(cfg: dict, item: dict) -> dict | None:
-    key = (item.get("source"), item.get("from"))
-    return next((r for r in cfg["rules"] if (r["source"], r["from"]) == key), None)
+    return next((r for r in cfg["rules"] if _key(r) == _key(item)), None)
 
 
-def set_rule(root: Path, source: str, frm: str, ref: str | None, *, by: str) -> dict:
-    """ "Always for this sender" (ref None: forget it)."""
-    if source not in RULE_SOURCES or not frm:
+def set_rule(root: Path, source: str, frm: str, ref: str | None, *, to: str = "", by: str) -> dict:
+    """ "Always for this sender", or for the own mail address `to` (ref None: forget it)."""
+    if to and not (source == "mail" and (to := inbox_drop.address(to))):
+        raise Refused("That is no mail address.")
+    key = _key({"source": source, "from": frm, "to": to})
+    source, frm, to = key
+    if source not in RULE_SOURCES or not (frm or to):
         raise Refused("A rule is for a webhook, a workspace, a mail sender, a tool or a phone.")
     sp = spaces.resolve(root, ref) if ref else None
 
     def fn(d):
-        d["rules"] = [r for r in d["rules"] if (r["source"], r["from"]) != (source, frm)]
+        d["rules"] = [r for r in d["rules"] if _key(r) != key]
         if sp:
-            d["rules"].append({"source": source, "from": frm, "space": sp["id"], "by": by})
+            d["rules"].append({**rule, "space": sp["id"], "by": by})
 
+    rule = {"source": source, "from": frm, **({"to": to} if to else {})}
     _edit(root, by, fn)
-    return {"source": source, "from": frm, "space": (sp or {}).get("id")}
+    return {**rule, "space": (sp or {}).get("id")}
 
 
 def rule_from(root: Path, mid: str, ref: str | None, *, by: str) -> dict:
@@ -165,7 +177,8 @@ def rule_from(root: Path, mid: str, ref: str | None, *, by: str) -> dict:
     e = inbox_drop._rows(root).get(mid)
     if e is None:
         raise Refused(f"No Inbox item {mid}. See them: orch inbox list")
-    return set_rule(root, str(e.get("source") or ""), str(e.get("from") or ""), ref, by=by)
+    source, frm, to = _key(e)
+    return set_rule(root, source, frm, ref, to=to, by=by)
 
 
 # ------------------------------------------------------------------ into a space
@@ -218,8 +231,8 @@ def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: boo
             done.append(e["id"])
     rules = []
     if always and sp:
-        for source, frm in dict.fromkeys((e.get("source"), e.get("from")) for e in items):
-            rules.append(set_rule(root, source, frm, sp["id"], by=by))
+        for source, frm, to in dict.fromkeys(_key(e) for e in items):
+            rules.append(set_rule(root, source, frm, sp["id"], to=to, by=by))
     return {"space": (sp or {}).get("id"), "name": (sp or {}).get("name"), "items": done, "rules": rules}
 
 

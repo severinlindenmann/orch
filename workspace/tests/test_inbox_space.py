@@ -179,6 +179,42 @@ def test_always_for_this_sender_takes_the_next_one_but_not_another_sender(proj, 
 # ------------------------------------------------------------------ sorting
 
 
+def test_mail_of_one_script_is_ruled_by_the_address_it_came_to(proj, models, marketing):
+    """ORCH-7007: a script hands in the mail of every address under its own name. A rule takes one address, never
+    all of them, and a new address waits for a person."""
+    trip = spaces.create(proj, "Trip", by=ME)["id"]
+
+    def mail(text, to):
+        return _mail(proj, text, frm="mail script", mail_to=to)
+
+    inbox_space.assign(proj, [mail("one", "shop@me.example")], marketing, by=ME, always=True)
+    inbox_space.assign(proj, [mail("two", "trip@me.example")], trip, by=ME, always=True)
+    shop, tour, new = mail("3", "Shop@me.example"), mail("4", "trip@me.example"), mail("5", "new@me.example")
+    bare = _mail(proj, "6", frm="mail script")
+    inbox_space.run(proj)
+    assert _row(proj, shop)["space"]["id"] == marketing and _row(proj, tour)["space"]["id"] == trip
+    assert "space" not in _row(proj, new) and "space" not in _row(proj, bare)
+    inbox_space.rule_from(proj, shop, None, by=ME)
+    assert [r["to"] for r in inbox_space.settings(proj)["rules"]] == ["trip@me.example"]
+
+
+def test_an_old_rule_for_the_whole_script_leaves_mail_with_an_address_alone(proj, models, marketing):
+    inbox_space.set_rule(proj, "mail", "mail script", marketing, by=ME)
+    new, bare = (
+        _mail(proj, "a", frm="mail script", mail_to="x@me.example"),
+        _mail(proj, "b", frm="mail script"),
+    )
+    inbox_space.run(proj)
+    assert "space" not in _row(proj, new) and _row(proj, bare)["space"]["id"] == marketing
+
+
+def test_an_address_rule_is_listed_and_dropped_with_the_cli(proj, run, marketing):
+    inbox_space.set_rule(proj, "mail", "", marketing, to="a@me.example", by=ME)
+    assert "mail to a@me.example -> Marketing" in run("inbox", "rules", "--by", ME)[1]
+    assert run("inbox", "rules", "--forget-address", "A@me.example", "--by", ME)[0] == 0
+    assert inbox_space.settings(proj)["rules"] == []
+
+
 def _assigned(proj, marketing, text="Please reprint the spring flyer", **kw):
     mid = _mail(proj, text, **kw)
     inbox_space.assign(proj, [mid], marketing, by=ME)

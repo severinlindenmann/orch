@@ -121,8 +121,27 @@ def test_a_mail_keeps_the_address_it_came_to_and_its_sender(proj):
 
 
 def test_a_mail_with_no_readable_address_still_arrives_without_one(proj):
-    r = inbox_drop.drop(proj, text="Mail: x", source="mail", frm="mail script", mail_to="not an address", by=ME)
+    r = inbox_drop.drop(
+        proj, text="Mail: x", source="mail", frm="mail script", mail_to="not an address", by=ME
+    )
     assert "mail_to" not in _row(proj, r["items"][0]["id"])
+
+
+@pytest.mark.parametrize("bad", ["a\u200bb@me.example", "\u0430nna@me.example", "a b@me.example", "a@me"])
+def test_an_address_holds_plain_letters_only(bad):
+    assert inbox_drop.address(bad) == ""
+
+
+def test_the_gatekeeper_reads_the_addresses_and_a_verdict_never_covers_another_one(proj):
+    from orch import inbox_keeper
+
+    def mail(to):
+        r = inbox_drop.drop(proj, text="Mail: z", source="mail", frm="mail script", mail_to=to, by=ME)
+        return r["items"][0]["id"]
+
+    one, two = mail("a@me.example"), mail("b@me.example")
+    assert one != two and mail("a@me.example") == one
+    assert "a@me.example" in inbox_keeper.text_of(proj, _row(proj, one))[0]
 
 
 def test_only_a_mail_has_addresses(proj):
@@ -132,8 +151,18 @@ def test_only_a_mail_has_addresses(proj):
 
 def test_the_cli_takes_the_two_mail_addresses(proj, run):
     rc, _, _ = run(
-        "inbox", "drop", "--text", "Mail: y", "--from", "mail script", "--source", "mail",
-        "--mail-to", "a@me.example", "--mail-from", "s@x.example",
+        "inbox",
+        "drop",
+        "--text",
+        "Mail: y",
+        "--from",
+        "mail script",
+        "--source",
+        "mail",
+        "--mail-to",
+        "a@me.example",
+        "--mail-from",
+        "s@x.example",
     )
     (g,) = inbox_drop.listing(proj)["groups"]
     e = _row(proj, g["items"][0]["id"])

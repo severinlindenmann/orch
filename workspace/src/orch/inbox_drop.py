@@ -77,7 +77,8 @@ VIA = "inbox"
 WORDS_MAX = 2000  # one item's words in the note on the ticket
 _MID = re.compile(r"m_[a-z0-9]{16}")
 _BATCH = re.compile(r"b_[a-z0-9]{6,32}")
-_ADDRESS = re.compile(r"[^\s@<>,;\"]+@[^\s@<>,;\"]+\.[^\s@<>,;\"]+")
+# plain letters only: no look-alikes and nothing hidden (an international domain comes as xn--...)
+_ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}")
 
 
 # ------------------------------------------------------------------ small parts
@@ -293,7 +294,7 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
-def _address(value: str) -> str:
+def address(value: str) -> str:
     """The plain mail address of `value` ("Name <a@b>" too), lower case; "" when there is none."""
     a = parseaddr(str(value or "")[:400])[1].lower()
     return a if len(a) <= 254 and _ADDRESS.fullmatch(a) else ""
@@ -381,7 +382,9 @@ def drop(
     if (mail_to or mail_from) and source != "mail":
         raise Refused("Only a mail has addresses: --source mail.")
     # an address that cannot be read is left out: the mail still arrives (nothing is lost)
-    mail = {k: a for k, v in (("mail_to", mail_to), ("mail_from", mail_from)) if (a := _address(v))}
+    mail = {k: a for k, v in (("mail_to", mail_to), ("mail_from", mail_from)) if (a := address(v))}
+    # part of the id too: the Gatekeeper's verdict is kept by id and must never cover another address
+    idf = "\x00".join([frm, *(f"{k}={a}" for k, a in mail.items())])
     if batch is not None and not _BATCH.fullmatch(batch):
         raise Refused("A group id is b_ and 6 to 32 letters or digits.")
     words = clean_untrusted(str(text or ""), TEXT_MAX * 2).strip()[:TEXT_MAX]
@@ -400,12 +403,12 @@ def drop(
     rows = _rows(root)
     parts: list[tuple[str, dict, str, bytes | None]] = []  # (id, line, name, data)
     if words:
-        mid = _own_again(rows, source, frm, "text", words.encode("utf-8"), batch)
+        mid = _own_again(rows, source, idf, "text", words.encode("utf-8"), batch)
         parts.append((mid, {"summary_text": words}, "", None))
     taken: dict[str, str] = {}
     for name, data in files:
         nm = _safe_name(name) if source in KEEPS_GUIDE_NAMES else adapters.outside_name(_safe_name(name))
-        mid = _own_again(rows, source, _own_file(rows, taken, source, frm, data, nm), "file", data, batch)
+        mid = _own_again(rows, source, _own_file(rows, taken, source, idf, data, nm), "file", data, batch)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
     named = batch is not None

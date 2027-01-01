@@ -98,6 +98,7 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("--not-always", metavar="ITEM", help="take that back for the sender of this item")
     x.add_argument("--forget", nargs=2, metavar=("SOURCE", "SENDER"), help="drop one rule (a person only)")
+    x.add_argument("--forget-address", metavar="ADDRESS", help="drop the rule for one of your mail addresses")
     x = s.add_parser("delete", parents=[common], help="move items to the bin (gone after 7 days)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x = s.add_parser("restore", parents=[common], help="take items out of the bin again (Undo of delete)")
@@ -312,10 +313,15 @@ def _spaces(args, root: Path, who: str) -> None:
             inbox_space.rule_from(root, args.not_always, None, by=who)
         if args.forget:
             inbox_space.set_rule(root, args.forget[0], args.forget[1], None, by=who)
+        if args.forget_address:
+            inbox_space.set_rule(root, "mail", "", None, to=args.forget_address, by=who)
         names = {s["id"]: s["name"] for s in spaces.list_all(root)}
         r = {"rules": inbox_space.settings(root)["rules"]}
         text = (
-            "\n".join(f"{x['source']} {x['from']} -> {names.get(x['space'], x['space'])}" for x in r["rules"])
+            "\n".join(
+                f"{x['source']} {'to ' + x['to'] if x.get('to') else x['from']} -> {names.get(x['space'], x['space'])}"
+                for x in r["rules"]
+            )
             or "No rules yet."
         )
     _out(args, r, text)
