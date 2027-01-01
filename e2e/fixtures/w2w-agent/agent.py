@@ -15,7 +15,10 @@ It does only what orch tells a helper in its prompt, so a step orch forgets to t
   written into the ticket's artifacts folder and added to the last task as its result, the summary is written and the ticket goes to
   Review (what the core skill tells every helper for finished work);
 - $W2W_AGENT_DIE names a file: while it exists the helper ends at once with exit 1, before any orch call (a dead
-  helper, flow F).
+  helper, flow F);
+- while a file <log>.idle exists the helper ends at once with exit 0 and does nothing (a task its person closes
+  before anyone worked it, flow IN6). A file, not a variable: the helper a person's answer starts at once does not
+  get the scenario's environment.
 
 One line per event goes to the log: "prompt: ...", "answer: <rc> <ws> <message id> ...", "task: ...",
 "review: <rc>", so the suite can read what arrived and what the helper did.
@@ -126,6 +129,8 @@ def main() -> int:
     die = os.environ.get("W2W_AGENT_DIE")
     if die and os.path.exists(die):
         return 1
+    if opts["--log"] and Path(opts["--log"]).with_suffix(".idle").exists():
+        return 0
     prompt = " ".join(argv) if argv else sys.stdin.read()
     log = Log(opts["--log"])
     log("prompt", prompt)
