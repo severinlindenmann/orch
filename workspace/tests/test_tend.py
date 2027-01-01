@@ -414,6 +414,91 @@ def test_waiting_on_another_tickets_pull_request_names_that_ticket(proj, run, ne
     assert run("wait", tid, "--on", f"pr:{PR_URL}")[0] == 0
 
 
+@pytest.fixture
+def merged_wait(proj, run, new_ticket, child, prs_on, monkeypatch):
+    """ORCH-6967: a ticket that waited on a pull request, merged a moment ago, and whose helper's session is
+    still open. Returns (ticket, the sessions something was typed into)."""
+    typed = []
+    monkeypatch.setattr(runs_live, "deliver", lambda root, tid, stop=None: typed.append(tid) or 1)
+
+    def make(idle_for=60, state="idle"):
+        tid = new_ticket()
+        run("ref", "add", tid, PR_URL)
+        assert run("wait", tid, "--on", f"pr:{PR_URL}")[0] == 0
+        _live(proj, tid, child(), idle_for=idle_for, state=state)
+        assert tend.wakes(proj)["actions"] == []  # still open: nothing is said
+        _pr_state(proj, tid, "merged")
+        return tid
+
+    return make, typed
+
+
+@pytest.mark.parametrize("look", [tend.wakes, tend.run])
+@pytest.mark.parametrize("idle_for", [5, 30 * 60, 2 * 3600])
+def test_a_merge_is_told_to_a_helper_still_open_at_its_prompt(proj, starts, merged_wait, look, idle_for):
+    """ORCH-6967: ORCH-6913 and ORCH-6951 stayed Waiting for half an hour after the merge: the pass skipped
+    every ticket with an open session until that session had been quiet for an hour and was ended."""
+    make, typed = merged_wait
+    tid = make(idle_for)
+    assert [a["action"] for a in look(proj)["actions"]] == ["wake"]  # told, and not ended in the same pass
+    assert typed == [tid] and starts == []  # into the open session, no second helper
+    assert [i["text"] for i in runs.undelivered(proj, tid)] == [
+        f"The helper watcher: pull request {PR_URL}, which you waited on, is merged now. "
+        f"Go on with {tickets.load(proj, tid)['key']}."
+    ]
+    t = tickets.load(proj, tid)
+    assert t["status"] == "active" and not t["waiting_on"]
+    assert _history(proj, tid)[-1].startswith("Told the helper: pull request")
+    assert tend.wakes(proj)["actions"] == [] and tend.run(proj)["actions"] == []  # never twice
+    assert typed == [tid] and len(runs.undelivered(proj, tid)) == 1
+
+
+@pytest.mark.parametrize("busy", ["working", "attention", "command", "input", "stopped"])
+def test_a_merge_waits_for_a_helper_that_is_not_free(proj, starts, merged_wait, monkeypatch, busy):
+    """ORCH-6967: a helper at work, one that asks something, one with a command of its own running, one with
+    input on its way and one a person stopped are left alone; the next pass after that tells it."""
+    make, typed = merged_wait
+    tid = make(state=busy if busy in ("working", "attention") else "idle")
+    command = {"on": busy == "command"}
+    describe = runwatch.describe
+
+    def described(*a):
+        info = describe(*a)
+        more = [{"kind": "command", "what": "pytest"}] if command["on"] else []
+        return {**info, "waiting_on": [*info["waiting_on"], *more]}
+
+    monkeypatch.setattr(runwatch, "describe", described)
+    rec = runs.read(proj, tid)
+    if busy == "input":
+        runs.pending_add(proj, tid, "human:tester", "message", "one more thing")
+    if busy == "stopped":
+        runs._write(proj, {**rec, "stopped_since": rec["live"]["since"]})
+    assert tend.wakes(proj)["actions"] == [] and tend.run(proj)["actions"] == []
+    assert typed == [] and starts == [] and tickets.load(proj, tid)["status"] == "waiting"
+    command["on"] = False
+    for i in runs.undelivered(proj, tid):
+        runs.pending_discard(proj, tid, i["id"])
+    runs._write(proj, {**rec, "live": {"state": "idle", "since": _since(3)}})
+    assert [a["action"] for a in tend.wakes(proj)["actions"]] == ["wake"]
+    assert typed == [tid] and starts == []
+
+
+def test_a_session_that_ends_while_it_is_told_is_started_again(proj, starts, merged_wait, monkeypatch):
+    """ORCH-6967: the session went away between the look and the text: the ticket starts as it did before."""
+    make, typed = merged_wait
+    tid = make()
+    clear = tickets.wake_wait
+
+    def gone(*a):
+        rec = runs.read(proj, tid)
+        runs.release(proj, tid, rec["run"])
+        return clear(*a)
+
+    monkeypatch.setattr(tickets, "wake_wait", gone)
+    assert [a["action"] for a in tend.wakes(proj)["actions"]] == ["wake"]
+    assert typed == [] and [s[0] for s in starts] == [tid]
+
+
 def test_an_idle_helper_waiting_on_a_pull_request_is_ended_not_reminded(proj, run, new_ticket, child, prs_on):
     tid = new_ticket()
     run("check", "add", tid, "Open the pull request")

@@ -325,8 +325,13 @@ function tools(page, srv, rec, shots = null) {
     await page.waitForFunction(() => location.hash !== '#new', null, { timeout: 15000 }).catch(() => {});
     if (!(await page.locator('[data-setup]').waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
     const full = page.locator('[data-key="setup-full"]'), wait = page.locator('[data-key="setup-wait"]');
-    if (await wait.isVisible()) await wait.click();
-    await full.click({ timeout: 60000 });
+    // Full page comes after Wait, or by itself when orch's answer comes first: then Wait goes away between the look and
+    // the click, so look again instead of waiting for it (issue 7588)
+    for (const end = Date.now() + 60000; !(await full.isVisible()) && Date.now() < end;) {
+      if (await wait.isVisible()) await wait.click({ timeout: 1000 }).catch(() => {});
+      else await page.waitForTimeout(50);
+    }
+    await full.click({ timeout: 10000 });
     await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 10000 });
   };
   const t = {
@@ -385,6 +390,16 @@ function tools(page, srv, rec, shots = null) {
       } finally { page.off('response', see); }
       if (!got) throw new Error(`the page did not ask ${at} in a reload`);
       return got;
+    },
+    /** wait until test(arg) is true in the page, at most `secs` on the page's own clock. A short wait on the runner's
+     *  clock (waitForFunction, waitFor) fails although the page was ready in time when the other lane's click-through
+     *  runs many orch commands in a row: they stop this whole process (ORCH-6962) */
+    async soon(test, arg, what, secs = 5) {
+      const came = await page.evaluate(`(async () => {
+        const test = ${test}, arg = ${JSON.stringify(arg ?? null)}, end = performance.now() + ${secs * 1000};
+        while (!test(arg)) { if (performance.now() > end) return false; await new Promise(done => setTimeout(done, 50)); }
+        return true; })()`);
+      if (!came) throw new Error(`waited ${secs} s in the page for ${what}`);
     },
     /** wait until the page has drawn the current address (after a click that changed it) */
     settle,

@@ -1288,6 +1288,256 @@
     "next": null,
     "more": false
    }
+  },
+  {
+   "name": "a question still open when the device came is in its feed, a note from before is not",
+   "rows": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000note1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "summary": "3 things need you; the rest is done.",
+     "details": "- ORCH-2509 merged"
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000000q1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "request",
+     "subtype": "question",
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "summary": "Plan ready. Start work?",
+     "request": {
+      "options": [
+       {
+        "id": "start",
+        "label": "Start work",
+        "recommended": true
+       },
+       {
+        "id": "change",
+        "label": "Change sub-tickets"
+       }
+      ],
+      "respondents": [
+       "human:owner"
+      ],
+      "question_id": "q1"
+     }
+    }
+   ],
+   "device": {
+    "id": "ph_browser001",
+    "kind": "browser",
+    "workspaces": [
+     "ws_orchdev001"
+    ],
+    "since": 3
+   },
+   "after": 0,
+   "result": {
+    "items": [
+     "m_00000000000000q1"
+    ],
+    "next": 2,
+    "more": false
+   }
+  },
+  {
+   "name": "a question answered before the device came stays away",
+   "rows": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000note1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "summary": "3 things need you; the rest is done.",
+     "details": "- ORCH-2509 merged"
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000000q1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "request",
+     "subtype": "question",
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "summary": "Plan ready. Start work?",
+     "request": {
+      "options": [
+       {
+        "id": "start",
+        "label": "Start work",
+        "recommended": true
+       },
+       {
+        "id": "change",
+        "label": "Change sub-tickets"
+       }
+      ],
+      "respondents": [
+       "human:owner"
+      ],
+      "question_id": "q1"
+     }
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_000000000000stq1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "state",
+     "subtype": "item",
+     "reply_to": "m_00000000000000q1",
+     "state": {
+      "of": "m_00000000000000q1",
+      "value": "answered",
+      "where": "workspace",
+      "by": "human:workspace",
+      "rev": 1,
+      "at": "2026-12-02T09:00:00Z"
+     }
+    }
+   ],
+   "device": {
+    "id": "ph_browser001",
+    "kind": "browser",
+    "workspaces": [
+     "ws_orchdev001"
+    ],
+    "since": 4
+   },
+   "after": 0,
+   "result": {
+    "items": [],
+    "next": null,
+    "more": false
+   }
+  },
+  {
+   "name": "a question answered after the device came: the question and its state",
+   "rows": [
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000note1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "summary": "3 things need you; the rest is done.",
+     "details": "- ORCH-2509 merged"
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_00000000000000q1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "request",
+     "subtype": "question",
+     "ticket": {
+      "id": "t_nm391q",
+      "key": "ORCH-2535",
+      "owner": "ws_orchdev001"
+     },
+     "summary": "Plan ready. Start work?",
+     "request": {
+      "options": [
+       {
+        "id": "start",
+        "label": "Start work",
+        "recommended": true
+       },
+       {
+        "id": "change",
+        "label": "Change sub-tickets"
+       }
+      ],
+      "respondents": [
+       "human:owner"
+      ],
+      "question_id": "q1"
+     }
+    },
+    {
+     "schema": "orch.msg/2",
+     "id": "m_000000000000stq1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "state",
+     "subtype": "item",
+     "reply_to": "m_00000000000000q1",
+     "state": {
+      "of": "m_00000000000000q1",
+      "value": "answered",
+      "where": "workspace",
+      "by": "human:workspace",
+      "rev": 1,
+      "at": "2026-12-02T09:00:00Z"
+     }
+    }
+   ],
+   "device": {
+    "id": "ph_browser001",
+    "kind": "browser",
+    "workspaces": [
+     "ws_orchdev001"
+    ],
+    "since": 3
+   },
+   "after": 0,
+   "result": {
+    "items": [
+     "m_00000000000000q1",
+     "m_000000000000stq1"
+    ],
+    "next": 3,
+    "more": false
+   }
   }
  ],
  "device_key": [

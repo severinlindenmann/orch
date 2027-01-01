@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -379,7 +380,7 @@ def test_a_full_size_clone_the_guard_refuses_runs_as_a_small_one(tmp_path):
     r, out = _guard_run(tmp_path, GUARD_REFUSE="1")
     assert r.returncode == 0, r.stdout + r.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
-    first, second = calls.index("create o1127 4 8G"), calls.index("create o1127 2 4G")
+    first, second = calls.index("create o1127 6 8G"), calls.index("create o1127 2 4G")
     assert "rm o1127" in calls[first:second]
     assert any("--detach" in c and c.endswith("tests.ps1 1/1 2 short") for c in calls)  # as many workers as CPUs
     assert "waiting for room" not in r.stdout
@@ -392,8 +393,11 @@ def test_a_full_size_clone_runs_everything(tmp_path):
     r, out = _guard_run(tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
     calls = (tmp_path / "calls").read_text()
-    assert "tests.ps1 1/1 4 full" in calls and "smoke.ps1" in calls and "standard-user.ps1" in calls
+    assert "tests.ps1 1/1 6 full" in calls and "smoke.ps1" in calls and "standard-user.ps1" in calls
     assert not (out / "short-set.txt").exists()
+    # ORCH-6951: the tested source is as committed, not stamped by git archive like a downloaded release
+    with zipfile.ZipFile(out / "src.zip") as z:
+        assert z.read("workspace/src/orch/built.txt").startswith(b"$Format:")
 
 
 def test_a_short_set_result_says_so():
@@ -832,3 +836,9 @@ def test_the_clone_stops_updating_itself_and_scanning_the_test_folders():
     assert code.rstrip().endswith("exit 0")
     run = (ROOT / "e2e" / "winvm" / "run.sh").read_text(encoding="utf-8")
     assert run.index("$HERE/no-updates.ps1") < run.index("$HERE/setup.ps1\" || prc")
+
+
+def test_a_full_clone_has_the_processors_that_keep_the_run_under_90_minutes():
+    """ORCH-6923: setup and tests took 109 minutes with 4 CPUs and 73 with 6 on the same commit (1 Jan)."""
+    run = (ROOT / "e2e" / "winvm" / "run.sh").read_text(encoding="utf-8")
+    assert 'CPUS="${WINVM_CPUS:-6}"' in run

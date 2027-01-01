@@ -281,6 +281,96 @@ def test_no_answer_after_three_days_asks_the_person_once(proj, run, rel, new_tic
     assert len(_no_answer_questions(proj, tid)) == 1
 
 
+def _remove(rel, run, *names) -> None:
+    ws = rel.snapshot["workspaces"]
+    ws["workspaces"] = [w for w in ws["workspaces"] if w["name"] not in names]
+    assert run("relay", "refresh")[0] == 0
+
+
+def _gone_for(proj, minutes: float) -> None:
+    at = (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    relay._receipts_edit(proj, lambda d: d.update(gone=dict.fromkeys(d["gone"], at)))
+
+
+def _waiting_on(run, rel, new_ticket, name="Reports") -> str:
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    _send(run, tid)
+    assert run("wait", tid, "--on", f"external:{name}")[0] == 0
+    return tid
+
+
+def test_a_ticket_that_waits_on_a_removed_workspace_asks_at_once(proj, run, rel, new_ticket):
+    """ORCH-6634: it stood on "Waits: Reports" for ever. The person hears that no answer will come."""
+    tid = _waiting_on(run, rel, new_ticket)
+    run("relay", "inbox")
+    assert _no_answer_questions(proj, tid) == []
+    _remove(rel, run, "Reports")
+    run("relay", "inbox")
+    assert _no_answer_questions(proj, tid) == []  # an admin may be linking it again right now
+    _gone_for(proj, 11)
+    run("relay", "inbox")
+    run("relay", "inbox")
+    (q,) = _no_answer_questions(proj, tid)
+    assert q["text"] == (
+        "Reports is no longer linked with this workspace, so no answer will come. "
+        'You wrote: "Can you check the numbers?". What now?'
+    )
+    assert q["options"] == ["Go on without Reports", "Keep waiting"]
+    assert q["recommended"] == "Go on without Reports"
+    # answered: never asked again about the same message, also after three days
+    assert run("answer", tid, q["id"], "Keep waiting", "--by", "human:tester")[0] == 0
+    _gone_for(proj, 5 * 24 * 60)
+    for e in relay_view._sent(proj):
+        _age_sent(proj, e["id"], 5)
+    run("relay", "inbox")
+    assert len(_no_answer_questions(proj, tid)) == 1
+
+
+def test_a_workspace_linked_again_in_time_asks_nothing(proj, run, rel, new_ticket):
+    tid = _waiting_on(run, rel, new_ticket)
+    _remove(rel, run, "Reports")
+    run("relay", "inbox")
+    assert set(relay.receipts(proj)["gone"]) == {PEER}
+    # back under a new id: the same workspace for the person, and its answer may still come
+    entry = {"id": "ws_reports002", "name": "Reports", "can_send": {}, "accepts_from": {}}
+    rel.snapshot["workspaces"]["workspaces"].append(entry)
+    assert run("relay", "refresh")[0] == 0
+    run("relay", "inbox")
+    assert relay.receipts(proj)["gone"] == {} and _no_answer_questions(proj, tid) == []
+
+
+def test_only_a_ticket_that_waits_on_that_workspace_asks_at_once(proj, run, rel, new_ticket):
+    tid = _waiting_on(run, rel, new_ticket, "the supplier")
+    _remove(rel, run, "Reports")
+    run("relay", "inbox")
+    _gone_for(proj, 60)
+    run("relay", "inbox")
+    assert _no_answer_questions(proj, tid) == []
+    # no workspace linked at all (just connected again): the list says nothing about the others yet
+    other = _waiting_on(run, rel, new_ticket)
+    _remove(rel, run, "Reports", "Contoso")
+    _gone_for(proj, 60)
+    run("relay", "inbox")
+    assert _no_answer_questions(proj, other) == []
+
+
+def test_after_the_third_day_a_removed_workspace_is_named_as_removed(proj, run, rel, new_ticket):
+    """The older question offered "Ask again", which orch then refused: it is not in the list."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    mid = _send(run, tid)
+    _remove(rel, run, "Reports")
+    run("relay", "inbox")
+    _gone_for(proj, 60)
+    _age_sent(proj, mid, 4)
+    run("relay", "inbox")
+    (q,) = _no_answer_questions(proj, tid)
+    assert "no longer linked" in q["text"] and "Ask again" not in q["options"]
+
+
 def test_the_question_names_what_the_other_side_said(proj, run, rel, new_ticket):
     _listed(rel)
     connect(run, rel)

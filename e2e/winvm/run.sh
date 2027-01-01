@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One Windows run in a fresh winvm clone (ORCH-1127): make a clone of golden, set it up, run the workspace tests,
 # the CLI smoke with the junction check and the standard-user install, pull the results, and remove the clone - also when a step fails or the run is stopped.
-#   e2e/winvm/run.sh <commit> [out-dir]          env: WINVM_CLONE (o1127), WINVM_CPUS (4), WINVM_MEM (8G), WINVM_PART (1/1)
+#   e2e/winvm/run.sh <commit> [out-dir]          env: WINVM_CLONE (o1127), WINVM_CPUS (6), WINVM_MEM (8G), WINVM_PART (1/1)
 #   WINVM_REPO: the git clone that holds <commit> (default: the one this script is in).
 # The host allows one clone from this Mac: every run takes the shared slot first (slot.py, ORCH-4173) and waits in
 # its line; WINVM_KIND says its place (release, manual = default, develop), WINVM_WHO names it in winvm ls.
@@ -24,7 +24,7 @@
 # min; it asks for 9) is tried again like a dropped connection, then exit 78.
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
-NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
+NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-6}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
 SMALL_CPUS=2; SMALL_MEM=4G  # used when the host guard refuses to start the full size
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="${WINVM_REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}"
 export PATH="$HOME/.local/bin:$PATH"
@@ -179,6 +179,15 @@ get_ready() {  # get_ready <what> <log> <winvm command...>
   return $rc
 }
 git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
+# git archive stamps the commit into built.txt (export-subst, for GitHub's source zip), so the tests would think they
+# run a downloaded release (ORCH-6951): put the file back as committed, as GitHub's own checkout has it.
+built=workspace/src/orch/built.txt
+if git -C "$REPO" cat-file -e "$COMMIT:$built" 2>/dev/null; then
+  mkdir -p "$OUT/plain/${built%/*}"
+  git -C "$REPO" show "$COMMIT:$built" > "$OUT/plain/$built"
+  zipfile="$(cd "$OUT" && pwd)/src.zip"
+  (cd "$OUT/plain" && zip -q "$zipfile" "$built")
+fi
 # The golden image reads the VM's hardware clock (UTC) as local time (W. Europe) and its time service is stopped,
 # so a clone runs 1 h behind and https to PyPI fails ("not valid yet") when its key changed in that hour
 # (ORCH-4198). Set the clone's clock from this Mac's before anything downloads.

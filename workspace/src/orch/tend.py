@@ -648,7 +648,10 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     out += _resumes(root, now)
     if held_all or any(r["action"] == "limit" for r in out):
         return out  # nothing is woken while the limit holds
-    return out + _wakes(root) + _gones(root, now, state)
+    woken = _wakes(root, table)
+    told = {r["ticket"] for r in woken if r.get("rec")}  # goes on in its open session: not ended now
+    out = [r for r in out if r["action"] != "end" or r["ticket"] not in told]
+    return out + woken + _gones(root, now, state)
 
 
 def _resumes(root: Path, now: float) -> list[dict]:
@@ -685,9 +688,27 @@ def _resumes(root: Path, now: float) -> list[dict]:
     return out
 
 
-def _wakes(root: Path) -> list[dict]:
+def _at_prompt(root: Path, rec: dict | None, table: list) -> bool:
+    """ORCH-6967: this helper's open session only sits at its prompt, so a wait that is over is told to it at
+    once. False while it works, starts, asks something on its screen, has input on the way in or a command of
+    its own running, and where a person or another session has the ticket: then a later pass looks again."""
+    if not rec or rec.get("mode") != "live" or rec.get("closing") or not runs.snapshot(root, rec=rec).alive:
+        return False
+    tid = rec["ticket"]
+    if (rec.get("live") or {}).get("state") != "idle" or runs.undelivered(root, tid):
+        return False
+    if stopstep.by_person(rec) or holders.holder(root, tid) is not None:
+        return False
+    if limit_of(root, rec) is not None or limitstop.active(root, None, limitstop.rec_source(rec)) is not None:
+        return False  # its account is used up: the text would only stop again
+    return not any(w.get("kind") == "command" for w in _waits(runwatch.describe(root, tid, rec, table)))
+
+
+def _wakes(root: Path, table: list | None = None) -> list[dict]:
     """Tickets waiting on another ticket that is finished now, or on a pull request that is merged or closed
-    now (the state on the ticket's link), with no run: start them again.
+    now (the state on the ticket's link), with no run: start them again. ORCH-6967: also one whose helper's
+    session is still open at its prompt ("rec" in its row); before, it was told only after that session had
+    been quiet for the idle limit, an hour, and was ended.
     Nothing else is read: no helper looks before the thing changed (ORCH-815)."""
     from orch import ticketindex
 
@@ -699,14 +720,23 @@ def _wakes(root: Path) -> list[dict]:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.snapshot(root, t["id"]).held:  # the record of a killed helper is no run (ORCH-5501)
+        if not ws:
             continue
+        held = runs.snapshot(root, t["id"]).held  # the record of a killed helper is no run (ORCH-5501)
         # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
         # so once on the ticket and waits for a person
         here = [w for w in ws if history.wait_here(root, t, w)]
         # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
         rows = [r for r in (_wake_row(root, t, w) for w in here) if r is not None]
         row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if held:  # looked at only once its wait is over: most waiting tickets need no look at processes
+            if row is None or row["action"] != "wake":
+                continue
+            rec = runs.read(root, t["id"])
+            table = runwatch._table() if table is None else table
+            if not _at_prompt(root, rec, table):
+                continue
+            row["rec"] = rec
         if row is not None and row["action"] == "wake" and worklimits.is_new_build(t):
             if long is None:  # ORCH-5932: read once per pass, and only when a build could start
                 long = worklimits.queue_long(root) is not None
@@ -761,16 +791,20 @@ def _wake(root: Path, row: dict) -> str | None:
         return None
     if not tickets.wake_wait(root, tid, row["w"], BY):  # only the fired wait goes (ORCH-4656), once
         return None
-    runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
-    from orch import spaces_work
-
-    # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
-    how = spaces_work.start_woken(root, tid, runs_live.AUTOMATION_BY, row["w"])
     what = (
         f"which it waited on, is {row['other_status']}"
         if row.get("kind") == "pr"
         else f"the ticket it waited on, is {startwhen.WORDS.get(row['other_status'], 'finished')}"
     )
+    runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
+    if row.get("rec") and runs.snapshot(root, tid).alive:
+        with contextlib.suppress(Exception):  # not taken right now: its own wrapper types it, as every input
+            runs_live.deliver(root, tid)
+        return f"Told the helper: {row['other']}, {what}."
+    from orch import spaces_work
+
+    # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
+    how = spaces_work.start_woken(root, tid, runs_live.AUTOMATION_BY, row["w"])
     return f"Started the helper again: {row['other']}, {what} ({how})."
 
 
@@ -1400,7 +1434,7 @@ WORDS = {
     "nudge": "reminded",
     "restart": "started fresh",
     "leave": "left for a person",
-    "wake": "started again (what it waited on is finished)",
+    "wake": "goes on (what it waited on is finished)",
     "kids": "moved to Review (all its sub-tickets are finished)",
     "synced": "not started: its wait was not set on this computer",
     "limit": "held until the usage limit resets",

@@ -486,7 +486,7 @@ test('needs count: open questions + results; notices, bring-back rows and rows w
   const warn = {id:'sync:unapplied:z', source:'sync', kind:'sync:unapplied', ticket:null, tone:'warn'};
   const back = {id:'core:bring-back:t1', source:'copies', kind:'copies:bring-back', ticket:'t1', tone:'needs-you'};
   const rows = [q('a'), q('b'), q('c'), sync('1'), sync('2'), warn, back];
-  assert.equal(helpers.isNotice(sync('1')), true); assert.equal(helpers.isNotice(warn), true);
+  assert.equal(helpers.isNotice(sync('1')), false, 'Leave deleted | OK is a question (ORCH-6972)'); assert.equal(helpers.isNotice(warn), true);
   assert.equal(helpers.isNotice(q('a')), false); assert.equal(helpers.isBringBack(back), true);
   assert.equal(helpers.needsYouCount(rows, 0), 3);
   assert.equal(helpers.needsYouCount(rows, 2), 5);

@@ -165,4 +165,4 @@ def test_a_heic_item_table_with_empty_fields_is_no_proof_and_quick():
     data[at + 6 : at + 6 + width] = (picturedata.MAX_PARTS).to_bytes(width, "big")
     t = time.monotonic()
     assert picturedata.label_view(bytes(data)) is None
-    assert time.monotonic() - t < 1
+    assert time.monotonic() - t < 10  # without the cap: minutes; a busy test VM alone took 5 s (ORCH-6951)

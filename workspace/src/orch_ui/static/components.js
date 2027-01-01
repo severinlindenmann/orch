@@ -13,7 +13,7 @@
    open dialog it stands above the dialog's buttons.
    Room (ORCH-2485): messages that stay give the page room, body[data-toast-room=bottom|top] and --toast-room
    (interaction.css); ones that go away by themselves take none. A chat always gets it, so its newest answer stays readable. */
-const T={items:[],vis:[],front:null,want:null,all:false,bypass:false,seq:0,last:0,timer:0,sig:'',back:null,muted:new Set(),ro:null};
+const T={items:[],vis:[],front:null,want:null,all:false,bypass:false,seq:0,last:0,timer:0,sig:'',back:null,muted:new Set(),ro:null,press:false,late:0,up:0};
 const KIND={done:['circle-check','Done'],info:['circle-info','Note'],warning:['triangle-alert','Warning'],error:['circle-alert','Error'],working:['','Working']};
 const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(tag==='button')n.type='button';if(text!==undefined)n.textContent=text;return n};
 const calm=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -76,7 +76,7 @@ function drop(it,byHand){if(it.leaving)return;const had=it.box.contains(document
  if(had&&byHand){const i=T.vis.indexOf(it),next=T.vis.slice(i+1).concat(T.vis.slice(0,Math.max(i,0)).reverse()).find(n=>!n.leaving&&n.shown);
   if(next)next.r.x.focus({preventScroll:true});else if(T.back?.isConnected)T.back.focus({preventScroll:true})}   // after Undo or another action the page says where the focus goes
  it.box.inert=true;                                           // a second click while it fades does nothing
- const end=()=>{T.items=T.items.filter(n=>n!==it);Element.prototype.remove.call(it.box);draw()};
+ const end=it.end=()=>{if(T.press){it.ended=true;return}T.items=T.items.filter(n=>n!==it);Element.prototype.remove.call(it.box);draw()};
  const a=it.box.isConnected&&!calm()&&move(it.box,{opacity:[1,0],transform:['none','translateY(4px)']},'exit','exit');
  if(!a)return end();a.onfinish=a.oncancel=()=>{if(T.items.includes(it))end()};UI.toastPlace()}
 
@@ -131,7 +131,7 @@ function listRow(host,p){let row=$('.ui-toast-more',host);const rest=p.live.leng
   row.list.onclick=()=>{T.all=!T.all;T.bypass=true;draw()};all.onclick=()=>{for(const i of [...T.items])if(i.kind!=='error'||i.seen)drop(i,true)}}   // an error nobody has read stays
  row.list.textContent=T.all?'Show fewer':'Show '+rest+' more';row.list.setAttribute('aria-expanded',String(T.all));
  if(T.top){if(host.lastChild!==row)host.append(row);return row}if(host.firstChild!==row)host.prepend(row);return null}   // a pile at the top: the row comes last, so nothing moves under the pointer
-function draw(){const host=toastHost(),was=new Map(T.items.filter(i=>i.box.isConnected).map(i=>[i,i.box.getBoundingClientRect().top]));
+function draw(){if(T.press){T.late=2;return}const host=toastHost(),was=new Map(T.items.filter(i=>i.box.isConnected).map(i=>[i,i.box.getBoundingClientRect().top]));
  const p=choose();T.bypass=false;T.vis=p.vis;T.front=p.lead;
  for(const it of p.live){it.shown=p.vis.includes(it);if(!it.shown){it.open=false;if(it.box.isConnected)Element.prototype.remove.call(it.box);continue}
   paint(it,it!==p.lead&&!p.vis.some(o=>o!==it&&o.t.title===it.t.title))}        // two with the same first line both show their second
@@ -140,6 +140,12 @@ function draw(){const host=toastHost(),was=new Map(T.items.filter(i=>i.box.isCon
  UI.toastPlace(true);
  for(const it of p.vis){const y=was.get(it);if(y===undefined)move(it.box,calm()?{opacity:[0,1]}:{opacity:[0,1],transform:['translateY('+(T.top?-8:8)+'px)','none']},'settle','enter');
   else if(!calm()){const d=y-it.box.getBoundingClientRect().top;if(Math.abs(d)>1)move(it.box,{transform:['translateY('+d+'px)','none']},'settle','move')}}}
+/* While a button of the pile is pressed nothing in it moves, and what came meanwhile is drawn after: a press that ends
+   beside its button is no click to the browser, so the x did nothing when the pile moved under it (ORCH-6962) */
+const slides=()=>T.items.flatMap(i=>i.leaving?[]:i.box.getAnimations?.()||[]);
+function press(e){if(e.button||!e.target?.closest?.('#ui-toasts :is(button,[role=button])'))return;clearTimeout(T.up);T.press=true;for(const a of slides())a.pause()}
+function unpress(){clearTimeout(T.up);if(!T.press)return;T.press=false;for(const a of slides())if(a.playState==='paused')a.play();
+ const late=T.late;T.late=0;for(const i of T.items.filter(i=>i.ended))i.end();if(late>1)draw();else if(late)UI.toastPlace()}
 /* the clock: runs only while something shows, stands still while the tab is hidden or someone reads one */
 function tick(){if(T.timer)return;T.last=Date.now();T.timer=setInterval(()=>{const now=Date.now(),gone=Math.min(1000,now-T.last);T.last=now;
   if(!T.items.length){clearInterval(T.timer);T.timer=0;T.ro?.disconnect();T.ro=null;return}
@@ -156,7 +162,7 @@ function fit(host,cap,jump){const it=T.items.find(i=>i.open&&i.shown),body=it?.r
  host.style.maxHeight=cap+'px';host.toggleAttribute('data-scroll',true);
  const f=T.front?.box,row=$('.ui-toast-more',host)?.offsetHeight||0;if(!jump||!f){host.scrollTop=at;return}
  const top=f.offsetTop-row-8;host.scrollTop=T.front.open||f.offsetHeight+16>=cap-row?top:Math.max(0,Math.min(top,f.offsetTop+f.offsetHeight+8-cap))}
-UI.toastPlace=jump=>{const host=$('#ui-toasts');if(!host)return toastRoom();host.style.bottom='';const logRoom=px=>{const log=$('.chat-log'),end=log&&log.scrollHeight-log.scrollTop-log.clientHeight<48,b=document.body;if(px){b.dataset.chatRoom='';b.style.setProperty('--chat-room',px+'px')}else if(b?.dataset.chatRoom!==undefined){delete b.dataset.chatRoom;b.style.removeProperty('--chat-room')}if(px&&end)log.scrollTop=log.scrollHeight};
+UI.toastPlace=jump=>{if(T.press){T.late=Math.max(T.late,jump?2:1);return}const host=$('#ui-toasts');if(!host)return toastRoom();host.style.bottom='';const logRoom=px=>{const log=$('.chat-log'),end=log&&log.scrollHeight-log.scrollTop-log.clientHeight<48,b=document.body;if(px){b.dataset.chatRoom='';b.style.setProperty('--chat-room',px+'px')}else if(b?.dataset.chatRoom!==undefined){delete b.dataset.chatRoom;b.style.removeProperty('--chat-room')}if(px&&end)log.scrollTop=log.scrollHeight};
  const vh=document.documentElement.clientHeight||innerHeight,vv=window.visualViewport,kb=vv?Math.max(0,innerHeight-vv.height-vv.offsetTop):0,keys=kb>40&&!(vv.scale>1.05)?kb:0,most=Math.round((vh-keys)*.4);
  if(host.parentElement!==document.body||!host.firstChild){if(host.firstChild){fit(host,most,jump);const row=host.nextElementSibling;host.style.setProperty('--row',(row?.offsetHeight||0)+'px')}logRoom(0);return toastRoom()}
  fit(host,most,jump);let own=host.getBoundingClientRect();if(!own.height)return toastRoom();const keep=!!host.querySelector('.ui-toast:is(.error,[data-kind=warning],[data-kind=working])');
@@ -167,6 +173,8 @@ UI.toastPlace=jump=>{const host=$('#ui-toasts');if(!host)return toastRoom();host
  if(lift>vh-own.bottom){host.style.bottom=lift+'px';const bar=$('.topbar')?.getBoundingClientRect?.(),free=vh-lift-8-(bar?.height&&bar.top>=0?bar.bottom:0);if(free<own.height)fit(host,Math.max(96,Math.min(most,free)),jump);own=host.getBoundingClientRect()}
  logRoom(box?Math.ceil(own.height)+16:0);toastRoom(keep&&!box&&'bottom',Math.ceil(own.height)+16)};
 if(typeof addEventListener==='function'){addEventListener('resize',()=>{if(T.items.length)draw()});window.visualViewport?.addEventListener?.('resize',()=>UI.toastPlace());
+ addEventListener('pointerdown',press,true);for(const k of ['click','pointercancel','contextmenu'])addEventListener(k,unpress,true);addEventListener('blur',unpress);   // the click comes before its button's own work
+ addEventListener('pointerup',()=>{if(T.press)T.up=setTimeout(unpress,50)},true);                                     // let go beside the button: no click comes
  /* before the dialog's own Escape (overlay.js): it closes the message that has the focus, not the dialog */
  addEventListener('keydown',e=>{const it=T.items.find(i=>!i.leaving&&i.box.contains(e.target));if(!it)return;
   if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();drop(it,true)}else if((e.key==='Enter'||e.key===' ')&&it.small&&e.target===it.r.text){e.preventDefault();front(it,true)}},true);

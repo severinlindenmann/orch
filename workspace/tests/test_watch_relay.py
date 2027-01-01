@@ -7,7 +7,8 @@ import json
 import pytest
 from fakes import WS
 
-from orch import grants, inbox_drop, msgtrust, runs, tickets, watch
+from orch import grants, inbox_drop, msgtrust, relay, runs, tickets, watch
+from orch.errors import LockBusy, Refused
 
 PEER = "ws_marketing1"
 OTHER = "ws_contoso001"
@@ -395,8 +396,15 @@ def test_an_allowed_watch_is_told_once_with_back_off_until_confirmed(ws, run, re
     _status(ws, tid, "review")
     clock = [1_000_000.0]
     monkeypatch.setattr(watch, "_now", lambda: clock[0])
-    assert run("relay", "inbox")[0] == 0
-    [ev] = _watch_texts(rel, "event")
+    passes = []
+    sync = watch.sync
+    monkeypatch.setattr(watch, "sync", lambda *a: passes.append(sync(*a)) or passes[-1])
+    said = run("relay", "inbox")
+    assert said[0] == 0
+    events = _watch_texts(rel, "event")
+    # once red on develop (1 Jan) with nothing in the log that says why: the pass swallows what went wrong
+    assert len(events) == 1, (said, passes, relay.outbox_list(ws), tickets.load(ws, tid))
+    [ev] = events
     p = ev["body"]["watch"]
     assert p["kind"] == "event" and p["ticket"] == key and p["event"] == "review" and p["for"] == "OPS-61"
     assert p["title"] == "Pricing page" and "Private numbers" not in json.dumps(ev), "title and status only"
@@ -586,3 +594,91 @@ def test_a_loop_through_a_second_wait_is_refused(ws, run, rel, new_ticket):
     _watch_in(rel, _key(ws, tid))
     assert run("relay", "inbox")[0] == 0
     assert _watchers(ws, tid) == []
+
+
+# ---------------------------------------------------------------- a send that does not go out
+
+
+def _due(ws, run, rel, new_ticket, monkeypatch):
+    """A ticket in Review with one allowed watcher that is not told yet, and the pass's clock."""
+    tid = new_ticket("Pricing page")
+    _allow(ws)
+    _watch_in(rel, _key(ws, tid))
+    assert run("relay", "inbox")[0] == 0
+    _status(ws, tid, "review")
+    clock = [1_000_000.0]
+    monkeypatch.setattr(watch, "_now", lambda: clock[0])
+    return tid, clock
+
+
+def _refusing(monkeypatch, times, err=None):
+    """The next `times` messages are refused before they go out (a relay answer, a busy lock)."""
+    real, left = relay._message, [times]
+
+    def message(*a, **kw):
+        if left[0]:
+            left[0] -= 1
+            raise err or Refused("Not allowed to send to this workspace.")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(relay, "_message", message)
+
+
+@pytest.mark.parametrize("err", [None, LockBusy("The relay inbox is busy right now. Try again in a moment.")])
+def test_a_refused_send_is_tried_again_at_the_next_pass_and_told_once(
+    ws, run, rel, new_ticket, monkeypatch, err
+):
+    tid, clock = _due(ws, run, rel, new_ticket, monkeypatch)
+    _refusing(monkeypatch, 1, err)
+    assert watch.sync(ws)["told"] == [] and _watch_texts(rel, "event") == []
+    clock[0] += 1
+    assert watch.sync(ws)["told"] == [tid]
+    assert len(_watch_texts(rel, "event")) == 1
+    clock[0] += 1
+    assert watch.sync(ws)["told"] == [], "never twice"
+    clock[0] += 3600
+    assert watch.sync(ws)["told"] == [tid], "the back-off counts what went out: 1 h after the first"
+    clock[0] += 3600
+    assert watch.sync(ws)["told"] == []
+
+
+def test_a_send_refused_again_and_again_keeps_the_back_off_and_gives_up(
+    ws, run, rel, new_ticket, monkeypatch
+):
+    tid, clock = _due(ws, run, rel, new_ticket, monkeypatch)
+    _refusing(monkeypatch, 1000)
+    tries = []
+    send = watch._send_event
+
+    def counted(*a):
+        tries.append(clock[0] - 1_000_000.0)
+        return send(*a)
+
+    monkeypatch.setattr(watch, "_send_event", counted)
+    for _ in range(3 * 24 + 1):  # a pass every hour for three days
+        watch.sync(ws)
+        watch.sync(ws)
+        clock[0] += 3600
+    hours = [t / 3600 for t in tries]
+    assert hours == [0, 0, 1, 7, 31, 55], "at the next pass once, then 1 h, 6 h, 24 h"
+    assert _watchers(ws, tid) == []
+    hist = [h["text"] for h in tickets.load(ws, tid)["history"]]
+    assert sum("could not tell Marketing" in h for h in hist) == 5
+    assert not any("did not answer" in h for h in hist), "it was never told, so it had nothing to answer"
+
+
+def test_a_refusal_after_a_told_event_is_tried_again_at_the_next_pass(ws, run, rel, new_ticket, monkeypatch):
+    tid, clock = _due(ws, run, rel, new_ticket, monkeypatch)
+    assert watch.sync(ws)["told"] == [tid]
+    _refusing(monkeypatch, 1)
+    clock[0] += 3600
+    assert watch.sync(ws)["told"] == []
+    clock[0] += 1
+    assert watch.sync(ws)["told"] == [tid]
+    clock[0] += 3600
+    assert watch.sync(ws)["told"] == [], "then 6 hours, as after two that went out"
+    for _ in range(12):
+        clock[0] += 8 * 3600
+        watch.sync(ws)
+    hist = [h["text"] for h in tickets.load(ws, tid)["history"]]
+    assert sum("Marketing did not answer: told 5 times" in h for h in hist) == 1

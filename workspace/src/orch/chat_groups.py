@@ -33,7 +33,17 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import group_authors, group_files, group_view, history, net, phone_view, startnote, tickets
+from orch import (
+    group_authors,
+    group_files,
+    group_own,
+    group_view,
+    history,
+    net,
+    phone_view,
+    startnote,
+    tickets,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -3565,11 +3575,14 @@ def _drain(st: dict, j: dict, me: str) -> None:
         j["own_seqs"] = [x for x in j["own_seqs"] if x >= j["next_seq"]]
 
 
-def _own_sent(j: dict, msg: dict | None) -> None:
+def _own_sent(j: dict, msg: dict | None, show: bool = True) -> None:
     """Remember a group message we sent to the host (its id becomes the origin.id of the seq it takes), for
     rule 2 with a host that sends no `own_seq` stub. Kept 20 minutes at most (rule 2 runs only once a gap is
-    10 minutes old): a message the host refused is never numbered and must not linger."""
+    10 minutes old): a message the host refused is never numbered and must not linger. `show`: our page shows
+    it as our own line (not a note orch writes by itself)."""
     if isinstance(msg, dict) and isinstance(msg.get("id"), str):
+        if show:
+            group_own.keep(j, msg)
         now = _now_epoch()
         keep = [x for x in j.get("own", []) if now - x["at"] < OWN_KEEP_S][-(BUF_MAX - 1) :]
         j["own"] = [*keep, {"id": msg["id"], "at": now}]
@@ -3616,6 +3629,7 @@ def _own_seq(st: dict, j: dict, m: dict, me: str, seq: int) -> dict:
     if j["host"] not in st.setdefault("stub_hosts", []):
         st["stub_hosts"] = [*st["stub_hosts"], j["host"]][-STUB_HOSTS_KEEP:]
     j["own"] = [x for x in j.get("own", []) if x["id"] != o.get("id")]
+    group_own.numbered(j, o.get("id"), seq)
     nxt = j["next_seq"]
     if seq >= nxt and seq - (nxt - 1) <= SEQ_JUMP:
         j["own_seqs"] = sorted({*j.get("own_seqs", []), seq})[:BUF_MAX]  # the nearest ones matter
@@ -4210,11 +4224,9 @@ def leave(root: Path, host: str, gid: str) -> dict:
     return {"group": gid, "host": host, "left": True}
 
 
-def answer(root: Path, message_id: str, text: str, mid: str | None = None, person: bool = False) -> dict:
-    """Member: answer an information question of a group (existing `answer`). person: its person wrote it on
-    the question's ticket (groupquestions.py), so the group's page here shows it as theirs. R5.2: an answer
-    with a secret is refused (the person is told the kind), not sent with the secret hidden; redact stays a
-    second net."""
+def answer(root: Path, message_id: str, text: str, mid: str | None = None) -> dict:
+    """Member: answer an information question of a group (existing `answer`). R5.2: an answer with a secret is
+    refused (the person is told the kind), not sent with the secret hidden; redact stays a second net."""
     from orch import relay, secretscan
 
     secretscan.refuse_if_secret_in(root, {"answer": text}, "answer")
@@ -4239,14 +4251,6 @@ def answer(root: Path, message_id: str, text: str, mid: str | None = None, perso
             raise Refused("An answer needs text.")
         msg = relay._message(root, q["from"], "answer", body, q.get("ticket"), message_id, mid)
         _own_sent(j, msg)  # an applied answer is fanned out with a seq of its own
-        mine = {"id": msg["id"], "seq": None, "type": "answer", "at": tickets.now(), "by": me}
-        mine |= {
-            "shown": _own_name(root, st) or me,
-            "authority": False,
-            "text": body["answer"],
-            "you": person,
-        }
-        j["log"] = [*j["log"], mine][-LOG_KEEP:]  # the host sends us only its number, never the words again
         return msg
 
 

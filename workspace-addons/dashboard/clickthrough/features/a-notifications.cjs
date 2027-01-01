@@ -7,7 +7,7 @@ const SIZES = [[1280, 800], [1920, 1080], [390, 844]];
 module.exports = {
   name: 'Notifications: a long text stays small and in its place on every page',
   covers: ['check.add'],
-  async run({ page, open, act, must, orchAsPerson, shot }) {
+  async run({ page, open, act, must, orchAsPerson, shot, soon }) {
     const id = JSON.parse(orchAsPerson('ticket', 'new', 'Order the new menu cards', '--json')).id;
     const pile = () => page.evaluate(() => {
       const host = document.getElementById('ui-toasts'), h = host.getBoundingClientRect(), out = [];
@@ -19,6 +19,7 @@ module.exports = {
       }
       return out;
     });
+    const fewer = n => soon(n => document.querySelectorAll('.ui-toast').length < n, n, 'the message to close after its x');
     await open('#ticket/' + id + '?tab=tasks');
     const field = page.locator('#ticket-panel-tasks').getByLabel('Add a task');
     await field.waitFor({ timeout: 8000 });
@@ -31,7 +32,7 @@ module.exports = {
     must((await pile()).length === 0, 'opened it stays in its place: ' + await pile());
     must((await said.innerText()).includes(LONG), 'opened it says everything');
     await said.getByRole('button', { name: 'Dismiss' }).click();
-    await said.waitFor({ state: 'detached', timeout: 5000 });
+    await soon(() => ![...document.querySelectorAll('.ui-toast')].some(n => n.textContent.includes('Added:')), null, 'the message to close after its x');
 
     const start = page.viewportSize();
     try {
@@ -49,7 +50,7 @@ module.exports = {
           await shot('at-' + width + '-' + at.replace(/^#|\/.*/g, ''), null, [[width, height]]);
           must(!wrong.length, `at ${width} on ${at.split('/')[0]} the pile ${wrong.join(', ')}`);
           must(await page.locator('.ui-toast').count() === 2, `at ${width} on ${at.split('/')[0]} both show`);
-          for (let n = 2; n; n--) { await page.locator('.ui-toast .ui-toast-x').first().click(); await page.waitForFunction(n => document.querySelectorAll('.ui-toast').length < n, n, { timeout: 5000 }); }
+          for (let n = 2; n; n--) { await page.locator('.ui-toast .ui-toast-x').first().click(); await fewer(n); }
         }
       }
     } finally { await page.setViewportSize(start); }

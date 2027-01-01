@@ -314,16 +314,26 @@ pub fn ms_fanout_targets(c: &Value) -> Value {
 }
 
 /// §12.2: one device's feed in the model (positions are 1-based store order): the rows it is a target of, after
-/// the cursor, filtered by its list now, only rows stored since it was paired.
+/// the cursor, filtered by its list now, only rows stored since it was paired and the questions still open then.
 pub fn ms_feed(c: &Value) -> Value {
     let dev = &c["device"];
     let after = c["after"].as_i64().unwrap_or(0);
     let since = dev["since"].as_i64().unwrap_or(1);
     let limit = c["limit"].as_u64().unwrap_or(100) as usize;
     let mut rows: Vec<(i64, String)> = vec![];
-    for (i, m) in c["rows"].as_array().into_iter().flatten().enumerate() {
+    let all: Vec<&Value> = c["rows"].as_array().into_iter().flatten().collect();
+    let still_open = |m: &Value| {
+        s(m, "kind") == "request"
+            && !all.iter().take((since - 1).max(0) as usize).any(|r| {
+                s(r, "kind") == "state"
+                    && s(r, "subtype") == "item"
+                    && r["state"]["of"] == m["id"]
+                    && !["open", "read"].contains(&s(&r["state"], "value"))
+            })
+    };
+    for (i, m) in all.iter().copied().enumerate() {
         let n = i as i64 + 1;
-        if n <= after || n < since {
+        if n <= after || (n < since && !still_open(m)) {
             continue;
         }
         let mut cc = c.clone();
