@@ -113,6 +113,15 @@ pub fn secret_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= SECRET_MAX && s.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// What stands in an answer instead of a secret (contract 4.4).
+pub const HIDDEN: &str = "[hidden]";
+
+/// A secret the relay may keep: never shorter than what hides it, or a server whose sign-in is one letter could make
+/// its answers grow without end.
+pub fn keepable(s: &str) -> bool {
+    s.len() >= HIDDEN.len() && secret_ok(s)
+}
+
 fn doc(a: &Answer) -> Option<Value> {
     serde_json::from_slice(&a.body)
         .ok()
@@ -390,7 +399,7 @@ pub async fn register(web: &dyn Web, at: &str, issuer: &str, back: &str) -> Resu
         id: id.into(),
         secret: d["client_secret"]
             .as_str()
-            .filter(|s| secret_ok(s))
+            .filter(|s| keepable(s))
             .map(str::to_string),
         back: back.into(),
         how: "registered".into(),
@@ -550,7 +559,7 @@ async fn token_call(web: &dyn Web, r: &Renewal, fields: &[(&str, &str)]) -> Resu
         .is_none_or(|t| t.eq_ignore_ascii_case("bearer"));
     let access = d["access_token"]
         .as_str()
-        .filter(|t| bearer && secret_ok(t))
+        .filter(|t| bearer && keepable(t))
         .ok_or_else(|| no("The sign-in server sent no usable sign-in."))?;
     // some servers send the number as text
     let secs = d["expires_in"]
@@ -561,7 +570,7 @@ async fn token_call(web: &dyn Web, r: &Renewal, fields: &[(&str, &str)]) -> Resu
         access: access.into(),
         renewal: d["refresh_token"]
             .as_str()
-            .filter(|t| secret_ok(t))
+            .filter(|t| keepable(t))
             .map(str::to_string),
         ends_at: secs.map(|n| now() + n as i64),
         account: d["id_token"].as_str().and_then(account_in),

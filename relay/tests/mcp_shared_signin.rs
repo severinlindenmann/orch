@@ -1295,3 +1295,21 @@ async fn pressing_start_twice_registers_once() {
     }
     assert_eq!(c.out.at("/register").len(), 1);
 }
+
+/// Every text that is taken out of an answer leaves `[hidden]` there: a shorter one would make the answer grow.
+#[tokio::test]
+async fn a_sign_in_shorter_than_what_hides_it_is_not_used() {
+    let c = Case::crm().await;
+    c.out.more.lock().unwrap()["access_token"] = json!("h");
+    let s = c.begin(json!({})).await;
+    assert_eq!(c.answer(&s).await["state"], "failed");
+    // a short renewal right is as if there were none, a short secret of an own client is refused
+    *c.out.more.lock().unwrap() = json!({"refresh_token": "e"});
+    let s = c.begin(json!({})).await;
+    c.answer(&s).await;
+    assert_eq!(c.yes(&s).await.0, 200);
+    assert_eq!(hidden(&c.t.app, "crm").len(), 1);
+    let own = json!({"client": {"issuer": ISSUER, "id": "own-id", "secret": "d"}});
+    let r = c.admin("POST", &format!("{CRM}/signin"), own).await;
+    assert_eq!(r.0, 422, "{}", r.1);
+}

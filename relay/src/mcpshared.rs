@@ -635,7 +635,7 @@ fn hide_in(v: &mut Value, secrets: &[&str]) {
     let clean = |t: &mut String| {
         for s in secrets {
             if t.contains(s) {
-                *t = t.replace(s, "[hidden]");
+                *t = t.replace(s, mauth::HIDDEN);
             }
         }
     };
@@ -659,7 +659,7 @@ fn hide_in(v: &mut Value, secrets: &[&str]) {
         Value::Number(n) => {
             let mut t = n.to_string();
             clean(&mut t);
-            if t.contains("[hidden]") {
+            if t.contains(mauth::HIDDEN) {
                 *v = Value::String(t);
             }
         }
@@ -1277,7 +1277,7 @@ fn own_client(v: &Value, p: &Place, back: &str) -> Res<Option<Client>> {
     }
     let id = text("id").filter(|s| s.len() <= 512 && mauth::secret_ok(s));
     let secret = text("secret");
-    if id.is_none() || secret.is_some_and(|s| s.len() > 512 || !mauth::secret_ok(s)) {
+    if id.is_none() || secret.is_some_and(|s| s.len() > 512 || !mauth::keepable(s)) {
         return Err(invalid(
             "`client` is {issuer, id, secret}: the client ID and secret as the service shows them.",
         ));
