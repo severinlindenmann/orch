@@ -69,6 +69,10 @@ def test_a_refused_workspace_token_counts_no_old_answer(proj, two, monkeypatch):
     monkeypatch.setattr(net, "call_json", refused)
     _later()
     assert not people.person_may(proj, MEMBER, "start")
+    monkeypatch.undo()
+    two.check_down = True  # an outage after the refusal: the answer from before it stays gone
+    _later()
+    assert not people.person_may(proj, MEMBER, "start")
 
 
 @pytest.mark.parametrize("by", ["human:relay.", "human:relay.nonsense", MEMBER])

@@ -711,7 +711,8 @@ def _recheck(root: Path, s: dict) -> str:
 
 # ---- a person's right at the moment work takes effect (ORCH-6982) ------------------------------------
 
-_ASKED: dict[tuple[str, str], tuple[float, str | None]] = {}  # (root, person) -> (when, right)
+# (root, relay address, workspace id there, person) -> (when, right)
+_ASKED: dict[tuple[str, str, str, str], tuple[float, str | None]] = {}
 
 
 def current_right(root: Path, pid: str) -> str | None:
@@ -723,7 +724,7 @@ def current_right(root: Path, pid: str) -> str | None:
     cfg = _connected(root)
     if cfg is None:
         return None
-    key = (str(Path(root)), pid)
+    key = (str(Path(root)), cfg["url"], cfg["workspace"], pid)
     hit = _ASKED.get(key)
     if hit and 0 <= time.monotonic() - hit[0] < RIGHT_FRESH:
         return hit[1]
@@ -745,6 +746,7 @@ def _ask_right(root: Path, cfg: dict, pid: str) -> str | None:
         )
     except (Refused, OSError, TimeoutError) as e:
         if getattr(e, "status", None) in (401, 403):
+            _keep_right(root, cfg, pid, None)  # kept: a later outage never brings the old answer back
             return None  # this workspace's relay token no longer works
         return _last_right(root, cfg, pid)
     people = got.get("people") if isinstance(got, dict) else None
