@@ -263,6 +263,62 @@ async fn unused_phone_codes_go_and_phones_in_use_stay() {
     assert_eq!(codes, 0);
 }
 
+/// A phone connected with a QR code before the update (ORCH-6954) stays connected: after the relay starts again its old
+/// token still works, its workspace still lists it under its person, and it gets a question and answers it.
+#[tokio::test]
+async fn a_phone_connected_with_a_qr_code_stays_connected_after_the_update() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let p = t.pair_phone(&[&a]).await;
+    let person = t.person_of(&p.0);
+    {
+        // what the QR code pairing left behind: its used code, and no mark of a sign-in
+        let c = t.app.db.lock().unwrap();
+        c.execute_batch(
+            "CREATE TABLE pair_codes(hash TEXT PRIMARY KEY, phone_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);",
+        )
+        .unwrap();
+        c.execute("INSERT INTO pair_codes VALUES('h',?1,9999999999,1)", [&p.0])
+            .unwrap();
+        c.execute("UPDATE phones SET signed_in_gen=NULL WHERE id=?1", [&p.0])
+            .unwrap();
+    }
+
+    let t = t.restart().await;
+
+    let (s, w) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(s, 200, "{w}");
+    assert_eq!(w["items"][0]["id"], a.id.as_str());
+    let (s, r) = t.call(&a, "GET", "/v1/refresh", None).await;
+    assert_eq!(s, 200, "{r}");
+    let listed = r["workspaces"]["phones"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{r}");
+    assert_eq!(listed[0]["id"], p.0.as_str());
+    assert_eq!(listed[0]["person"]["id"], person.as_str());
+
+    let q = question(&t, &a, "Still there?", "q1").await;
+    let (_, open) = t.phone(&p, "GET", "/v1/phone/questions", None).await;
+    assert_eq!(open["items"].as_array().unwrap().len(), 1, "{open}");
+    let (s, v) = t
+        .phone(
+            &p,
+            "POST",
+            "/v1/phone/answer",
+            Some(json!({"client_id": "5b1f7c52-6a0e-4b53-9a53-0d9f2f0c7a11", "question_message_id": q, "answer": "DATE"})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let inbox = t.inbox(&a).await;
+    assert!(
+        inbox
+            .iter()
+            .any(|m| m["type"] == "answer" && m["from"] == p.0.as_str()),
+        "{inbox:?}"
+    );
+    let (_, open) = t.phone(&p, "GET", "/v1/phone/questions", None).await;
+    assert_eq!(open["items"], json!([]), "the question does not come back");
+}
+
 #[tokio::test]
 async fn phone_access_edit_and_remove_by_admin() {
     let t = start().await;

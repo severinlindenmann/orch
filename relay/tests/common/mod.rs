@@ -36,7 +36,11 @@ async fn bind() -> tokio::net::TcpListener {
 }
 
 pub async fn start() -> T {
-    let dir = tempfile::tempdir().unwrap();
+    start_in(tempfile::tempdir().unwrap()).await
+}
+
+/// A relay on a data folder that may hold the data of an earlier one.
+async fn start_in(dir: tempfile::TempDir) -> T {
     let (pl, al) = (bind().await, bind().await);
     let base = format!("http://{}", pl.local_addr().unwrap());
     let admin = format!("http://{}", al.local_addr().unwrap());
@@ -80,6 +84,11 @@ pub fn mid() -> String {
 }
 
 impl T {
+    /// The relay starts again on the same data, as after an update.
+    pub async fn restart(self) -> T {
+        start_in(self.dir).await
+    }
+
     /// Turn a paired phone into an old browser link (ORCH-1197 kind `browser`; since ORCH-4140 the admin makes no
     /// new ones), with the Web app on for the workspaces it reaches, so it keeps them.
     pub fn as_old_browser(&self, id: &str) {
