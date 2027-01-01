@@ -40,7 +40,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
-const { spawn, execFile, execFileSync } = require('node:child_process');
+const { spawn, fork, execFile, execFileSync } = require('node:child_process');
 const catalogue = require('./catalogue.cjs');
 const spareMac = require('../../../scripts/spare_mac.cjs');
 const spare = require('./spare.cjs');
@@ -391,9 +391,9 @@ function tools(page, srv, rec, shots = null) {
       if (!got) throw new Error(`the page did not ask ${at} in a reload`);
       return got;
     },
-    /** wait until test(arg) is true in the page, at most `secs` on the page's own clock. A short wait on the runner's
-     *  clock (waitForFunction, waitFor) fails although the page was ready in time when the other lane's click-through
-     *  runs many orch commands in a row: they stop this whole process (ORCH-6962) */
+    /** wait until test(arg) is true in the page, at most `secs` on the page's own clock. A short wait on the lane's
+     *  clock (waitForFunction, waitFor) fails although the page was ready in time when the lane's own process stood
+     *  still meanwhile, as in an orch command (ORCH-6962) */
     async soon(test, arg, what, secs = 5) {
       const came = await page.evaluate(`(async () => {
         const test = ${test}, arg = ${JSON.stringify(arg ?? null)}, end = performance.now() + ${secs * 1000};
@@ -447,8 +447,7 @@ function tools(page, srv, rec, shots = null) {
     /** the page server checks for a newer orch at most every 10 minutes: forget its last answer */
     forgetUpdateInfo: () => srv.forgetUpdateInfo(),
     /** turn on an add-on of this checkout that server.py installed (a person's consent here, then on). Await it: its
-     *  setup can take half a minute (browse), and a command that blocks the runner that long stops the clock of the other
-     *  lane too: its waits ran out although its page was ready (m-setup-link-door beside n-browser-places) */
+     *  setup can take half a minute (browse), and the lane's clock goes on meanwhile */
     async addonOn(name) {
       t.python('import sys; from pathlib import Path; from orch import addons; addons.record_consent(Path(sys.argv[1]), sys.argv[2])',
         path.join(srv.dir, 'Pilatus'), name);
@@ -760,7 +759,7 @@ const RUN_END_MS = 13 * 60000 + 30000;
 /** A second try that would get less than this is not started (a fresh server alone takes about 15 seconds). */
 const MIN_RETRY_MS = 45000;
 /** The first round runs on this many seeded servers at once, each with its own throw-away home and browser context
- *  (ORCH-1402: one after the other the suite took 14m45s of the job's 15). Each click-through already passes alone on
+ *  (ORCH-1402: one after the other the suite took 14m45s of the job's 15), and its own Node process (lane.cjs). Each click-through already passes alone on
  *  a fresh server (the second try), so none needs another one's leftovers. CLICKTHROUGH_LANES=1 runs them in a row.
  *  On GitHub's Linux machine with 4 processors it is 3: with 2, part 2/2 ran into the job's 15 minutes (ORCH-5900). */
 const lanesFor = (env = process.env, cpus = os.availableParallelism(), platform = process.platform) =>
@@ -805,7 +804,7 @@ async function startLane(browser, { serve: up = serve, signIn: enter = signIn, t
 
 /** Every click-through once, then each failed one once more from a clean state (fresh(c, limitMs) runs it on a
  *  fresh server and browser context, stopped after limitMs). A pass on the second try counts as a pass and is named,
- *  so flakes stay visible; failed twice = failed. first(c, lane) and fresh(c, limitMs) resolve {c, problems, ...};
+ *  so flakes stay visible; failed twice = failed. first(c, lane) and fresh(c, limitMs, lane) resolve {c, problems, ...};
  *  between() runs after the first round. With lanes > 1 the first round runs that many at once, each lane taking
  *  the next click-through in the list when it is free, and so do the second tries; results keep the list's order.
  *  A known unsteady one is neither counted toward the limit nor tried again: its failure never makes the run red,
@@ -827,11 +826,11 @@ async function runAll(todo, { first, fresh, between = async () => {}, maxRetries
     log(`\n${failed.length} click-throughs failed: more than ${maxRetries}, so none is tried again.`);
     return { results, secondTry };
   }
-  await pool(lanes, failed, async r => {
+  await pool(lanes, failed, async (r, k) => {
     const left = Math.min(limit, end - now());
     if (now() > deadline || left < MIN_RETRY_MS) { log(`no time left for a second try of ${r.c.file}`); return; }
     log(`\ntrying ${r.c.file} once more on a fresh server (at most ${Math.round(left / 1000)}s)`);
-    const again = await fresh(r.c, left);
+    const again = await fresh(r.c, left, k);
     if (!again.problems.length) {
       results[results.indexOf(r)] = again;
       secondTry.push(r.c.file);
@@ -848,8 +847,8 @@ const CLOSED = /(Response has been|Request context) disposed|has been closed|Rou
  *  end the whole runner with no word on which one it was (group #6650), so it counts as a problem of the click-through
  *  its stack names, also when that one had already passed. Only said, not counted: a click-through that was over, and
  *  its page closed while a stand-in still read an answer (the page asks its server all the time). An error that names
- *  no click-through still ends the run. */
-function lateError(e, log = console.log) {
+ *  no click-through still ends the run. tell(file, problem): for run.cjs, when the lane already sent its answer. */
+function lateError(e, log = console.log, tell = () => {}) {
   const m = /\/features\/([\w.-]+\.cjs):\d+:\d+/.exec(String(e && e.stack || '').replace(/\\/g, '/'));
   const its = m && latest.get(m[1]);
   if (!its) throw e;
@@ -859,6 +858,7 @@ function lateError(e, log = console.log) {
   }
   its.problems.push(`an error nobody waited for: ${problemLine(e)}`);
   log(`FAILED  ${m[1]}: ${its.problems.at(-1)}`);
+  tell(m[1], its.problems.at(-1));
 }
 
 /** One click-through on a new page of ctx: its problems, the features it did, its time. */
@@ -937,6 +937,86 @@ async function main() {
   }
 }
 
+/** The browser of a lane. */
+function launch() {
+  const { chromium } = playwright();
+  // a fake microphone that is always allowed (ORCH-422: the voice note click-through records with it)
+  return chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+}
+
+/** One lane in a Node process of its own (lane.cjs), so a command that blocks a walk there stops no other lane's clock
+ *  (ORCH-6965). ask(what, ...more) resolves its answer and fails when the lane is gone; late(file, problem) is called
+ *  for an error that comes after its walk answered. end() resolves when the process has ended. */
+function openLane(o, late = () => {}) {
+  const child = fork(path.join(__dirname, 'lane.cjs'), [...o.words, ...(o.out ? ['--out', o.out] : [])]);
+  const waiting = new Map();
+  let n = 0, gone = null;
+  const ended = new Promise(done => {
+    const over = why => {
+      gone = new Error(`a lane of the click-throughs ended by itself (${why})`);
+      for (const w of waiting.values()) w.no(gone);
+      waiting.clear();
+      done();
+    };
+    child.once('error', e => over(e.message));
+    child.once('exit', (code, signal) => over(signal || `exit ${code}`));
+  });
+  child.on('message', m => {
+    if (m.late) { late(m.late, m.problem); return; }
+    const w = waiting.get(m.n);
+    waiting.delete(m.n);
+    if (w && m.error) w.no(new Error(m.error)); else if (w) w.ok(m.got);
+  });
+  const ask = (what, ...more) => new Promise((ok, no) => {
+    if (gone) { no(gone); return; }
+    waiting.set(++n, { ok, no });
+    child.send({ n, what, more }, () => {});   // a lane that is gone is told by its exit
+  });
+  const end = async () => {
+    try { await ask('end'); } finally {
+      if (child.connected) child.disconnect();
+      await ended;
+    }
+  };
+  return { ask, end };
+}
+
+/** The picked click-throughs on nLanes lanes at once. Resolves runAll's {results, secondTry}. */
+async function runLanes(todo, o, started, nLanes) {
+  const answered = new Map();   // file -> its latest result, for an error that comes after it
+  const late = (file, problem) => { if (answered.has(file)) answered.get(file).problems.push(problem); };
+  console.log(`starting ${nLanes} click-through server${nLanes > 1 ? 's' : ''}`);
+  const lanes = Array.from({ length: nLanes }, () => openLane(o, late));
+  const walk = async (k, what, c, ...more) => {
+    answered.delete(c.file);   // until the answer comes, its problems are in the answer
+    const r = { c, ...await lanes[k].ask(what, { file: c.file, at: c.at }, ...more) };
+    answered.set(c.file, r);
+    return r;
+  };
+  let run;
+  try {
+    // every lane's server starts and signs in at once; a lane that does not get ready stops the ones that did
+    const broken = (await Promise.allSettled(lanes.map(l => l.ask('start')))).find(x => x.status === 'rejected');
+    if (broken) throw broken.reason;
+    console.log(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
+    if (nLanes > 1) console.log(`${todo.length} click-throughs on ${nLanes} servers at once`);
+    run = await runAll(todo, {
+      lanes: nLanes,
+      first: (c, k) => walk(k, 'first', c),
+      between: () => Promise.all(lanes.map(l => l.ask('rest'))),
+      fresh: (c, limitMs, k) => walk(k, 'fresh', c, limitMs),
+      deadline: started + RETRY_DEADLINE_MS,
+      end: started + RUN_END_MS,
+    });
+  } catch (e) {
+    await Promise.allSettled(lanes.map(l => l.end()));
+    throw e;
+  }
+  const broken = (await Promise.allSettled(lanes.map(l => l.end()))).find(x => x.status === 'rejected');
+  if (broken) throw broken.reason;
+  return run;
+}
+
 /** The run itself, on this computer: the picked click-throughs in the browser. Resolves the exit code. */
 async function browse(all, picked, o, started) {
   const todo = o.part ? part(picked, o.part) : picked;
@@ -944,74 +1024,7 @@ async function browse(all, picked, o, started) {
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
   const nLanes = Math.max(1, Math.min(LANES, todo.length));
   await browserSlot();  // held until this process ends
-  process.on('unhandledRejection', e => lateError(e));
-  const { chromium } = playwright();
-  // a fake microphone that is always allowed (ORCH-422: the voice note click-through records with it)
-  const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-  // every lane's server starts and signs in at once; a lane that does not get ready stops the ones that did
-  console.log(`starting ${nLanes} click-through server${nLanes > 1 ? 's' : ''}`);
-  const booted = await Promise.allSettled(Array.from({ length: nLanes }, () => startLane(browser)));
-  let servers = booted.filter(x => x.status === 'fulfilled').map(x => x.value.srv);
-  const ctxs = booted.filter(x => x.status === 'fulfilled').map(x => x.value.ctx);
-  const broken = booted.find(x => x.status === 'rejected');
-  if (broken) { for (const one of servers) one.stop(); await browser.close(); throw broken.reason; }
-  console.log(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
-  let run;
-  const savedLogins = await Promise.all(ctxs.map(x => x.storageState()));   // each lane's sign-in, for its next contexts
-  const spent = [];   // the fresh servers of the second tries, stopped at the end
-  try {
-    const seeds = servers.map(seedState);
-    if (nLanes > 1) console.log(`${todo.length} click-throughs on ${nLanes} servers at once`);
-    run = await runAll(todo, {
-      lanes: nLanes,
-      first: async (c, k) => {
-        const r = await runOne(ctxs[k], servers[k], c, o);
-        await withTimeout(servers[k].endWebhooks(), 10000, 'ending the webhooks').catch(() => {});
-        const put = restoreSeed(servers[k], seeds[k], c.file);
-        ctxs[k] = await cleanContext(browser, ctxs[k], savedLogins[k], c.file);
-        ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, async () => {
-          const again = await signIn(browser, servers[k]);
-          savedLogins[k] = await again.storageState();
-          return again;
-        }, c.file);
-        // the server reads what was put back now, not in its next background build under the next click-through
-        if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
-        return r;
-      },
-      between: async () => {
-        await Promise.all(ctxs.map(x => x.close().catch(() => {})));
-        for (const one of servers) one.stop();
-        servers = [];
-      },
-      // the second try: a new throw-away home and server and a new browser context, as for the first round. Its
-      // server start and sign-in count toward the time it got, so it still ends in time; its server is stopped only
-      // after every second try ended (stop() waits on orch in a blocking call, which would stall the other lane)
-      fresh: async (c, limitMs) => {
-        const t0 = Date.now();
-        const starting = serve();
-        let one = null;
-        try {
-          one = await withTimeout(starting, limitMs, 'starting a fresh server');
-          spent.push(one);
-          const fctx = await withTimeout(signIn(browser, one), Math.max(1000, limitMs - (Date.now() - t0)), 'the sign-in');
-          const left = Math.min(o.limit || STEP_LIMIT_MS, limitMs - (Date.now() - t0));
-          try {
-            if (left < 10000) return { c, problems: ['no time left for the second try after its server started'] };
-            return await runOne(fctx, one, c, { ...o, limit: left });
-          } finally { await fctx.close().catch(() => {}); }
-        } catch (e) {
-          if (!one) starting.then(late => spent.push(late), () => {});   // a server that came up too late is stopped too
-          return { c, problems: [`the second try did not start: ${String(e.message).split('\n')[0]}`] };
-        }
-      },
-      deadline: started + RETRY_DEADLINE_MS,
-      end: started + RUN_END_MS,
-    });
-  } finally {
-    await browser.close();
-    for (const one of [...servers, ...spent]) one.stop();
-  }
-  const { results, secondTry } = run;
+  const { results, secondTry } = await runLanes(todo, o, started, nLanes);
   const wanted = o.only || o.quarantined ? null : partFeatures(all, todo, notQuarantined(all, catalogue.features()), o.part);
   const v = verdict(results, wanted);
   if (v.missing.length) {
@@ -1068,6 +1081,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { lateError, cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { STEP_LIMIT_MS, launch, serve, signIn, lateError, cleanContext, homeFiles, restoreHome, args, lanesFor, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runLanes, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
