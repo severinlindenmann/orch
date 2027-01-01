@@ -60,6 +60,7 @@ def test_an_unreachable_relay_keeps_its_last_answer_for_a_day(proj, two, monkeyp
 
 def test_a_refused_workspace_token_counts_no_old_answer(proj, two, monkeypatch):
     assert people.person_may(proj, MEMBER, "start")
+    assert people.person_may(proj, OWNER, "start")
 
     def refused(*_a, **_k):
         err = net.Refused("no")
@@ -70,7 +71,17 @@ def test_a_refused_workspace_token_counts_no_old_answer(proj, two, monkeypatch):
     _later()
     assert not people.person_may(proj, MEMBER, "start")
     monkeypatch.undo()
-    two.check_down = True  # an outage after the refusal: the answer from before it stays gone
+    two.check_down = True  # an outage after the refusal: the answers from before it stay gone, everybody's
+    _later()
+    assert not people.person_may(proj, MEMBER, "start")
+    assert not people.person_may(proj, OWNER, "start")
+
+
+def test_an_answer_about_another_workspace_counts_nothing(proj, two, monkeypatch):
+    assert people.person_may(proj, MEMBER, "start")
+    two.check_down = True
+    real = signin_relay._connected
+    monkeypatch.setattr(signin_relay, "_connected", lambda r: {**real(r), "workspace": "ws_other000001"})
     _later()
     assert not people.person_may(proj, MEMBER, "start")
 

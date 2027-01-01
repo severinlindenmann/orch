@@ -746,7 +746,7 @@ def _ask_right(root: Path, cfg: dict, pid: str) -> str | None:
         )
     except (Refused, OSError, TimeoutError) as e:
         if getattr(e, "status", None) in (401, 403):
-            _keep_right(root, cfg, pid, None)  # kept: a later outage never brings the old answer back
+            _forget_rights(root)  # so that a later outage brings no old answer back, for anybody
             return None  # this workspace's relay token no longer works
         return _last_right(root, cfg, pid)
     people = got.get("people") if isinstance(got, dict) else None
@@ -764,8 +764,10 @@ def _last_right(root: Path, cfg: dict, pid: str) -> str | None:
         rec = _read(_dir(root, create=False), RIGHTS_FILE).get(pid)
     except (Refused, OSError):
         return None
-    if not isinstance(rec, dict) or rec.get("url") != cfg["url"] or not isinstance(rec.get("at"), int):
-        return None  # never asked, or another relay said it
+    if not isinstance(rec, dict) or not isinstance(rec.get("at"), int):
+        return None  # never asked
+    if (rec.get("url"), rec.get("workspace")) != (cfg["url"], cfg["workspace"]):
+        return None  # said by another relay, or about another workspace there
     return rec.get("right") if _now() - rec["at"] < OFFLINE_MAX and rec.get("right") in RIGHTS else None
 
 
@@ -774,8 +776,19 @@ def _keep_right(root: Path, cfg: dict, pid: str, right: str | None) -> None:
         d = _dir(root, create=True)
         with orch_home._key_lock(d):
             kept = _read(d, RIGHTS_FILE)
-            kept[pid] = {"right": right, "at": _now(), "url": cfg["url"]}
+            kept[pid] = {"right": right, "at": _now(), "url": cfg["url"], "workspace": cfg["workspace"]}
             _write(d, RIGHTS_FILE, kept)
+
+
+def _forget_rights(root: Path) -> None:
+    """Every kept and asked right of this workspace goes. A file that cannot be removed stays as it was."""
+    here = str(Path(root))
+    for key in [k for k in list(_ASKED) if k[0] == here]:
+        _ASKED.pop(key, None)
+    with contextlib.suppress(Refused, OSError):
+        d = _dir(root, create=False)
+        with orch_home._key_lock(d):
+            (d / RIGHTS_FILE).unlink(missing_ok=True)
 
 
 # ---- the person's other workspaces (ORCH-4249) -------------------------------------------------------
