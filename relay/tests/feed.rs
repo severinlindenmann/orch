@@ -231,6 +231,91 @@ async fn one_row_reaches_every_device_of_the_person_in_store_order() {
     assert!(ids(&feed(&t, &late, "").await).is_empty());
 }
 
+/// ORCH-6634: a new person's first device read "Nothing waits for you" while questions stood open.
+#[tokio::test]
+async fn a_new_device_gets_the_questions_still_open_and_their_pictures_and_nothing_else_from_before(
+) {
+    let t = start().await;
+    let a = t.add_ws("Studio").await;
+    let fern = t.add_ws("Fernscout").await;
+    let first = device(&t, &[&a], "phone", None).await;
+    let (s, up) = t.call(&a, "POST", "/v1/blobs", None).await;
+    assert_eq!(s, 201, "{up}");
+    let blob = up["blob_id"].as_str().unwrap().to_string();
+    let with_picture = |mut m: Value| {
+        m["attachments"] = json!([{"kind": "file", "id": blob, "name": "lamp.jpg",
+            "size": up["size"], "sha256": up["sha256"]}]);
+        m
+    };
+    let (open, settled, later) = (with_picture(request(&a)), request(&a), request(&a));
+    let (foreign, old_path) = (request(&fern), request(&a));
+    for (w, m) in [
+        (&a, note(&a, 1)),
+        (&a, open.clone()),
+        (&a, settled.clone()),
+        (&a, later.clone()),
+        (&a, old_path.clone()),
+        (&fern, foreign),
+    ] {
+        let (s, v) = post(&t, w, &m).await;
+        assert_eq!(s, 201, "{v}");
+    }
+    let (s, v) = post(&t, &a, &owner_state(&a, &settled, "answered", 1)).await;
+    assert_eq!(s, 201, "{v}");
+    // read is not settled: it still waits
+    let (s, v) = post(&t, &a, &owner_state(&a, &later, "read", 1)).await;
+    assert_eq!(s, 201, "{v}");
+    {
+        // all of it an hour ago
+        let c = t.app.db.lock().unwrap();
+        c.execute("UPDATE messages SET stored_at=stored_at-3600", [])
+            .unwrap();
+        c.execute("UPDATE item_state SET at='2026-01-01T00:00:00Z'", [])
+            .unwrap();
+    }
+    // answered by the old path, which kept no item state: settled all the same
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE messages SET type='m2:message:answer', reply_to=?1 WHERE seq=(SELECT MIN(seq) FROM messages)",
+            [old_path["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let new = device(&t, &[&a], "phone", Some(7)).await;
+    let id = |m: &Value| m["id"].as_str().unwrap().to_string();
+    assert_eq!(ids(&feed(&t, &new, "").await), [id(&open), id(&later)]);
+    let page = feed(&t, &new, "?limit=1").await;
+    assert_eq!((ids(&page), &page["more"]), (vec![id(&open)], &json!(true)));
+    let path = format!("/v1/phone/blobs/{blob}");
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Phone", &new.id, &new.token), &path).await,
+        200,
+        "the picture of an open question"
+    );
+    // answered now: the question stays with its state, so a state never stands alone
+    let mut st = owner_state(&a, &open, "answered", 1);
+    st["state"]["at"] = orch_relay::util::fmt_time(orch_relay::util::now() + 5).into();
+    let (s, v) = post(&t, &a, &st).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(
+        ids(&feed(&t, &new, "").await),
+        [id(&open), id(&later), id(&st)]
+    );
+    // a device of another workspace's person sees none of it, nor the picture
+    let other = device(&t, &[&fern], "phone", None).await;
+    assert_eq!(ids(&feed(&t, &other, "").await).len(), 1);
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Phone", &other.id, &other.token), &path).await,
+        404
+    );
+    // the right to the workspace taken away: nothing, as for every row
+    t.set_rights(&t.person_of(&new.id), &[&fern.id]).await;
+    assert!(!ids(&feed(&t, &new, "").await).contains(&id(&later)));
+    drop(first);
+}
+
 #[tokio::test]
 async fn a_device_reads_only_its_own_feed() {
     let t = start().await;

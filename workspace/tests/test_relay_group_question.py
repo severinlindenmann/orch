@@ -68,7 +68,9 @@ def test_the_asked_workspace_sees_the_question_and_its_answer_goes_back(proj, ru
     assert a["to"] == FIN and a["reply_to"] == m["id"] and a["body"]["answer"] == "A bigger date field"
     t = tickets.load(proj, t["id"])
     assert t["status"] == "done" and any("Your answer went to Finance" in h["text"] for h in t["history"])
-    assert cg.view(proj)["joined"][0]["asks"] is None
+    [j] = cg.view(proj)["joined"]
+    own = [(x["shown"], x["text"]) for x in j["log"] if x.get("you")]
+    assert j["asks"] is None and own == [("You", "A bigger date field")], "our answer stands there once"
     run("relay", "inbox")
     assert len(sent(rel, type="answer")) == 1 and no_start == [], "sent once, and no helper starts"
 

@@ -380,7 +380,8 @@ def tell_refused(root: Path, st: dict, m: dict) -> None:
         "via": "helper",
         "update": {"kind": "note"},
     }
-    chat_groups._own_sent(j, chat_groups._send(root, j["host"], "text", body, j.get("ticket")))
+    msg = chat_groups._send(root, j["host"], "text", body, j.get("ticket"))
+    chat_groups._own_sent(j, msg, show=False)  # orch's own note, not something said here
 
 
 def note_answer_refused(root: Path, asked: dict, m: dict, why: str) -> None:
