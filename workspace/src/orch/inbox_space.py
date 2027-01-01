@@ -218,7 +218,10 @@ def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: boo
             raise Refused(f"{e['id']} is on {e['ticket'].get('key')} already.")
         if e.get("reason") not in inbox_drop.WAITING:
             raise Refused(f"{e['id']} is not waiting in the Inbox (it is in {inbox_sorted.where(e)}).")
-        if always and not (e.get("source") in RULE_SOURCES and e.get("from")):
+        if always and (
+            not (e.get("source") in RULE_SOURCES and e.get("from"))
+            or e.get("mail_to") == inbox_drop.UNREADABLE
+        ):
             raise Refused(f"There is no 'always' for the sender of {e['id']}. Leave out --always.")
     done = []
     for e in items:

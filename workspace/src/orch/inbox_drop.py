@@ -77,6 +77,7 @@ VIA = "inbox"
 WORDS_MAX = 2000  # one item's words in the note on the ticket
 _MID = re.compile(r"m_[a-z0-9]{16}")
 _BATCH = re.compile(r"b_[a-z0-9]{6,32}")
+UNREADABLE = "?"  # mail_to of a mail whose own address was given but cannot be read: it waits for a person
 # plain letters only: no look-alikes and nothing hidden (an international domain comes as xn--...)
 _ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}")
 
@@ -381,8 +382,10 @@ def drop(
     frm = " ".join(clean_untrusted(frm or ("you" if source == "computer" else source), 200).split())[:64]
     if (mail_to or mail_from) and source != "mail":
         raise Refused("Only a mail has addresses: --source mail.")
-    # an address that cannot be read is left out: the mail still arrives (nothing is lost)
+    # the mail still arrives with an address that cannot be read, but no rule takes it (UNREADABLE)
     mail = {k: a for k, v in (("mail_to", mail_to), ("mail_from", mail_from)) if (a := address(v))}
+    if mail_to.strip() and "mail_to" not in mail:
+        mail["mail_to"] = UNREADABLE
     # part of the id too: the Gatekeeper's verdict is kept by id and must never cover another address
     idf = "\x00".join([frm, *(f"{k}={a}" for k, a in mail.items())])
     if batch is not None and not _BATCH.fullmatch(batch):

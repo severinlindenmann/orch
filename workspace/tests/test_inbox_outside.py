@@ -120,11 +120,11 @@ def test_a_mail_keeps_the_address_it_came_to_and_its_sender(proj):
     assert (e["mail_to"], e["mail_from"]) == ("travel@me.example", "booking@trips.example")
 
 
-def test_a_mail_with_no_readable_address_still_arrives_without_one(proj):
+def test_a_mail_with_an_address_nobody_can_read_still_arrives(proj):
     r = inbox_drop.drop(
         proj, text="Mail: x", source="mail", frm="mail script", mail_to="not an address", by=ME
     )
-    assert "mail_to" not in _row(proj, r["items"][0]["id"])
+    assert _row(proj, r["items"][0]["id"])["mail_to"] == inbox_drop.UNREADABLE
 
 
 @pytest.mark.parametrize("bad", ["a\u200bb@me.example", "\u0430nna@me.example", "a b@me.example", "a@me"])

@@ -208,6 +208,18 @@ def test_an_old_rule_for_the_whole_script_leaves_mail_with_an_address_alone(proj
     assert "space" not in _row(proj, new) and _row(proj, bare)["space"]["id"] == marketing
 
 
+def test_mail_with_an_unreadable_address_falls_under_no_rule(proj, models, marketing):
+    inbox_space.set_rule(proj, "mail", "mail script", marketing, by=ME)
+    mid = _mail(proj, "a", frm="mail script", mail_to="\u0430nna@me.example")
+    inbox_space.run(proj)
+    assert "space" not in _row(proj, mid)
+    with pytest.raises(Refused, match="no 'always'"):
+        inbox_space.assign(proj, [mid], marketing, by=ME, always=True)
+    with pytest.raises(Refused, match="no mail address"):
+        inbox_space.rule_from(proj, mid, marketing, by=ME)
+    assert "space" not in _row(proj, mid)
+
+
 def test_an_address_rule_is_listed_and_dropped_with_the_cli(proj, run, marketing):
     inbox_space.set_rule(proj, "mail", "", marketing, to="a@me.example", by=ME)
     assert "mail to a@me.example -> Marketing" in run("inbox", "rules", "--by", ME)[1]
