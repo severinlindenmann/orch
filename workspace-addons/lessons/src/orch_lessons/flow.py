@@ -44,30 +44,52 @@ def rules_file(root: Path) -> Path:
     return root / "AGENTS.md"
 
 
-def clean_target(root: Path, target: str | None) -> str | None:
-    """`orch`, `rules`, or the path of a text file in this workspace, as it is stored on the lesson."""
+def clean_target(root: Path, target: str | None) -> tuple[str | None, str]:
+    """(where the lesson belongs, what to tell about it). `orch`, `rules`, or the path of a text file in this
+    workspace. Never refuses (ORCH-6998): a script, folder or skill name goes to its text file, and a place that
+    cannot be used is dropped, so the lesson is saved anyway."""
     t = (target or "").strip()
     if not t or t in ("orch", "rules"):
-        return t or None
-    top = root.resolve()
-    p = Path(t) if Path(t).is_absolute() else root / t
-    try:
-        rel = p.resolve().relative_to(top)
-    except (ValueError, OSError):
-        raise Refused(
-            f"{t} is not in this workspace. Name a file inside it, or leave --target out."
-        ) from None
-    if rel.suffix.lower() != ".md" or rel.parts[0] == ".orch":
-        raise Refused(
-            "--target is orch, rules, or a skill or readme file that ends in .md. "
-            "For a script, name the readme next to it."
+        return t or None, ""
+    typed = Path(t) if Path(t).is_absolute() else root / t
+    places = [typed, typed / "SKILL.md", typed / "README.md"]
+    with contextlib.suppress(OSError):
+        if typed.suffix.lower() != ".md" and typed.is_file():
+            places.append(typed.parent / "README.md")  # a script: the readme next to it
+    if Path(t).name == t:  # a bare skill name
+        places += [root / d / "skills" / t / "SKILL.md" for d in (".agents", ".claude")]
+    for p in places:
+        if name := _text_file(root, p):
+            return name, "" if p == typed else f"Filed under {name}."
+    if any(_orchs_skill(root, p) for p in places):
+        return None, (
+            "Saved without a place: orch writes that skill file itself, so a line added there would not last. "
+            "If orch is wrong, run it again with --target orch."
         )
-    if not (top / rel).is_file():
-        raise Refused(f"{t} does not exist. Name a file that is there, or leave --target out.")
+    return None, (
+        "Saved without a place: --target takes orch, rules, or a skill or readme file (.md) of this workspace."
+    )
+
+
+def _text_file(root: Path, p: Path) -> str | None:
+    """The name `p` is stored under, when it is a text file a lesson's line may go into."""
+    try:
+        path = p.resolve()
+        rel = path.relative_to(root.resolve())
+        if rel.suffix.lower() != ".md" or rel.parts[0].casefold() == ".orch" or not path.is_file():
+            return None
+    except (ValueError, OSError, RuntimeError):  # outside, unreadable name, a link in a circle
+        return None
     name = rel.as_posix()
-    if len(name) > 160 or re.search(r"[<>\x00-\x1f]", name):
-        raise Refused("That file name cannot be stored. Leave --target out.")
-    return name
+    return None if len(name) > 160 or re.search(r"[<>\x00-\x1f]", name) else name
+
+
+def _orchs_skill(root: Path, p: Path) -> bool:
+    try:
+        path = p.resolve()
+        return path.exists() and path.is_relative_to(root.resolve() / ".orch" / "harness" / "skills")
+    except (ValueError, OSError, RuntimeError):
+        return False
 
 
 def is_suggestion(row: dict) -> bool:
@@ -113,7 +135,12 @@ def use(root: Path, lid: str, by: str) -> tuple[dict, str]:
             if path.is_symlink() and not path.resolve().is_relative_to(root.resolve()):
                 raise Refused(f"{path.name} is a link out of this workspace; orch will not write there.")
         else:
-            path = root / clean_target(root, row["target"])
+            name = _text_file(root, root / row["target"])
+            if not name:
+                raise Refused(
+                    f"{row['target']} is not there any more. Add the line by hand, then delete it here."
+                )
+            path = root / name
         path = path.resolve()
         try:
             old = path.read_bytes().decode("utf-8") if path.exists() else ""
