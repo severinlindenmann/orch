@@ -1,9 +1,9 @@
-"""The live view on a Mac (ORCH-7003, control ORCH-7004): the browser itself sends pictures of one tab
-(Page.startScreencast).
+"""The live view's pictures and input (ORCH-7003, control ORCH-7004, Linux too since ORCH-7005): the browser itself
+sends pictures of one tab (Page.startScreencast).
 
-A Mac has no screen of the browser's own to show: its window stays minimised on the person's desktop. So the process
-that looks after the browser films a tab over the door's private connection and passes the pictures to the viewer, each
-as four bytes length and a JPEG; length 0 says that there is no page to show. Nothing a watcher sends reaches the
+The process that looks after the browser films a tab over the door's private connection and passes the pictures to the
+viewer, each as four bytes length and a JPEG; length 0 says that there is no page to show. The same on a Mac, where the
+window stays minimised, and on Linux, where it is on the browser's own screen. Nothing a watcher sends reaches the
 browser, and a watcher that sends anything is ended. A watcher only ever sees a helper's tab, never one the person
 opened in the window.
 
@@ -100,7 +100,7 @@ class _Film:
         self.tab, self.sid = tab, sid
         self.door.films[sid] = self._event
         await link.call("Page.enable", {}, sid)
-        # a minimised window draws nothing without these two (measured: no picture at all)
+        # a minimised window, or a tab behind another, draws nothing without these two (measured on a Mac)
         await link.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, sid)
         await link.call("Page.setWebLifecycleState", {"state": "active"}, sid)
         await link.call("Page.startScreencast", PICTURE, sid)

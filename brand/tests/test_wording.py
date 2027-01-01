@@ -88,7 +88,6 @@ STRING = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)
 SKIP_FILES = {
     "workspace/src/orch_ui/static/tokens.css",
     "workspace/src/orch_ui/static/icons.js",
-    "workspace/src/orch_ui/static/novnc.js",  # noVNC as it is, a library: it shows no words
 }
 
 

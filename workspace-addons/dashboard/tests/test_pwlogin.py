@@ -509,8 +509,6 @@ def shared_screen(monkeypatch):
         "shared": types.SimpleNamespace(Refused=Refused, home=lambda r: r, asks=lambda _f: {}),
     }
     monkeypatch.setattr(browseview, "_part", parts.get)
-    # the VNC view's bytes on a Mac too; who may see it is the same rule for both (test_screenview.py has the Mac's)
-    monkeypatch.setattr("orch_dashboard.screenview.filmed", lambda: False)
     yield fake
     for far in fake.views:
         far.close()
@@ -539,7 +537,7 @@ class ScreenView:
             while head := self.r.read(5):
                 kind, n = struct.unpack(">BI", head)
                 got = self.r.read(n)
-                self.said.append(json.loads(got) if kind else got)
+                self.said.append(json.loads(got) if kind == 1 else got)
         except (OSError, ValueError, AttributeError, struct.error):
             pass  # this test closed it
         self.over.set()
@@ -591,7 +589,7 @@ def test_a_sign_out_ends_the_shared_browsers_view_of_that_sign_in_only(live, sha
         assert late.status in (401, 403) and len(shared_screen.views) == 3
         time.sleep(1.5)  # it was asked again meanwhile
         assert not views[2].over.is_set()
-        shared_screen.views[2].sendall(b"picture")
+        shared_screen.views[2].sendall(len(b"picture").to_bytes(4, "big") + b"picture")
         end = time.monotonic() + 3
         while b"picture" not in views[2].said and time.monotonic() < end:
             time.sleep(0.02)

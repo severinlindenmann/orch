@@ -59,19 +59,16 @@
   const beside = document.getElementById('bview-beside');
   if (beside) { const v = UI.browserView({label: 'The helper’s browser', onStop: async () => ({ok: true}), onHide() {}}); beside.append(v.el); v.hello({generation: '0123456789abcdef'}); v.tabs(site); v.frame({jpeg: samplePicture('Find a partner'), w: 1280, h: 800, at: now()}); }
   // ORCH-4536: the whole shared browser, watch or control, on a stand-in connection and a drawn picture.
-  class RFB {
-    constructor(host, ch) { this.l = {}; ch.onmessage = () => { const c = document.createElement('canvas'); c.className = 'bview-canvas'; host.append(c); const i = new Image(); i.onload = () => { c.width = 1280; c.height = 800; c.getContext('2d').drawImage(i, 0, 0, 1280, 800); }; i.src = 'data:image/jpeg;base64,' + samplePicture('Sign in to the partner site'); this.l.connect(); }; }
-    addEventListener(type, fn) { this.l[type] = fn; }
-    sendKey() {} focus() {} disconnect() {}
-  }
+  const screenPicture = () => Uint8Array.from(atob(samplePicture('Sign in to the partner site')), c => c.charCodeAt(0));
   const screen = (id, state, mode) => {
     const host = document.getElementById(id);
     if (!host || !UI.screenView) return;
-    const v = UI.screenView({label: 'The shared browser', onHide() {}, load: async () => ({RFB}), connect: (m, _move, on) => {
+    const v = UI.screenView({label: 'The shared browser', onHide() {}, connect: (m, _move, on) => {
       setTimeout(() => {
         if (state === 'ended') { on.end({}); return; }
         if (state === 'connecting') return;
-        on.data(new Uint8Array(1)); on.control({epoch: 1, ...(m === 'control' ? {state: 'person', mine: true} : state)});
+        if (m === 'control') { on.page({tabs: [{id: 'a', site: 'partner.example', title: 'Sign in'}], front: 'a'}); on.page({shown: 'a'}); }
+        on.picture(screenPicture()); on.control({epoch: 1, ...(m === 'control' ? {state: 'person', mine: true} : state)});
         if (m === 'control') delete v.el.dataset.full;  // the gallery shows it in place, not over the page
       }, 0);
       return {send() {}, close() {}, act: async () => { setTimeout(() => on.end({why: ''}), 0); return {ok: true}; }};

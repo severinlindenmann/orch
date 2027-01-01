@@ -23,17 +23,6 @@ class Refused(Exception):
     pass
 
 
-@pytest.fixture(autouse=True)
-def _as_on_linux(monkeypatch):
-    """The VNC view; the Mac's rules have tests of their own below."""
-    monkeypatch.setattr(screenview, "filmed", lambda: False)
-
-
-@pytest.fixture
-def mac(monkeypatch):
-    monkeypatch.setattr(screenview, "filmed", lambda: True)
-
-
 @pytest.fixture
 def screen(monkeypatch):
     """What the browse add-on's own modules answer; .far is the browser's end of the newest view."""
@@ -41,7 +30,7 @@ def screen(monkeypatch):
         far=None, asked=[], opened=[], tickets=[], why="", state={"state": "helper", "epoch": 3}
     )
 
-    def connect(_root, control=None, gone=None, ticket=None):
+    def connect(_root, control=None, gone=None, ticket=""):
         fake.tickets.append(ticket)
         if fake.why:
             raise Refused(fake.why)
@@ -99,13 +88,17 @@ def say(port, view, n, data=b"", **kw):
     )[0]
 
 
-def test_a_view_carries_pictures_down_and_the_viewers_bytes_up_in_order(server, screen):  # noqa: F811
+def picture(screen, data):
+    screen.far.sendall(struct.pack(">I", len(data)) + data)
+
+
+def test_a_view_in_control_carries_pictures_down_and_input_up_in_order(server, screen):  # noqa: F811
     port = server()
-    v = View(port, new_pass(port))
+    v = View(port, new_pass(port, "control"))
     hello = v.part()
-    assert hello["mode"] == "watch" and screen.opened == [None]
+    assert hello["mode"] == "control"
     assert v.until("control")["state"] == "helper"
-    screen.far.sendall(b"picture")
+    picture(screen, b"picture")
     assert v.part() == b"picture"
     assert say(port, hello["stream"], 0, b"one") == 204 and say(port, hello["stream"], 1, b"two") == 204
     assert screen.far.recv(6, socket.MSG_WAITALL) == b"onetwo"
@@ -210,7 +203,7 @@ def test_a_refusal_comes_back_in_plain_words(server, screen):  # noqa: F811
 
 def test_two_inputs_at_the_same_time_end_the_view(server, screen):  # noqa: F811
     port = server()
-    v = View(port, new_pass(port))
+    v = View(port, new_pass(port, "control"))
     s = screenview._streams[v.part()["stream"]]
     with s.busy:
         assert say(port, s.id, 0, b"x") == 409
@@ -235,17 +228,15 @@ def test_the_list_names_it_only_while_it_can_be_shown(tmp_path, monkeypatch):
         assert screenview.state(tmp_path) is None
     (tmp_path / "state.json").write_text(json.dumps(st))
     monkeypatch.setattr(screenview.sys, "platform", "darwin")
-    # a Mac: shown, and the page offers no Control
-    monkeypatch.setattr(screenview, "filmed", lambda: True)
-    assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person", "pictures": True}
+    assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person"}
     monkeypatch.setattr(screenview.sys, "platform", "win32")
     assert screenview.state(tmp_path) is None
 
 
-# ------------------------------------------------------------------ a Mac (ORCH-7003, control ORCH-7004)
+# ------------------------------------------------------------------ pictures and input (ORCH-7003, ORCH-7004)
 
 
-def test_a_mac_watcher_says_nothing_to_the_browser(server, screen, mac):  # noqa: F811
+def test_a_watcher_says_nothing_to_the_browser(server, screen):  # noqa: F811
     port = server()
     v = View(port, new_pass(port))
     stream = v.part()["stream"]
@@ -256,7 +247,7 @@ def test_a_mac_watcher_says_nothing_to_the_browser(server, screen, mac):  # noqa
         screen.far.recv(1)  # not one byte went to the browser, and the view is still open
 
 
-def test_a_mac_view_in_control_passes_input_and_gives_back(server, screen, mac):  # noqa: F811
+def test_a_view_in_control_passes_input_and_gives_back(server, screen):  # noqa: F811
     port = server()
     v = View(port, new_pass(port, "control"))
     stream = v.part()["stream"]
@@ -271,14 +262,14 @@ def test_a_mac_view_in_control_passes_input_and_gives_back(server, screen, mac):
     assert v.part() == about  # kind 3: the bytes as the browser said them
 
 
-def test_a_helper_that_waits_is_named_in_its_tickets_view(server, screen, mac, monkeypatch):  # noqa: F811
+def test_a_helper_that_waits_is_named_in_its_tickets_view(server, screen, monkeypatch):  # noqa: F811
     monkeypatch.setattr(screenview, "_asks", lambda _r, t: "Please sign in" if t == "t_abc123" else "")
     port = server()
     v = View(port, new_pass(port))
     assert v.until("control")["asking"] == "Please sign in"
 
 
-def test_a_mac_view_sends_whole_pictures_however_they_arrive(server, screen, mac):  # noqa: F811
+def test_a_view_sends_whole_pictures_however_they_arrive(server, screen):  # noqa: F811
     port = server()
     v = View(port, new_pass(port))
     v.until("control")
@@ -289,7 +280,7 @@ def test_a_mac_view_sends_whole_pictures_however_they_arrive(server, screen, mac
     assert [v.part(), v.part(), v.part()] == [one, b"", two]
 
 
-def test_a_mac_view_ends_on_a_picture_that_is_too_large(server, screen, mac):  # noqa: F811
+def test_a_view_ends_on_a_picture_that_is_too_large(server, screen):  # noqa: F811
     port = server()
     v = View(port, new_pass(port))
     v.until("control")
@@ -297,7 +288,7 @@ def test_a_mac_view_ends_on_a_picture_that_is_too_large(server, screen, mac):  #
     assert v.until("end")
 
 
-def test_only_the_owner_watches_a_mac(server, screen, mac, monkeypatch):  # noqa: F811
+def test_only_the_owner_is_offered_a_view(server, screen, monkeypatch):  # noqa: F811
     port = server()
     given = new_pass(port)
     monkeypatch.setattr("orch_dashboard.server.Handler._other_person", lambda _s: True)
