@@ -37,8 +37,8 @@ The chat is the same in all three. They differ only in what brings you to the ne
 - **Counts**: "7 wait for you" everywhere; once you started going through, "5 left".
 - **Every chat has its own address** (`#PIL-21`, `#Shop-move`, `#helper`), the browser's Back works, and after going up
   from a ticket to its epic there is "Back to <ticket>".
-- **Nothing moves under your hands**: a row that changed keeps its place and says "Now working · …"; a heading counts the
-  rows under it; "1 new" or "Put in order" sorts the list when you press it.
+- **Nothing moves under your hands**: a row that changed keeps its place and says "Now working · …"; a heading counts
+  what is still so ("all answered" at the end); "1 new" or "Put in order" sorts the list when you press it.
 
 ## Only in E
 - First row of the list, always: "Your helper · 4 hold up work". Its chat is G's Home: the card in hand, "what should I

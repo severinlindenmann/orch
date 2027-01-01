@@ -658,9 +658,10 @@
       '</div>' + (isOpen && live ? '<div class="d-live"' + (big ? ' data-large' : '') + '>' + li + mini + '</div>' : li) + '</div></article>';
   }
   /* the result in the chat IS the review card: picture, title, one line, what you got, what is new; Later and Done stand on it */
-  const panelTab = (it) => { const t0 = panelTabs(it); if (!t0) return null; const tabs = ui.watch[it.id] && run(it) ? ['watch'].concat(t0) : t0; return tabs.includes(ui.tab[it.id]) ? ui.tab[it.id] : tabs[0]; };
+  const panelTab = (it) => { const t0 = panelTabs(it); if (!t0) return null; const tabs = ui.watch[it.id] && run(it) ? ['watch'].concat(t0) : t0; return tabs.includes(ui.tab[it.id]) ? ui.tab[it.id] : tabs[0] === 'result' && !it.results.length && it.tasks.length ? 'tasks' : tabs[0]; };
   const shownRight = (it, n) => !drawer() && panelTab(it) === 'result' && (ui.resn[it.id] || latest(it).n) === n;
   const hasCard = (it) => !!latest(it) && it.chat.some((m) => m.k === 'res' && !m.gone && m.n === latest(it).n);
+  const canDone = (it) => it.state !== 'work' && it.state !== 'done' && it.state !== 'ask' && !(it.state !== 'look' && asker(it));
   function resLine(it, m, o) {
     o = o || {};
     const r = it.results.find((x) => x.n === m.n);
@@ -670,7 +671,7 @@
     const nw = m.n > 1 ? r.parts.find((p) => p.fresh) : null;
     const fresh = nw ? '<p class="d-rc-new"><span class="badge active">New</span><span>' + esc(nw.head + (nw.rows ? ': ' + nw.rows[0][0] + ', ' + nw.rows[0][2] : '')) + '</span></p>' : '';
     const acts = o.card ? '' : (waits(it) && !it.later ? '<button type="button" class="btn ghost sm"' + act('later', it.id) + '>Later</button>' : '') +
-      (s !== 'work' && s !== 'done' ? '<button type="button" class="btn outline sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>' : '');
+      (canDone(it) ? '<button type="button" class="btn outline sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>' : '');
     const foot = '<footer class="d-rc-f">' + (right ? '<span class="meta d-rc-right">Shown at the right</span>' : '<button type="button" class="btn outline sm d-rc-open"' + act('show', it.id, m.n) + '>Open' + ic('chevron-right', 14) + '</button>') +
       '<span class="grow"></span>' + acts + '</footer>';
     const undo = m.w && s !== 'work' ? '<button type="button" class="btn ghost xs d-undo"' + act('undo', it.id, m.n) + '>' + ic('undo', 12) + 'Undo this change</button>' : '';
@@ -816,8 +817,8 @@
       (it.later && waits(it) ? '<span class="badge d-row-tag">Later</span>' : '') + '</button>';
   }
   function listPart(o) {
-    /* a heading counts the rows under it: a row that changed keeps its place and says "Now working" until the list is put in order */
-    const sec = (grp, name, st) => { const ids = ui.order.filter((id) => ui.grp[id] === grp && !ui.fresh.includes(id)); return ids.length ? '<h2 class="chat-hist-day d-sec" data-st="' + st + '" data-grp="' + grp + '"><span class="d-sec-w">' + mark(st) + name + '</span><span class="d-sec-n">' + ids.length + '</span></h2>' + ids.map((id) => row(id)).join('') : ''; };
+    /* a heading counts what is still so; a row that changed keeps its place, with its new words, until the list is put in order */
+    const sec = (grp, name, st) => { const ids = ui.order.filter((id) => ui.grp[id] === grp && !ui.fresh.includes(id)); return ids.length ? '<h2 class="chat-hist-day d-sec" data-st="' + st + '" data-grp="' + grp + '"><span class="d-sec-w">' + mark(st) + name + '</span><span class="d-sec-n">' + (ids.filter((id) => !moved(T[id])).length || (grp === 'ask' ? 'all answered' : grp === 'look' ? 'all seen' : '0')) + '</span></h2>' + ids.map((id) => row(id)).join('') : ''; };
     const quiet = ui.order.filter((id) => ui.grp[id] === 'quiet');
     const tops = []; quiet.forEach((id) => { let t = T[id]; while (t.parent) t = T[t.parent]; const name = T[id].parent || T[id].lead ? t.title : T[id].kind === 'chat' ? 'Chats without a ticket' : 'Tickets on their own'; let g = tops.find((x) => x[0] === name); if (!g) tops.push(g = [name, []]); g[1].push(id); });
     const nNew = ui.fresh.length; const nMoved = ALL.filter((id) => moved(T[id])).length;
@@ -886,7 +887,7 @@
     const foot = '<button type="button" class="btn outline sm"' + act('gwrite', it.id) + ' aria-expanded="' + writing + '">' + ic('comment', 14) + 'Write about this</button><button type="button" class="btn ghost sm"' + act('go', it.id) + '>Open' + ic('chevron-right', 14) + '</button><span class="grow"></span>' +
       (st === 'work' ? '<button type="button" class="btn ghost sm"' + act('stop', it.id) + '>' + ic('stop', 14) + 'Stop</button>' : '') +
       ((st === 'ask' || st === 'look' || st === 'problem') && !it.later ? '<button type="button" class="btn ghost sm"' + act('later', it.id) + '>Later</button>' : '') +
-      (st !== 'work' && st !== 'done' ? '<button type="button" class="btn ghost sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>' : '');
+      (canDone(it) ? '<button type="button" class="btn ghost sm"' + act('done', it.id) + '>' + ic('check', 14) + 'Done</button>' : '');
     return '<article class="card d-gcard" data-st="' + s.st + '" data-card="' + it.id + '"><header class="d-gcard-h"><span class="avatar chat-avatar d-kindpic" aria-hidden="true"><span class="ic-wrap">' + kindIcon(it) + '</span></span>' +
       '<div class="d-gcard-t"><h2 class="truncate">' + esc(it.title) + '</h2><span class="meta truncate">' + esc((up ? up.title + ' · ' : '') + (it.kind === 'space' ? 'Space' : it.key || 'Chat')) + '</span></div></header>' +
       stateLine(it, st === 'ask' && it.holds ? low1(it.holds).replace(/\.$/, '') : '') + '<div class="d-gcard-b">' + intro + since + '</div>' + askDock(it, { card: true }) +
