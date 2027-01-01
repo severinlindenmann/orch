@@ -205,6 +205,23 @@ def test_a_module_and_a_name_without_its_ending_count(proj):
         assert not config.agent_approved(proj, "mine", e), command
 
 
+def test_a_rewrite_that_keeps_size_and_times_is_asked_about_again(proj, script, monkeypatch):
+    # Windows: ctime is the creation time, and a rewrite in the same clock tick keeps the write time
+    e = entry()
+    config.approve_agent(proj, "mine", e)
+    assert config.agent_approved(proj, "mine", e)
+    kept, real = os.stat(script), os.stat
+
+    def same_stat(path, *a, **k):
+        st = real(path, *a, **k)
+        return kept if os.path.samestat(st, kept) else st
+
+    monkeypatch.setattr(os, "stat", same_stat)
+    old = script.read_bytes()
+    script.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
+    assert not config.agent_approved(proj, "mine", e)
+
+
 def test_an_earlier_yes_that_cannot_be_bound_to_the_script_is_none(proj, script, monkeypatch):
     e = entry()
     keep(before(proj, "mine", e))

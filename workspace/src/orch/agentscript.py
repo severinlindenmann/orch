@@ -8,7 +8,6 @@ of orch asks nobody again. Only the named files count, not what they load themse
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import os
@@ -106,12 +105,6 @@ def named(root: Path, command: str, relative: bool = False) -> list[str]:
     return out
 
 
-@functools.lru_cache(maxsize=64)
-def _hash(path: str, _stamp: tuple) -> str:
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
 def _content(path: str) -> str:
     """What stands at this path now, with what runs in its place when the name is only a part of a file's."""
     beside = [[x, _one(path + x)] for x in TRIED if os.path.isfile(path + x)]
@@ -125,9 +118,10 @@ def _sum(doc: list) -> str:
 
 
 def _one(path: str) -> str:
+    # read every time: size and times can stay the same over a rewrite (Windows: ctime is the creation time)
     try:
-        st = os.stat(path)
-        return _hash(path, (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
     except FileNotFoundError:
         return "missing"
     except OSError:
