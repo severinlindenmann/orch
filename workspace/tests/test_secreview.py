@@ -85,6 +85,8 @@ def entry(n=2, sha="h2", **kw):
         # an OK is carried over to, and the merge queue that asks
         "workspace/src/orch/secreview.py",
         "workspace/src/orch/releasekeeper.py",
+        "workspace/src/orch/releasedeploy.py",
+        "workspace/src/orch/releasehandover.py",
         "workspace/src/orch/seccall.py",
         "workspace/src/orch/secdelta.py",
         "workspace-addons/pull-requests/src/orch_pull_requests/runner.py",
