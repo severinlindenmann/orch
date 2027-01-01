@@ -647,8 +647,7 @@ def start(root: Path, tid: str) -> bool:
         return False
     from orch import brake, runs, seccall
 
-    # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice; the
-    # ticket says so
+    if brake.paused(root) is not None:  # R8.6: a pause stops the paid call too; the ticket says so
         res = {"at": tickets.now(), "state": "not checked", "why": "automation is paused"}
         with contextlib.suppress(Refused, OSError, ValueError):  # moved to Done, or on: nothing to say
             record(root, tid, {**res, "line": line(res)})
@@ -660,7 +659,8 @@ def start(root: Path, tid: str) -> bool:
     try:
         ticket = tickets.load(root, tid)
         if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S and not _fixed(ticket, lock):
-            # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice; the ticket says so
+            # one paid call per ticket per LOCK_S: a loop of moves to Review never spends twice;
+            # the ticket says so
             ch = ticket.get("challenge")
             if not isinstance(ch, dict) or ch.get("move") != _move(ticket):
                 why = "it went to Review again within 15 minutes"
