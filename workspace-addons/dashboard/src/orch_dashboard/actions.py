@@ -1045,8 +1045,9 @@ def _record_delete(a):
 ASK_WHEN_LINES, ASK_WHEN_LINE = 30, 200
 
 
-def _ask_when_set(a):
-    """What helpers may do > When helpers ask you (ORCH-4150): `orch config ask-when set -- <line>...`."""
+def _ask_when_set(a, name="ask-when"):
+    """What helpers may do > When helpers ask you (ORCH-4150): `orch config ask-when set -- <line>...`; What
+    finished work must show (ORCH-4329) is saved the same way: `orch config proof-list set -- <line>...`."""
     _only(a, ("lines",))
     lines = a.get("lines")
     if (
@@ -1055,13 +1056,13 @@ def _ask_when_set(a):
         or not all(isinstance(x, str) and 0 < len(x.strip()) <= ASK_WHEN_LINE for x in lines)
     ):
         raise BadRequest(f"Write 1 to {ASK_WHEN_LINES} lines, each under {ASK_WHEN_LINE} characters.")
-    return ["config", "ask-when", "set"], [], [" ".join(x.split()) for x in lines]
+    return ["config", name, "set"], [], [" ".join(x.split()) for x in lines]
 
 
-def _ask_when_reset(a):
+def _ask_when_reset(a, name="ask-when"):
     """Back to orch's default list; the workspace's own list is kept as a copy."""
     _only(a, ())
-    return ["config", "ask-when", "reset"], [], []
+    return ["config", name, "reset"], [], []
 
 
 COPY_MODES = ("off", "together", "always")
@@ -3310,6 +3311,8 @@ OPS = {
     "record.delete": _record_delete,
     "askwhen.set": _ask_when_set,
     "askwhen.reset": _ask_when_reset,
+    "prooflist.set": lambda a: _ask_when_set(a, "proof-list"),
+    "prooflist.reset": lambda a: _ask_when_reset(a, "proof-list"),
     "diag.set": _diag_set,
     "typing.set": _typing_set,
     "terminal-typing.set": _terminal_typing_set,
@@ -4359,6 +4362,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "setting.set",
             "askwhen.set",
             "askwhen.reset",
+            "prooflist.set",
+            "prooflist.reset",
             "copies.set",
             "copies.clean",
             "copies.remove_orphaned",

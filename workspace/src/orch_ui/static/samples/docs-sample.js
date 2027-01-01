@@ -511,6 +511,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A ticket with a draft, mockup or design always waits for you.",
+    "orch first checks that the ticket shows what its kind of work needs. What is missing goes back to the helper, at most twice.",
     "Each ticket of an epic has its own helper, one after the other. The epic waits for them and comes to Check by itself when the last one is finished."
    ],
    "related": [

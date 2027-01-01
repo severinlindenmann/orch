@@ -7,7 +7,7 @@ relay/tests/subs.rs)."""
 import json
 
 import pytest
-from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+from test_phone_proposal import PHONE, conn, failure_log  # noqa: F401  (the fixture)
 from test_relay_client import msg
 
 from orch import phone_view, relay, tickets
@@ -328,3 +328,33 @@ def test_relay_off_sends_nothing(proj, run):
         "agent:x",
     )
     assert relay.sync_closed(proj) == []
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "This item is expired already; a state never moves back.",
+        "The relay has a newer state of this item (rev 1). Send yours with a higher rev.",
+    ],
+)
+def test_a_card_the_relay_closed_already_is_no_failed_send(proj, run, conn, monkeypatch, why):  # noqa: F811
+    """ORCH-6992: a 409 says the card is settled on the relay: nothing is left to do and nothing failed."""
+    tid = _new_ticket(run)
+    _ask(run, tid)
+    assert run("answer", tid, "q1", "CSV", "--by", "human:me")[0] == 0
+    real = relay._post_message
+    tries = []
+
+    def closed_there(root, raw):
+        if "taken_back" not in json.loads(raw)["body"]:
+            return real(root, raw)
+        tries.append(1)
+        e = relay.Refused(why)
+        e.status = 409
+        raise e
+
+    monkeypatch.setattr(relay, "_post_message", closed_there)
+    assert len(relay.sync_closed(proj, now=1000.0)) == 1
+    assert relay.sync_closed(proj, now=1000.0 + relay.CLOSE_RETRY + 1) == []
+    assert len(tries) == 1
+    assert failure_log(proj) == []

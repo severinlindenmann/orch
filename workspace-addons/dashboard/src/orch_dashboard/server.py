@@ -119,6 +119,8 @@ SETTINGS_OPS = (
     "record.delete",  # ORCH-4795
     "askwhen.set",
     "askwhen.reset",
+    "prooflist.set",  # ORCH-4329
+    "prooflist.reset",
     "workflow.set",
     "reviewer.set",
     "reviewer.kinds",

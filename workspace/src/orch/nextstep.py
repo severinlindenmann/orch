@@ -751,6 +751,7 @@ HINTS = {
     "config set": "keep working: orch ticket list",
     "config changes": "change a rule on its own page or with its own command; keep working: orch ticket list",
     "config ask-when": "helpers read this list before they ask; keep working: orch ticket list",
+    "config proof-list": "orch checks finished work by this list; keep working: orch ticket list",
     "config propose": "a person accepts or edits it in Settings; keep working: orch ticket list",
     "config agent": "start it on a ticket: orch run start <ticket>",
     "run interrupt": 'send it a message to go on: orch run send <ticket> "<text>"',

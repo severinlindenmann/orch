@@ -452,6 +452,31 @@ def test_with_a_people_list_only_the_owner_allows(ws, ticket, monkeypatch):
     assert ask._by_owner(ws, raw, {**q, "answered_by": "human:pr_ben001"}) is False
 
 
+@pytest.mark.parametrize("right, allows", [("owner", True), ("member", False), (None, False)])
+def test_over_the_relay_only_an_owners_answer_allows(ws, ticket, monkeypatch, right, allows):
+    """ORCH-6982: a member's yes opens nothing."""
+    from orch import history, signin_relay
+
+    monkeypatch.setattr(history, "answer_proven", lambda *_a: True)
+    monkeypatch.setattr(signin_relay, "current_right", lambda *_a: right)
+    raw = {"id": ticket, "questions": []}
+    q = {"id": "q1", "person": True, "answered_by": "human:relay.rp_k3f9q2m1xa0b7c5d"}
+    assert ask._by_owner(ws, raw, q) is allows
+
+
+@pytest.mark.parametrize(
+    "person, allows", [({"owner": True}, True), ({"owner": False}, False), (None, False)]
+)
+def test_of_the_password_sign_ins_only_the_owners_answer_allows(ws, ticket, monkeypatch, person, allows):
+    from orch import history, signin
+
+    monkeypatch.setattr(history, "answer_proven", lambda *_a: True)
+    monkeypatch.setattr(signin, "person", lambda _r, pid: person if pid == "p_1a2b3c4d5e6f" else None)
+    raw = {"id": ticket, "questions": []}
+    q = {"id": "q1", "person": True, "answered_by": "human:pw.p_1a2b3c4d5e6f"}
+    assert ask._by_owner(ws, raw, q) is allows
+
+
 def test_the_switch_is_in_the_rules_log_and_the_rules_page(core, ws, capsys):
     run(capsys, "sites", "--workspace", "add", "*", "--by", "human:Anna")
     run(capsys, "sites", "--workspace", "add", "*", "--by", "human:Anna")  # was on: no second line

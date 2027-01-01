@@ -723,6 +723,8 @@ ACT_ARGS = {
     "setting.set": {"key": "workflow.decision_first", "value": "on"},
     "askwhen.set": {"lines": ["Money"]},
     "askwhen.reset": {},
+    "prooflist.set": {"lines": ["code: tests"]},
+    "prooflist.reset": {},
     "copies.set": {"mode": "off"},
     "workspace.set": {"field": "name", "text": "Demo"},
     "workspace.propose": {},
