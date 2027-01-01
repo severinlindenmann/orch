@@ -103,11 +103,13 @@ def run(args) -> int:
     if cmd == "add":
         _secrets(root, args.text)  # as typed too: a stored key holding < or > no longer matches once swapped
         _secrets(root, store.clean_text(args.text))
-        target = flow.clean_target(root, args.target)
+        target, place = flow.clean_target(root, args.target)
         row, added, data = store.add_loaded(
             root, args.text, _actor(args.by), _ticket(root, args.ticket), target
         )
         nxt = SAVED if added else f'Already saved as {row["id"]}: "{row["text"]}". Counted once more.'
+        if place and (row.get("target") == target if target else added):
+            nxt += f" {place}"
         flow.send_refusals(root)
         if flow.send_waiting(root, data["lessons"]) and row.get("target") == "orch":
             nxt += " Reported to the people who build orch."

@@ -67,7 +67,7 @@ Words only, no AI call; nothing here asks, waits for or refuses the person.
   tickets after the update (3 seconds each at most): the newest stays, the others go to the archive.
 - **Fits a ticket**: enough rare words shared with its title, description, note and tasks. Nothing fits → nothing is said.
 - **Target** (`target` in the front matter): `orch`; `rules` (`AGENTS.md`, else `CLAUDE.md`, of the workspace); or the
-  path of an existing `.md` file in the workspace, outside `.orch`. A target other than `orch` is a suggested change:
+  path of an existing `.md` file in the workspace, outside `.orch`. `--target` never refuses a lesson: a folder or bare\n  skill name means its `SKILL.md` or `README.md`, a script the `README.md` next to it; what still names no such file is\n  dropped and the lesson is saved without a place. The answer's `next` says which. A target other than `orch` is a suggested change:
   **Use it** adds `- <text>` at the end of the file's `## Lessons` part (made when missing) and archives the lesson.
 - **orch**: reported once per lesson (`sent` = the report, on the lesson) through `orch report problem` without ticket content, only where reports already go
   (the relay is connected, or `diag.report_tickets` is on). When sharing fails, the lesson keeps the saved report
