@@ -51,6 +51,7 @@ body.d7008s .d-chat .d-up:hover{color:var(--text);background:var(--surface-2)}
 body.d7008s .d-head-acts{display:flex;align-items:center;gap:var(--s1);flex:none}
 body.d7008s .d-head-open,body.d7008s .d-back,body.d7008s .d-ask-pics{display:none}
 body.d7008s .d-back.is-always{display:inline-flex;flex:none;border:1px solid var(--border)}
+body.d7008s .d-back-new{margin-left:var(--s1)}
 
 /* the lines */
 body.d7008s .d-took{display:flex;align-items:center;gap:var(--s1);flex-wrap:wrap;font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
@@ -99,7 +100,10 @@ body.d7008s .d-box .composer-foot{display:flex;align-items:center;gap:var(--s2)}
 
 /* ---------- the panel at the right: the one home of the result ---------- */
 body.d7008s .d-panel{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--border);background:var(--sidebar)}
-body.d7008s .d-panel-h{display:none}
+body.d7008s .d-panel-h{display:none;align-items:center;justify-content:space-between;gap:var(--s3);flex:none;padding:var(--s2) var(--s3) var(--s2) var(--s4);border-bottom:1px solid var(--border)}
+body.d7008s .d-panel-h h2{font-size:16px;line-height:22px;font-weight:600}
+body.d7008s .d-app[data-sheet=panel] .d-panel{position:absolute;top:0;right:0;bottom:0;z-index:21;width:min(calc(var(--s9) * 7),100%);background:var(--bg);box-shadow:var(--lift-shadow)}
+body.d7008s .d-scrim[data-for=panel]{display:none}
 body.d7008s .d-tabs{flex:none;flex-wrap:nowrap;gap:var(--s4);padding:var(--s1) var(--s4) 0;overflow-x:auto}
 body.d7008s .d-tabs button{cursor:pointer;white-space:nowrap}
 body.d7008s .d-tabs button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
@@ -134,7 +138,7 @@ body.d7008s .d-prow-s{grid-column:1/-1}
 body.d7008s .d-sub{display:grid;gap:var(--s2)}
 body.d7008s .d-sub-h{display:flex;align-items:center}
 body.d7008s .d-ptext{display:grid;gap:2px}
-body.d7008s .d-prev{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--bg)}
+body.d7008s .d-prev{display:grid;max-width:calc(var(--s9) * 8);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--bg)}
 body.d7008s .d-prev-bar{display:flex;align-items:center;gap:var(--s1);padding:var(--s1) var(--s2);background:var(--surface-2);border-bottom:1px solid var(--border)}
 body.d7008s .d-prev-bar>i{width:6px;height:6px;border-radius:50%;background:var(--border-strong)}
 body.d7008s .d-prev-bar>.meta{margin-left:var(--s2)}
@@ -179,6 +183,8 @@ body.d7008s .d-list-head{display:flex;align-items:center;justify-content:space-b
 body.d7008s .d-list-sum{display:flex;align-items:center;gap:var(--s1) var(--s3);flex-wrap:wrap;flex:none;padding:0 var(--s4) var(--s3);border-bottom:1px solid var(--border)}
 body.d7008s .d-sum-you{display:inline-flex;align-items:center;gap:var(--s2);color:var(--warning)}
 body.d7008s .d-newpill.btn{flex:none;border-color:var(--warning);color:var(--warning)}
+body.d7008s .d-list-body{position:relative;display:flex;flex-direction:column;flex:1;min-height:0}
+body.d7008s .d-list-body>.d-newpill{position:absolute;z-index:2;top:var(--s2);left:50%;transform:translateX(-50%);background:var(--surface);box-shadow:var(--lift-shadow)}
 body.d7008s .d-list-rows{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;padding:0 var(--s2) var(--s4)}
 body.d7008s .d-list.chat-page .d-sec{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);flex:none;margin:var(--s4) var(--s2) var(--s1);font-size:var(--fs-meta);line-height:var(--s4);font-weight:500;color:var(--text-muted)}
 body.d7008s .d-sec-n{font-variant-numeric:tabular-nums}
@@ -196,8 +202,8 @@ body.d7008s .d-fbar{display:flex;align-items:center;gap:var(--s2);grid-column:1/
 body.d7008s .d-fbar-turn{display:inline-flex;align-items:center;gap:var(--s2);flex:none;margin-right:var(--s2);white-space:nowrap;color:var(--text-muted)}
 body.d7008s .d-fbar-turn strong{color:var(--warning)}
 body.d7008s .d-fbar .btn{flex:none}
-body.d7008s .d-fbar .d-next{flex:0 1 auto}
-body.d7008s .d-fbar-work.btn{flex:0 1 auto;min-width:0;max-width:46%;gap:var(--s2)}
+body.d7008s .d-fbar .d-next{flex:0 0 auto}
+body.d7008s .d-fbar-work.btn{flex:0 1 auto;min-width:0;max-width:46%;gap:var(--s2);overflow:hidden}
 body.d7008s .d-fbar-work .spinner{flex:none;width:var(--s3);height:var(--s3)}
 body.d7008s .d-fbar-work>span:nth-child(2){flex:none}
 body.d7008s .d-fbar-live{color:var(--text-muted);font-size:var(--fs-meta)}
@@ -208,7 +214,8 @@ body.d7008s .d-all.d-list.chat-page{position:absolute;z-index:21;left:var(--s4);
 body.d7008s .d-chips{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
 body.d7008s .d-chips .btn{border:1px solid var(--border)}
 body.d7008s .d-grows{max-width:calc(var(--s9) * 9);margin-top:var(--s2);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--surface)}
-body.d7008s .d-gline{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+body.d7008s .d-gline,body.d7008s .d-kid{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+body.d7008s .d-kid{max-width:calc(var(--s9) * 7)}
 body.d7008s .d-gcard{display:grid;width:100%;border-color:var(--border-strong);overflow:visible}
 body.d7008s .d-gcard[data-st=you]{border-color:var(--warning)}
 body.d7008s .d-gcard-h{display:flex;align-items:center;gap:var(--s3);padding:var(--s3) var(--s4) var(--s2)}
@@ -233,20 +240,33 @@ body.d7008s .d-gnext{justify-content:flex-end}
   body.d7008s .dF,body.d7008s .dG{grid-template-columns:minmax(calc(var(--s9) * 7 + var(--s6)),1fr) clamp(calc(var(--s9) * 8),40%,calc(var(--s9) * 12))}
 }
 
-/* ---------- narrow and phone: one column; the panel is a full sheet over the chat ---------- */
-@media(max-width:900px){
-  body.d7008s .d-app,body.d7008s .dE,body.d7008s .dE[data-nopanel],body.d7008s .dF,body.d7008s .dG{grid-template-columns:minmax(0,1fr)}
-  body.d7008s .d-panel{display:none}
-  body.d7008s .d-app[data-sheet=panel] .d-panel{display:flex;position:absolute;inset:0;z-index:21;border-left:0;background:var(--bg)}
-  body.d7008s .d-panel-h{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);flex:none;padding:var(--s2) var(--s3) var(--s2) var(--s4);border-bottom:1px solid var(--border)}
-  body.d7008s .d-panel-h h2{font-size:16px;line-height:22px;font-weight:600}
-  body.d7008s .d-head-open,body.d7008s .d-ask-pics{display:inline-flex}
+/* ---------- when the panel does not fit beside a 480 chat it is a sheet: at the side, and over the whole chat on a phone ---------- */
+@media(max-width:1263px){
+  body.d7008s .dE,body.d7008s .dE[data-nopanel]{grid-template-columns:minmax(calc(var(--s9) * 3 + var(--s7)),calc(var(--s9) * 5)) minmax(0,1fr)}
+  body.d7008s .dE .d-panel{display:none}
+  body.d7008s .dE[data-sheet=panel] .d-panel,body.d7008s .dE[data-sheet=panel] .d-scrim{display:flex}
+  body.d7008s .dE .d-panel-h{display:flex}
+  body.d7008s .dE :is(.d-head-open,.d-ask-pics){display:inline-flex}
+}
+@media(max-width:1099px){
+  body.d7008s .dF,body.d7008s .dG{grid-template-columns:minmax(0,1fr)}
+  body.d7008s :is(.dF,.dG) .d-panel{display:none}
+  body.d7008s :is(.dF,.dG)[data-sheet=panel] :is(.d-panel,.d-scrim){display:flex}
+  body.d7008s :is(.dF,.dG) .d-panel-h{display:flex}
+  body.d7008s :is(.dF,.dG) :is(.d-head-open,.d-ask-pics){display:inline-flex}
+  body.d7008s .d-fbar-live{display:none}
+  body.d7008s .d-fbar .d-next{flex:0 1 auto}
+}
+@media(max-width:960px){
+  body.d7008s .dE,body.d7008s .dE[data-nopanel]{grid-template-columns:minmax(0,1fr)}
   body.d7008s .dE[data-view=list]>.d-chat,body.d7008s .dE[data-view=chat]>.d-list{display:none}
   body.d7008s .dE .d-list.chat-page{border-right:0}
   body.d7008s .dE .d-back{display:inline-flex;flex:none}
-  body.d7008s .d-all.d-list.chat-page{inset:0;width:auto;border:0;border-radius:0}
+  body.d7008s .d-fbar-work.btn{display:none}
 }
 @media(max-width:720px){
+  body.d7008s .d-app[data-sheet=panel] .d-panel{width:100%;border-left:0;box-shadow:none}
+  body.d7008s .d-all.d-list.chat-page{inset:0;width:auto;border:0;border-radius:0}
   body.d7008s main.page{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s2) - env(safe-area-inset-bottom))}
   body.d7008s #d7008s .btn,body.d7008s .d-chat .d-up,body.d7008s .d-tabs button,body.d7008s .d-list.chat-page .d-quiet{min-height:var(--touch)}
   body.d7008s #d7008s .btn.icon{min-width:var(--touch)}
@@ -266,9 +286,14 @@ body.d7008s .d-gnext{justify-content:flex-end}
   body.d7008s .d-ask{padding:var(--s2) var(--s3)}
   body.d7008s .d-strip{flex-wrap:wrap}
   body.d7008s .d-fbar{gap:var(--s1);padding:0 var(--s2) 0 var(--s3)}
-  body.d7008s .d-fbar-w,body.d7008s .d-fbar-live,body.d7008s .d-fbar-work.btn,body.d7008s .d-fbar-turn strong{display:none}
+  body.d7008s .d-fbar-w,body.d7008s .d-fbar-turn strong{display:none}
   body.d7008s .d-fbar-turn{margin-right:0}
-  body.d7008s .d-gcard-h,body.d7008s .d-gcard-f{padding-left:var(--s3);padding-right:var(--s3)}
+  body.d7008s .d-home .d-head{padding-bottom:var(--s2)}
+  body.d7008s .d-gcard-h{padding-left:var(--s3);padding-right:var(--s3)}
+  body.d7008s .d-gcard-f{gap:0;padding:0 var(--s1)}
+  body.d7008s #d7008s .d-gcard-f .btn{padding-left:var(--s2);padding-right:var(--s2)}
+  body.d7008s #d7008s .d-gcard-f .btn.outline{margin:0 var(--s1) 0 var(--s2)}
+  body.d7008s .d-gcard-f .btn .ic{display:none}
   body.d7008s .d-gcard>.d-state{padding:0 var(--s3)}
   body.d7008s .d-gcard-b{padding:var(--s2) var(--s3)}
   body.d7008s .d-gcard>.d-ask{margin:0 var(--s3) var(--s2)}

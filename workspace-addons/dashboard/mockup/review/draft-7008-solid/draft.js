@@ -13,6 +13,7 @@
   const LIVE_MS = 6000;   // one of the working helpers moves on
   const NEW_MS = 8000;    // after your first message another thing finishes
   const phone = () => window.matchMedia('(max-width:720px)').matches;
+  const drawer = () => window.matchMedia(DRAFT === 'e' ? '(max-width:1263px)' : '(max-width:1099px)').matches; // the panel does not fit beside the chat: it is a sheet
   const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ================= the demo data: 30 conversations ================= */
@@ -140,6 +141,7 @@
       { k: 'work', state: 'done', took: '14 min', steps: ['Asked three movers for a quote', 'Read the three quotes', 'Compared days and prices', 'Chose one'] },
       { k: 'h', text: 'The movers are compared: three quotes, and my pick is Blitz Move. The keys are still open: that helper is asking the landlord right now.' },
       { k: 'res', n: 1 },
+      { k: 'kid', id: 'p52' },
     ],
     files: [['Three movers compared', 'Table'], ['Quote Blitz Move', 'Letter'], ['Quote Keller Transport', 'Letter'], ['Quote Nord Cargo', 'Letter']],
     hist: [['Mon 08:15', 'You asked for it'], ['Mon 08:19', 'The lead made six tickets'], ['today 08:15', 'The lead finished Result 1']],
@@ -453,7 +455,7 @@
   /* a real end, never a locked one */
   function done(id) {
     const it = T[id]; it.back = it.state; it.state = 'done'; it.wasLater = it.later; it.later = false;
-    it.chat.push({ k: 'note', text: 'Done', doneNote: true }); hist(it, 'You said it is done');
+    it.chat.push({ k: 'note', text: 'Done · today ' + now(), doneNote: true }); hist(it, 'You said it is done');
     strip(id, 'Done', 'undone'); ui.bottom[id] = true; render();
   }
   function undone(id) { const it = T[id]; it.state = it.back || 'quiet'; it.later = it.wasLater; it.chat = it.chat.filter((m) => !m.doneNote); it.hist.pop(); ui.strip = null; render(); }
@@ -561,6 +563,8 @@
       if (m.k === 'res') return resLine(it, m);
       if (m.k === 'picked') return '<p class="d-note d-note--ok">' + ic('check', 14) + '<span>' + esc(m.text) + '</span>' + (m.fixed || !m.own ? '' : '<span aria-hidden="true">·</span><button type="button" class="btn ghost xs d-inline"' + act('unpick', m.own) + '>Change</button>') + '</p>';
       if (m.k === 'note') return '<p class="meta d-note">' + esc(m.text) + '</p>';
+      if (m.k === 'kid') { const k = T[m.id]; const s = stateOf(k); // a ticket inside shows as a line with the same light
+        return '<button type="button" class="d-trow d-kid"' + act('go', k.id) + '>' + mark(s.st) + '<span class="d-trow-t"><strong class="truncate">' + esc(k.title) + '</strong><span class="meta"' + (k.state === 'work' ? ' role="status" data-live="' + k.id + '"' : '') + '>' + esc(k.state === 'work' ? rowWhy(k) : stateWords(k)) + '</span></span>' + ic('chevron-right', 14) + '</button>'; }
       return '';
     }).join('');
     return out;
@@ -656,7 +660,7 @@
     const n = { tickets: kids(it).length, tasks: it.tasks.length, files: (it.files.length || it.results.length) };
     return '<aside class="d-panel" aria-label="' + esc(it.title) + ': result, tasks and files" data-panel="' + it.id + '"><header class="d-panel-h"><h2 class="truncate">' + esc(it.title) + '</h2><button type="button" class="btn ghost sm"' + act('closesheet') + '>' + ic('x', 14) + 'Close</button></header>' + pics +
       '<div class="tabs d-tabs" role="tablist" aria-label="About this ' + kindWord(it).toLowerCase() + '">' + tabs.map((t) => '<button type="button" role="tab" aria-selected="' + (t === tab) + '"' + act('tab', it.id, t) + '>' + TABW[t] + (n[t] ? '<sup>' + n[t] + '</sup>' : '') + '</button>').join('') + '</div>' +
-      '<div class="d-panel-b" role="tabpanel" data-scroll="panel-' + it.id + '-' + tab + '">' + body + '</div></aside>';
+      '<div class="d-panel-b" role="tabpanel" data-scroll="panel-' + it.id + '-' + tab + '">' + body + '</div></aside>' + (ui.sheet === 'panel' ? '<div class="d-scrim" data-for="panel"' + act('closesheet') + '></div>' : '');
   }
 
   /* ================= the list (E's left side, F's sheet): by turn, each row says why ================= */
@@ -673,11 +677,11 @@
     const nNew = ui.fresh.length;
     return '<div class="d-list-head"><' + o.h + ' class="chat-list-title">' + o.title + '</' + o.h + '>' + (o.close ? '<button type="button" class="btn ghost sm"' + act('closesheet') + '>' + ic('x', 14) + 'Close</button>' : '<button type="button" class="btn outline sm"' + act('newchat') + '>' + ic('plus', 14) + 'New chat</button>') + '</div>' +
       '<p class="d-list-sum"><span class="d-sum-you">' + mark('you') + '<strong data-count="wait">' + plural(count('wait'), 'waits', 'wait') + ' for you</strong></span><span class="meta">' + count('work') + ' working</span>' +
-      (nNew ? '<button type="button" class="btn outline sm d-newpill"' + act('takenew') + '>' + nNew + ' new</button>' : '') + '</p>' +
+      '</p><div class="d-list-body">' + (nNew ? '<button type="button" class="btn outline sm d-newpill"' + act('takenew') + '>' + ic('up', 14) + nNew + ' new</button>' : '') +
       '<nav class="d-list-rows" aria-label="All conversations" data-scroll="list">' +
       sec('ask', 'Stopped until you answer', 'you') + sec('look', 'Finished, have a look', 'you') + sec('work', 'Working', 'work') + sec('problem', 'Stopped by a problem', 'bad') +
       '<button type="button" class="d-quiet"' + act('quiet') + ' aria-expanded="' + ui.quietOpen + '">' + ic(ui.quietOpen ? 'chevron-down' : 'chevron-right', 14) + '<span>' + quiet.length + ' quiet</span></button>' +
-      (ui.quietOpen ? tops.map((g) => '<h2 class="chat-hist-day d-sec"><span>' + esc(g[0]) + '</span></h2>' + g[1].map((id) => row(id)).join('')).join('') : '') + '</nav>';
+      (ui.quietOpen ? tops.map((g) => '<h2 class="chat-hist-day d-sec"><span>' + esc(g[0]) + '</span></h2>' + g[1].map((id) => row(id)).join('')).join('') : '') + '</nav></div>';
   }
 
   /* ================= what leads to the next thing: the only part that differs ================= */
@@ -689,7 +693,7 @@
   function layoutE() {
     const it = T[ui.sel];
     return '<section class="d-app dE" data-view="' + ui.view + '"' + attrs(it) + '><aside class="chat-page d-list" aria-label="Chat">' + listPart({ h: 'h1', title: 'Chat' }) + '</aside>' +
-      chatPart(it, { h: 'h2', back: ['list', 'Chat'], next: () => nextBtn(ui.strip.next) }) + panel(it) + '</section>';
+      chatPart(it, { h: 'h2', back: ['list', 'Chat'], backNew: true, next: () => nextBtn(ui.strip.next) }) + panel(it) + '</section>';
   }
 
   /* F: the page leads. No list in sight: a slim bar under every page, and the whole list one click away. */
@@ -717,11 +721,12 @@
     ui.g.log.push({ k: 'h', text: say, rows: ids }); ui.bottom.main = true;
   }
   function gFind(low) {
-    const skip = ['show', 'that', 'with', 'page', 'what', 'about', 'please', 'give', 'open', 'ticket', 'have', 'from', 'your', 'this', 'does', 'where', 'the'];
+    const skip = ['show', 'that', 'with', 'what', 'about', 'please', 'give', 'open', 'ticket', 'have', 'from', 'your', 'this', 'does', 'where', 'the', 'most', 'working', 'work', 'wait', 'waits', 'quiet', 'done', 'stopped'];
     const words = low.split(/[^a-z0-9-]+/).filter((w) => w.length > 3 && !skip.includes(w));
+    const asks = /^(show|open|give|hand|bring|where|how is|what about)\b/.test(low);
     let best = null, score = 0;
-    ALL.forEach((id) => { const t = (T[id].title + ' ' + T[id].key).toLowerCase(); const n = words.filter((w) => t.includes(w)).length; if (n > score) { score = n; best = id; } });
-    return best;
+    ALL.forEach((id) => { const t = (T[id].title + ' ' + T[id].key).toLowerCase().split(/[^a-z0-9-]+/); const n = words.filter((w) => t.includes(w)).length; if (n > score) { score = n; best = id; } });
+    return score >= 2 || (score === 1 && (asks || words.length === 1)) ? best : null;
   }
   function gSend() {
     const text = (ui.text.main || '').trim(); if (!text) return;
@@ -842,12 +847,12 @@
       case 'go': go(id); break;
       case 'list': ui.view = 'list'; ui.strip = null; render('.d-row[aria-current]'); break;
       case 'home': ui.g.at = null; ui.sel = lastCard() || ui.sel; ui.sheet = null; ui.strip = null; render('#box-main'); break;
-      case 'show': ui.resn[id] = +arg; ui.tab[id] = 'result'; if (phone()) openSheet('panel', b); else render(); break;
+      case 'show': ui.resn[id] = +arg; ui.tab[id] = 'result'; if (drawer() && ui.sheet !== 'panel') openSheet('panel', b); else render(); break;
       case 'tab': ui.tab[id] = arg; render(); break;
       case 'sheet': if (arg === 'panel') { if (asker(T[id]) && b.classList.contains('d-ask-pics')) ui.tab[id] = ui.tab[id] || panelTabs(T[id])[0]; openSheet('panel', b); } else openSheet('all', b); break;
       case 'closesheet': closeSheet(); break;
       case 'fold': ui.fold[id + ':' + arg] = b.getAttribute('aria-expanded') !== 'true'; render(); break;
-      case 'watch': ui.watch[id] = !ui.watch[id]; ui.tab[id] = ui.watch[id] ? 'watch' : null; if (ui.watch[id] && phone()) openSheet('panel', b); else render(); break;
+      case 'watch': ui.watch[id] = !ui.watch[id]; ui.tab[id] = ui.watch[id] ? 'watch' : null; if (ui.watch[id] && drawer()) openSheet('panel', b); else render(); break;
       case 'stop': stop(id); break;
       case 'later': putLater(id); break;
       case 'unlater': unlater(id); break;
@@ -870,6 +875,7 @@
   root.addEventListener('keydown', (ev) => {
     const t = ev.target;
     if (ev.key === 'Escape' && ui.sheet) { ev.preventDefault(); return closeSheet(); }
+    if (t.getAttribute && t.getAttribute('role') === 'tab' && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) { const n = ev.key === 'ArrowRight' ? t.nextElementSibling : t.previousElementSibling; if (n) { ev.preventDefault(); n.focus(); n.click(); } return; }
     if (t.dataset && t.dataset.text && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit(t.dataset.text); }
   });
   root.addEventListener('submit', (ev) => { ev.preventDefault(); const f = ev.target.closest('[data-form]'); if (f) submit(f.dataset.form); });
@@ -885,7 +891,7 @@
     if (['asked', 'working', 'result2', 'done', 'new'].includes(s)) trip();
     if (['asked', 'working', 'result2', 'new'].includes(s)) send('trip', 'Is the night ferry cheaper?');
     if (s === 'working' || s === 'result2') { send('trip', 'Add a hotel near the port'); const w = run(T.trip); if (s === 'working') w.at = 2; else finishChange(T.trip, w); }
-    if (s === 'watch') { open('p52'); ui.watch.p52 = true; ui.tab.p52 = 'watch'; ui.fold['p52:1'] = true; }
+    if (s === 'watch') { open('p52'); ui.watch.p52 = true; ui.tab.p52 = 'watch'; ui.fold['p52:1'] = true; if (drawer()) ui.sheet = 'panel'; }
     if (s === 'epic') open('e40');
     if (s === 'answered') { if (DRAFT === 'g') pick('p44', 'a', 'p44', true); else { open('e40'); pick('p44', 'a', 'e40', true); } }
     if (s === 'space') open('shop');
@@ -903,5 +909,6 @@
   const stick = () => root.querySelectorAll('[data-log]').forEach((el) => { el.scrollTop = el.scrollHeight; });
   window.addEventListener('load', stick); if (document.fonts && document.fonts.ready) document.fonts.ready.then(stick);
   if (!frozen) setInterval(liveTick, LIVE_MS);
+  window.addEventListener('resize', () => { if (ui.sheet === 'panel' && !drawer()) { ui.sheet = null; render(); } });
   window.d7008s = { T, ALL, ui, count, queue }; // for the click-through script
 })();
