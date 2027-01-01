@@ -46,7 +46,7 @@ if(!state.round3Seeded){
  state.round3Seeded=true;persist();
 }
 let topicSegment='Open', currentWorkspace='pilatus', selectedWorkspace=localStorage.getItem('orch-last-workspace')||'pilatus';
-let navigationStack=[], viewer=null, newTopicDraft=false, pairingError='', storyTimers=[], storyActive=false;
+let navigationStack=[], viewer=null, newTopicDraft=false, storyTimers=[], storyActive=false;
 const baseRender=render, baseChat=renderChat, baseBubble=bubble, baseAnswer=answerHTML, baseReview=review, baseContext=openContext, baseSend=sendMessage;
 const workspaces=()=>Object.keys(state.workspaces);
 const statusFor=c=>waiting(c)?'Needs your OK':state.topics[c]?.status||'Working';
@@ -160,7 +160,7 @@ function ntReviewSwitch(){return `<button class="setting-row" data-action="nt-hu
 function ntClock(){return String(Math.floor(ntSecs/60)).padStart(2,'0')+':'+String(ntSecs%60).padStart(2,'0');}
 /* New topic, hands busy (phone E): workspace tiles, one huge mic, Photo / Camera, "Type instead"; recording state with big Send / Cancel.
    Recording keeps going with the phone locked; while a call or Siri has the mic the line reads "● Paused" and the clock holds (ORCH-1823). */
-function newChat(w=selectedWorkspace,mode='home'){if(!newTopicDraft)ntHumanReview=true;selectedWorkspace=state.workspaces[w]?w:workspaces()[0];if(!selectedWorkspace){pair();return;}chat=selectedWorkspace;newTopicDraft=true;clearInterval(ntTimer);
+function newChat(w=selectedWorkspace,mode='home'){if(!newTopicDraft)ntHumanReview=true;selectedWorkspace=state.workspaces[w]?w:workspaces()[0];if(!selectedWorkspace){toast?.('Your relay admin gives you workspaces.');return;}chat=selectedWorkspace;newTopicDraft=true;clearInterval(ntTimer);
  const all=workspaces(),last=localStorage.getItem('orch-last-workspace'),order=[...(all.includes(last)?[last]:[]),...all.filter(c=>c!==last)];let shown=order.slice(0,3);if(!shown.includes(selectedWorkspace))shown[shown.length-1]=selectedWorkspace;
  const nm=esc(names[selectedWorkspace]);
  if(mode==='type'){sheet('New topic',`<div class="destination-row"><span>To:</span>${actionButton('workspace-picker',nm+' ▾','','destination-button')}</div>${ntReviewSwitch()}<footer class="composer" id="composer"></footer><p class="sheet-note">Start something with ${nm}.</p>`);renderComposer();requestAnimationFrame(()=>$('#message-input')?.focus());return;}
@@ -184,24 +184,20 @@ sendMessage=function(type,text='',extra={}){
  return baseSend(type,text,extra);
 };
 
-// Invitation URLs preserve the existing contract; code entry supplies the local demo relay.
-function renderStart(){screen='start';contentRoot().innerHTML=`<div class="onboarding"><img class="quiet-logo" src="logo.svg" alt="orch"><h1>Let's get connected.</h1><p>Bring your workspaces along with an invitation.</p>${actionButton('scan-invite','Scan QR code','','wide-btn primary')}${actionButton('paste-invite','Paste link')}<p class="sheet-note">Ask the person who set up orch for you to send an invitation.</p><details><summary>If you are the admin</summary><ol class="sheet-note"><li>Open the relay admin page on your private network.</li><li>Choose Add phone and pick the workspaces for this phone.</li><li>Scan the QR code it shows, or send the link to this phone and paste it here.</li></ol></details>${actionButton('found-invite','Try a demo <small>(debug builds only)</small>','','wide-btn')}</div>`;}
+// ORCH-6954: one way in: the relay's address, then the relay's own page (name, password, code). No QR code, no link.
+function renderStart(){screen='start';contentRoot().innerHTML=`<div class="onboarding"><img class="quiet-logo" src="logo.svg" alt="orch"><h1>Let's get connected.</h1><p>Sign in with your relay account.</p><label>Relay address<input id="relay-address" class="caption-input" placeholder="relay.example.com" autocomplete="off" inputmode="url"></label><p id="pair-error" class="error-line" role="alert"></p>${actionButton('sign-in','Sign in','','wide-btn primary')}<p class="sheet-note">No account yet? Ask your relay admin to add you.</p></div>`;}
 // Same words as MuteRules.endText: "8:00", "tomorrow 8:00", "Sunday 8:00", "1 Dec 8:00".
 function muteEnd(iso){const e=new Date(iso),d0=new Date();d0.setHours(0,0,0,0);const d1=new Date(e);d1.setHours(0,0,0,0);const days=Math.round((d1-d0)/864e5),t=e.getHours()+':'+String(e.getMinutes()).padStart(2,'0');return days<=0?t:days===1?'tomorrow '+t:days<7?e.toLocaleDateString('en-US',{weekday:'long'})+' '+t:e.getDate()+' '+e.toLocaleDateString('en-US',{month:'short'})+' '+t;}
-function pair(){newTopicDraft=false;sheet('Add workspace',`${actionButton('scan-invite','Scan QR code','','wide-btn primary')}${actionButton('paste-invite','Paste link')}<p class="sheet-note">Ask the person who set up orch for you to send an invitation.</p><details><summary>If you are the admin</summary><ol class="sheet-note"><li>Open the relay admin page on your private network.</li><li>Choose Add phone and pick the workspaces for this phone.</li><li>Scan the QR code it shows, or send the link to this phone and paste it here.</li></ol></details>`);}
-function scanInvite(){sheet('Scan invitation QR code',`<div class="viewfinder"><div class="qr-art">▦</div><div class="scan-line"></div></div><p class="sheet-note">Point your camera at the invitation.</p>${actionButton('found-invite','Use sample invitation','','wide-btn primary')}<p class="sheet-note">If orch can't use the camera: Open Settings to allow it, or paste the link instead.</p>${actionButton('paste-invite','Paste link')}`,true);}
-function pasteInvite(manual=false){sheet(manual?'Enter invitation code':'Paste link',`<label>${manual?'Invitation code':'Invitation link'}<input id="invitation" class="caption-input" placeholder="${manual?'pc_…':'orch://pair?…'}" autocomplete="off"></label><p id="invitation-error" class="error-line" role="alert"></p>${actionButton(manual?'validate-code':'validate-invite','Continue','','wide-btn primary')}`);}
-function foundInvite(){if(pairingError==='other'){otherServerInvite();return;}sheet('Add this workspace?',`<h2>Add this workspace?</h2><p class="sheet-note">You were invited to add it to this phone.</p><details><summary>Connection details</summary><p class="sheet-note">relay.orch.local</p></details><input type="hidden" id="workspace-name" value="Rigi Shop"><p id="pair-error" class="error-line" role="alert"></p>${actionButton('connect-phone','Add','','wide-btn primary')}${actionButton('different-link','Use a different link')}`);}
-// ORCH-2127: an invitation for another server opened on a paired phone is shown, never sent.
-function otherServerInvite(){sheet('Add workspace',`<h2>This invitation is for another server</h2><p class="sheet-note">It was not used, and this phone stays connected as it is. Ask for an invitation from the orch this phone already uses.</p><details><summary>Connection details</summary><p class="sheet-note">Invitation: relay.other.example</p><p class="sheet-note">This phone: relay.orch.local</p></details>${actionButton('different-link','Use a different link','','wide-btn primary')}`);}
-async function connectPhone(){const epoch=reviewEpoch;
- if(pairingError||!online()){$('#pair-error').textContent=pairingError==='expired'?'This invitation has expired or was already used. Ask the person who invited you for a new one.':"Can't reach the server. Check your connection, then tap Connect this phone again.";if(pairingError==='expired')$('[data-action="connect-phone"]').outerHTML=actionButton('different-link','Use a new invitation','','wide-btn primary');return;}
- const name=$('#workspace-name').value.trim()||'Studio';$('[data-action="connect-phone"]').textContent='Connecting this phone…';await delay(800);if(epoch!==reviewEpoch)return;
- state.signedOut=false;const id='workspace-'+uid();state.workspaces[id]={name};state.messages[id]=[];names[id]=name;persist();
+function signInRelay(){const address=$('#relay-address').value.trim();
+ if(!/^(https:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?\/?$/i.test(address)){$('#pair-error').textContent='That address does not look right. It looks like relay.example.com.';return;}
+ if(!online()){$('#pair-error').textContent="Can't reach the server. Check the address and your connection.";return;}
+ sheet('relay.orch.local',`<p class="sheet-note">The relay's own page opens in the system's sign-in window.</p><label>Name<input class="caption-input" value="Anna"></label><label>Password<input class="caption-input" type="password" value="mockup"></label><label>Code from your authenticator app<input class="caption-input" inputmode="numeric" placeholder="123 456"></label>${actionButton('signed-in','Sign in','','wide-btn primary')}`);
+}
+function signedIn(){state.signedOut=false;persist();
  sheet("You're connected.",`<div class="pair-success">✓</div><h2>You're connected.</h2><p class="sheet-note">${workspaces().length} workspaces are ready.</p><div class="setting-block"><h3>Know when you're needed.</h3><p class="sheet-note">Get notified when your work needs an answer.</p><p>${workspaces().map(c=>esc(names[c])).join(' · ')}</p></div>${actionButton('allow-notifications','Allow notifications','','wide-btn primary')}${actionButton('finish-pair','Not now')}`);
 }
 renderSettings=function(){
- contentRoot().innerHTML=nav('Settings','chats')+`<div class="scroll settings-body"><h3>Your workspaces · ${workspaces().length}</h3><div class="setting-block"><div class="setting-row"><span>Connection</span><span>${phase?'● Checking…':online()? '● Connected':"● Can't reach the server"}</span></div>${workspaces().map(c=>actionButton('manage-workspace',`<span>${esc(names[c])}<small>${presenceHTML(c)}</small></span><span>›</span>`,c,'setting-row')).join('')}${actionButton('pair','Add workspace +','','setting-row')}</div><h3>Notifications</h3><div class="setting-block">${actionButton('notify-toggle',`<span>Mute all<small>${state.settings.notify?'You get a notification for questions and finished work.':'Muted until you unmute'}</small></span><span class="ios-toggle ${state.settings.notify?'':'on'}"></span>`,'','setting-row')}</div><h3>Preferences</h3><div class="setting-block">${actionButton('global-voice','<span>Voice</span><span>›</span>','','setting-row')}${actionButton('accepted-only-toggle',`<span>Accepted workspaces only<small>Messages from a workspace you have not accepted are not shown</small></span><span class="ios-toggle ${state.settings.acceptedOnly?'on':''}"></span>`,'','setting-row')}</div>${actionButton('signout','Sign out','','wide-btn danger')}<p class="settings-footer"><img src="logo.svg" alt=""> orch for iOS 3.0</p></div>`;
+ contentRoot().innerHTML=nav('Settings','chats')+`<div class="scroll settings-body"><h3>Your workspaces · ${workspaces().length}</h3><div class="setting-block"><div class="setting-row"><span>Connection</span><span>${phase?'● Checking…':online()? '● Connected':"● Can't reach the server"}</span></div>${workspaces().map(c=>actionButton('manage-workspace',`<span>${esc(names[c])}<small>${presenceHTML(c)}</small></span><span>›</span>`,c,'setting-row')).join('')}</div><h3>Notifications</h3><div class="setting-block">${actionButton('notify-toggle',`<span>Mute all<small>${state.settings.notify?'You get a notification for questions and finished work.':'Muted until you unmute'}</small></span><span class="ios-toggle ${state.settings.notify?'':'on'}"></span>`,'','setting-row')}</div><h3>Preferences</h3><div class="setting-block">${actionButton('global-voice','<span>Voice</span><span>›</span>','','setting-row')}${actionButton('accepted-only-toggle',`<span>Accepted workspaces only<small>Messages from a workspace you have not accepted are not shown</small></span><span class="ios-toggle ${state.settings.acceptedOnly?'on':''}"></span>`,'','setting-row')}</div>${actionButton('signout','Sign out','','wide-btn danger')}<p class="settings-footer"><img src="logo.svg" alt=""> orch for iOS 3.0</p></div>`;
 };
 renderInfo=function(){
  const ms=state.messages[chat]||[],ids=tab==='Artifacts'?ms.filter(m=>m.type==='artifact').map(m=>m.artifact):tab==='Files'?ms.filter(m=>m.type==='file').map(m=>m.text.endsWith('.pdf')?'pdf':'file'):ms.filter(m=>m.type==='link').map(()=> 'url');
@@ -210,7 +206,7 @@ renderInfo=function(){
 openContext=function(id){baseContext(id);const m=findMessage(id)?.m;if(!m)return;$('.context-menu').insertAdjacentHTML('beforeend',`${['Forward','Pin','Select','Delete','Info'].map(a=>actionButton('message-'+a.toLowerCase(),a,id,'')).join('')}${m.mine&&m.type==='voice'?actionButton('voice-menu','Correct language / Edit',id,''):''}`);$('.sheet').style.maxHeight=($('#overlay').clientHeight-parseFloat($('.sheet').style.top||0)-12)+'px';};
 function voiceMenu(id){sheet('Voice note',`${actionButton('language','Correct language',id)}${actionButton('edit','Edit transcript',id)}${actionButton('message-info','Info',id)}`);}
 const reviewGroups=[
- ['Start',[['start','Onboarding'],['pair-found','Invitation ready'],['empty','No workspaces'],['loading','Loading & retry']]],
+ ['Start',[['start','Onboarding'],['signed-in',"You're connected"],['empty','No workspaces'],['loading','Loading & retry']]],
  ['Chats',[['chats','Workspaces'],['search-demo','Search messages']]],
  ['Workspace topics',[['pilatus','Pilatus · Status groups'],['done-topics','Done / Stopped / Failed']]],
  ['Topic chat',[['ticket','Board summary'],['general','General chat'],['checklist-demo','Task checklist']]],
@@ -219,7 +215,6 @@ const reviewGroups=[
  ['Voice',[['rigi-voice','My voice note'],['record','Hold to record'],['locked','Hands-free'],['voice-errors','Capture errors'],['voice-failed','Audio not available']]],
  ['Media',[['attach','Attachments'],['camera','Camera & scan'],['preview','Photo caption'],['files','Documents'],['attach-nocam','No camera'],['location','Location'],['location-off','Location off']]],
  ['New topic',[['new-chat-demo','Choose & compose']]],
- ['Add workspace',[['pair-demo','QR / invitation link'],['pair-errors','Pairing errors']]],
  ['Settings',[['settings','Connection & workspaces'],['voice-settings-demo','Voice defaults'],['signed-out','Signed out · 401']]],
  ['Offline',[['offline','Durable outbox'],['computer-off-demo','Computer asleep']]],
  ['Push',[['push','Question / result / failure / stopped / text']]]
@@ -231,8 +226,8 @@ review=function(key){
  if(key==='chats'){query='';filter='All';navigate('chats');}
  else if(questionTargets[key]){const [c,id]=questionTargets[key];navigate(c);jumpTo(id);}
  else if(key==='start')navigate('start');
- else if(key==='pair-found')foundInvite();
- else if(key==='empty'){navigate('chats');$('#chat-list').innerHTML='<div class="empty"><img src="logo.svg" class="quiet-logo" alt=""><h3>No workspaces</h3><p>Pair a workspace to bring your work here.</p>'+actionButton('pair','Pair a workspace')+'</div>';$('.waiting-strip')?.remove();}
+ else if(key==='signed-in')signedIn();
+ else if(key==='empty'){navigate('chats');$('#chat-list').innerHTML='<div class="empty"><img src="logo.svg" class="quiet-logo" alt=""><h3>No workspaces</h3><p>Your relay admin gives you workspaces. They show up here by themselves.</p></div>';$('.waiting-strip')?.remove();}
  else if(key==='loading'){navigate('chats');$('#chat-list').innerHTML='<div class="skeleton"></div><div class="skeleton"></div><p class="error-line">⚠︎ Could not load your chats.</p>'+actionButton('retry-list','Try again');}
  else if(key==='search-demo'){navigate('chats');$('#search').value=query='summary';$('#chat-list').innerHTML=listRows();}
  else if(key==='done-topics'){topicSegment='Done';navigate('pilatus');}
@@ -247,8 +242,6 @@ review=function(key){
  else if(key==='stale-demo-view'){state.answers.t4={value:'In the total',stale:true};navigate('ticket');jumpTo('t4');}
  else if(key==='voice-errors')showVoiceErrors();
  else if(key==='new-chat-demo')newChat();
- else if(key==='pair-demo')pair();
- else if(key==='pair-errors'){pair();$('#pair-debug').hidden=false;}
  else if(key==='voice-settings-demo'){navigate('settings');scope='global';navigate('voice-settings');}
  else if(key==='signed-out'){navigate('start');toast('This phone was signed out. Open the invitation you were sent to connect again.');}
  else if(key==='settings')navigate('settings');
@@ -306,17 +299,10 @@ document.addEventListener('click',async e=>{
  case 'message-pin':state.pinned ||= {};state.pinned[chat]=v;persist();closeModal(true);$('.progress-pin')?.insertAdjacentHTML('afterend',actionButton('quote','⌖ '+esc(findMessage(v).m.text||'Voice memo'),v,'progress-pin'));break;
  case 'message-forward':menuMessage=v;sheet('Forward to topic',Object.keys(parent).filter(c=>state.workspaces[parent[c]]).map(c=>actionButton('forward-to',esc(topicTitle(c)),c)).join(''));break;
  case 'forward-to':{const m=findMessage(menuMessage)?.m;if(m){navigate(v);sendMessage(m.type,m.text,{clip:m.clip,lang:m.lang,transcript:m.transcript,artifact:m.artifact,pins:m.pins});}break;}
- case 'pair':pair();break;
- case 'different-link':if(screen==='start')closeModal(true);else pair();break;
  case 'voice-menu':sheet('Voice replies',`<div class="setting-block">${['Auto (long answers)','Always','Never'].map(o=>actionButton('set-voice',`<span>${o}</span><span>${state.settings.voice===o?'✓':''}</span>`,o,'setting-row')).join('')}</div>`);break;
  case 'set-voice':state.settings.voice=v;persist();closeModal(true);renderVoiceSettings();break;
- case 'scan-invite':scanInvite();break;
- case 'paste-invite':pasteInvite();break;
- case 'manual-invite':pasteInvite(true);break;
- case 'found-invite':foundInvite();break;
- case 'validate-code':case 'validate-invite':{const input=$('#invitation').value.trim();let valid=false;if(a==='validate-code')valid=/^pc_[A-Za-z0-9_-]{22}$/.test(input);else try{const u=new URL(input);valid=u.protocol==='orch:'&&u.hostname==='pair'&&/^https?:/.test(u.searchParams.get('relay')||'')&&/^pc_[A-Za-z0-9_-]{22}$/.test(u.searchParams.get('code')||'');}catch{}if(valid)foundInvite();else $('#invitation-error').textContent=!input?'Paste the link you were sent first. It starts with orch://.':'That link does not look right. Check you copied the whole link, or ask the person who invited you for a new one.';break;}
- case 'connect-phone':connectPhone();break;
- case 'stage-pair-error':pairingError=v;foundInvite();break;
+ case 'sign-in':signInRelay();break;
+ case 'signed-in':signedIn();break;
  case 'allow-notifications':state.settings.notify=true;query='';filter='All';persist();navigate('chats');toast('Notifications allowed');break;
  case 'finish-pair':query='';filter='All';navigate('chats');break;
  case 'notify-toggle':state.settings.notify=!state.settings.notify;persist();renderSettings();break;

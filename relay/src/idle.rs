@@ -1,5 +1,5 @@
 //! ORCH-2798 (owner, 2 Dec): devices and workspaces come and go. A phone or browser with no contact for
-//! `phone_days` (default 7) is removed and must be paired again; a workspace with no contact for
+//! `phone_days` (default 7) is removed and must sign in again; a workspace with no contact for
 //! `workspace_days` (default 30) is unlinked and must be linked again (relay admin > New token). Both limits
 //! are relay settings. A warning comes first: a few days before, the device gets a push (phones), its
 //! workspaces get a refresh-hint so their dashboards and `orch relay status` show it, and the relay admin shows
@@ -326,7 +326,7 @@ pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
                 "in the relay admin".into()
             };
             format!(
-                "The {w} \"{name}\" ({pid}) was removed {how}, so nothing is kept for it. Pair it again with a new code (relay admin > Phones), then run `orch relay refresh`."
+                "The {w} \"{name}\" ({pid}) was removed {how}, so nothing is kept for it. Its person signs in again in the orch app, then run `orch relay refresh`."
             )
         }
         None => format!(
@@ -343,7 +343,6 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     store::forget_phone_mutes(c, pid);
     crate::news::forget(c, pid)?;
     c.execute("DELETE FROM phone_mutes WHERE phone=?1", [pid])?;
-    c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [pid])?;
     c.execute("DELETE FROM phone_drops WHERE phone=?1", [pid])?;
     // its id is never used again: what it said it reads, its retry ids and its read marks would stay for good
     crate::msgv2::clear_caps(c, pid)?;
@@ -565,7 +564,7 @@ fn sweep_with(c: &Connection, key: &Key, at: i64, l: Limits) -> rusqlite::Result
                 let u = until(base, Some(at), plim, at);
                 if let Some(tok) = apns {
                     let body = format!(
-                        "No contact for a while. Open orch before {} or this phone is removed and must be paired again.",
+                        "No contact for a while. Open orch before {} or this phone is removed and must sign in again.",
                         fmt_day(u)
                     );
                     out.pushes.push((sandbox, tok, json!({"aps": {"alert": {"title": name, "body": body},

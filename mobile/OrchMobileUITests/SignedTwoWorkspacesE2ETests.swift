@@ -63,31 +63,25 @@ final class SignedTwoWorkspacesE2ETests: XCTestCase {
 
     func testSignedMessagesWithTwoWorkspaces() {
         let run = String(Int(Date().timeIntervalSince1970) % 100000)   // own words per run: the harness keeps earlier runs
-        // ---- host: both workspaces sign; one invitation for both
+        // ---- host: both workspaces sign; one person with a right on both
         let setup = host("""
         import json
         fp = {}
         for n in ('Pilatus', 'Reports'):
             fp[n] = json.loads(e.orch(n, 'relay', 'status', '--json')[1]).get('fingerprint') or ''
             assert fp[n], n + ' has no signing key'
-        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Signed phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [ids['Pilatus'], ids['Reports']]}}).json()  # ORCH-4504: a phone belongs to a person
-        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Signed phone', 'person': p['id']})
-        assert a.status == 201, a
+        from lib import add_person, signin_info
+        person = add_person(e, 'Signed phone ' + __import__('uuid').uuid4().hex[:6], {ids['Pilatus']: 'member', ids['Reports']: 'member'})
         S['signed_fp'] = fp
-        out = json.dumps({'link': a.json()['link'], 'pilatus': ids['Pilatus'], 'reports': ids['Reports'], 'fp': fp})
+        out = json.dumps({'signin': signin_info(e, person), 'pilatus': ids['Pilatus'], 'reports': ids['Reports'], 'fp': fp})
         """)
         guard let d = setup.data(using: .utf8), let info = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let link = info["link"] as? String, let pil = info["pilatus"] as? String, let rep = info["reports"] as? String,
+              let signin = info["signin"] as? [String: Any], let pil = info["pilatus"] as? String, let rep = info["reports"] as? String,
               let fp = info["fp"] as? [String: String] else { return XCTFail("setup: \(setup)") }
 
-        // ---- 1. pair for both workspaces
+        // ---- 1. sign in for both workspaces
         var app = launch(reset: true)
-        must(app, app.buttons["invite-paste"], "paste button")
-        app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        must(app, f, "invite field"); f.tap(); f.typeText(link)
-        app.buttons["invite-continue"].tap()
-        must(app, app.buttons["Connect this phone"], "Connect this phone"); app.buttons["Connect this phone"].tap()
+        signInOnRelay(app, signin)
         must(app, app.buttons["Not now"], "notification step"); app.buttons["Not now"].tap()
         must(app, app.buttons["room-\(pil)"], "Pilatus in Chats")
         must(app, app.buttons["room-\(rep)"], "Reports in Chats")

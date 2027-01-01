@@ -269,8 +269,7 @@ final class GroupViewTests: XCTestCase {
         }
         Keychain.delete()
         let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("speech"), systemAudioControls: false)
-        model.openSampleInvite()
-        await model.connect(phoneName: "Test")
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test")
         await model.finishSetup(allowNotifications: false)
         let group = try XCTUnwrap(GroupRoomRules.rows(model.groups).first)
         try await model.sendGroup(MessageDraft(text: "Please check the payment.", replyTo: "stale"), key: group.key)

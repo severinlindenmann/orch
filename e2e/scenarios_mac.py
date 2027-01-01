@@ -67,7 +67,7 @@ class RelayMac:
 
     def sign_in(self) -> None:
         from orch_personal import maccrypto as mc
-        from scenarios_fanout import _totp
+        from lib import totp
 
         verifier = secrets.token_urlsafe(32)
         challenge = _b64(hashlib.sha256(verifier.encode()).digest())
@@ -88,7 +88,7 @@ class RelayMac:
         while step <= cred["used"]:
             time.sleep(1)
             step = int(time.time() // 30)
-        code = _totp(bytes.fromhex(cred["secret"]), step)
+        code = totp(bytes.fromhex(cred["secret"]), step)
         cred["used"] = step
         Path(self.person.cred).write_text(json.dumps(cred))
         c = _form(self.origin + path + "/code", self.origin, {"code": code}, cookie)

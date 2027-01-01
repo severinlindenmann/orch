@@ -29,31 +29,14 @@ impl Dev {
 /// The admin adds a device (`phone` or `browser`), it pairs, with its own key when `seed` is given.
 async fn device(t: &T, ws: &[&Ws], kind: &str, seed: Option<u8>) -> Dev {
     let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
-    let (s, v) = t
-        .phone_code(&ids, json!({"name": format!("My {kind}"), "kind": "phone"}))
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
+    let code = t.phone_code(&ids, &format!("My {kind}")).await;
     let sk = seed.map(|n| SigningKey::from_bytes(&[n; 32]));
-    let mut body = json!({"code": code, "name": "dev"});
+    let mut body = json!({});
     if let Some(sk) = &sk {
         body["public_key"] = URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes()).into();
     }
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let v: Value = r.json().await.unwrap();
+    let (s, v) = t.phone_signin(&code, body).await;
+    assert_eq!(s, 201, "{v}");
     if kind == "browser" {
         t.as_old_browser(v["phone_id"].as_str().unwrap());
     }

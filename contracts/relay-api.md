@@ -336,10 +336,10 @@ Only the admin page shows fingerprints from the relay; a workspace or phone neve
 
 The phone makes its own Ed25519 key with CryptoKit, kept as one keychain item for this device only and readable only
 while the phone is unlocked. It sends the public half (same `public_key` form and refusals as a workspace key) with
-`POST /v1/phone/pair`, so the admin's pairing on the relay admin page is what ties the key to the phone. Each pairing
-makes a new key and replaces the stored one; signing out deletes it on the phone. A pairing without `public_key` (an
-older app) clears the stored key. There is no other way to set it: a phone paired before keys gets one by a new
-pairing, so a stolen phone token never binds a key. Its workspaces
+`POST /v1/phone/signin/token`, so the person's own sign-in (password and a code) is what ties the key to the phone. A
+later sign-in of the same install sends the same key; signing out deletes it on the phone. A sign-in without
+`public_key` clears the stored key. There is no other way to set it: a phone from before keys gets one by signing in
+again, so a stolen phone token never binds a key. Its workspaces
 see the key in the directory (`phones[].signing_key`, `workspaces.schema.json`) as a HINT only and accept the phone
 once by its fingerprint; the phone shows its own fingerprint in Settings, computed from its own key.
 
@@ -412,9 +412,9 @@ this document. What v1 cannot carry (an expiring command, a command on an existi
 v1 cannot answer back, most state) → `422 needs_update` ("Fernscout needs an update for this.").
 
 **Phones read v2** (ORCH-2622). A phone says what it reads with `msg: {versions: [1, 2], actions?}` in
-`POST /v1/phone/pair` (its sign-in) or later with `PATCH /v1/phone/settings {msg}`; the answer and
+`POST /v1/phone/signin/token` or later with `PATCH /v1/phone/settings {msg}`; the answer and
 `GET /v1/phone/settings` carry the stored `msg` (`{versions: [1], …}` when never told; no `msg` at all = an older
-relay that does not take it). A new pairing without `msg` reads v1 only. A bad value → `422`, nothing stored. Its
+relay that does not take it). A new sign-in without `msg` reads v1 only. A bad value → `422`, nothing stored. Its
 workspaces see it as `msg` of that phone in their refresh snapshot.
 
 - To one phone (`to: ph_…`): stored as v2 when that phone reads v2, else translated down, else `422 needs_update`.
@@ -468,7 +468,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused; a code the relay does not know → `401 unauthorized`, used or expired → `410 gone`, both with a sentence about the code) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and registers its `public_key` like a phone (message-standard.md §12.5, D4) |
+| POST | `/v1/phone/pair`, `/v1/phone/invitations/redeem` | anything | Gone (ORCH-6954): always `410 gone`, "Phone codes and invitation links are no longer used. Update the orch app and sign in with your relay name." A phone is added only by signing in, see **A phone signs in with the relay account** |
 | POST | `/v1/phone/push` | `{apns_token, sandbox: bool}` | `204` |
 | GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; (`mobile_mode` is no longer sent since ORCH-2836; a phone treats it as off when missing); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access; `talks_with` (ORCH-2846, optional) = ids of the other workspaces on this phone's list that the admin lets send texts to this workspace and receive texts from it (pair rules or a talk group, neither unlinked): the phone's “Add to this chat” offers only these for a chat this workspace hosts, there is no invite; absent from an older relay = offer none. `outdated` (ORCH-3183, additive): `true` while the workspace still sends the phones on the old path (a v1 message to `phones` or one phone) instead of the one feed; its chats on the phone stay old until it runs `orch update`, and the phone says so on it. Its next item to `person` or a chat sets it back to `false`. `dashboard_url` (ORCH-3542, additive): the workspace's dashboard address the relay admin set (`https://host[:port]`, the same one Sign in with relay sends people back to, relay-signin.md) or `null`; the phone's Start tab offers Open dashboard and opens it in its browser, where the person signs in the normal way (S3). `pins` (ORCH-3542, additive): the list the workspace sent with `PUT /v1/me/pins` (`[]` when it sent none); absent from an older relay = none. `spaces` (ORCH-4228, additive): the open Spaces the workspace sent with `PUT /v1/me/spaces` (`[]` when it sent none); absent from an older relay = none. `hidden` (ORCH-4525, additive): the phone's person hid it from their list; the Start tab lists it under Hidden, chats and pushes do not change; absent from an older relay = not hidden and Hide is not offered |
 | PATCH | `/v1/phone/workspaces/<ws>` | `{muted_until?: <time> \| null \| "forever", hidden?: bool}` (at least one; only the fields sent change) | `200` the workspace item as listed. `hidden` (ORCH-4525) hides the workspace from, or shows it in, the lists of the phone's **person** on every device (relay-signin.md "Hidden workspaces"); the mute is this phone's only; `404` also when that person has no right on it. While muted (`"forever"`, or a time in the future) the relay sends this phone no push for anything from that workspace (texts and questions); messages are still stored and listed. `null` or a past time = not muted. A workspace not on the phone's list → `404` |
@@ -489,7 +489,6 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | GET | `/v1/phone/settings` | – | `{speak, swiss_german, tts_cap_usd, tts_used_usd_month, mute_all_until, group_mutes, ticket_news}` (`ticket_news`: **What rings**, absent from an older relay; `mute_all_until`: `null`, a time or `"forever"`; `group_mutes`: the ACTIVE group mutes `[{host, id, muted_until}]`; both absent from an older relay = off/none). Defaults: `auto`, `false`, `10`. `tts_used_usd_month` = read-aloud cost of this phone in the current calendar month (UTC) |
 | PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
 | PATCH | `/v1/phone/tickets/<ws>/<ticket>` | `{news?: bool, seen?: true}` (at least one) | `200 {ticket_news}` (**What rings**). `news` turns the ticket's news on or off for the person of this phone; `seen`: the newest is read. A workspace that is not on the phone's list → `404 not_found`; a bad value → `422 invalid` |
-| POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
 
 **Compressed answers** (ORCH-5789). The list answers `GET /v1/feed`, `/v1/phone/workspaces`, `/questions`, `/messages`,
 `/items` and `/updates` come as `Content-Encoding: gzip` when the request's `Accept-Encoding` takes gzip and the JSON has at
@@ -512,7 +511,7 @@ rule at runtime (no one deletes anything by hand):
   **30**), each 1 to 365 (`GET/PUT /admin/api/idle-limits`).
 - **Warning first**: `min(3 days, limit / 2)` before the limit the relay marks it warned (`idle_warning: true`), sends a
   push to a phone that has one (`{"aps": {"alert": {"title": "<phone name>", "body": "No contact for a while. Open orch
-  before <date> or this phone is removed and must be paired again."}}, "type": "idle_warning", "phone", "idle_until"}`)
+  before <date> or this phone is removed and must sign in again."}}, "type": "idle_warning", "phone", "idle_until"}`)
   and a refresh-hint to the workspaces that list it (phone) or are connected to it (workspace), so their dashboards and
   `orch relay status` show the warning. Nothing is ever removed less than the full warning time after the warning, so a
   relay that turns this on (or was down) never removes a long-silent phone or workspace at once.
@@ -527,8 +526,8 @@ rule at runtime (no one deletes anything by hand):
   days, **Web app**) or the end of the old links ends it. A Mac has no notification address either and no other end:
   its workspaces show the warning, then the Mac is signed out (its token gets `401`, open requests `not_delivered`).
   Its entry stays, and a new sign-in on the Mac brings the same device id back.
-- **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
-  must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
+- **Phone or browser removed**: its row and mutes go (as the admin's Remove does). Its token gets `401`; its
+  person signs in on it again. A send to it is refused `403 not_allowed`, naming it:
   `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
@@ -563,8 +562,8 @@ Shapes: `phone-api.schema.json` (requests and responses), `message.schema.json` 
 retry). It is optional so the app before v3 keeps working: a write without `client_id` is stored as before, never
 deduplicated, and its response has `client_id: null`. One namespace per phone across `send` and `answer`: a `client_id` this phone already used on either route answers
 `200 {id, client_id, duplicate: true}` with the stored message's id, whatever the new body says (nothing is compared or
-stored), for as long as the relay keeps that message. Rate limits in v3: only redeem (10 a minute per phone) and transcribe
-(30 a minute); there is no send rate limit. Uploads: max 25 MB per blob, at most 1 GB per phone in 24 h (else
+stored), for as long as the relay keeps that message. Rate limits in v3: only transcribe (30 a minute
+per phone); there is no send rate limit. Uploads: max 25 MB per blob, at most 1 GB per phone in 24 h (else
 `429 rate_limited`) and at most 4 uploads in progress at once per relay (others wait); a blob the phone uploaded but
 never named in a sent text is deleted after 24 h. Blob downloads carry `X-Content-Type-Options: nosniff` and
 `Content-Disposition: attachment`.
@@ -1044,9 +1043,6 @@ whole text from standard input and finds address, workspace and token itself (th
 writes the relay record (url, workspace, token) into the guarded orch home with a `relay.connect` proof (human-proof.md;
 the token is stored nowhere else) and `.orch/secrets/relay.json` with url and workspace only, copies the `orch-relay` skill (shipped inside the CLI), adds the AGENTS.md block, then runs `orch relay refresh`.
 
-Phone onboarding link (from the admin portal, also as QR code, valid 24 h, one use):
-`orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_<22 chars>`
-
 ## Subscribers (other systems that listen)
 
 > **Event shape replaced at the cut-over** (message-standard.md §12.7, D5): events become reduced `orch.msg/2` items
@@ -1245,8 +1241,8 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | GET / PUT / DELETE | `/admin/api/voice/service` | PUT: `{url, token}`: our transcription service (transcription-api.md): `url` = `http(s)://host[:port]` (no path, query, user or fragment; a trailing `/` is dropped), `token` = `ort_` + 43 characters | `{set: bool, url: string \| null}` (`broken: true` when it cannot be read); DELETE `204` (also when none was set). One place since ORCH-3437: it is the shared credential `orch-transcription` (the same item as `PUT /admin/api/shared/credentials/orch-transcription`, sealed with the master key; the workspaces picked for meeting transcripts get it, phones never). PUT keeps who has it; DELETE removes it and who had it. An older relay's own setting (AAD `setting:transcription_service`) is read only while that credential does not exist and is deleted when either is saved or removed. `/v1/phone/transcribe` and `/v1/transcribe` use only this service |
 | GET | `/admin/api/webhooks` | – | list of all webhooks with workspace |
 | DELETE | `/admin/api/webhooks/<id>` | – | `204` |
-| GET / POST | `/admin/api/phones` | POST: `{name, person: "rp_…", kind?: "phone"}` (ORCH-4504: a phone belongs to a person and reaches the workspaces the person has a right on while the person's `devices` switch is on; no `person`, an unknown one or a `workspaces` list → `422`; kind `browser` or anything else `422`) | list (each item has `kind`, `paired`, `online` and `last_seen`: the time of its last call, `null` before pairing; additive, PCX-02 28 Nov) / `201 {phone_id, kind, link, qr_svg}`. A phone's `link` is `orch://pair?relay=…&code=pc_…`; a browser's is `<public origin>/app#code=pc_…` (the code after `#` is never sent to a server). See **Browser sign-in** |
-| GET | `/admin/api/phones?limit=&offset=&q=&kind=&state=` | – | One page (ORCH-3440, additive: only when `limit` is given; `limit` 1–100): the list answer plus `total`, `offset`, `limit`, `counts: {all, online, waiting, away}` (under the same `q` and `kind`). `q` finds the phone's name or its person's name, `kind` = `phone` \| `browser`, `state` = `online` \| `waiting` (not set up yet) \| `away` (set up, last seen more than 7 days ago or never). Sorted by name. Every item, paged or not, also carries `person_name` (`null` when it belongs to nobody) |
+| GET | `/admin/api/phones` | – | list (each item has `kind`, `paired` (`false` = signed out), `online` and `last_seen`: the time of its last call; PCX-02 28 Nov). A phone is never made here: its person signs in on it (ORCH-6954), so there is no POST (`405`). It belongs to that person and reaches the workspaces the person has a right on while the person's `devices` switch is on (ORCH-4504) |
+| GET | `/admin/api/phones?limit=&offset=&q=&kind=&state=` | – | One page (ORCH-3440, additive: only when `limit` is given; `limit` 1–100): the list answer plus `total`, `offset`, `limit`, `counts: {all, online, offline, away}` (under the same `q` and `kind`). `q` finds the phone's name or its person's name, `kind` = `phone` \| `browser`, `state` = `online` \| `offline` (also a signed-out one) \| `away` (signed in, last seen more than 7 days ago). Sorted by name. Every item, paged or not, also carries `person_name` (`null` when it belongs to nobody) |
 | GET | `/admin/api/messages/busiest?days=` | – | `{items: [{from, to, messages}]}`: the five workspace → workspace pairs with the most messages in the last `days` (1–31, default 7), for the Overview (ORCH-3440). Shared-tools pings are not counted |
 | PATCH | `/admin/api/phones/<id>` | `{workspaces: [ws…]}` | `200`. Workspaces added or removed get a refresh-hint. ORCH-4504: `422` for a phone with a person (its list follows the person's rights) and for a list that adds a workspace to a phone paired before (no person yet; its list can only shrink until it gets a person) |
 | DELETE | `/admin/api/phones/<id>` | – | `204` (same effect as sign-out). Its workspaces get a refresh-hint |
@@ -1275,7 +1271,7 @@ they are:
   ways (added to any pair rule they have; `delegate` and `start` still come only from the rules). They show in each
   other's directory, and messages and files between them pass rule 2 (Pair rule) above. `/admin/api/rules`
   lists only the rules the owner set.
-So do pairing a phone (`POST /v1/phone/pair`), signing it out, and editing or deleting it: its workspaces refresh their `phones` list.
+So do signing a phone in (`POST /v1/phone/signin/token`), signing it out, and editing or deleting it: its workspaces refresh their `phones` list.
 
 ## Web app: sign-in with the relay account (ORCH-4140; replaces the browser invitations of ORCH-1197)
 
@@ -1336,37 +1332,36 @@ ORCH-5464 sends only those two and no `url`, so a workspace reads either name.
 `POST /admin/api/browsers/<id>/signout` → `204`; `GET /admin/api/old-browser-links` → `{count, url, ends, ended}`;
 `POST /admin/api/old-browser-links/stop` → `200`; `GET /admin/api/history` → `{items: [{seq, at, kind, who, what}]}`
 (switch, workspace off, sign-in, key, sign-out, old links). The workspace list carries `web_app`, `mac` (ORCH-4450) and
-`people_with_right`; a person carries `browsers: [{id, name, last_seen, online}]`, `macs` and `mac_blocks` (ORCH-4450, "A person's Mac"). `POST /admin/api/phones` with
-kind `browser` → `422` (browsers no longer get a link).
+`people_with_right`; a person carries `browsers: [{id, name, last_seen, online}]`, `macs` and `mac_blocks` (ORCH-4450, "A person's Mac"). Browsers and phones get no
+link from the admin: their person signs in on them.
 
 **Phones belong to a person** (ORCH-4504). A phone's stored list is the person's rights (any access; the workspace
 Web app switch and veto are for browsers only) and is rewritten with a refresh-hint whenever a right, the person's
-`devices` switch or the phone's person changes (and once at relay start); every check keeps reading that list. A
-pairing code whose phone has no person (made before this version) → `410`. `POST /v1/phone/invitations/redeem`: a
-code for the phone's own person adds nothing; any other code → `403`. Phones without a person are removed once at
-relay start (`phone_removed` history line); they are paired again. Each phone whose list changes writes a `phone_reach` history line. A workspace a device dropped itself
+`devices` switch or the phone's person changes (and once at relay start); every check keeps reading that list. Phones
+without a person are removed once at relay start (`phone_removed` history line); their person signs in on them. Phones
+and old browser links a code was made for and never used go at relay start too, with the codes (ORCH-6954). Each phone whose list changes writes a `phone_reach` history line. A workspace a device dropped itself
 (`DELETE /v1/phone/workspaces/<id>`) or that dropped the device (`DELETE /v1/phones/<id>`) stays off its list
 whatever the rights say, until the device is removed.
 
 **Old browser links** (kind `browser`, ORCH-1197). They keep working for 7 days after this relay version first
 starts (`old_browser_links_end`), and only for workspaces of their old list that have Web app on (and the person's
 rights when tied to one). Then their token gets `401 gone`. The admin page offers "Stop all old browser links now".
-An unused invitation can no longer be paired (`410`).
+An unused one is gone.
 
 ## A phone signs in with the relay account (ORCH-6954)
 
-A phone does not need the admin's code: its person signs in on the relay's own page, as a Mac does (relay-signin.md,
+The only way to add a phone: its person signs in on the relay's own page, as a Mac does (relay-signin.md,
 "A Mac signs in": public client with PKCE, password, then an authenticator code typed in this sign-in; an outside
 account is followed by the relay's code step; no one-click continue). The page says that a new phone is added.
 
 | Method | Path | Request | Response |
 |---|---|---|---|
 | POST | `/v1/phone/signin` | no auth. `{code_challenge, code_challenge_method: "S256", state, name}` | `201 {url, expires}`. 10 starts per address per hour, 500 open in all |
-| POST | `/v1/phone/signin/token` | no auth. `{code, code_verifier, public_key?, msg?}` (`public_key`, `msg` as at pairing) | `201 {phone_id, token, name, workspaces, msg, person: {id, name}}`. The code works once, for 60 s. `400 invalid_grant`; `403 devices_off`; `403 too_many_phones` (10 per person) |
+| POST | `/v1/phone/signin/token` | no auth. `{code, code_verifier, public_key?, msg?}` (`public_key`: **Signing key of a phone**, a bad key → `422 invalid`; `msg`: **Phones read v2**) | `201 {phone_id, token, name, workspaces, msg, person: {id, name}}`. The code works once, for 60 s. `400 invalid_grant`; `403 devices_off`; `403 too_many_phones` (10 per person) |
 
 The page goes back to `orch://signin/back?code=…&state=…` only. The phone belongs to that person and reaches what the
 person may (ORCH-4504). The same `public_key` of the same person keeps its `phone_id` and ends the old token. An admin
-Reset of the person removes every phone that signed in this way (phones the admin paired stay).
+Reset of the person removes every phone that signed in this way (phones paired with a code before codes went away stay).
 
 **Whose phone it is.** Each phone in a workspace's directory (`GET /v1/refresh`, `workspaces.phones[]`) carries
 `person: {id, name, right}`, `right` = `owner` \| `member` \| `null` on that workspace. The workspace takes this as

@@ -54,7 +54,7 @@ def _idle_notice(idle: list[dict]) -> str:
         word = "browser" if first.get("device") == "browser" else "phone"
         text = (
             f'The {word} "{name}" has had no contact: the relay removes it {when} unless it opens orch. '
-            "After that it must be paired again."
+            "After that it must sign in again."
         )
     else:
         text = (

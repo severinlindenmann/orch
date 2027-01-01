@@ -13,22 +13,14 @@ enum Tab: Hashable { case chats, settings }
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable { case onboarding, notifyStep, ready }
-    enum InviteState: Equatable { case none, found(host: String), connecting }
 
     // Session
     private(set) var phase: Phase = .onboarding
     private(set) var credentials: Credentials?
-    private(set) var invite: PairingLink?
     /// A sign-in with the relay account is running (ORCH-6954), and to which relay (for the client until there is a token).
     private(set) var signingIn = false
     @ObservationIgnored private var signInRelay: URL?
-    private(set) var inviteState: InviteState = .none
     /// An invitation opened while this phone is already paired: the Add workspace confirmation takes it (ORCH-2127).
-    private(set) var incomingInvite: PairingLink?
-    /// An Add workspace sheet is on screen (it takes `incomingInvite` itself; the Chats list then opens no second one).
-    @ObservationIgnored var addWorkspaceOpen = false
-    /// Invitation codes being redeemed right now: one code goes to the server once, even on a double tap.
-    @ObservationIgnored private var redeeming: Set<String> = []
     private(set) var pairedWorkspaces: [WorkspaceRef] = []
 
     // Data
@@ -324,7 +316,7 @@ final class AppModel {
     static let installedMarkerKey = "installedMarker"
     static let credentialsUnavailableMessage = "orch can't read this phone's sign-in right now. Unlock your iPhone, then open orch again."
     static let credentialsNotSavedMessage = "This iPhone couldn't save its sign-in, so setup did not finish. Restart your iPhone, then open a new invitation."
-    static let pairAgainMessage = "This phone needs to be paired again. Ask the person who invited you for a new invitation."
+    static let pairAgainMessage = "This phone needs to sign in again with your relay account."
 
     init(useMock: Bool = AppModel.configuredMock, session: URLSession = .shared,
          voiceMode: VoiceInput.Mode = AppModel.configuredVoice, outboxDirectory: URL = Outbox.defaultDirectory(),
@@ -552,7 +544,7 @@ final class AppModel {
     private var client: any RelayAPI {
         if let mock { return mock }
         let c = credentials
-        return URLSessionRelayClient(base: c?.relay ?? signInRelay ?? invite?.relay ?? URL(string: "https://relay.invalid")!, credentials: c, session: session)
+        return URLSessionRelayClient(base: c?.relay ?? signInRelay ?? URL(string: "https://relay.invalid")!, credentials: c, session: session)
     }
 
     enum Connection { case checking, ok, unreachable }
@@ -564,7 +556,6 @@ final class AppModel {
     /// Network failures (no route, timeout, relay unreachable) count as transport errors; API refusals do not.
     static func isTransportError(_ error: Error) -> Bool { isOffline(error) }
     /// P49: pairing failed because the invitation itself is no good (expired, used, unknown); a new one is needed.
-    private(set) var inviteNeedsReplacement = false
     var lastUpdatedText: String? {
         guard let lastUpdated else { return nil }
         let now = Date()
@@ -572,7 +563,7 @@ final class AppModel {
         return "Last updated \(SharedISO.relative.localizedString(for: min(lastUpdated, now), relativeTo: now))"
     }
 
-    var relayHost: String { credentials?.relay.host ?? invite?.host ?? "your server" }
+    var relayHost: String { credentials?.relay.host ?? "your server" }
     var phoneName: String { credentials?.phoneName ?? "This iPhone" }
     /// "Your tickets": Needs you, Working on, Done.
     /// The older update list, then the tickets of workspaces on the one feed (ORCH-3183; a newer feed update wins).
@@ -843,34 +834,6 @@ final class AppModel {
 
     // MARK: Onboarding
 
-    /// An `orch://pair?…` link (opened from the admin portal, pasted or scanned).
-    /// On a paired phone it only holds the link for the Add workspace confirmation: the pairing stays as it is.
-    func openInvite(_ text: String) {
-        if credentials != nil {
-            guard let link = try? PairingLink(text) else { message = RelayError.badLink.localizedDescription; return }
-            incomingInvite = link; message = nil
-            return
-        }
-        do {
-            let link = try PairingLink(text)
-            invite = link; inviteState = .found(host: link.host); message = nil; inviteNeedsReplacement = false
-        } catch { message = error.localizedDescription }
-    }
-
-    func openSampleInvite() { openInvite(PairingLink.sample.link) }
-
-    /// The Add workspace sheet takes the opened invitation; closing the sheet without Add drops it unused.
-    func takeIncomingInvite() -> PairingLink? { defer { incomingInvite = nil }; return incomingInvite }
-
-    /// The invitation is for the server this phone is paired with (only then may its code be sent).
-    func isForPairedServer(_ link: PairingLink) -> Bool {
-        guard let relay = credentials?.relay else { return false }
-        return IncomingInvite.sameOrigin(link.relay, relay)
-    }
-
-    /// Drops the current invitation and goes back to scan / paste.
-    func clearInvite() { invite = nil; inviteState = .none; inviteNeedsReplacement = false; message = nil }
-
     /// Sign in with the relay account (ORCH-6954). `authorize` opens the relay's page and answers where it went back
     /// to (the mock answers by itself).
     func signIn(address: String, phoneName: String, authorize: ((URL) async throws -> URL)? = nil) async {
@@ -898,9 +861,11 @@ final class AppModel {
             message = Self.isNoConnection(error) ? "Can't reach the server. Check the address and your connection." : error.localizedDescription
         }
     }
+    /// The address the mock relay and the tests sign in to (nothing is sent there).
+    nonisolated static let demoAddress = "relay.severin.io"
     nonisolated static let badAddressMessage = "That address does not look right. It looks like relay.example.com."
 
-    /// Keeps the token of a new pairing or sign-in and moves to the next step. False: it could not be saved.
+    /// Keeps the token of a new sign-in and moves to the next step. False: it could not be saved.
     private func adopt(_ r: PairResponse, relay: URL, phoneName: String) -> Bool {
         let c = Credentials(relay: relay, phoneId: r.phoneId, token: r.token, phoneName: phoneName)
         guard credentialStore.save(c) else { return false }
@@ -909,34 +874,8 @@ final class AppModel {
         defaults.set(c.phoneId, forKey: "pairedPhoneId")
         if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
         pairedWorkspaces = r.workspaces
-        inviteState = .none
         phase = .notifyStep
         return true
-    }
-
-    func connect(phoneName: String) async {
-        guard let invite else { return }
-        inviteState = .connecting; message = nil
-        do {
-            // A new pairing makes a new key in this phone's keychain; only its public half goes to the relay.
-            let key = try PhoneKey.makeNew()
-            let r = try await client.pair(code: invite.code, name: phoneName, publicKey: PhoneKey.publicKeyText(key))
-            guard adopt(r, relay: invite.relay, phoneName: phoneName) else {
-                // The relay has used the code; without a stored token this phone can't sign in, so setup stops here.
-                PhoneKey.delete()
-                inviteState = .found(host: invite.host); inviteNeedsReplacement = true
-                message = AppModel.credentialsNotSavedMessage; errorTick += 1; announcement = message
-                return
-            }
-        } catch {
-            inviteState = .found(host: invite.host)
-            if case RelayError.api(let status, _, _) = error, status == 401 || status == 404 || status == 410 {
-                inviteNeedsReplacement = true
-                message = InviteWording.expired
-            } else if Self.isNoConnection(error) {
-                message = "Can't reach the server. Check your connection, then tap Connect this phone again."
-            } else { message = error.localizedDescription }
-        }
     }
 
     func finishSetup(allowNotifications: Bool) async {
@@ -2071,26 +2010,6 @@ final class AppModel {
             path = []; message = nil
         } catch { handle(error) }
     }
-    /// An `orch://pair?...` link opened while already paired: adds its workspaces to this phone. Returns the added workspaces.
-    @discardableResult
-    func redeemInvitation(_ text: String) async -> [WorkspaceRef] {
-        guard let link = try? PairingLink(text) else { message = RelayError.badLink.localizedDescription; return [] }
-        // Never forward a code to a server it was not made for.
-        guard isForPairedServer(link) else { message = IncomingInvite.otherServer; return [] }
-        guard redeeming.insert(link.code).inserted else { return [] }
-        defer { redeeming.remove(link.code) }
-        do {
-            let r = try await client.redeem(code: link.code)
-            await refresh()
-            return r.workspaces
-        } catch {
-            if case RelayError.api(let status, _, _) = error, status == 410 { message = InviteWording.expired }
-            else if case RelayError.api(let status, _, _) = error, status == 404 { message = InviteWording.notValid }
-            else { handle(error) }
-            return []
-        }
-    }
-
     // Voice
 
     /// Settings-aware transcriber: relay first (`swiss_german` -> de-CH), then this phone.
@@ -2314,7 +2233,7 @@ final class AppModel {
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
-        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; spaceChats = []; UserDefaults.standard.removeObject(forKey: "spaceChats"); questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
+        held = [:]; notValid = [:]; needsUpdate = [:]; verdicts.clear(); credentials = nil; workspaces = []; spaceChats = []; UserDefaults.standard.removeObject(forKey: "spaceChats"); questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
         forgetWaiting()
     }
@@ -2392,10 +2311,9 @@ final class AppModel {
         if let raw = ProcessInfo.processInfo.environment["ORCH_SHOW_PUSH"] { Self.showPush(raw) }
         #endif
         if d.bool(forKey: "seedPaired"), credentials == nil, useMock {
-            openSampleInvite(); await connect(phoneName: "Severin's iPhone"); await finishSetup(allowNotifications: false)
+            await signIn(address: Self.demoAddress, phoneName: "Severin's iPhone"); await finishSetup(allowNotifications: false)
         }
-        if d.bool(forKey: "seedInvite"), phase == .onboarding { openSampleInvite() }
-        if d.bool(forKey: "seedNotify"), phase == .onboarding, useMock { openSampleInvite(); await connect(phoneName: "Severin's iPhone") }
+        if d.bool(forKey: "seedNotify"), phase == .onboarding, useMock { await signIn(address: Self.demoAddress, phoneName: "Severin's iPhone") }
         if let t = d.string(forKey: "startTab"), phase == .ready {
             tab = t == "settings" ? .settings : .chats
         }

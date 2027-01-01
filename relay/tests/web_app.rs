@@ -1336,11 +1336,6 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
         .await;
     assert_eq!(ol["count"], 1);
     assert_eq!(ol["ended"], false);
-    // no new browser links: New phone code refuses the browser kind, and an unused one cannot be paired
-    let (s, _) = t
-        .phone_code(&[&a.id], json!({"name": "X", "kind": "browser"}))
-        .await;
-    assert_eq!(s, 422);
     // Stop all old browser links now
     let (s, v) = t
         .admin_json("POST", "/admin/api/old-browser-links/stop", None)
@@ -1443,33 +1438,6 @@ async fn a_relay_start_brings_an_old_browser_links_stored_list_in_line_with_the_
     drop(again);
     assert_eq!(stored_ws(&t, &id), vec![a.id.clone()]);
     assert_eq!(version(), v1);
-}
-
-#[tokio::test]
-async fn an_unused_browser_invitation_can_no_longer_be_paired() {
-    let t = start().await;
-    let a = t.add_ws("Alpha").await;
-    let code = orch_relay::util::rand_token("pc_", 16);
-    {
-        let c = t.app.db.lock().unwrap();
-        c.execute(
-            "INSERT INTO phones(id,name,workspaces,created_at,kind) VALUES('ph_aaaaaaaaaa','X',?1,?2,'browser')",
-            rusqlite::params![format!("[\"{}\"]", a.id), now()],
-        )
-        .unwrap();
-        c.execute(
-            "INSERT INTO pair_codes(hash,phone_id,expires_at) VALUES(?1,'ph_aaaaaaaaaa',?2)",
-            rusqlite::params![orch_relay::util::token_hash(&code), now() + 3600],
-        )
-        .unwrap();
-    }
-    let r = http()
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 410);
 }
 
 // ---------- notifications, the outbox (ORCH-4142) ----------
@@ -2898,27 +2866,10 @@ async fn a_new_browser_reads_what_the_persons_phone_could_and_the_phone_stays_as
     let a = t.add_ws("A").await;
     switch(&t, &a, true).await;
     let ida = person(&t, "Ida", rights(&[(&a, "member")])).await;
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "Ida's iPhone", "person": ida.id})),
-        )
-        .await;
+    let code = t.code_for(&ida.id, "Ida's iPhone");
+    let (s, v) = t.phone_signin(&code, json!({})).await;
     assert_eq!(s, 201, "{v}");
-    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "Ida's iPhone"}))
-        .send()
-        .await
-        .unwrap();
-    let v: Value = r.json().await.unwrap();
-    let phone = (
-        v["phone_id"].as_str().unwrap().to_string(),
-        v["token"].as_str().unwrap().to_string(),
-    );
+    let phone = phone_of(&v);
     ws_text(&t, &a, "phones", "For everyone").await;
     ws_text(&t, &a, &phone.0, "For the phone").await;
     an_hour_later(&t);

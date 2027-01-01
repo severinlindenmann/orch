@@ -124,8 +124,7 @@ final class ReviewTests: XCTestCase {
         Keychain.delete()
         defer { Keychain.delete() }
         let model = AppModel(useMock: true, voiceMode: .scripted)
-        model.openSampleInvite()
-        await model.connect(phoneName: "Review test")
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Review test")
         await model.finishSetup(allowNotifications: false)
         await model.refresh()
         XCTAssertTrue(model.questions.contains(where: \.isReview))

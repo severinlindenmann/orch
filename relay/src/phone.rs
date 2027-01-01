@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/v1/phone/pair", post(pair))
+        .route("/v1/phone/pair", post(code_gone))
         .route(
             "/v1/phone/push",
             post(register_push).delete(crate::webapp::push_off),
@@ -52,7 +52,7 @@ pub fn router() -> Router<AppState> {
             "/v1/phone/settings",
             get(get_settings).patch(patch_settings),
         )
-        .route("/v1/phone/invitations/redeem", post(redeem))
+        .route("/v1/phone/invitations/redeem", post(code_gone))
         // Lane R2 (speech, transcribe) adds its routes below this line.
         .route("/v1/phone/signout", post(signout))
         .route(
@@ -89,88 +89,13 @@ async fn mobile_gone(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Valu
     Err(crate::api::mobile_gone())
 }
 
-async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json<Value>)> {
-    let v = parse_body(&body)?;
-    let code = v["code"].as_str().unwrap_or("");
-    // The phone's own public key (ORCH-1204); a bad key refuses the pairing before the code is used.
-    let phone_key = crate::phonekeys::from_pair_request(&v)?;
-    // What the phone reads (message-standard.md §7.2); a bad value refuses the pairing before the code is used.
-    let caps = v.get("msg").map(crate::msgv2::parse_caps).transpose()?;
-    let mut c = app.db.lock().unwrap();
-    let row: Option<(String, i64, bool)> = c
-        .query_row(
-            "SELECT phone_id,expires_at,used FROM pair_codes WHERE hash=?1",
-            [token_hash(code)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
-        )
-        .optional()?;
-    let Some((pid, exp, used)) = row else {
-        return Err(unknown_pair_code());
-    };
-    if used || exp < now() {
-        return Err(gone("This pairing code was already used or has expired."));
-    }
-    // ORCH-4140: browsers sign in with the person's relay account; a browser link not used yet no longer works
-    let kind: String = c.query_row("SELECT kind FROM phones WHERE id=?1", [&pid], |r| r.get(0))?;
-    if kind != "phone" {
-        return Err(gone(
-            "Browser links are no longer used. Sign in with your relay account on this relay's /app page.",
-        ));
-    }
-    // ORCH-4504: a phone always belongs to a person; a code made before that (no person) is not used any more
-    let has_person: bool = c.query_row(
-        "SELECT person_id IS NOT NULL FROM phones WHERE id=?1",
-        [&pid],
-        |r| r.get(0),
-    )?;
-    if !has_person {
-        return Err(gone(OLD_PHONE_CODE));
-    }
-    let token = rand_token("orn_", 32);
-    let tx = c.transaction()?;
-    tx.execute(
-        "UPDATE pair_codes SET used=1 WHERE hash=?1",
-        [token_hash(code)],
-    )?;
-    tx.execute(
-        "UPDATE phones SET token_hash=?2, last_seen=?3, paired_at=?3 WHERE id=?1",
-        params![pid, token_hash(&token), now()],
-    )?;
-    crate::webapp::remember_device(&tx, &pid)?;
-    // A phone names itself; a browser keeps the name the admin gave it (the owner ties devices by that name).
-    if let Some(n) = v["name"].as_str().and_then(store::clean_phone_name) {
-        tx.execute(
-            "UPDATE phones SET name=?2 WHERE id=?1 AND kind='phone'",
-            params![pid, n],
-        )?;
-    }
-    // Phones and browsers alike (message-standard.md §12.5, D4): the key comes only with a pairing; the browser
-    // makes it with WebCrypto and signs its answers, decisions and read marks like a phone.
-    crate::phonekeys::set_on_pair(&tx, &pid, phone_key.as_deref())?;
-    // a new sign-in that says nothing reads v1 only, whatever an earlier sign-in of this entry said
-    match &caps {
-        Some(caps) => crate::msgv2::set_caps(&tx, &pid, caps)?,
-        None => crate::msgv2::clear_caps(&tx, &pid)?,
-    }
-    // ORCH-3731: the reply is built inside the same transaction; an error before the commit leaves the code
-    // unused, and nothing can fail after it (the phone always gets the token of a spent code).
-    let (list, dev_name): (String, String) = tx.query_row(
-        "SELECT workspaces,name FROM phones WHERE id=?1",
-        [&pid],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    // Its workspaces now list this phone (refresh) and may send to it.
-    store::bump_and_hint(&tx, &app.key, &store::parse_ws_list(&list))?;
-    let ws: Vec<Value> = store::parse_ws_list(&list)
-        .iter()
-        .filter_map(|w| store::ws_name(&tx, w).map(|n| json!({"id": w, "name": n})))
-        .collect();
-    let reply = json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
-        "msg": crate::msgv2::caps_or_v1(&tx, &pid)});
-    tx.commit()?;
-    // its workspaces hear the hint at once, not when their inbox long poll runs out
-    app.notify.notify_waiters();
-    Ok((StatusCode::CREATED, Json(reply)))
+/// What an app or link from before ORCH-6954 reads: phone codes and invitation links are gone.
+const CODES_GONE: &str =
+    "Phone codes and invitation links are no longer used. Update the orch app and sign in with your relay name.";
+
+/// `POST /v1/phone/pair` and `/v1/phone/invitations/redeem` of an older app: a phone signs in now (phonesignin.rs).
+async fn code_gone() -> ApiError {
+    gone(CODES_GONE)
 }
 
 async fn register_push(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<StatusCode> {
@@ -1809,103 +1734,6 @@ fn drop_from_list(
     // The workspace can no longer reach this phone: it refreshes its phone list.
     store::bump_and_hint(c, key, &[wsid.to_string()])?;
     Ok(())
-}
-
-/// Redeem calls allowed per phone and minute.
-const REDEEM_PER_MINUTE: u32 = 10;
-
-/// ORCH-4504: a phone code made before phones belonged to a person.
-const OLD_PHONE_CODE: &str =
-    "This phone code is from before an update. Ask your relay admin for a new one.";
-
-/// `POST /v1/phone/invitations/redeem`: a phone code scanned by a phone that is already paired. A phone reaches
-/// what its person may (ORCH-4504), so a code for its own person only is spent; it adds nothing.
-async fn redeem(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
-    let v = parse_body(&body)?;
-    let c = app.db.lock().unwrap();
-    let (pid, _, ws) = auth::phone(&c, &h)?;
-    {
-        let t = now();
-        let mut m = app.redeem_rate.lock().unwrap();
-        let e = m.entry(pid.clone()).or_insert((t, 0));
-        if t - e.0 >= 60 {
-            *e = (t, 0);
-        }
-        e.1 += 1;
-        if e.1 > REDEEM_PER_MINUTE {
-            return Err(ApiError {
-                status: StatusCode::TOO_MANY_REQUESTS,
-                code: "rate_limited",
-                message: "Too many tries. Try again in a minute.".into(),
-            });
-        }
-    }
-    let code = v["code"]
-        .as_str()
-        .filter(|c| c.starts_with("pc_"))
-        .ok_or_else(|| invalid("`code` is the code from the invitation link (pc_…)."))?;
-    let row: Option<(String, i64, bool)> = c
-        .query_row(
-            "SELECT phone_id,expires_at,used FROM pair_codes WHERE hash=?1",
-            [token_hash(code)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
-        )
-        .optional()?;
-    let Some((inv, exp, used)) = row else {
-        return Err(not_found("No such invitation."));
-    };
-    if used || exp < now() {
-        return Err(gone("This invitation was already used or has expired."));
-    }
-    // The invitation is the unpaired phone entry the admin made. A paired phone is not an invitation.
-    // Only an invitation of the same kind: a browser's invitation never adds workspaces to a phone, nor back.
-    let inv_row: Option<(Option<String>, Option<String>)> = c
-        .query_row(
-            "SELECT i.person_id, me.person_id FROM phones i, phones me WHERE i.id=?1 AND i.token_hash IS NULL \
-             AND me.id=?2 AND i.kind=me.kind",
-            [&inv, &pid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((inv_person, my_person)) = inv_row.filter(|_| inv != pid) else {
-        return Err(gone("This invitation was already used or has expired."));
-    };
-    // ORCH-4504: a phone reaches what its person may. A code for the person this phone belongs to adds nothing;
-    // another person's code is refused.
-    let Some(inv_person) = inv_person else {
-        return Err(gone(OLD_PHONE_CODE));
-    };
-    if my_person.as_deref() != Some(inv_person.as_str()) {
-        return Err(forbidden(
-            "This phone code is for someone else. Ask your relay admin for a code for you.",
-        ));
-    }
-    let tx = c.unchecked_transaction()?;
-    c.execute(
-        "DELETE FROM phones WHERE id=?1 AND token_hash IS NULL",
-        [&inv],
-    )?;
-    c.execute(
-        "UPDATE pair_codes SET used=1 WHERE hash=?1",
-        [token_hash(code)],
-    )?;
-    crate::webapp::sync(&c, &app.key)?;
-    let list = store::phone_workspaces(&c, &pid);
-    // workspaces new on the list start without old mutes
-    for w in list.iter().filter(|w| !ws.contains(w)) {
-        store::forget_group_mutes_of(&c, &pid, w);
-        c.execute(
-            "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
-            params![pid, w],
-        )?;
-    }
-    tx.commit()?;
-    app.notify.notify_waiters();
-    let out: Vec<Value> = list
-        .iter()
-        .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
-        .collect();
-    Ok(Json(json!({"workspaces": out})))
 }
 
 async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<StatusCode> {

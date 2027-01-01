@@ -11,21 +11,22 @@ final class ClientTests: XCTestCase {
         return URLSessionRelayClient(base: base, credentials: creds, session: StubProtocol.session())
     }
 
-    func testPairDecodesAndSendsNoAuth() async throws {
-        let ex = try Example.find("POST", "/v1/phone/pair")
-        let r = try await client(ex).pair(code: "pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V", name: "Severin's iPhone")
+    func testSignInTokenDecodesAndSendsNoAuth() async throws {
+        let ex = try Example.find("POST", "/v1/phone/signin/token")
+        let verifier = RelaySignIn.secret()
+        let r = try await client(ex).signInToken(code: "sc_x", verifier: verifier, publicKey: nil)
         XCTAssertEqual(r.phoneId, "ph_iphone0001")
         XCTAssertTrue(r.token.hasPrefix("orn_"))
         XCTAssertEqual(r.workspaces.map(\.name), ["Pilatus Workspace", "Home"])
         let req = StubProtocol.seen[0]
-        XCTAssertEqual(req.httpMethod, "POST"); XCTAssertEqual(req.url?.path, "/v1/phone/pair")
+        XCTAssertEqual(req.httpMethod, "POST"); XCTAssertEqual(req.url?.path, "/v1/phone/signin/token")
         XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: StubProtocol.seenBodies[0]) as? [String: Any])
-        XCTAssertEqual(body["code"] as? String, "pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V"); XCTAssertEqual(body["name"] as? String, "Severin's iPhone")
+        XCTAssertEqual(body["code"] as? String, "sc_x"); XCTAssertEqual(body["code_verifier"] as? String, verifier)
         // what the phone reads, told with the sign-in (message-standard.md §7.2, ORCH-2600)
         let msg = try XCTUnwrap(body["msg"] as? [String: Any])
         XCTAssertEqual(msg["versions"] as? [Int], [1, 2]); XCTAssertEqual((msg["actions"] as? [String])?.count, 0)
-        XCTAssertEqual(Set(body.keys), ["code", "name", "msg"])
+        XCTAssertEqual(Set(body.keys), ["code", "code_verifier", "msg"])
     }
 
     func testWorkspacesDecodeWithPhoneAuth() async throws {

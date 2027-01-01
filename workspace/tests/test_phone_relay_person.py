@@ -102,15 +102,18 @@ def test_an_old_list_no_longer_decides_over_the_relay(proj, run, rel, pair, new_
 
 
 def test_an_older_relay_with_an_old_list(proj, run, rel, new_ticket):
-    """The relay names nobody: a phone is the owner's, with or without a tie; one tied to someone who was
-    added here stays out, and the people added here may do nothing."""
-    rel.snapshot["workspaces"]["phones"] = [_phone(MINE), _phone(OTHER)]
+    """The relay names nobody: the owner's phone stays the owner's. One tied to someone who was added here, or
+    to nobody while others were on the list, stays out, and the people added here may do nothing."""
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE), _phone(OTHER), _phone("ph_untied00001")]
     connect(run, rel)
-    ids = _old_file(proj, {OTHER: "lea"})
+    ids = _old_file(proj, {MINE: "anna", OTHER: "lea"})
+    with pytest.raises(people.PhoneRefused, match="does not say yet whose"):
+        people.who_sent(proj, "ph_untied00001", "text")
+    assert people.phones_of_writer(proj, MINE) == [MINE]  # the others never get what is for the owner
     tid, qmid = _ask(run, new_ticket, rel)
     _answer(rel, run, "m_ans0000000000004", OTHER, tid, qmid)
     assert tickets.load(proj, tid)["questions"][0]["answer"] is None
-    assert "not in this workspace any more" in people.refused(proj)[-1]["why"]
+    assert "does not say yet whose phone" in people.refused(proj)[-1]["why"]
     assert _questions(rel) == 2  # the owner's phone may still answer: asked again once
     qmid = next(m["id"] for m in reversed(rel.sent) if m.get("type") == "question")
     _answer(rel, run, "m_ans0000000000005", MINE, tid, qmid)
@@ -123,7 +126,7 @@ def test_an_older_relay_with_an_old_list(proj, run, rel, new_ticket):
     assert people.owner_phone(people.load(proj), MINE, proj)
     view = people.view(proj)
     assert [p["name"] for p in view["people"]] == ["Anna"]
-    assert [p.get("no_right") for p in view["phones"]] == [None, True]
+    assert [p.get("no_right") for p in view["phones"]] == [None, True, True]
     assert people.names(proj)[ids["lea"]] == "Lea (removed)"  # old history still reads
 
 
@@ -163,6 +166,22 @@ def test_an_answer_taking_effect_later_is_checked_against_the_relay(proj, run, r
     run("relay", "refresh")
     assert people.answer_still_ok(proj, tid, "q1", by, "decide", via="phone")
     assert not people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")  # no owner now
+
+
+def test_letting_a_phone_in_again_never_revives_an_answer(proj, run, rel, new_ticket, monkeypatch):
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA)]
+    connect(run, rel)
+    tid, by = new_ticket(), "human:relay." + ANNA["id"]
+    clock = iter(f"2027-01-01T10:00:0{i}Z" for i in range(9))
+    monkeypatch.setattr(people, "now", lambda: next(clock))
+    people.remember_answer(proj, tid, "q1", MINE)
+    assert people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
+    people.cut(proj, MINE)
+    assert not people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
+    people.let_in(proj, MINE)
+    assert not people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
+    people.remember_answer(proj, tid, "q1", MINE)  # a new answer counts
+    assert people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
 
 
 def test_a_member_phone_reads_only_its_own_persons_things(proj, run, rel, pair):

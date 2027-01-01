@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from lib import add_phone, check, http, scenario
+from lib import check, scenario, sign_in_phone
 from scenarios_phone_v3 import ph_call, send, uid
 from scenarios_ws import tload
 
@@ -16,15 +16,9 @@ WS = "Team"
 
 
 def _pair(e, wid, label, right):
-    """A phone paired with the Team workspace only (the relay admin page's pairing, as the owner does it)."""
-    r = add_phone(e.rel.admin, label, [wid], right=right)
-    check(r.status == 201, f"add phone {label}: {r}")
-    code = r.json()["link"].split("code=")[1]
-    p = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": label})
-    check(p.status == 201, f"pair {label}: {p}")
-    pj = p.json()
-    e.cleanup.append(lambda i=pj["phone_id"]: e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
-    return pj["phone_id"], pj["token"], "relay." + r.person
+    """A phone of a person with `right` on the Team workspace only: the admin adds the person, they sign in."""
+    ph = sign_in_phone(e, label, [wid], right=right)
+    return ph.id, ph.token, "relay." + ph.person
 
 
 def _refused(e):

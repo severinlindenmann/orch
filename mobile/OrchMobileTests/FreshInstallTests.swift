@@ -123,20 +123,17 @@ final class FreshInstallTests: XCTestCase {
         XCTAssertTrue(cold.outbox.items.isEmpty)
     }
 
-    func testFailedSaveDoesNotFinishPairing() async {
+    func testFailedSaveDoesNotFinishTheSignIn() async {
         let d = defaults(); d.set(true, forKey: AppModel.installedMarkerKey)
         let dir = outboxDir(), store = FakeCredentialStore()
         store.saveWorks = false
         let m = model(d, dir, store)
-        m.openSampleInvite()
-
-        await m.connect(phoneName: "P")
+        await m.signIn(address: AppModel.demoAddress, phoneName: "P")
 
         XCTAssertEqual(m.phase, .onboarding)
         XCTAssertNil(m.credentials)
         XCTAssertNil(store.stored)
         XCTAssertNil(d.object(forKey: "pairedPhoneId"))
-        XCTAssertTrue(m.inviteNeedsReplacement)
         XCTAssertEqual(m.message, AppModel.credentialsNotSavedMessage)
     }
 
@@ -186,12 +183,11 @@ final class FreshInstallTests: XCTestCase {
         XCTAssertEqual(m.phase, .onboarding)
     }
 
-    func testPairingRemembersPhoneAndSignOutClearsIt() async throws {
+    func testSignInRemembersPhoneAndSignOutClearsIt() async throws {
         Keychain.delete()
         let d = defaults()
         let m = model(d)
-        m.openSampleInvite()
-        await m.connect(phoneName: "P")
+        await m.signIn(address: AppModel.demoAddress, phoneName: "P")
 
         let paired = try XCTUnwrap(m.credentials)
         XCTAssertEqual(m.phase, .notifyStep)

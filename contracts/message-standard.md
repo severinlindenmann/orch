@@ -441,7 +441,7 @@ stay in v2.
 
 ### 7.2 Agreeing on a version
 Each workspace and phone tells the relay what it reads: `msg: {versions: [1, 2], actions: ["message", …]}` on
-`PATCH /v1/me` (workspace) and in the phone's sign-in (`POST /v1/phone/pair`, later `PATCH /v1/phone/settings`;
+`PATCH /v1/me` (workspace) and in the phone's sign-in (`POST /v1/phone/signin/token`, later `PATCH /v1/phone/settings`;
 relay-api.md "Phones read v2"). The relay keeps it and hands it out with refresh (members, phones). Senders send v2 only to receivers that read v2; the relay translates for older receivers (§7.3); a command
 the receiver does not list is not offered (the sender's card says "Fernscout needs an update for this").
 
@@ -698,7 +698,7 @@ snapshots and `grant` states. It sends each **once**, to `person` or the chat; t
 
 - Phones and the browser app are **devices** with a `ph_…` id. Both make an Ed25519 key at pairing: the phone with
   CryptoKit (relay-api.md "Signing key of a phone"), the browser with WebCrypto, `extractable: false`, kept in
-  IndexedDB. The public half goes with `POST /v1/phone/pair` (`public_key`).
+  IndexedDB. The public half goes with `POST /v1/phone/signin/token` (`public_key`).
 - The key is set **only by pairing**. A bad key refuses the pairing and the code stays unused. Pairing without a key
   gives a device that reads but never answers, decides or marks. No other route sets a key (`ms_device_key`).
 - Every device write (answer, decision, read mark, Take back, command) carries the msgsig.md envelope, purpose `msg`,

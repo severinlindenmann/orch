@@ -203,18 +203,59 @@ impl T {
         v["id"].as_str().unwrap().to_string()
     }
 
-    /// ORCH-4504: a phone belongs to a person. The admin makes a new person with a right on each workspace id and
-    /// a phone code for them (`extra` merged into the body, e.g. a name or kind). Returns (status, reply).
-    pub async fn phone_code(&self, ws: &[&str], extra: Value) -> (u16, Value) {
+    /// ORCH-4504: a phone belongs to a person. The admin makes a new person with a right on each workspace id, and
+    /// they pass the sign-in page on a phone called `name`. Returns the one-time code the app exchanges.
+    pub async fn phone_code(&self, ws: &[&str], name: &str) -> String {
         let person = self.add_person_on(ws).await;
-        let mut body = json!({"name": "Test iPhone", "person": person});
-        if let Some(o) = extra.as_object() {
-            for (k, v) in o {
-                body[k] = v.clone();
-            }
+        self.code_for(&person, name)
+    }
+
+    /// The same for a person who is there: what the sign-in page leaves behind (tests/phone_signin.rs walks the page).
+    pub fn code_for(&self, person: &str, name: &str) -> String {
+        use base64::Engine;
+        use sha2::Digest;
+        let (code, flow) = (
+            orch_relay::util::rand_token("sc_", 32),
+            orch_relay::util::rand_id("sf_", 24),
+        );
+        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(VERIFIER.as_bytes()));
+        let c = self.app.db.lock().unwrap();
+        c.execute(
+            "INSERT INTO phone_flows(flow,name) VALUES(?1,?2)",
+            [&flow, name],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO signin_codes(hash,flow,workspace,person,amr,nonce,challenge,expires_at)
+             VALUES(?1,?2,?3,?4,'[\"pwd\",\"otp\"]','n',?5,?6)",
+            rusqlite::params![
+                orch_relay::util::token_hash(&code),
+                flow,
+                orch_relay::phonesignin::PHONE_FLOW,
+                person,
+                challenge,
+                orch_relay::util::now() + 600
+            ],
+        )
+        .unwrap();
+        code
+    }
+
+    /// The app exchanges its code (`extra`: `public_key`, `msg`). Returns (status, reply).
+    pub async fn phone_signin(&self, code: &str, extra: Value) -> (u16, Value) {
+        let mut body = json!({"code": code, "code_verifier": VERIFIER});
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            body[k] = v.clone();
         }
-        self.admin_json("POST", "/admin/api/phones", Some(body))
+        let r = self
+            .http
+            .post(format!("{}/v1/phone/signin/token", self.base))
+            .json(&body)
+            .send()
             .await
+            .unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
     }
 
     /// The person a phone belongs to.
@@ -242,26 +283,13 @@ impl T {
         assert_eq!(s, 200, "{v}");
     }
 
-    /// Admin adds a phone, the phone pairs. Returns (phone id, token).
+    /// A person with a right on each workspace signs in on a phone. Returns (phone id, token).
     pub async fn pair_phone(&self, ws: &[&Ws]) -> (String, String) {
         let ids: Vec<&str> = ws.iter().map(|w| w.id.as_str()).collect();
-        let (s, v) = self.phone_code(&ids, json!({})).await;
+        let code = self.phone_code(&ids, "Test iPhone").await;
+        let (s, v) = self.phone_signin(&code, json!({})).await;
         assert_eq!(s, 201, "{v}");
-        let link = v["link"].as_str().unwrap();
-        let code = link.split("code=").nth(1).unwrap();
-        let r = self
-            .http
-            .post(format!("{}/v1/phone/pair", self.base))
-            .json(&json!({"code": code, "name": "Test iPhone"}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 201);
-        let v: Value = r.json().await.unwrap();
-        (
-            v["phone_id"].as_str().unwrap().into(),
-            v["token"].as_str().unwrap().into(),
-        )
+        phone_of(&v)
     }
 
     pub async fn phone(
@@ -284,6 +312,17 @@ impl T {
         let s = resp.status().as_u16();
         (s, resp.json().await.unwrap_or(Value::Null))
     }
+}
+
+/// The PKCE verifier of every phone sign-in of the tests.
+pub const VERIFIER: &str = "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv";
+
+/// (phone id, token) of a phone's sign-in reply.
+pub fn phone_of(v: &Value) -> (String, String) {
+    (
+        v["phone_id"].as_str().unwrap().into(),
+        v["token"].as_str().unwrap().into(),
+    )
 }
 
 pub fn rule(from: &Ws, to: &Ws, flags: [bool; 4]) -> Value {

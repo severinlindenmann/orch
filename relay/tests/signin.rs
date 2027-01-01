@@ -1255,28 +1255,10 @@ async fn admin_people_setup_reset_and_remove() {
 
     // phones belong to a person; removing the person removes their phones and logs them out
     // ORCH-4504: the phone is made for the person (it cannot be moved to another person afterwards)
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "Anna's phone", "person": id})),
-        )
-        .await;
+    let code = t.code_for(&id, "Anna's phone");
+    let (s, v) = t.phone_signin(&code, json!({})).await;
     assert_eq!(s, 201, "{v}");
-    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "Test iPhone"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let v: Value = r.json().await.unwrap();
-    let phone = (
-        v["phone_id"].as_str().unwrap().to_string(),
-        v["token"].as_str().unwrap().to_string(),
-    );
+    let phone = phone_of(&v);
     let other = t.add_person_on(&[]).await;
     let (s, _) = t
         .admin_json(

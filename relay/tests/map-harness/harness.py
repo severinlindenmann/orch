@@ -255,12 +255,19 @@ class Relay:
             s["phones"] = [(f"{FIRST[k % len(FIRST)]}'s {kinds[k % len(kinds)]}",
                             sorted({(k * 3 + j * 17) % 100 for j in range(k % 4 + 1)}),
                             True if k % 2 == 0 else ("offline" if k % 3 == 0 else False)) for k in range(300)]
-        # ORCH-4504: a phone belongs to a person; the person holds the rights, the phone gets no list.
+        # ORCH-6954: a person signs in on their phone; the person holds the rights. The sign-in itself has its own
+        # tests, so the harness writes the phone's row (signed out until the loop below says otherwise).
         def add_phone(n, idx):
             person = call(self.admin, "POST", "/admin/api/people",
                           {"name": f"Person {n} {secrets.token_hex(3)}",
                            "workspaces": {ws[i]["id"]: "member" for i in idx}})["id"]
-            return call(self.admin, "POST", "/admin/api/phones", {"name": n, "person": person})["phone_id"]
+            pid = "ph_" + secrets.token_hex(8)
+            c = self.db()
+            c.execute("INSERT INTO phones(id,name,workspaces,token_hash,created_at,last_seen,kind,person_id) "
+                      "VALUES(?,?,'[]',NULL,?,NULL,'phone',?)", (pid, n, int(time.time()), person))
+            c.commit()
+            c.close()
+            return pid
         phones = [(add_phone(n, idx), paired) for n, idx, paired in s["phones"]]
         for k in range(s.get("subscribers", 0)):
             call(self.admin, "POST", "/admin/api/subscribers",

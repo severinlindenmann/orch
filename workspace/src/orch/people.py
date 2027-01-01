@@ -475,10 +475,14 @@ def relay_phones_of(root: Path, doc: dict | None, phone: str) -> list[str] | Non
 
 
 def _old_tie(doc: dict | None, phone: str) -> bool:
-    """A file from before ORCH-6954 ties `phone` to someone other than the owner. That person is gone here, so
-    the phone never becomes the owner's by itself."""
-    who = (_device(doc, phone) or {}).get("person") if doc else None
-    return bool(who) and who != (owner(doc) or {}).get("id")
+    """A file from before ORCH-6954 ties `phone` to someone other than the owner, or still lists other people
+    and does not say whose it is. It never becomes the owner's by itself: the relay has to name its person."""
+    if not doc:
+        return False
+    who = (_device(doc, phone) or {}).get("person")
+    if who:
+        return who != (owner(doc) or {}).get("id")
+    return any(not _is_owner(p) and not p.get("removed_at") for p in doc["people"])
 
 
 def _cut_off(doc: dict | None, phone: str) -> bool:
@@ -523,7 +527,7 @@ def who_sent(root: Path, phone: str, action: str, *, paired: bool = True) -> tup
     if rp is not None:
         return _relay_who(root, action, rp), phone
     if _old_tie(doc, phone):
-        raise PhoneRefused("the person of this phone is not in this workspace any more")
+        raise PhoneRefused("the relay does not say yet whose phone this is")
     return owner(doc)["id"], phone
 
 
@@ -644,13 +648,17 @@ def _let_in_at(doc: dict | None, phone: str) -> str | None:
 def phones_of_writer(root: Path, phone: str) -> list[str] | None:
     """ORCH-2551: with several people on the relay, the phones a Chat answer to `phone`'s text goes to: every
     phone of the person who wrote it, the writing phone first. None when there is nothing to narrow: the file
-    here is unreadable, the relay does not say whose it is, or every paired phone is theirs."""
+    here is unreadable, or every paired phone is theirs. A relay that does not say whose it is: every phone
+    that is let in here as the owner's."""
     try:
         doc = load(root)
     except Broken:
         return None
+    paired = [p["id"] for p in _relay_phones(root) if isinstance(p.get("id"), str)]
     mine = relay_phones_of(root, doc, phone)
-    return mine if mine and {p.get("id") for p in _relay_phones(root)} - set(mine) else None
+    if mine is None:
+        mine = [phone, *(p for p in paired if p != phone and owner_phone(doc, p, root))]
+    return mine if set(paired) - set(mine) else None
 
 
 def _relay_phone_name(root: Path, phone: str) -> str | None:
@@ -798,12 +806,12 @@ def _answers_path(root: Path) -> Path:
 
 def remember_answer(root: Path, tid: str, qid: str, phone: str) -> None:
     """A question whose answer takes effect later (a workspace allow): which phone answered it, so the check
-    when it takes effect also covers that phone (cut, unpaired, someone else's since)."""
+    when it takes effect also covers that phone (cut, let in again, unpaired, someone else's since)."""
     p = _answers_path(root)
     with contextlib.suppress(OSError, ValueError):
         d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
         d = d if isinstance(d, dict) else {}
-        d[f"{tid}/{qid}"] = phone
+        d[f"{tid}/{qid}"] = {"phone": phone, "at": now()}
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(d), encoding="utf-8")  # never trimmed: a lost record would allow
@@ -820,25 +828,26 @@ def answer_still_ok(root: Path, tid: str, qid: str, by: str, *rights: str, via: 
     if pid is None or not (relay_id or _ID_RE.fullmatch(pid)):
         return True
     try:
-        phone = json.loads(_answers_path(root).read_text(encoding="utf-8")).get(f"{tid}/{qid}")
+        got = json.loads(_answers_path(root).read_text(encoding="utf-8")).get(f"{tid}/{qid}")
     except (OSError, ValueError, AttributeError):
-        phone = None
+        got = None
+    phone, at = (got.get("phone"), got.get("at")) if isinstance(got, dict) else (got, None)
     if not phone:
         return via != "phone"  # answered at this computer: person_may decided; a phone we can't name: no
     if relay_id:
         if via != "phone":
             return True  # a relay sign-in on the dashboard
-        try:
-            doc = load(root)
-        except Broken:
-            return False
+    try:
+        doc = load(root)
+    except Broken:
+        return False
+    since = (_device(doc or {}, phone) or {}).get("let_in_at")
+    if since and str(at or "") <= str(since):
+        return False  # answered before the owner cut the phone off: letting it in again never revives that
+    if relay_id:
         rp = relay_person(root, phone)
         if not rp or rp["label"] != pid or _cut_off(doc, phone):
             return False
         # an allow (decide and start) is an owner's, also at the moment it takes effect
         return rp["right"] == "owner" if {"decide", "start"} <= set(rights) else bool(rp["right"])
-    try:
-        doc = load(root)
-    except Broken:
-        return False
     return not _cut_off(doc, phone) and not _old_tie(doc, phone) and paired_now(root, phone)

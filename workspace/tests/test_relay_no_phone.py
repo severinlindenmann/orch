@@ -19,7 +19,7 @@ def test_a_text_to_the_phones_with_no_phone_paired_says_so(proj, run, rel):
     assert code == 0, "still sent: a subscriber the admin added may read it"
     first = out.splitlines()[0]
     assert first.startswith("No phone is paired with this workspace, so no phone got this message.")
-    assert "ask your admin for a phone code" in first and "Message sent to the phones." not in out
+    assert "sign in with your relay account" in first and "Message sent to the phones." not in out
     assert [m["to"] for m in rel.sent if m["type"] == "text"] == ["phones"]
     assert json.loads(run("relay", "send", "phones", "again", "--json")[1])["no_phone"] is True
 

@@ -14,50 +14,13 @@ async fn question(t: &T, from: &Ws, text: &str, qid: &str) -> String {
 async fn phone_pair_once_workspaces_and_signout() {
     let t = start().await;
     let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
-    let (_, v) = t.phone_code(&[&a.id], json!({"name": "P"})).await;
-    assert!(v["link"]
-        .as_str()
-        .unwrap()
-        .starts_with("orch://pair?relay=https%3A%2F%2Frelay%2Etest&code=pc_"));
-    assert!(v["qr_svg"].as_str().unwrap().contains("<svg"));
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
-    let pair = || {
-        t.http
-            .post(format!("{}/v1/phone/pair", t.base))
-            .json(&json!({"code": code, "name": "My iPhone"}))
-            .send()
-    };
-    let r = pair().await.unwrap();
-    assert_eq!(r.status(), 201);
-    let pv: serde_json::Value = r.json().await.unwrap();
+    let code = t.phone_code(&[&a.id], "My iPhone").await;
+    let (s, pv) = t.phone_signin(&code, json!({})).await;
+    assert_eq!(s, 201, "{pv}");
     assert_eq!(pv["workspaces"], json!([{"id": a.id, "name": "A"}]));
-    assert_eq!(pair().await.unwrap().status(), 410, "one use only");
-    // a code the relay does not know: the sentence is about the code, not about a token (ORCH-4938)
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": "pc_unknownunknownunknown0", "name": "My iPhone"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 401);
-    let v: serde_json::Value = r.json().await.unwrap();
-    assert_eq!(v["error"], "unauthorized");
-    let line = v["message"].as_str().unwrap();
-    assert!(
-        line.contains("pairing code") && !line.contains("token"),
-        "{line}"
-    );
-    let p = (
-        pv["phone_id"].as_str().unwrap().to_string(),
-        pv["token"].as_str().unwrap().to_string(),
-    );
+    let (s, _) = t.phone_signin(&code, json!({})).await;
+    assert_eq!(s, 400, "one use only");
+    let p = phone_of(&pv);
     let (s, w) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
     assert_eq!(s, 200);
     assert_eq!(w["items"].as_array().unwrap().len(), 1);
@@ -230,41 +193,74 @@ async fn phone_question_push_answer_first_wins() {
     );
 }
 
+/// ORCH-6954: phone codes and invitation links are gone. The admin cannot make one, and an app from before reads what
+/// to do instead, whatever it sends.
 #[tokio::test]
-async fn phone_without_a_workspace_gets_no_code() {
-    // Report r-1119-1758: Show code with nothing under Can reach paired a phone that reached nothing.
-    // ORCH-4504: a phone reaches what its person may, so the code needs a person and refuses its own list.
+async fn phone_codes_are_gone() {
     let t = start().await;
     let a = t.add_ws("A").await;
-    let (s, v) = t
-        .admin_json("POST", "/admin/api/phones", Some(json!({"name": "P"})))
-        .await;
-    assert_eq!(s, 422, "{v}");
-    assert!(
-        v.get("link").is_none(),
-        "no pair code for a phone without a person"
-    );
     let person = t.add_person_on(&[&a.id]).await;
     let (s, v) = t
         .admin_json(
             "POST",
             "/admin/api/phones",
-            Some(json!({"name": "P", "person": person, "workspaces": [a.id]})),
+            Some(json!({"name": "P", "person": person})),
         )
         .await;
-    assert_eq!(s, 422, "{v}");
-    assert!(
-        v.get("link").is_none(),
-        "no pair code with a list of its own"
-    );
+    assert_eq!(s, 405, "{v}");
     let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
-    assert_eq!(
-        l["items"].as_array().unwrap().len(),
-        0,
-        "no phone row left behind"
-    );
-    let (s, _) = t.phone_code(&[&a.id], json!({"name": "P"})).await;
-    assert_eq!(s, 201);
+    assert_eq!(l["items"], json!([]));
+    for path in ["/v1/phone/pair", "/v1/phone/invitations/redeem"] {
+        for body in ["{\"code\": \"pc_AAAAAAAAAAAAAAAAAAAAAA\"}", "not json"] {
+            let r = t
+                .http
+                .post(format!("{}{path}", t.base))
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 410, "{path}");
+            let v: serde_json::Value = r.json().await.unwrap();
+            assert!(v["message"].as_str().unwrap().contains("sign in"), "{v}");
+        }
+    }
+}
+
+/// At the start after the update: what was made for a code and never used goes, every phone in use stays.
+#[tokio::test]
+async fn unused_phone_codes_go_and_phones_in_use_stay() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (used, out) = (t.pair_phone(&[&a]).await, t.pair_phone(&[&a]).await);
+    t.phone(&out, "POST", "/v1/phone/signout", None).await;
+    {
+        let c = t.app.db.lock().unwrap();
+        c.execute_batch(
+            "CREATE TABLE pair_codes(hash TEXT PRIMARY KEY, phone_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+             INSERT INTO pair_codes VALUES('h','ph_unused0001',9999999999);
+             INSERT INTO phones(id,name,workspaces,created_at,kind) VALUES('ph_unused0001','X','[]',1,'phone');
+             INSERT INTO phones(id,name,workspaces,created_at,kind) VALUES('ph_unused0002','Y','[]',1,'browser');",
+        )
+        .unwrap();
+    }
+    drop(orch_relay::state::App::new(t.app.cfg.clone(), [7u8; 32], t.push.clone()).unwrap());
+    let c = t.app.db.lock().unwrap();
+    let left: Vec<String> = c
+        .prepare("SELECT id FROM phones ORDER BY created_at, rowid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(left, [used.0, out.0]);
+    let codes: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='pair_codes'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(codes, 0);
 }
 
 #[tokio::test]
@@ -431,10 +427,6 @@ async fn phone_reply_unpaired_workspace_or_phone_is_refused_plainly() {
         .send(&a, &p.0, "delegate", json!({"title": "x", "text": "y"}))
         .await;
     assert_eq!(s, 403, "{v}");
-    // added but never paired (QR not scanned yet): unreachable
-    let (_, v) = t.phone_code(&[&a.id], json!({"name": "Unscanned"})).await;
-    let (s, _) = ws_text(&t, &a, v["phone_id"].as_str().unwrap(), "hi").await;
-    assert_eq!(s, 403);
     // signed out: unreachable
     t.phone(&p, "POST", "/v1/phone/signout", None).await;
     let (s, _) = ws_text(&t, &a, &p.0, "still there?").await;
@@ -594,56 +586,6 @@ async fn own_chat_text_is_stored_but_not_pushed() {
         m["items"].as_array().unwrap().len(),
         2,
         "both texts are stored"
-    );
-}
-
-#[tokio::test]
-async fn phone_name_at_pairing_is_cleaned() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let pair = |name: String| {
-        let t = &t;
-        let a = &a;
-        async move {
-            let (_, v) = t.phone_code(&[&a.id], json!({"name": "Label"})).await;
-            let code = v["link"]
-                .as_str()
-                .unwrap()
-                .split("code=")
-                .nth(1)
-                .unwrap()
-                .to_string();
-            let r = t
-                .http
-                .post(format!("{}/v1/phone/pair", t.base))
-                .json(&json!({"code": code, "name": name}))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(r.status(), 201);
-            let (_, w) = t.call(a, "GET", "/v1/refresh", None).await;
-            w["workspaces"]["phones"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| p["name"].as_str().unwrap().to_string())
-                .collect::<Vec<_>>()
-        }
-    };
-    let names = pair(format!("  {}\n\u{202e}x\u{200b}  ", "n".repeat(100_000))).await;
-    let n = names
-        .iter()
-        .find(|n| n.starts_with('n'))
-        .expect("cleaned name listed");
-    assert_eq!(n.chars().count(), 60);
-    assert!(
-        n.chars().all(|c| c == 'n'),
-        "control and invisible characters dropped: {n:?}"
-    );
-    let names = pair("\u{200b}\n".into()).await;
-    assert!(
-        names.contains(&"Label".to_string()),
-        "nothing left: the admin's label stays: {names:?}"
     );
 }
 

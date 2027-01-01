@@ -24,7 +24,7 @@ final class PhoneAnswerFilesTests: XCTestCase {
 
     private func paired(feed: Bool = true) async throws -> (AppModel, MockRelay) {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: out, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         let mock = try XCTUnwrap(m.mock)
         if feed {
             await mock.seedV2([MockV2.ticketQuestion()]); await mock.setFeedOn(true)

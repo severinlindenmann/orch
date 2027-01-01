@@ -443,8 +443,8 @@ a connection address to show.
 - RP1 (`settings-phone.html`, draft rp1-b): Relay is two steps. Step 1 "Connect this workspace": a multi-line paste box
   ("Paste the whole text here..."), Connect, and "Copy a note for my admin". Step 2 "Your admin chooses who you can
   write to" is marked as the admin's turn ("Nothing for you to do"). Replaces the old "1. Phone link" card.
-- RP6 (draft rp6-b): a "Phones" section with three plain steps (Ask your admin for a phone code; Install the orch app
-  on your iPhone and scan the code; Done) and a phone row "Anna's iPhone, Paired." with a Remove button.
+- RP6 (draft rp6-b): a "Phones" section with three plain steps (Ask your admin for a relay account; Install the orch
+  app on your iPhone and sign in with that account; Done; ORCH-6954, before: a phone code to scan) and a phone row "Anna's iPhone, Paired." with a Remove button.
 - RP8 B: "Workspaces" lists who the admin connected; empty reads "No other workspaces yet". The "Allow a workspace" form
   is gone, the admin does that.
 

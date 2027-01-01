@@ -334,22 +334,125 @@ def tool_python(bin_dir: Path) -> str:
     return first[2:].strip().split()[0]
 
 
-def add_phone(admin, name: str, ws_ids, kind: str | None = None, *, right: str = "owner", person: str | None = None):
-    """ORCH-4504: a phone always belongs to a person and reaches what the person may. Add a person with a right on
-    `ws_ids` (phone and web on, the default), then the phone for that person. Returns the add-phone response, with
-    the person's id in `.person`. `right`: "owner" or "member". `person`: one made before (their second phone)."""
-    # A person's name is unique on the relay; scenarios pair several phones with the same label (M1-M5 all use
-    # "Test iPhone"), so each phone gets its own person (ORCH-4558).
-    import secrets as _s
+PERSON_PW = "correct horse battery staple"
+_PEOPLE: dict[str, dict] = {}  # person id -> what they sign in with (only people these scenarios made)
 
+
+def totp(secret: bytes, step: int) -> str:
+    """RFC 6238 (SHA-1, 6 digits, 30 s): the code an authenticator app shows for `step`."""
+    import hmac
+
+    h = hmac.new(secret, step.to_bytes(8, "big"), "sha1").digest()
+    o = h[-1] & 15
+    return f"{(int.from_bytes(h[o:o + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+def form_post(url: str, origin: str, fields: dict, cookie: str | None = None, headers: dict | None = None) -> Resp:
+    """A browser form post. `.cookies` keeps every Set-Cookie header (urllib folds them)."""
+    import http.client as httpc
+    import urllib.parse as up
+
+    u = up.urlsplit(url)
+    conn = (httpc.HTTPSConnection if u.scheme == "https" else httpc.HTTPConnection)(u.hostname, u.port, timeout=30)
+    h = {"Origin": origin, "Content-Type": "application/x-www-form-urlencoded", **(headers or {})}
+    if cookie:
+        h["Cookie"] = cookie
+    conn.request("POST", u.path, body=up.urlencode(fields), headers=h)
+    r = conn.getresponse()
+    out = Resp(r.status, {k.lower(): v for k, v in r.getheaders()}, r.read())
+    out.cookies = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+    conn.close()
+    return out
+
+
+def add_person(e, name: str, rights: dict) -> str:
+    """A person the admin adds and who sets up a password and an authenticator with their setup link, as a browser
+    does it (ORCH-4140). Returns the person's id; `_PEOPLE` keeps what they sign in with."""
+    import base64
+
+    r = e.rel.admin.call("POST", "/admin/api/people", {"name": name, "workspaces": rights})
+    check(r.status == 201, f"the admin adds {name}: {r}")
+    pid = r.json()["id"]
+    e.cleanup.append(lambda: e.rel.admin.call("DELETE", f"/admin/api/people/{pid}"))
+    token = r.json()["setup_url"].split("#", 1)[1]
+    h = {"Origin": e.rel.url}
+    st = http("POST", e.rel.url + "/signin/setup/start", h, {"token": token})
+    check(st.status == 200, f"{name}'s setup start: {st}")
+    key = st.json()["key"].replace(" ", "").upper()
+    secret = base64.b32decode(key + "=" * (-len(key) % 8))
+    step = int(time.time() // 30) - 1
+    fin = http("POST", e.rel.url + "/signin/setup/finish", h,
+               {"token": token, "password": PERSON_PW, "code": totp(secret, step)})
+    check(fin.status == 200, f"{name}'s setup finish: {fin}")
+    _PEOPLE[pid] = {"name": name, "password": PERSON_PW, "secret": secret.hex(), "used": step,
+                    "recovery": list(fin.json().get("recovery_codes") or [])}
+    return pid
+
+
+def next_code(cred: dict) -> str:
+    """A code the relay takes now: the authenticator's of a step not used yet, else a recovery code."""
+    step = int(time.time() // 30)
+    if step > cred["used"]:
+        cred["used"] = step
+        return totp(bytes.fromhex(cred["secret"]), step)
+    return cred["recovery"].pop(0)
+
+
+class Phone:
+    """A signed-in phone: `id`, `token`, the `person` it belongs to and what the sign-in answered (`json`)."""
+
+    def __init__(self, person: str, j: dict):
+        self.person, self.json = person, j
+        self.id, self.token = j["phone_id"], j["token"]
+
+
+def sign_in_phone(e, name: str, ws_ids, *, right: str = "owner", person: str | None = None,
+                  public_key: str | None = None) -> Phone:
+    """A phone signs in with its person's relay account, the way the app does it (ORCH-6954): start with a PKCE
+    challenge, the relay's own pages (password, then the code), back to the app with a one-time code, the token.
+    Makes a person with `right` ("owner" or "member") on `ws_ids`, or takes `person`, one made before."""
+    import base64
+    import hashlib
+    import secrets as _s
+    import urllib.parse as up
+
+    # A person's name is unique on the relay; scenarios use the same label for several phones (ORCH-4558).
     if person is None:
-        p = admin.call("POST", "/admin/api/people",
-                       {"name": f"{name} person {_s.token_hex(3)}", "workspaces": {w: right for w in ws_ids}})
-        check(p.status == 201, f"the admin adds the person of {name}: {p}")
-        person = p.json()["id"]
-    body = {"name": name, "person": person}
-    if kind:
-        body["kind"] = kind
-    r = admin.call("POST", "/admin/api/phones", body)
-    r.person = person  # the phone's person, for scenarios that give it more rights
-    return r
+        person = add_person(e, f"{name} person {_s.token_hex(3)}", {w: right for w in ws_ids})
+    cred = _PEOPLE[person]
+    # The relay takes 10 sign-in starts an hour from one address. Behind a proxy on this computer it reads the
+    # address from X-Forwarded-For, so each phone here comes from its own.
+    h = {"X-Forwarded-For": f"198.51.100.{random.randint(1, 254)}"}
+    verifier, state = _s.token_urlsafe(32), _s.token_urlsafe(24)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    r = http("POST", e.rel.url + "/v1/phone/signin", h,
+             {"code_challenge": challenge, "code_challenge_method": "S256", "state": state, "name": name})
+    check(r.status == 201, f"{name}: sign-in start: {r}")
+    page = e.rel.url + up.urlsplit(r.json()["url"]).path
+    p = form_post(page + "/password", e.rel.url, {"name": cred["name"], "password": cred["password"]}, headers=h)
+    check(p.status == 303, f"{name}: the password page: {p}")
+    cookie = next(c.split(";")[0] for c in p.cookies if c.startswith("orch_signin_f"))
+    c = form_post(page + "/code", e.rel.url, {"code": next_code(cred)}, cookie, h)
+    check(c.status == 303, f"{name}: the code page: {c}")
+    to = c.headers.get("location", "")
+    check(to.startswith("orch://signin/back?"), f"{name}: the sign-in goes back to the app: {to[:40]}")
+    q = dict(up.parse_qsl(up.urlsplit(to).query))
+    check(q.get("state") == state, f"{name}: the state comes back")
+    body = {"code": q["code"], "code_verifier": verifier}
+    if public_key:
+        body["public_key"] = public_key
+    t = http("POST", e.rel.url + "/v1/phone/signin/token", h, body)
+    check(t.status == 201, f"{name}: the token: {t}")
+    again = http("POST", e.rel.url + "/v1/phone/signin/token", h, body)
+    check(again.status in (400, 401, 403, 404, 410), f"a sign-in code works twice: {again.status}")
+    out = Phone(person, t.json())
+    e.cleanup.append(lambda: e.rel.admin.call("DELETE", f"/admin/api/phones/{out.id}"))
+    return out
+
+
+def signin_info(e, person: str) -> dict:
+    """What the app's own test needs to sign in on the relay's page (ctl/info.json): address, name, password and
+    the authenticator's key. Only for people these scenarios made on a throwaway relay."""
+    c = _PEOPLE[person]
+    return {"address": e.rel.url, "name": c["name"], "password": c["password"], "secret": c["secret"],
+            "recovery": c["recovery"], "person": person}

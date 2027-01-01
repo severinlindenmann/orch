@@ -142,7 +142,7 @@ async fn silent_phone_is_warned_then_removed_and_nothing_is_stored_for_it() {
     assert!(sent[0].2["aps"]["alert"]["body"]
         .as_str()
         .unwrap()
-        .contains("paired again"));
+        .contains("sign in again"));
     assert_eq!(
         count(
             &t,

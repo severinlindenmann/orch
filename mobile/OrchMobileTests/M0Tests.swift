@@ -150,8 +150,6 @@ final class V3ClientTests: XCTestCase {
         _ = try await c.setHidden(workspace: "ws_pilatus001", hidden: true)
         let hb = try JSONSerialization.jsonObject(with: StubProtocol.seenBodies.last!) as! [String: Any]
         XCTAssertEqual(hb["hidden"] as? Bool, true); XCTAssertEqual(hb.count, 1, "the mute is not touched")
-        StubProtocol.handler = { _ in (410, Data(#"{"error":"gone","message":"used"}"#.utf8)) }
-        do { _ = try await c.redeem(code: "pc_x"); XCTFail() } catch let RelayError.api(st, code, _) { XCTAssertEqual(st, 410); XCTAssertEqual(code, "gone") }
     }
     func testSpeechErrorsAndBytes() async throws {
         let c = client()
@@ -810,7 +808,7 @@ final class AppModelV3Tests: XCTestCase {
     override func tearDown() async throws { Keychain.delete(); try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: "chatRead") }
     private func paired() async -> AppModel {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false); return m
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false); return m
     }
 
     func testNewTopicBecomesATopicAfterTheAck() async throws {
@@ -889,16 +887,13 @@ final class AppModelV3Tests: XCTestCase {
         XCTAssertEqual(m.outbox.items.map(\.text), ["first"], "only the newest copy from the composer is queued")
         let saved = await m.outbox.waitUntilSaved(item.clientId); XCTAssertTrue(saved)
     }
-    func testSettingsMuteRemoveAndInvitation() async throws {
+    func testSettingsMuteAndRemove() async throws {
         let m = await paired()
         XCTAssertEqual(m.settings, PhoneSettings())
         await m.updateSettings(SettingsPatch(speak: .always, swissGerman: true)); XCTAssertEqual(m.settings.speak, .always); XCTAssertTrue(m.settings.swissGerman)
         await m.updateSettings(SettingsPatch(ttsCapUsd: 500)); XCTAssertEqual(m.settings.ttsCapUsd, 10, "invalid patch is not sent")
         await m.setMute(MockRelay.pilatus, .forever); XCTAssertTrue(m.workspace(MockRelay.pilatus)!.isMuted())
         await m.setMute(MockRelay.pilatus, .off); XCTAssertFalse(m.workspace(MockRelay.pilatus)!.isMuted())
-        let added = await m.redeemInvitation(PairingLink.sample.link); XCTAssertEqual(added.map(\.id), ["ws_home000001"]); XCTAssertEqual(m.workspaces.count, 3)
-        let again = await m.redeemInvitation(PairingLink.sample.link); XCTAssertTrue(again.isEmpty)
-        XCTAssertEqual(m.message, "This invitation has expired or was already used. Ask the person who invited you for a new one.", "a used link names who can replace it")
         await m.removeWorkspace(MockRelay.reports)
         XCTAssertNil(m.workspace(MockRelay.reports)); XCTAssertTrue(m.messages.allSatisfy { $0.workspaceId != MockRelay.reports })
     }

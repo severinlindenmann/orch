@@ -16,10 +16,10 @@ final class OnboardingFlowUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Let's get connected"].waitForExistence(timeout: 10))
-        app.buttons["sample-invite"].tap()
-        let connect = app.buttons["Connect this phone"]
-        XCTAssertTrue(connect.waitToTap(timeout: 5))
-        connect.tap()
+        XCTAssertFalse(app.buttons["signin-button"].isEnabled, "nothing to sign in to yet")
+        let field = app.textFields["signin-address"]
+        XCTAssertTrue(field.waitToTap(timeout: 5))
+        field.tap(); expectKeyboardFocus(field); field.typeText("relay.severin.io\n")   // Return signs in
         let notNow = app.buttons["Not now"]
         XCTAssertTrue(notNow.waitToTap(timeout: 10))
         notNow.tap()
@@ -138,60 +138,19 @@ final class OnboardingFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS \"Can't reach the server\"")).firstMatch.waitForExistence(timeout: 5))
     }
 
-    /// "Paste link" on the camera screen opens the paste sheet once the camera sheet is gone.
-    func testScannerPasteOpensLinkSheet() {
+    /// A wrong address is explained and stays in the field; there is no QR code or link to paste (ORCH-6954).
+    func testBadAddressKeepsInputAndExplains() {
         let app = XCUIApplication()
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
-        addUIInterruptionMonitor(withDescription: "camera permission") { alert in
-            for name in ["OK", "Allow", "Don\u{2019}t Allow", "Don't Allow"] where alert.buttons[name].exists {
-                alert.buttons[name].tap(); return true
-            }
-            return false
-        }
-        app.buttons["invite-scan"].tap()
-        let paste = app.buttons["scanner-paste"]
-        if !paste.waitForExistence(timeout: 5) { app.tap() }   // lets the monitor answer a system alert
-        XCTAssertTrue(paste.waitToTap(timeout: 10))
-        paste.tap()
-        XCTAssertTrue(app.textFields["invite-field"].waitForExistence(timeout: 10))
-    }
-
-    /// A bad invitation link keeps the sheet open and the typed text, and says what to do next.
-    func testBadInviteLinkKeepsInputAndExplains() {
-        let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
-        app.launch()
-        app.buttons["invite-paste"].tap()
-        let field = app.textFields["invite-field"]
+        let field = app.textFields["signin-address"]
         XCTAssertTrue(field.waitToTap(timeout: 10))
+        XCTAssertFalse(app.buttons["Scan QR code"].exists); XCTAssertFalse(app.buttons["Paste link"].exists)
         field.tap(); expectKeyboardFocus(field)
-        field.typeText("https://example.com/nope")
-        let cont = app.buttons["invite-continue"]
-        XCTAssertTrue(cont.waitForExistence(timeout: 10))
-        cont.tap()
-        XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 10))
-        XCTAssertTrue((app.staticTexts["invite-error"].label).contains("person who invited you"))
-        XCTAssertEqual(app.textFields["invite-field"].value as? String, "https://example.com/nope")
-    }
-
-    /// Return submits the invitation sheet; an expired code gets the friendly text and keeps the input.
-    func testExpiredInviteViaReturnKeepsInput() {
-        let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
-        app.launch()
-        app.buttons["invite-paste"].tap()
-        let field = app.textFields["invite-field"]
-        XCTAssertTrue(field.waitToTap(timeout: 10))
-        field.tap(); expectKeyboardFocus(field)
-        field.typeText("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_expired0000000000000000\n")
-        let connect = app.buttons["Connect this phone"]
-        XCTAssertTrue(connect.waitForExistence(timeout: 5))
-        connect.tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'expired or was already used'")).firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["invite-new"].exists, "an expired invitation offers a new one")
-        app.buttons["invite-new"].tap()
-        XCTAssertTrue(app.buttons["invite-scan"].waitForExistence(timeout: 5), "back to scan / paste")
+        field.typeText("http://example.com")
+        app.buttons["signin-button"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'does not look right'")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["signin-address"].value as? String, "http://example.com")
     }
 
     /// The whole Sign out box is a tap target (left edge, not only the label).

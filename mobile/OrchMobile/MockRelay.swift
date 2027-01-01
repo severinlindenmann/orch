@@ -16,7 +16,6 @@ actor MockRelay: RelayAPI {
     private var mutes: [String: String?] = [:]
     private var hiddenOnes: Set<String> = []
     private var removed: Set<String> = []
-    private var usedCodes: Set<String> = []
     private var phoneSettings = PhoneSettings()
     private(set) var newsPatches: [TicketNewsPatch] = []
     private var generalReceipts: [PhoneMessage] = []
@@ -751,16 +750,6 @@ actor MockRelay: RelayAPI {
     private static func invalid(_ m: String) -> RelayError { .api(status: 422, code: "invalid", message: m) }
 
     private(set) var pairedPublicKey: String?
-    func pair(code: String, name: String, publicKey: String?) async throws -> PairResponse {
-        pairedPublicKey = publicKey
-        try? await Task.sleep(for: latency)
-        guard code.hasPrefix("pc_") else { throw RelayError.api(status: 404, code: "not_found", message: "This invitation is not valid any more.") }
-        // The live relay answers 401 (not 404) for an unknown or used pair code.
-        if code.hasPrefix("pc_expired") { throw RelayError.api(status: 401, code: "unauthorized", message: "Missing or wrong token.") }
-        signedOut = false
-        return PairResponse(phoneId: "ph_iphone0001", token: "orn_mock", workspaces: [
-            WorkspaceRef(id: Self.pilatus, name: "Pilatus Workspace"), WorkspaceRef(id: Self.reports, name: "Reports")])
-    }
     private var signInState = ""
     func signInStart(challenge: String, state: String, name: String) async throws -> URL {
         signInState = state
@@ -769,8 +758,11 @@ actor MockRelay: RelayAPI {
     /// What the relay's page sends the app back to, for the mock and its tests.
     func signInBack() -> URL { URL(string: "orch://signin/back?code=sc_mock&state=\(signInState)")! }
     func signInToken(code: String, verifier: String, publicKey: String?) async throws -> PairResponse {
-        guard code == "sc_mock" else { throw RelayError.api(status: 400, code: "invalid_grant", message: "This sign-in has ended.") }
-        return try await pair(code: "pc_mock", name: "iPhone", publicKey: publicKey)
+        pairedPublicKey = publicKey
+        try? await Task.sleep(for: latency)
+        signedOut = false
+        return PairResponse(phoneId: "ph_iphone0001", token: "orn_mock", workspaces: [
+            WorkspaceRef(id: Self.pilatus, name: "Pilatus Workspace"), WorkspaceRef(id: Self.reports, name: "Reports")])
     }
     func registerPush(apnsToken: String, sandbox: Bool) async throws { try await check() }
 
@@ -1369,14 +1361,6 @@ actor MockRelay: RelayAPI {
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }
         if let v = p.msg { phoneSettings.msg = v }
         return phoneSettings
-    }
-    func redeem(code: String) async throws -> RedeemResponse {
-        try await check()
-        guard code.hasPrefix("pc_") else { throw RelayError.api(status: 404, code: "not_found", message: "Invitation not found.") }
-        if usedCodes.contains(code) || code.hasPrefix("pc_expired") { throw RelayError.api(status: 410, code: "gone", message: "This invitation was already used or has expired.") }
-        usedCodes.insert(code)
-        names["ws_home000001"] = "Home"; removed.remove("ws_home000001")
-        return RedeemResponse(workspaces: [WorkspaceRef(id: "ws_home000001", name: "Home")])
     }
     func setMute(workspace: String, mute: Mute) async throws -> Workspace {
         try await check()

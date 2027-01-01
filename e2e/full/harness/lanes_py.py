@@ -481,15 +481,9 @@ def lane_n(env, out: Path) -> Lane:
     ph: dict = {}
 
     def pair(st):
-        r = lib.add_phone(admin, "E2E three-workspace phone", list(ids.values()))
-        if r.status != 201:
-            raise RuntimeError(f"add phone {r.status} {r.text[:150]}")
-        code = r.json()["link"].split("code=")[1]
-        p = lib.http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": "E2E three-workspace phone"})
-        if p.status != 201:
-            raise RuntimeError(f"pair {p.status}")
-        ph.update(id=p.json()["phone_id"], token=p.json()["token"])
-    L.step("N00", "Pair one phone with all three workspaces", pair)
+        got = lib.sign_in_phone(e, "E2E three-workspace phone", list(ids.values()))
+        ph.update(id=got.id, token=got.token)
+    L.step("N00", "Sign one phone in whose person has all three workspaces", pair)
 
     def ph_call(method, path, body=None):
         return lib.http(method, e.rel.url + path, {"X-Orch-Phone": ph["id"], "Authorization": f"Bearer {ph['token']}"}, body)
@@ -631,16 +625,9 @@ def lane_u(env, out: Path, rcv: Receiver) -> Lane:
     phone: dict = {}
 
     def pair_phone(st):
-        r = lib.add_phone(admin, "E2E scripted phone", [pil_id])
-        if r.status != 201:
-            raise RuntimeError(f"add phone {r.status} {r.text[:150]}")
-        code = r.json()["link"].split("code=")[1]
-        p = lib.http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": "E2E scripted phone"})
-        if p.status != 201:
-            raise RuntimeError(f"pair {p.status} {p.text[:150]}")
-        phone["id"] = p.json()["phone_id"]
+        phone["id"] = lib.sign_in_phone(e, "E2E scripted phone", [pil_id]).id
         e.sh(["orch", "relay", "refresh"], cwd=e.ws("Pilatus"), timeout=60)
-    L.step("U02b", "Pair a scripted phone (subscribers see what workspaces send to phones)", pair_phone, expect="phone paired")
+    L.step("U02b", "Sign a scripted phone in (subscribers see what workspaces send to phones)", pair_phone, expect="phone signed in")
 
     def real_update(st):
         for i in range(3):
@@ -789,7 +776,7 @@ def _lane_p_run(L, env, out: Path, repo: Path, udid: str) -> Lane:
                 raise RuntimeError("V3-SIM harness ended early: " + txt[-300:])
             time.sleep(2)
         raise RuntimeError("V3-SIM harness did not publish ctl/info.json in 10 minutes")
-    L.step("P01", "Start the V3-SIM host (local relay, workspace, invitation)", start, expect="ctl/info.json with the pair link")
+    L.step("P01", "Start the V3-SIM host (local relay, workspace, a person)", start, expect="ctl/info.json with the sign-in")
     if "ctl" not in host:
         _p_stop(host)
         return L

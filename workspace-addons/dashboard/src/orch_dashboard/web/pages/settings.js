@@ -1104,8 +1104,8 @@ function phonePanel(phoneAddon, settings) {
   const phoneRows = phones.length ? h('div', {className:'card', 'data-key':'phone-list'}, phones.map(ph => h('div', {className:'card-row', 'data-key':'phone-row-' + ph.id}, h('div', {className:'grow'}, settingsText('h3', {}, String(ph.name)), settingsText('p', {className:'meta'}, ph.cut ? 'Removed.' : 'Paired.')),
     snapshot || ph.cut ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut-yes', 'data-phone':ph.id, 'data-key':'phone-remove-' + ph.id, 'aria-label':'Remove ' + ph.name}, 'Remove')))) : null;
   const pair = h('div', {className:'stack', 'data-key':'phone-phones'}, h('h2', {className:'set-sub'}, 'Phones'), h('div', {className:'card'},
-    step(1, false, 'Ask your admin for a phone code', note),
-    step(2, false, 'Install the orch app on your iPhone and scan the code'),
+    step(1, false, 'Ask your admin for a relay account', note),
+    step(2, false, 'Install the orch app on your iPhone and sign in with that account'),
     step(3, phones.length > 0, 'Done. Your phone shows up in the list below'),
     adminHref && !snapshot ? h('div', {className:'card-row'}, h('a', {className:'btn sm outline', href:adminHref, target:'_blank', rel:'noopener', 'data-key':'phone-relay-admin'}, 'Open the relay admin page')) : null),
     phoneRows);

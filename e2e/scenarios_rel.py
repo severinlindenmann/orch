@@ -561,8 +561,8 @@ def r17(e):
 @scenario("R18", local_only=True)
 def r18(e):
     """The relay admin page like a person (ORCH-895): sign in with the token form, make a group with two workspaces,
-    allow one way under Who can do what (with a connection already listed, as in the full run), make a phone code for
-    a person with a right on one workspace; the admin API and a phone pairing with that code show the result. Every page also at 390 wide
+    allow one way under Who can do what (with a connection already listed, as in the full run), add a person,
+    who gets a setup link; the admin API shows the result. Every page also at 390 wide
     without sideways scrolling. Browser half: relay_admin.cjs."""
     import secrets as _s
 
@@ -584,11 +584,12 @@ def r18(e):
     check(r.status == 200, f"seed a connection: {r}")
     e.cleanup.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
     group = "R18 " + _s.token_hex(2)
-    # ORCH-4504: a phone code is for a person and reaches what that person may; the page picks this person
-    person = "R18 person " + _s.token_hex(2)
-    r = e.rel.admin.call("POST", "/admin/api/people", {"name": person, "workspaces": {names["R18-Alp"]: "owner"}})
-    check(r.status == 201, f"admin add {person}: {r}")
-    e.cleanup.append(lambda i=r.json()["id"]: e.rel.admin.call("DELETE", f"/admin/api/people/{i}"))
+    person = "R18 person " + _s.token_hex(2)  # ORCH-6954: added on the page; they sign in themselves with the setup link
+
+    def added():
+        got = (e.rel.admin.call("GET", "/admin/api/people").json() or {}).get("items", [])
+        return [p for p in got if p.get("name") == person]
+    e.cleanup.append(lambda: [e.rel.admin.call("DELETE", f"/admin/api/people/{p['id']}") for p in added()])
     tok = e.tmp / "r18-admin-token"
     tok.write_text(e.rel.admin.token)
     tok.chmod(0o600)
@@ -607,8 +608,7 @@ def r18(e):
     check(not got["errors"], f"script errors on the admin page: {got['errors'][:3]}")
     wide = [r for r, h in got["narrow"].items() if h]
     check(not wide, f"admin pages scroll sideways at 390: {wide}")
-    # ORCH-4159 (e2e r12 #13, #14): the QR fits its white box at both widths; Groups was shot after its refresh
-    check(got.get("qrFits") == {"1440": True, "390": True}, f"the pairing QR leaves its box: {got.get('qrFits')}")
+    # ORCH-4159 (e2e r12 #14): Groups was shot after its refresh
     check(got.get("groupCount") == 2, f"Groups did not show the 2 new members: {got.get('groupCount')}")
     groups = (e.rel.admin.call("GET", "/admin/api/groups").json() or {}).get("items", [])
     mine = [g for g in groups if g.get("name") == group]
@@ -618,13 +618,9 @@ def r18(e):
     rules = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
     check(any(x["from"] == names["R18-Alp"] and x["to"] == names["R18-Bern"] and x.get("text") for x in rules),
           f"no saved rule {a} -> {b}: {rules[-3:]}")
-    code = got.get("pairLink", "").partition("code=")[2]
-    check(code.startswith("pc_"), f"phone code link: {got.get('pairLink')}")
-    p = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": "R18 phone"})
-    check(p.status == 201, f"pair with the page's code: {p}")
-    e.cleanup.append(lambda i=p.json()["phone_id"]: e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
-    check([w["id"] for w in p.json()["workspaces"]] == [names["R18-Alp"]], f"phone reaches {p.json()['workspaces']}")
-    return "group, rule and phone code made on the page; admin pages at 390"
+    check(got.get("setupLink"), "the page showed no setup link for the new person")
+    check(len(added()) == 1, f"{person} is not in the admin API")
+    return "group, rule and person made on the page; admin pages at 390"
 
 
 @scenario("R22", local_only=True)

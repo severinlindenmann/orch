@@ -54,7 +54,7 @@ def test_status_and_page_show_the_warning(proj, run, rel):
     code, out, _ = run("relay", "status")
     assert code == 0
     assert '"My iPhone" (ph_a1b2c3d4e5) has had no contact for a while: the relay removes it' in out
-    assert "must be paired again" in out
+    assert "must sign in again" in out
     assert 'The workspace "Bern" has had no contact for a while: the relay unlinks it' in out
     assert not [x for x in out.splitlines() if "Work iPhone" in x and "no contact" in x], "no warning"
     st = json.loads(run("relay", "status", "--json")[1])

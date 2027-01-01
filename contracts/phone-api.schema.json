@@ -305,21 +305,6 @@
       }
     },
 
-    "redeem_request": {
-      "description": "At most 10 calls a minute per phone (429 rate_limited).",
-      "type": "object", "required": ["code"],
-      "properties": { "code": { "type": "string", "pattern": "^pc_[A-Za-z0-9_-]{22}$" } }
-    },
-    "redeem_response": {
-      "type": "object", "required": ["workspaces"], "additionalProperties": false,
-      "properties": {
-        "workspaces": {
-          "type": "array", "minItems": 1,
-          "items": { "type": "object", "required": ["id", "name"], "properties": { "id": { "$ref": "#/$defs/ws_id" }, "name": { "type": "string" } } }
-        }
-      }
-    },
-
     "transcribe_response": {
       "type": "object", "required": ["text", "language", "duration"],
       "properties": { "text": { "type": "string" }, "language": { "$ref": "message.schema.json#/$defs/lang" }, "duration": { "type": "number", "minimum": 0 } }

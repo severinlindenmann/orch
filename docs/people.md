@@ -34,7 +34,9 @@ from elsewhere.
 
 Earlier versions let you add people in the workspace itself. They stay in the history with their name and "(removed)",
 and their tickets and answers stay. Their password sign-in and the phone tied to them no longer work here. To let them
-back in, the relay's admin adds them on the relay.
+back in, the relay's admin adds them on the relay. What each one may do is set there too: a limit you once set in the
+workspace (only Write, for example) no longer counts. While the relay is an older one that does not say whose phone it
+is, such a workspace lets in only the phone that was tied to you.
 
 If orch says the list is damaged, no phone is let in. In your workspace folder, rename the file
 `.orch/local/people.json`. Phones you had cut off need to be cut off again.

@@ -79,15 +79,7 @@ async fn a_bad_phone_cursor_is_refused() {
 async fn a_pairing_that_fails_leaves_the_code_usable() {
     let t = start().await;
     let a = t.add_ws("A").await;
-    let (s, v) = t.phone_code(&[&a.id], json!({"name": "P"})).await;
-    assert_eq!(s, 201, "{v}");
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
+    let code = t.phone_code(&[&a.id], "P").await;
     // the refresh hint for its workspace fails (a full disk)
     t.app
         .db
@@ -95,16 +87,7 @@ async fn a_pairing_that_fails_leaves_the_code_usable() {
         .unwrap()
         .execute_batch("CREATE TRIGGER no_room BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END")
         .unwrap();
-    let pair = || async {
-        t.http
-            .post(format!("{}/v1/phone/pair", t.base))
-            .json(&json!({"code": code, "name": "P"}))
-            .send()
-            .await
-            .unwrap()
-            .status()
-            .as_u16()
-    };
+    let pair = || async { t.phone_signin(&code, json!({})).await.0 };
     assert_eq!(pair().await, 500);
     t.app
         .db

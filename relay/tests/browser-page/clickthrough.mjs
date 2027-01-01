@@ -4,7 +4,7 @@ const require = createRequire(process.env.PW_DIR + '/');
 const { chromium } = require('playwright');
 import headless from '../../../e2e/headless.cjs'; // the keychain options (ORCH-615)
 import crypto from 'crypto';
-import { makePerson, webSignIn, browserOf } from './signin.mjs'; // browsers sign in with a relay account (ORCH-4140)
+import { makePerson, phoneSignIn, webSignIn, browserOf } from './signin.mjs'; // browsers sign in with a relay account (ORCH-4140)
 const PUB = process.env.PUB, ADM = process.env.ADM, TOK = process.env.ADMIN_TOKEN, OUT = process.env.OUT;
 const log = (...a) => console.log(...a);
 // ORCH-4141 (draft A): tickets are listed under the Tickets tab, each workspace's own chat under Chats.
@@ -43,15 +43,12 @@ async function wsV2(ws, m) {
   return full;
 }
 async function pairPhone(wsIds, name) {
-  // ORCH-4504: a phone belongs to a person and reaches what the person may
-  const who = await admin('POST', '/admin/api/people', { name: name + ' person', workspaces: Object.fromEntries(wsIds.map((w) => [w, 'owner'])) });
-  const d = await admin('POST', '/admin/api/phones', { name, kind: 'phone', person: who.j.id });
-  const code = /code=([^&]+)/.exec(d.j.link)[1];
+  // ORCH-6954: a person signs in on their phone; it reaches what the person may
+  const who = await makePerson(name + ' person', Object.fromEntries(wsIds.map((w) => [w, 'owner'])));
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
-  const r = await fetch(PUB + '/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name, public_key: raw.toString('base64url') }) });
-  const j = await r.json();
-  return { id: j.phone_id, token: j.token, sk: privateKey, kid: sha(Buffer.concat([Buffer.from('ed25519'), raw])).slice(0, 16) };
+  const j = await phoneSignIn(who, name, raw.toString('base64url'));
+  return { id: j.id, token: j.token, sk: privateKey, kid: sha(Buffer.concat([Buffer.from('ed25519'), raw])).slice(0, 16) };
 }
 const devHeaders = (dev) => ({ 'X-Orch-Phone': dev.id, Authorization: 'Bearer ' + dev.token, 'Content-Type': 'application/json' });
 async function devSend(dev, m) {

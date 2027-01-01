@@ -6,7 +6,7 @@ import XCTest
 /// Two more tests walk what a person does every day: a question from its notification and from the list, and a second workspace.
 /// Nobody passes a message by hand: a host step is only what a workspace does by itself (an automation pass,
 /// `tick`) or what its helper does (hand a task to Fernscout, ask a question). The first test, in order:
-///   1. pair the phone with Management (the invitation link),
+///   1. sign the phone in as a person with a right on Management,
 ///   2. the person writes Management; each side accepts the other's key once; the helper's answer shows on the phone,
 ///   3. a new topic from the phone becomes a ticket; Management's helper hands its task to Fernscout and asks the
 ///      person a question; the person answers it on the phone,
@@ -90,23 +90,15 @@ final class W2WPhoneE2ETests: XCTestCase {
     }
 
     func testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask() {
-        // 1. pair with Management. Its own invitation each time: an invitation works once, and on CI a failed
-        //    walk gets one more try (the app starts from nothing again).
-        let link = host("""
-        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Simulator phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [ids[M]]}}).json()  # ORCH-4504: a phone belongs to a person
-        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Simulator phone', 'person': p['id']})
-        assert a.status == 201, a
-        out = a.json()['link']
-        """)
-        XCTAssertTrue(link.contains("code="), "an invitation for the phone: \(link)")
+        // 1. sign in as a person with a right on Management. A new person each time: on CI a failed walk gets one more
+        //    try (the app starts from nothing again).
+        let signin = hostObject(host("""
+        import json
+        from lib import add_person, signin_info
+        out = json.dumps(signin_info(e, add_person(e, 'Simulator phone ' + __import__('uuid').uuid4().hex[:6], {ids[M]: 'member'})))
+        """))
         var app = launch(reset: true)
-        must(app, app.buttons["invite-paste"], "paste button")
-        app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        must(app, f, "invite field"); focus(app, f); f.typeText(link)
-        app.buttons["invite-continue"].tap()
-        must(app, app.buttons["Connect this phone"], "Connect this phone")
-        app.buttons["Connect this phone"].tap()
+        signInOnRelay(app, signin)
         must(app, app.buttons["Not now"], "notification step"); app.buttons["Not now"].tap()
         must(app, app.buttons["room-\(ws)"], "Management in Chats")
         shot("01-chats")
@@ -283,20 +275,15 @@ final class W2WPhoneE2ETests: XCTestCase {
     /// A phone of its own person that may reach `spaces` (host names M, F, P); returns the person's id. `notify`: the
     /// person allows notifications, so a banner can show.
     private func pair(_ spaces: String, notify: Bool) -> (app: XCUIApplication, person: String) {
-        let got = host("""
-        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Daily phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {ids[w]: 'member' for w in [\(spaces)]}}).json()
-        a = e.rel.admin.call('POST', '/admin/api/phones', {'name': 'Daily phone', 'person': p['id']})
-        assert a.status == 201, a
+        let signin = hostObject(host("""
+        import json
+        from lib import add_person, signin_info
+        person = add_person(e, 'Daily phone ' + __import__('uuid').uuid4().hex[:6], {ids[w]: 'member' for w in [\(spaces)]})
         S['before'] = [x['id'] for x in e.rel.admin.call('GET', '/admin/api/phones').json()['items'] if x['paired']]
-        out = p['id'] + ' ' + a.json()['link']
-        """).split(separator: " ", maxSplits: 1).map(String.init)
-        guard got.count == 2 else { XCTFail("an invitation for the phone: \(got)"); return (XCUIApplication(), "") }
+        out = json.dumps(signin_info(e, person))
+        """))
         let app = launch(reset: true)
-        must(app, app.buttons["invite-paste"], "paste button"); app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        must(app, f, "invite field"); focus(app, f); f.typeText(got[1])
-        app.buttons["invite-continue"].tap()
-        must(app, app.buttons["Connect this phone"], "Connect this phone"); app.buttons["Connect this phone"].tap()
+        signInOnRelay(app, signin)
         let step = app.buttons[notify ? "Allow notifications" : "Not now"]
         must(app, step, "notification step"); step.tap()
         if notify {   // the system asks once per install; a second try of the test finds it answered
@@ -308,7 +295,7 @@ final class W2WPhoneE2ETests: XCTestCase {
         S['ph'] = [x['id'] for x in e.rel.admin.call('GET', '/admin/api/phones').json()['items'] if x['paired'] and x['id'] not in S['before']][-1]
         out = S['ph']
         """)
-        return (app, got[0])
+        return (app, signin["person"] as? String ?? "")
     }
     private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
