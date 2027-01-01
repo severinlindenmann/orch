@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Observation
 #if canImport(UIKit)
@@ -18,6 +19,9 @@ final class AppModel {
     private(set) var phase: Phase = .onboarding
     private(set) var credentials: Credentials?
     private(set) var invite: PairingLink?
+    /// A sign-in with the relay account is running (ORCH-6954), and to which relay (for the client until there is a token).
+    private(set) var signingIn = false
+    @ObservationIgnored private var signInRelay: URL?
     private(set) var inviteState: InviteState = .none
     /// An invitation opened while this phone is already paired: the Add workspace confirmation takes it (ORCH-2127).
     private(set) var incomingInvite: PairingLink?
@@ -548,7 +552,7 @@ final class AppModel {
     private var client: any RelayAPI {
         if let mock { return mock }
         let c = credentials
-        return URLSessionRelayClient(base: c?.relay ?? invite?.relay ?? URL(string: "https://relay.invalid")!, credentials: c, session: session)
+        return URLSessionRelayClient(base: c?.relay ?? signInRelay ?? invite?.relay ?? URL(string: "https://relay.invalid")!, credentials: c, session: session)
     }
 
     enum Connection { case checking, ok, unreachable }
@@ -867,6 +871,49 @@ final class AppModel {
     /// Drops the current invitation and goes back to scan / paste.
     func clearInvite() { invite = nil; inviteState = .none; inviteNeedsReplacement = false; message = nil }
 
+    /// Sign in with the relay account (ORCH-6954). `authorize` opens the relay's page and answers where it went back
+    /// to (the mock answers by itself).
+    func signIn(address: String, phoneName: String, authorize: ((URL) async throws -> URL)? = nil) async {
+        guard let relay = RelaySignIn.address(address) else { message = AppModel.badAddressMessage; return }
+        signInRelay = relay; signingIn = true; message = nil
+        defer { signingIn = false; signInRelay = nil }
+        do {
+            let verifier = RelaySignIn.secret(), state = RelaySignIn.secret()
+            let page = try await client.signInStart(challenge: RelaySignIn.challenge(verifier), state: state, name: phoneName)
+            guard RelayURL.isSafe(page) else { throw RelayError.badLink }
+            let back: URL
+            if let authorize { back = try await authorize(page) }
+            else if let mock { back = await mock.signInBack() }
+            else { back = try await RelaySignInWindow().open(page) }
+            guard let code = RelaySignIn.code(from: back, state: state) else { throw RelayError.badLink }
+            let key = try PhoneKey.makeNew()
+            let r = try await client.signInToken(code: code, verifier: verifier, publicKey: PhoneKey.publicKeyText(key))
+            if !adopt(r, relay: relay, phoneName: phoneName) {
+                PhoneKey.delete()
+                message = AppModel.credentialsNotSavedMessage; errorTick += 1; announcement = message
+            }
+        } catch is CancellationError {
+        } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
+        } catch {
+            message = Self.isNoConnection(error) ? "Can't reach the server. Check the address and your connection." : error.localizedDescription
+        }
+    }
+    nonisolated static let badAddressMessage = "That address does not look right. It looks like relay.example.com."
+
+    /// Keeps the token of a new pairing or sign-in and moves to the next step. False: it could not be saved.
+    private func adopt(_ r: PairResponse, relay: URL, phoneName: String) -> Bool {
+        let c = Credentials(relay: relay, phoneId: r.phoneId, token: r.token, phoneName: phoneName)
+        guard credentialStore.save(c) else { return false }
+        credentials = c; credentialsUnavailable = false
+        if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
+        defaults.set(c.phoneId, forKey: "pairedPhoneId")
+        if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+        pairedWorkspaces = r.workspaces
+        inviteState = .none
+        phase = .notifyStep
+        return true
+    }
+
     func connect(phoneName: String) async {
         guard let invite else { return }
         inviteState = .connecting; message = nil
@@ -874,21 +921,13 @@ final class AppModel {
             // A new pairing makes a new key in this phone's keychain; only its public half goes to the relay.
             let key = try PhoneKey.makeNew()
             let r = try await client.pair(code: invite.code, name: phoneName, publicKey: PhoneKey.publicKeyText(key))
-            let c = Credentials(relay: invite.relay, phoneId: r.phoneId, token: r.token, phoneName: phoneName)
-            guard credentialStore.save(c) else {
+            guard adopt(r, relay: invite.relay, phoneName: phoneName) else {
                 // The relay has used the code; without a stored token this phone can't sign in, so setup stops here.
                 PhoneKey.delete()
                 inviteState = .found(host: invite.host); inviteNeedsReplacement = true
                 message = AppModel.credentialsNotSavedMessage; errorTick += 1; announcement = message
                 return
             }
-            credentials = c; credentialsUnavailable = false
-            if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
-            defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); drafts.wipe(); keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
-            pairedWorkspaces = r.workspaces
-            inviteState = .none
-            phase = .notifyStep
         } catch {
             inviteState = .found(host: invite.host)
             if case RelayError.api(let status, _, _) = error, status == 401 || status == 404 || status == 410 {

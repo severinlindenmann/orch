@@ -1,0 +1,102 @@
+"""ORCH-6954: the relay says whose phone it is, so nothing is tied here and an answer is never asked back for
+ever. A relay owner's phone does everything, a member's everything but allow another workspace; a refused
+answer goes to the phones again only when another phone may give it."""
+
+import pytest
+from test_relay_client import connect, msg
+
+from orch import people, tickets
+
+MINE, OTHER = "ph_mine0000001", "ph_other000001"
+ANNA = {"id": "rp_anna000000001", "name": "Anna", "right": "owner"}
+BEN = {"id": "rp_ben0000000001", "name": "Ben", "right": "member"}
+
+
+def _phone(pid, person=None):
+    p = {"id": pid, "name": "iPhone", "online": True, "last_seen": None}
+    return p if person is None else {**p, "person": person}
+
+
+@pytest.fixture
+def pair(proj, run, rel):
+    """People on (as in the report: only the owner, and the phone not tied), two phones the relay names."""
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA), _phone(OTHER, BEN)]
+    connect(run, rel)
+    people.turn_on(proj, "Anna")
+
+
+def _ask(run, new_ticket, rel):
+    tid = new_ticket()
+    run("ask", tid, "Which day?", "--option", "Tue", "--option", "Thu", "--phone")
+    return tid, next(m["id"] for m in reversed(rel.sent) if m.get("type") == "question")
+
+
+def _answer(rel, run, mid, frm, tid, qmid):
+    body = {"question_id": "q1", "answer": "Tue", "answered_by": "human:someone"}
+    rel.inbox.append(msg(mid, "answer", body, frm=frm, ticket=tid, reply_to=qmid))
+    run("relay", "inbox")
+
+
+def _questions(rel):
+    return sum(1 for m in rel.sent if m.get("type") == "question")
+
+
+def test_an_untied_phone_the_relay_names_answers(proj, run, rel, pair, new_ticket):
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000001", MINE, tid, qmid)
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] == "Tue" and q["answered_by"] == "human:relay." + ANNA["id"]
+    assert people.names(proj)["relay." + ANNA["id"]] == "Anna"
+    assert _questions(rel) == 1
+
+
+def test_with_the_list_off_the_answer_is_the_relay_person(proj, run, rel, new_ticket):
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA)]
+    connect(run, rel)
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000002", MINE, tid, qmid)
+    assert tickets.load(proj, tid)["questions"][0]["answered_by"] == "human:relay." + ANNA["id"]
+
+
+def test_member_may_answer_but_not_allow(proj, run, rel, pair):
+    assert people.who_sent(proj, OTHER, "merge") == ("relay." + BEN["id"], OTHER)
+    with pytest.raises(people.PhoneRefused, match="only an owner"):
+        people.who_sent(proj, OTHER, "allow")
+    assert people.owner_phone(people.load(proj), MINE, proj)
+    assert not people.owner_phone(people.load(proj), OTHER, proj)
+
+
+def test_no_right_and_cut_here_are_refused(proj, run, rel, pair):
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA), _phone(OTHER, {**BEN, "right": None})]
+    run("relay", "refresh")
+    with pytest.raises(people.PhoneRefused, match="no access"):
+        people.who_sent(proj, OTHER, "answer")
+    people.cut(proj, MINE)
+    with pytest.raises(people.PhoneRefused):
+        people.who_sent(proj, MINE, "answer")
+
+
+def test_a_tie_to_another_person_here_still_narrows(proj, run, rel, pair):
+    people.add(proj, "Lea")  # write only
+    people.tie(proj, OTHER, "Lea")
+    with pytest.raises(people.PhoneRefused, match="Lea may not decide"):
+        people.who_sent(proj, OTHER, "answer")
+
+
+def test_a_refused_answer_is_not_asked_back_when_no_phone_may(proj, run, rel, new_ticket):
+    """The report: one untied phone, an older relay. It is told why and nothing is sent to it again."""
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE)]
+    connect(run, rel)
+    people.turn_on(proj, "Anna")
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000003", MINE, tid, qmid)
+    assert tickets.load(proj, tid)["questions"][0]["answer"] is None
+    assert _questions(rel) == 1
+    told = [m for m in rel.sent if m.get("reply_to") == "m_ans0000000000003"]
+    assert len(told) == 1 and "not tied" in told[0]["body"]["text"]
+
+
+def test_settings_shows_the_relay_person_and_no_tie(proj, run, rel, pair):
+    phones = {p["id"]: p for p in people.view(proj)["phones"]}
+    assert phones[MINE]["relay"] == {"name": "Anna", "right": "owner"}
+    assert "Anna (from the relay)" in run("people")[1]

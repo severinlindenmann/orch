@@ -354,17 +354,21 @@ function peoplePhones(list, active, busy) {
       h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut-cancel', 'data-key':'settings-people-cut-cancel'}, 'Cancel'));
     const status = ph.cut ? 'Cut off. Also remove it on the relay admin page.'
       : !ph.paired ? 'Not paired with this workspace any more.'
+      : ph.relay ? ph.relay.name + '’s ' + kind + '. The relay manages it.'
       : owner ? owner + '’s ' + kind + '.' : 'Not tied to anyone yet, so it can’t do anything here.';
-    const pick = snapshot ? null : h('select', {'aria-label':'Whose ' + kind + ' is ' + ph.name, 'data-people-phone':ph.id, 'data-key':key + '-who', disabled:busy || !ph.paired},
+    const pick = snapshot || ph.relay ? null : h('select', {'aria-label':'Whose ' + kind + ' is ' + ph.name, 'data-people-phone':ph.id, 'data-key':key + '-who', disabled:busy || !ph.paired},
       h('option', {value:'', ...(owner && !ph.cut ? {} : {selected:''})}, 'Whose?'),
       active.map(p => h('option', {value:p.id, ...(p.id === ph.person && !ph.cut ? {selected:''} : {})}, String(p.name))));
+    const fresh = !ph.person && !ph.relay && ph.paired;
     return h('div', {className:'card-row', 'data-key':key},
-      h('div', {className:'grow'}, h('h3', {}, String(ph.name), !ph.person && ph.paired ? ' ' : null, !ph.person && ph.paired ? h('span', {className:'badge'}, 'New') : null), settingsText('p', {className:'meta'}, status)),
+      h('div', {className:'grow'}, h('h3', {}, String(ph.name), fresh ? ' ' : null, fresh ? h('span', {className:'badge'}, 'New') : null), settingsText('p', {className:'meta'}, status)),
       pick,
-      snapshot || !ph.person || ph.cut ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut', 'data-phone':ph.id, 'data-key':key + '-cut', 'aria-label':'Cut off ' + ph.name, disabled:busy}, 'Cut off'));
+      snapshot || !(ph.person || ph.relay) || ph.cut ? null : h('button', {type:'button', className:'btn ghost sm', 'data-action':'people-cut', 'data-phone':ph.id, 'data-key':key + '-cut', 'aria-label':'Cut off ' + ph.name, disabled:busy}, 'Cut off'));
   };
   return h('div', {className:'stack', 'data-key':'settings-people-phones'}, h('h2', {className:'set-sub'}, 'Phones and browsers'),
-    h('p', {className:'meta'}, 'Phones and browsers are connected on the relay admin page. Choose whose each one is: only then can it write, decide or start work, as that person may.'),
+    h('p', {className:'meta'}, phones.every(ph => ph.relay)
+      ? 'Phones and browsers are managed on the relay admin page: who they belong to and what that person may do.'
+      : 'Phones and browsers are connected on the relay admin page. Choose whose each one is: only then can it write, decide or start work, as that person may.'),
     h('div', {className:'card'}, phones.map(row)));
 }
 async function peopleTie(select) {

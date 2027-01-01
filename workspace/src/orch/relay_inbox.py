@@ -1352,6 +1352,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                                 ):  # a file of the phone's answer: the next pull tries again
                                     relay._phone_try_again(root, m["id"])
                                     continue
+                                if note.startswith("refused: "):  # never dropped in silence (ORCH-6954)
+                                    relay._tell_not_accepted(root, m, note)
                                 if applied:
                                     relay._drop_pasted_key(root, m)
                                 if applied and relay.msg_group(m):

@@ -9,6 +9,7 @@ struct OnboardingView: View {
     @State private var link = ""
     @State private var linkError: String?
     @State private var finishing = false
+    @State private var address = ""
 
     @Environment(\.dynamicTypeSize) private var dynamicType  // re-evaluate fonts when text size changes (no view-identity reset)
     var body: some View {
@@ -22,7 +23,7 @@ struct OnboardingView: View {
                             .padding(.top, 28)
                         notificationStep
                     } else {
-                        ScreenHeading(title: "Let's get connected.", subtitle: "Bring your workspaces along with an invitation.").padding(.top, 28)
+                        ScreenHeading(title: "Let's get connected.", subtitle: "Sign in with your relay account.").padding(.top, 28)
                         invitationStep
                     }
                     ModelMessage()
@@ -68,8 +69,18 @@ struct OnboardingView: View {
         switch model.inviteState {
         case .none:
             VStack(spacing: 10) {
+                TextField("relay.example.com", text: $address)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .keyboardType(.URL).textContentType(.URL).submitLabel(.go).onSubmit { signIn() }.padding(14).frame(minHeight: 48)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong))
+                    .accessibilityLabel("Relay address").accessibilityIdentifier("signin-address")
+                Button("Sign in") { signIn() }.buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("signin-button")
+                    .disabled(model.signingIn || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                if model.signingIn { ProgressView() }
+                Text("Or use an invitation").themeFont(13).foregroundStyle(Theme.muted).padding(.top, 8)
                 Button { showScanner = true } label: { Label("Scan QR code", systemImage: "qrcode.viewfinder") }
-                    .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("invite-scan")
+                    .buttonStyle(SecondaryButtonStyle()).accessibilityIdentifier("invite-scan")
                 Button { pasteLink() } label: { Text("Paste link") }.buttonStyle(SecondaryButtonStyle())
                     .accessibilityIdentifier("invite-paste")
                 InviteHelp()
@@ -101,6 +112,10 @@ struct OnboardingView: View {
         case .connecting:
             ProgressView("Connecting this phone…").frame(maxWidth: .infinity, minHeight: 80)
         }
+    }
+
+    private func signIn() {
+        Task { await model.signIn(address: address, phoneName: UIDevice.current.name) }
     }
 
     private func pasteLink() {

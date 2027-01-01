@@ -1169,7 +1169,10 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
         try:
             who = _people_check(root, msg, action)
         except people.PhoneRefused as e:
-            _ask_again(root, asked, str(msg.get("reply_to") or ""))
+            # only when another paired phone may do it (ORCH-6954): sent back to the refused phone alone, the
+            # question came back unanswered for ever
+            if people.someone_else_may(root, str(msg.get("from", "")), action):
+                _ask_again(root, asked, str(msg.get("reply_to") or ""))
             return f"refused: {e}", None
         if who is not None and action == "allow":
             people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])

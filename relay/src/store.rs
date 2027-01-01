@@ -123,6 +123,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::signin::init(c)?;
     crate::webapp::init(c)?;
     crate::mac::init(c)?;
+    crate::phonesignin::init(c)?;
     crate::reach::init(c)?;
     crate::places::init(c)?;
     crate::connect::init(c)?;
@@ -935,12 +936,30 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
             let kind = crate::webapp::outward_kind(&kind);
             let mut p = json!({"id": id, "name": name, "kind": kind, "online": online(last), "last_seen": last.map(fmt_time)});
             p["msg"] = crate::msgv2::caps_or_v1(c, &id);
+            if let Some(person) = person_of_phone(c, &id, ws)? {
+                p["person"] = person;
+            }
             crate::phonekeys::add_to_card(c, &mut p);
             crate::idle::add_to(c, &mut p);
             out.push(p);
         }
     }
     Ok(out)
+}
+
+/// The relay person a phone belongs to (ORCH-6954): `{id, name, right}`, `right` = `owner` | `member` on
+/// workspace `ws`, null when the person has none there. None for a device without a person.
+fn person_of_phone(c: &Connection, pid: &str, ws: &str) -> rusqlite::Result<Option<Value>> {
+    c.query_row(
+        "SELECT p.id, p.name, (SELECT access FROM person_rights r WHERE r.person=p.id AND r.workspace=?2)
+         FROM phones d JOIN people p ON p.id=d.person_id WHERE d.id=?1",
+        params![pid, ws],
+        |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?,
+                "right": r.get::<_, Option<String>>(2)?}))
+        },
+    )
+    .optional()
 }
 
 /// True when phone `pid` is paired (signed in) and may reach workspace `ws`. ORCH-3730: one lookup of this phone,
