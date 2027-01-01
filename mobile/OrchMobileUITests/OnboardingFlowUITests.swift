@@ -144,7 +144,7 @@ final class OnboardingFlowUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"]
         app.launch()
         let field = app.textFields["signin-address"]
-        XCTAssertTrue(field.waitToTap(timeout: 10))
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Scan QR code"].exists); XCTAssertFalse(app.buttons["Paste link"].exists)
         field.tap(); expectKeyboardFocus(field)
         field.typeText("http://example.com")
