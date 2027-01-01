@@ -334,15 +334,28 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **Who controlled when**: one line on the ticket the view was opened from and on every ticket whose helper waited, "<who>
   controlled the browser from 10:02 to 10:09."; control moved to another page of the person writes one line each. Never what
   was typed, nor where.
-- **On a Mac the view only watches** (`screencast.py`, ORCH-7003). The browser films one helper's tab itself
-  (`Page.startScreencast` on the door's private connection, with focus emulation and an active lifecycle state, or a
-  minimised window sends nothing): the ticket's tab used last, or, on the Browser page, any ticket's. Never a tab no
-  ticket owns. The socket takes `{"mode": "watch", "ticket"}`, refuses control, give back and stop, and sends each
-  picture as four bytes length and a JPEG (length 0: no page). A viewer that sends anything is ended. The dashboard
-  refuses a control pass, every input and every act; `screen.watch_only` tells the page to offer no Control.
+- **On a Mac** (`screencast.py`; watching ORCH-7003, control ORCH-7004) there is no screen program. The browser films one
+  tab itself (`Page.startScreencast` on the door's private connection, with focus emulation and an active lifecycle state,
+  or a minimised window sends nothing) and sends each picture as four bytes length and a JPEG (length 0: no page).
+  - **Watching** (`{"mode": "watch", "ticket"}`): the ticket's tab used last, or, on the Browser page, any ticket's. Never
+    a tab no ticket owns. A watcher that sends anything is ended.
+  - **In control** (the same hold as on Linux): the person's window opens minimised, and the view shows only the pages
+    orch opened for the person and the ones those opened; a new one is shown at once. A part with the top bit of the
+    length set is JSON: `{tabs: [{id, site, title}], front}` (the site from the page's address) and `{pick: {id, options,
+    selected}}`, `{shown: id}` before the first picture of a page (the view types into a page only once that is drawn,
+    and a page that came up by itself takes nothing for 700 ms) and `{closed: "dialog"}` (a site's alert or confirm is
+    closed, a question with Cancel: it is not in the picture). A page without a web address is named as such, without its
+    title. The viewer sends lines of JSON: `{at, w, h, events}` (`takeover.check_batch`, picture pixels; dropped
+    when `at` is not the page shown), or one `{t: "tab", id}` or `{t: "pick", id, index}`. Every call is checked against
+    the hold right before it goes, and what is held down is let go when the view ends. A click on a drop-down list
+    (`select`, not a list box) never reaches it: the browser's own list is not in the picture, so the view draws the
+    options and the value is set on the page with `input` and `change` events.
+  - Not on a Mac yet: a file chooser, a passkey prompt and a drop-down list inside a
+    frame of another site do not show in the view (the browser's window on that computer has them). A site that opens a
+    window of its own can bring it to the front there.
 - **Through the dashboard** (`screenview.py`; Linux and Mac, the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
   move}` gives a pass for one view: 30 s, once, for this sign-in, and the mode is kept by the server. `GET
-  /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (0 VNC, 2 one JPEG on a Mac, 1 JSON: `hello
+  /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (0 VNC, 2 one JPEG on a Mac, 3 the Mac's JSON about the pages, 1 JSON: `hello
   {stream, mode}`, `control`, `beat`, `end {why}`), four bytes length, the part. `POST .../input {stream, n, data}` carries the viewer's bytes
   in order (a gap ends the view), `POST .../act {stream, action: give|stop, epoch}` the buttons. A sign-out ends that
   sign-in's views within seconds, also while control is still on its way; other devices keep theirs. Every 5 s the owner's right is read again. `GET /api/browse/list` has `screen: {tickets, control}` for the owner.
