@@ -587,7 +587,8 @@ def r18(e):
     person = "R18 person " + _s.token_hex(2)  # ORCH-6954: added on the page; they sign in themselves with the setup link
 
     def added():
-        got = (e.rel.admin.call("GET", "/admin/api/people").json() or {}).get("items", [])
+        got = e.rel.admin.call("GET", "/admin/api/people").json() or []
+        got = got.get("items", []) if isinstance(got, dict) else got
         return [p for p in got if p.get("name") == person]
     e.cleanup.append(lambda: [e.rel.admin.call("DELETE", f"/admin/api/people/{p['id']}") for p in added()])
     tok = e.tmp / "r18-admin-token"

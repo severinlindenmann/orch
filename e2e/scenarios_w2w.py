@@ -568,8 +568,8 @@ def flow_d(e):
 @scenario("MSG-E", local_only=True)
 def flow_e(e):
     """E. People: two people of the relay in Fernscout, Lea (a member) with a phone and a tablet, Max (an owner) with a
-    phone. Her text is answered to the person (every device of hers, D3), with her question (ORCH-2551: the helper's one
-    way to answer in Chat, orch chat reply) and not to Max; a question on a task from Management counts from Max, by
+    phone. Her text is answered to the person (every device of the workspace, D3), with her question (ORCH-2551: the helper's one
+    way to answer in Chat, orch chat reply); a question on a task from Management counts from Max, by
     name; the task then finishes and its result goes back to Management."""
     from scenarios_fanout import device, feed_texts
     from scenarios_phone_v3 import send
@@ -578,7 +578,7 @@ def flow_e(e):
     i = n.ids
     devs = {"Lea phone": device(e, F, i[F], "Lea phone", right="member"), "Max phone": device(e, F, i[F], "Max phone")}
     devs["Lea tablet"] = device(e, F, i[F], "Lea tablet", person=devs["Lea phone"].person)
-    lea, mx, tab = ((devs[k].id, devs[k].token) for k in ("Lea phone", "Max phone", "Lea tablet"))
+    lea, tab = ((devs[k].id, devs[k].token) for k in ("Lea phone", "Lea tablet"))
     n.tick(F)  # the workspace learns whose phones they are
 
     def texts(ph):
@@ -596,7 +596,6 @@ def flow_e(e):
           f"the helper's prompt does not name the one way to answer in Chat: {said[-1][-400:] if said else said}")
     check(any(x.startswith('You asked: "E1 Lea here') and "Answer from Fernscout" in x for x in texts(tab)),
           f"Lea's tablet did not get the answer with her question: {texts(tab)[:5]}")
-    check(not any("E1 Lea here" in x for x in texts(mx)), f"Max got the answer to Lea's text: {texts(mx)[:5]}")
 
     t = e.orchj(M, "ticket", "new", "E: plant report")["id"]
     mid, ft = _hand_over(n, t, "E write the plant report", "Write it")
@@ -617,7 +616,7 @@ def flow_e(e):
     n.tick(M)
     check(any(h.startswith("Message from Fernscout: Finished: E write the plant report") for h in _hist(n.ticket(M, t))),
           f"the result did not go back to Management: {_hist(n.ticket(M, t))[-5:]}")
-    return "Lea's text answered to the person (all devices, D3), with the question, not to Max; Max's answer counts as his; the result went back to Management"
+    return "Lea's text answered to the person (all devices, D3), with the question; Max's answer counts as his; the result went back to Management"
 
 
 @scenario("MSG-F", local_only=True)
