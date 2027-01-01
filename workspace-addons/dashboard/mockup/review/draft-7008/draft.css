@@ -35,6 +35,7 @@ body.d7008 .d-res-body>.d-part+.d-part{border-top-color:var(--border);border-top
 body.d7008 .d-part--pic{padding:0}
 body.d7008 .d-part.is-new{background:var(--brand-soft);border-color:var(--brand);border-radius:var(--radius)}
 body.d7008 .d-part.is-working{background:var(--info-soft);border-color:var(--info);border-radius:var(--radius)}
+body.d7008 .d-part.is-new .badge{background:var(--surface)}
 body.d7008 .d-part-note{display:block;margin-top:var(--s1);color:var(--text-muted)}
 body.d7008 .d-new{margin-left:var(--s2)}
 body.d7008 .d-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--s3);align-items:baseline}
@@ -68,7 +69,8 @@ body.d7008 .d-map-t{fill:var(--text);font-size:11px;font-weight:600}
 body.d7008 .d-map-ship{fill:var(--text);stroke:none}
 
 /* the question with pictures, and its one pinned line above the box */
-body.d7008 .d-q{display:grid;gap:var(--s2);margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--border)}
+body.d7008 .d-q{display:grid;gap:var(--s2)}
+body.d7008 .d-q+.d-res{padding-top:var(--s3);border-top:1px solid var(--border)}
 body.d7008 .d-q-t{font-size:var(--fs-body);font-weight:600}
 body.d7008 .d-q-t .muted{font-weight:400}
 body.d7008 .d-q-opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3)}
@@ -152,6 +154,13 @@ body.d7008 .dB-sheet .d-part{padding:var(--s3) var(--s4);border-color:var(--bord
 body.d7008 .dB-sheet .d-res-body>.d-part+.d-part{border-radius:var(--radius)}
 body.d7008 .dB-sheet .d-part--pic{padding:0;border:0}
 body.d7008 .dB-sheet button.d-part{cursor:pointer;min-height:var(--touch)}
+body.d7008 .dB-sheet button.d-part:not(.d-part--pic){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:center}
+body.d7008 .d-cue-b{display:block;min-width:0}
+body.d7008 .d-cue{display:inline-grid;place-items:center;color:var(--text-muted)}
+body.d7008 .dB-sheet button.d-part:is(:hover,.is-pointed) .d-cue{color:var(--brand)}
+body.d7008 .dB-sheet .d-part--pic{position:relative}
+body.d7008 .dB-sheet .d-part--pic .d-cue{position:absolute;right:var(--s3);bottom:var(--s2)}
+body.d7008 .dB-last{display:none}
 body.d7008 .dB-sheet button.d-part:hover{border-color:var(--brand)}
 body.d7008 .dB-sheet button.d-part:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 body.d7008 .dB-sheet .d-part.is-pointed{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand);background:var(--brand-soft)}
@@ -179,7 +188,6 @@ body.d7008 .dC-post-t{display:grid;flex:1 1 200px;min-width:0}
 body.d7008 .dC-post-t h2{font-size:16px;line-height:22px;font-weight:600}
 body.d7008 .dC-post-b{display:grid;gap:var(--s3);padding:0 var(--s4) var(--s4)}
 body.d7008 .dC-res-h{display:flex;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3);flex-wrap:wrap}
-body.d7008 .dC-post-b .d-q{margin-top:0}
 body.d7008 .dC-replies{margin-left:var(--s5);border-left:2px solid var(--border)}
 body.d7008 .dC-replies>.chat-log{overflow:visible;padding:var(--s2) var(--s4) var(--s3)}
 body.d7008 .dC-replies>.chat-log>:first-child{margin-top:0}
@@ -208,15 +216,16 @@ body.d7008 .dD-head h1{font-size:var(--fs-4);line-height:var(--s5);font-weight:6
 body.d7008 .dD-body{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;max-width:calc(var(--s9) * 17);margin:0 auto}
 body.d7008 .dD-pin{flex:0 1 auto;max-height:56%;margin:var(--s2) var(--s5) 0;overflow-y:auto;border-color:var(--border-strong)}
 body.d7008 .dD-pin>.d-card-h{position:sticky;top:0;z-index:1;background:var(--surface)}
+body.d7008 .dD-pin>.d-card-h>.d-kind{flex:1 1 0}
 body.d7008 .dD-pin-b{padding:var(--s3) var(--s4)}
 body.d7008 .dD-pin .d-res-body{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s1) var(--s4);align-items:start}
-body.d7008 .dD-pin .d-part--rows{grid-column:span 2}
+body.d7008 .dD-pin .d-part--rows,body.d7008 .dD-pin .d-part--text{grid-column:1/-1}
 body.d7008 .dD-pin .d-part--rows .d-sub{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s1) var(--s4)}
 body.d7008 .dD-pin .d-part--rows .d-sub-h{grid-column:1/-1}
-body.d7008 .dD-pin-b:has(.d-q){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:var(--s5);align-items:start}
+body.d7008 .dD-pin-b:has(.d-q){display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s5);align-items:start}
 body.d7008 .dD-pin-b:has(.d-q) .d-res-body{grid-template-columns:minmax(0,1fr)}
 body.d7008 .dD-pin-b:has(.d-q) .d-part--text,body.d7008 .dD-pin-b:has(.d-q) .d-part--rows{grid-column:auto}
-body.d7008 .dD-pin .d-q{margin-top:0;padding-top:0;border-top:0}
+body.d7008 .dD-pin .d-q+.d-res{padding-top:0;border-top:0}
 body.d7008 .dD-pin .d-opt>img{aspect-ratio:2/1}
 body.d7008 .dD .d-pinq{display:none}
 body.d7008 .dD-pin .d-res-body>.d-part+.d-part{border-top-color:transparent}
@@ -292,6 +301,8 @@ body.d7008-index .dI-try{display:grid;gap:var(--s1);margin:0;padding-left:var(--
   body.d7008 .dB-side{border-left:0;border-top:1px solid var(--border);height:auto}
   body.d7008 .dB-side .chat-composer-area{padding:var(--s2) var(--s3)}
   body.d7008 .dB[data-tab=result] .dB-side :is(.chat-log,.dB-side-h){display:none}
+  body.d7008 .dB[data-tab=result] .dB-last{display:flex;gap:var(--s2);align-items:flex-start;min-height:var(--touch);margin:var(--s2) var(--s3) 0;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+  body.d7008 .dB-last>span:last-child{min-width:0;max-height:calc(var(--s5) * 3);overflow-y:auto}
   body.d7008 .dB[data-tab=points] .dB-stage{display:none}
   body.d7008 .dB[data-tab=points] .dB-body{grid-template-rows:minmax(0,1fr)}
   body.d7008 .dB[data-tab=points] .dB-side{height:100%}
@@ -315,6 +326,9 @@ body.d7008-index .dI-try{display:grid;gap:var(--s1);margin:0;padding-left:var(--
   body.d7008 .dD-quiet{display:none}
   body.d7008 .dD-pin{margin:var(--s2) var(--s3) 0;max-height:40%}
   body.d7008 .dD-pin-b{padding:var(--s2) var(--s3)}
+  body.d7008 .dD-pin>.d-card-h{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-top:0;padding-bottom:0}
+  body.d7008 .dD-pin>.d-card-h>.btn.icon{grid-column:2;grid-row:1}
+  body.d7008 .dD-pin>.d-card-h>.d-resbar{grid-column:1/-1;grid-row:2;padding-bottom:var(--s2)}
   body.d7008 .dD-pin .d-res-pic{display:none}
   body.d7008 .dD-pin .d-res-body,body.d7008 .dD-pin-b:has(.d-q),body.d7008 .dD-pin .d-part--rows .d-sub{grid-template-columns:minmax(0,1fr)}
   body.d7008 .dD-pin .d-part--rows{grid-column:auto}

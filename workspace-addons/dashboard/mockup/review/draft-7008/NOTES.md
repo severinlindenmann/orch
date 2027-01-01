@@ -43,3 +43,8 @@ Four clickable drafts for the owner to pick from. Nothing here is product code. 
 - Light colours: the master is dark only today.
 - Files and voice in the box.
 - When the owner picks: the chosen looks move into the master (`widgets.css` and the gallery) and this folder is deleted.
+
+## After the second look (pictures, 1 Jan)
+What is new and the open question come first in every result. One Stop only. The switch is hidden when there is nothing to choose
+(an answer, "Thanks"). B: a mark on every part that can be clicked; on a phone the newest reply stays beside the result.
+D: the pinned result folds.

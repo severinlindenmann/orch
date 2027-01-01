@@ -45,7 +45,7 @@
       results: [{ n: 1, say: 'Three parts are finished. One question is open.', parts: [
         { id: 'p41', type: 'line', label: 'the words', key: 'PIL-41', name: 'Words for the page', say: 'Three short lines, ready to use', st: 'done' },
         { id: 'p42', type: 'line', label: 'the pictures', key: 'PIL-42', name: 'Pictures of the page today', say: 'Taken at three sizes', st: 'done' },
-        { id: 'p43', type: 'line', label: 'the layouts', key: 'PIL-43', name: 'Two layouts drawn', say: 'Both as pictures, below', st: 'done' },
+        { id: 'p43', type: 'line', label: 'the layouts', key: 'PIL-43', name: 'Two layouts drawn', say: 'Both as pictures', st: 'done' },
         { id: 'p44', type: 'line', label: 'the build', key: 'PIL-44', name: 'Build the layout', say: 'Waits for your answer', st: 'needs' },
       ] }],
       chat: [
@@ -83,7 +83,7 @@
     },
   };
   const ORDER = ['t', 'e', 's', 'c'];
-  const ui = { sel: 't', text: {}, force: {}, point: {}, view: {}, toast: null, fresh: null, tab: 'result', menu: null, bottom: {} };
+  const ui = { sel: 't', text: {}, force: {}, point: {}, view: {}, toast: null, fresh: null, tab: 'result', menu: null, fold: {}, bottom: {} };
   let frozen = false; // pictures of the "working" state do not tick
 
   /* ---------- small helpers ---------- */
@@ -112,6 +112,7 @@
     return { mode: ask ? 'ask' : 'change' };
   }
   function sayOf(it, g) {
+    if (g.empty) return 'A question gets an answer. A change makes a new result.';
     if (g.mode === 'none') return 'Send says thanks. Nothing starts.';
     if (g.mode === 'answer') return 'Send answers the question: ' + g.opt.name + '.';
     if (g.mode === 'ask') return 'Send asks. The result stays as it is.';
@@ -141,7 +142,7 @@
   }
   function answerTo(it, text, about) {
     if (about && about.ask) return about.ask;
-    if (/night ferry/i.test(text) && /cheap|price|cost/i.test(text)) return 'Not on the ticket: the night ferry is €148 for two with a cabin, the day ferry €104. But it saves one hotel night, about €90, so the whole trip comes out about €46 cheaper.';
+    if (/night ferry/i.test(text) && /cheap|price|cost/i.test(text)) return 'No: the night ferry is €148 for two with a cabin, the day ferry €104. But it saves one hotel night, about €90, so the whole trip comes out about €46 cheaper.';
     if (about) return 'About ' + about.label + ': that is how it stands in the result today. Write what to change and I start.';
     return 'From the result as it stands: I see nothing that speaks against it. If you want it changed, write what, and I start.';
   }
@@ -258,17 +259,18 @@
   function resView(it, o) {
     o = o || {}; const r = shown(it); const isLast = r.n === latest(it).n;
     const w = it.chat.find((m) => m.k === 'work' && m.state === 'run');
-    const parts = r.parts.map((p) => {
+    const list = isLast ? r.parts.filter((p) => p.fresh).concat(r.parts.filter((p) => !p.fresh)) : r.parts; // what is new comes first
+    const parts = list.map((p) => {
       const cls = 'd-part d-part--' + p.type + (p.fresh && isLast ? ' is-new' : '') + (ui.point[it.id] === p.id ? ' is-pointed' : '') + (w && w.about === p.id ? ' is-working' : '');
       const q = Object.assign({}, p, { fresh: p.fresh && isLast });
       return o.point && isLast
-        ? '<button type="button" class="' + cls + '" data-act="point" data-id="' + it.id + '" data-arg="' + p.id + '" aria-pressed="' + (ui.point[it.id] === p.id) + '" aria-label="Say something about ' + esc(p.label) + '">' + partInner(q) + '</button>'
+        ? '<button type="button" class="' + cls + '" data-act="point" data-id="' + it.id + '" data-arg="' + p.id + '" aria-pressed="' + (ui.point[it.id] === p.id) + '" aria-label="Say something about ' + esc(p.label) + '">' + '<span class="d-cue-b">' + partInner(q) + '</span><span class="d-cue" aria-hidden="true">' + ic('comment', 14) + '</span></button>'
         : '<div class="' + cls + '">' + partInner(q) + '</div>';
     });
-    const pic = parts.filter((x, i) => r.parts[i].type === 'pic').join('');
-    const rest = parts.filter((x, i) => r.parts[i].type !== 'pic').join('');
+    const pic = parts.filter((x, i) => list[i].type === 'pic').join('');
+    const rest = parts.filter((x, i) => list[i].type !== 'pic').join('');
     const adding = w && !w.about && o.point ? '<div class="d-part is-working d-part--adding"><span class="d-line"><span class="d-line-i working"><span class="spinner"></span></span><span class="d-line-t"><strong>' + esc(w.steps[Math.min(w.at, w.steps.length - 1)]) + '</strong><span class="meta">Result ' + w.n + ' appears here</span></span></span></div>' : '';
-    return '<div class="d-res' + (pic ? ' has-pic' : '') + '" data-res="' + it.id + '">' + (pic ? '<div class="d-res-pic">' + pic + '</div>' : '') + '<div class="d-res-body">' + rest + adding + '</div></div>';
+    return '<div class="d-res' + (pic ? ' has-pic' : '') + '" data-res="' + it.id + '">' + (pic ? '<div class="d-res-pic">' + pic + '</div>' : '') + '<div class="d-res-body">' + adding + rest + '</div></div>';
   }
   /* the open question with its pictures */
   function decisionFull(it) {
@@ -306,7 +308,7 @@
     }
     const w = m.work, wi = w ? it.chat.indexOf(w) : -1;
     const undo = '<button type="button" class="btn ghost xs" data-act="undowork" data-id="' + it.id + '" data-arg="' + wi + '">Undo</button>';
-    if (w && w.state === 'run') bits.push('Started on it · <button type="button" class="btn ghost xs" data-act="stop" data-id="' + it.id + '" data-arg="' + wi + '">Stop</button> · ' + undo);
+    if (w && w.state === 'run') bits.push('Started on it · ' + undo);
     else if (w && w.state === 'done') bits.push('Result ' + w.n + ' is ready · ' + undo);
     else if (w && w.state === 'stopped') bits.push('Stopped · Result ' + (w.n - 1) + ' stays');
     else if (w && w.state === 'undone') bits.push('Undone · Result ' + (w.n - 1) + ' is back');
@@ -319,7 +321,7 @@
     const last = latest(it);
     if (m.n !== last.n) return '<p class="meta d-note">Result ' + m.n + ' · <button type="button" class="btn ghost xs" data-act="view" data-id="' + it.id + '" data-arg="' + m.n + '">Show</button></p>';
     return '<article class="chat-answer chat-message d-cardmsg"><div class="card d-card" data-card="' + it.id + '"><header class="d-card-h"><span class="d-kind">' + kindIcon(it) + '<span>' + esc(it.kindWord + ' · ' + it.key) + '</span></span>' + resBar(it) + '</header>' +
-      '<div class="d-card-b"><h3>' + esc(it.title) + '</h3><p class="muted">' + esc(shown(it).say) + '</p>' + resView(it) + decisionFull(it) + '</div></div></article>';
+      '<div class="d-card-b"><h3>' + esc(it.title) + '</h3><p class="muted">' + esc(shown(it).say) + '</p>' + decisionFull(it) + resView(it) + '</div></div></article>';
   }
   /* o.card: the result is a message (draft A). o.from: leave out the first messages (draft C shows only replies). */
   function chatLog(it, o) {
@@ -337,7 +339,8 @@
   }
   function sendSay(it) {
     const g = guess(it, ui.text[it.id] || '');
-    const on = (m) => (g.mode === m) + '';
+    if (g.mode === 'none' || g.mode === 'answer') return ''; // nothing to choose
+    const on = (m) => (!g.empty && g.mode === m) + '';
     return '<div class="segmented d-switch" role="group" aria-label="What Send does"><button type="button" class="btn sm" data-act="force" data-id="' + it.id + '" data-arg="ask" aria-pressed="' + on('ask') + '">Just ask</button><button type="button" class="btn sm" data-act="force" data-id="' + it.id + '" data-arg="change" aria-pressed="' + on('change') + '">Change it</button></div>';
   }
   function composer(it, o) {
@@ -389,13 +392,18 @@
   }
 
   /* ---------- B: point at the result ---------- */
+  /* phone: the newest reply stays beside the result */
+  function lastSay(it) {
+    const at = it.chat.map((m) => m.k).lastIndexOf('me'); const m = it.chat.slice(at + 1).filter((x) => x.k === 'h').pop();
+    return m && it.chat[at] && it.chat[at].mode ? '<button type="button" class="dB-last" data-act="tab" data-arg="points">' + ic('comment', 14) + '<span>' + esc(m.text) + '</span></button>' : '';
+  }
   function layoutB() {
     const it = item(ui.sel);
     const canPoint = shown(it).n === latest(it).n;
     return '<section class="dB" data-tab="' + ui.tab + '"><header class="dB-bar">' + stepper(it) + allMenu() + '<div class="dB-title"><span class="d-kind">' + kindIcon(it) + '<span>' + esc(it.kindWord + (it.kind === 'space' ? '' : ' · ' + it.key)) + '</span></span><h1 class="truncate">' + esc(it.title) + '</h1></div>' +
       '<span class="grow"></span>' + resBar(it) + doneBtn(it) + '</header>' +
-      '<div class="dB-body"><div class="dB-stage" data-scroll="stage"><div class="dB-sheet"><p class="meta dB-tip">' + ic('target', 14) + (canPoint ? 'Click any part and write what you think of it.' : 'This is an older result. The newest one can be pointed at.') + '</p><p class="dB-say">' + esc(shown(it).say) + '</p>' + resView(it, { point: true }) + decisionFull(it) + '</div></div>' +
-      '<aside class="chat-page d-chat dB-side" aria-label="Your points"><div class="chat-main"><h2 class="dB-side-h">Your points</h2><div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="' + it.id + '" tabindex="0">' + (chatLog(it) || '') + '</div>' + '<nav class="segmented dB-tabs" aria-label="Show"><button type="button" class="btn sm" data-act="tab" data-arg="result" aria-pressed="' + (ui.tab === 'result') + '">Result</button><button type="button" class="btn sm" data-act="tab" data-arg="points" aria-pressed="' + (ui.tab === 'points') + '">Your points</button></nav>' + composer(it, { ph: 'Click a part, or write here' }) + '</div></aside></div></section>';
+      '<div class="dB-body"><div class="dB-stage" data-scroll="stage"><div class="dB-sheet"><p class="meta dB-tip">' + ic('target', 14) + (canPoint ? 'Click any part and write what you think of it.' : 'This is an older result. The newest one can be pointed at.') + '</p><p class="dB-say">' + esc(shown(it).say) + '</p>' + decisionFull(it) + resView(it, { point: true }) + '</div></div>' +
+      '<aside class="chat-page d-chat dB-side" aria-label="Chat"><div class="chat-main"><h2 class="dB-side-h">Chat</h2><div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="' + it.id + '" tabindex="0">' + (chatLog(it) || '') + '</div>' + '<nav class="segmented dB-tabs" aria-label="Show"><button type="button" class="btn sm" data-act="tab" data-arg="result" aria-pressed="' + (ui.tab === 'result') + '">Result</button><button type="button" class="btn sm" data-act="tab" data-arg="points" aria-pressed="' + (ui.tab === 'points') + '">Chat</button></nav>' + lastSay(it) + composer(it, { ph: it.state === 'closed' ? 'Write, and it is live again' : 'Click a part, or write here' }) + '</div></aside></div></section>';
   }
 
   /* ---------- C: one running conversation ---------- */
@@ -405,7 +413,7 @@
       const it = item(id); const closed = it.state === 'closed'; const replies = chatLog(it, { replies: true });
       return '<article class="card dC-post" data-post="' + id + '" data-state="' + it.state + '"><header class="dC-post-h"><span class="avatar chat-avatar chat-helper-pic" aria-hidden="true"><span class="ic-wrap">' + kindIcon(it) + '</span></span><div class="dC-post-t"><h2>' + esc(it.title) + '</h2><span class="meta">' + esc(it.who + ' · ' + it.kindWord + (it.kind === 'space' ? '' : ' ' + it.key) + ' · ' + it.when) + '</span></div>' +
         '<span class="badge ' + (it.state === 'yours' ? 'needs' : it.state === 'theirs' ? 'working' : 'paused') + '">' + esc(turnWord(it)) + '</span>' + (closed ? '' : doneBtn(it)) + '</header>' +
-        '<div class="dC-post-in"><div class="dC-post-b"><div class="dC-res-h"><p>' + esc(shown(it).say) + '</p>' + resBar(it) + '</div>' + (closed ? '' : resView(it) + decisionFull(it)) + '</div>' +
+        '<div class="dC-post-in"><div class="dC-post-b"><div class="dC-res-h"><p>' + esc(shown(it).say) + '</p>' + resBar(it) + '</div>' + (closed ? '' : decisionFull(it) + resView(it)) + '</div>' +
         (replies ? '<div class="chat-page d-chat dC-replies"><div class="chat-log" role="log" aria-live="polite" aria-label="Replies">' + replies + '</div></div>' : '') +
         '<div class="chat-page d-chat dC-boxwrap">' + composer(it, { small: true }) + '</div></div></article>';
     };
@@ -422,12 +430,17 @@
       '<span class="dD-next"><span class="meta" data-count>' + countWords() + '</span>' + allMenu() + (next ? '<button type="button" class="btn outline sm" data-act="sel" data-id="' + next + '"><span class="truncate">Next<span class="dD-next-t">: ' + esc(item(next).title) + '</span></span>' + ic('chevron-right', 14) + '</button>' : '') + '</span></div>' +
       '<header class="dD-head"><div class="dD-head-t"><span class="d-kind">' + kindIcon(it) + '<span>' + esc(it.kindWord + (it.kind === 'space' ? '' : ' · ' + it.key) + (it.tickets ? ' · ' + it.tickets.length + ' tickets' : '')) + '</span></span><h1 class="truncate">' + esc(it.title) + '</h1></div><span class="grow"></span>' +
       (it.state === 'closed' ? '' : '<span class="meta dD-quiet">Goes quiet by itself on 8 Jan</span>') + doneBtn(it) + '</header>' +
-      '<div class="dD-body"><section class="card dD-pin" aria-label="The result" data-scroll="pin"><header class="d-card-h"><span class="d-kind">' + ic('pinned', 14) + '<span>' + esc(shown(it).say) + '</span></span>' + resBar(it) + '</header><div class="dD-pin-b">' + resView(it) + decisionFull(it) + '</div></section>' +
+      '<div class="dD-body"><section class="card dD-pin" aria-label="The result" data-scroll="pin"><header class="d-card-h"><span class="d-kind">' + ic('pinned', 14) + '<span>' + esc(shown(it).say) + '</span></span>' + resBar(it) + '<button type="button" class="btn ghost icon sm" data-act="fold" data-id="' + it.id + '" aria-expanded="' + !ui.fold[it.id] + '" aria-label="' + (ui.fold[it.id] ? 'Show the result' : 'Fold the result') + '">' + ic(ui.fold[it.id] ? 'chevron-down' : 'chevron-up') + '</button></header>' + (ui.fold[it.id] ? '' : '<div class="dD-pin-b">' + decisionFull(it) + resView(it) + '</div>') + '</section>' +
       '<div class="chat-page d-chat dD-chat"><div class="chat-main"><div class="chat-log" role="log" aria-live="polite" aria-label="Messages" data-log="' + it.id + '" tabindex="0">' + chatLog(it) + '</div>' + composer(it) + '</div></div></div></section>';
   }
 
   /* ---------- render ---------- */
   const LAYOUT = { a: layoutA, b: layoutB, c: layoutC, d: layoutD };
+  /* to the newest line; a result card shows from its top */
+  function toEnd(el) {
+    const c = el.lastElementChild;
+    el.scrollTop = c && c.classList.contains('d-cardmsg') ? el.scrollTop + c.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : el.scrollHeight;
+  }
   let down = false, waiting = false; // never swap the page under a finger: a click that spans a redraw would be lost
   root.addEventListener('pointerdown', () => { down = true; }, true);
   ['pointerup', 'pointercancel'].forEach((n) => window.addEventListener(n, () => { down = false; if (waiting) { waiting = false; setTimeout(render, 0); } }, true));
@@ -440,7 +453,7 @@
     root.innerHTML = toast() + LAYOUT[DRAFT]();
     root.querySelectorAll('[data-log]').forEach((el) => {
       const id = el.dataset.log;
-      if (ui.bottom[id] || keep['l' + id] == null) el.scrollTop = el.scrollHeight; else el.scrollTop = keep['l' + id];
+      if (ui.bottom[id] || keep['l' + id] == null) toEnd(el); else el.scrollTop = keep['l' + id];
     });
     root.querySelectorAll('[data-scroll]').forEach((el) => { if (keep['s' + el.dataset.scroll] != null) el.scrollTop = keep['s' + el.dataset.scroll]; });
     if (DRAFT === 'b') { const n = root.querySelector('.d-part.is-new, .d-part--adding'); if (n && ui.bottom[ui.sel]) n.scrollIntoView({ block: 'nearest' }); }
@@ -473,6 +486,7 @@
       case 'pick': pick(id, arg); break;
       case 'unpick': unpick(id); break;
       case 'done': done(id); break;
+      case 'fold': ui.fold[id] = !ui.fold[id]; ui.bottom[id] = true; render(); break;
       case 'undone': undone(id); break;
       case 'stop': stop(id, +arg); break;
       case 'undowork': undoWork(id, +arg); break;
@@ -525,7 +539,7 @@
   if (pointed) ui.point[ui.sel] = pointed;
   render();
   if (DRAFT === 'c' && s && { epic: 'e', answered: 'e', space: 's', closed: 'c' }[s]) { const p = root.querySelector('[data-post="' + { epic: 'e', answered: 'e', space: 's', closed: 'c' }[s] + '"]'); if (p) p.scrollIntoView({ block: 'start' }); }
-  const stick = () => root.querySelectorAll('[data-log]').forEach((el) => { el.scrollTop = el.scrollHeight; });
+  const stick = () => root.querySelectorAll('[data-log]').forEach(toEnd);
   window.addEventListener('load', stick); if (document.fonts && document.fonts.ready) document.fonts.ready.then(stick);
   window.d7008 = { ITEMS, ui, yours }; // for the click-through script
 })();
