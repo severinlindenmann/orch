@@ -141,3 +141,45 @@ test('a helper that asks shows its words as text', () => {
   assert.equal(p.line, '<b>Please sign in</b>');
   assert.deepEqual(p.acts, [['Take control', 'primary', 'control']]);
 });
+
+test('watch only (a Mac): no Control, no noVNC, nothing is sent, pictures are drawn and go with the view', async () => {
+  const drawn = [];
+  globalThis.createImageBitmap = async () => ({width: 640, height: 400, close() {}});
+  Node_.prototype.getContext = () => ({drawImage: (...a) => drawn.push(a)});
+  const links = [];
+  const v = screenView({watchOnly: true, load: async () => { throw new Error('noVNC is not loaded'); }, connect: (mode, move, on) => {
+    const link = {mode, on, sent: [], send: b => link.sent.push(b), act: async () => ({ok: true}), close() { link.closed = true; }};
+    links.push(link); return link;
+  }});
+  await settle();
+  assert.equal(links[0].mode, 'watch');
+  assert.equal(all(v.el, 'button').length, 0, 'nothing to press');
+  links[0].on.picture(new Uint8Array([0xff, 0xd8]));
+  await settle();
+  const pic = v.el.children[1].children[0];
+  assert.deepEqual([drawn.length, pic.children[0].tag, pic.children[0].width, v.el.dataset.state], [1, 'canvas', 640, 'live']);
+  assert.match(v.el.textContent, /You are watching\. Nothing you press reaches the browser\./);
+  links[0].on.picture(new Uint8Array(0));
+  assert.match(v.el.textContent, /No page is open in the browser right now\./);
+  assert.equal(pic.children.length, 0);
+  links[0].on.picture(new Uint8Array([0xff, 0xd8]));
+  await settle();
+  links[0].on.end({why: 'You are signed out.'});
+  assert.equal(pic.children.length, 0, 'no picture stays after the view ends');
+  assert.deepEqual(links[0].sent, []);
+  // a picture still being decoded when the view changes never holds up the next view's first one
+  let late;
+  globalThis.createImageBitmap = () => new Promise(done => { late = done; });
+  timers.at(-1).f();
+  await settle();
+  links[1].on.picture(new Uint8Array([1]));
+  links[1].on.end({why: ''});
+  timers.at(-1).f();
+  await settle();
+  globalThis.createImageBitmap = async () => ({width: 320, height: 200, close() {}});
+  links[2].on.picture(new Uint8Array([2]));
+  late({width: 640, height: 400, close() {}});
+  await settle();
+  assert.equal(pic.children[0].width, 320);
+  v.dispose();
+});
