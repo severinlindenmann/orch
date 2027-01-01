@@ -147,15 +147,15 @@ def _move(run, rel, mid, to):
 
 @pytest.fixture
 def lea(proj, run, rel):
-    """The people list on, the phone tied to Lea: every action of the phone is hers (human:pr_...)."""
-    _connect(run, rel, "Marco's iPhone")
-    people.turn_on(proj, "Sev")
-    person = people.add(proj, "Lea")
-    people.tie(proj, PHONE, "Lea")
-    return "human:" + person["id"]
+    """The relay says the phone is Lea's: every action of the phone is theirs (human:relay.rp_...)."""
+    who = {"id": "rp_lea0000000001", "name": "Lea", "right": "member"}
+    phone = {"id": PHONE, "name": "Marco's iPhone", "online": True, "last_seen": None, "person": who}
+    rel.snapshot["workspaces"]["phones"] = [phone]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    return "human:" + people.relay_person(proj, PHONE)["label"]
 
 
-def test_with_the_people_list_on_a_move_is_recorded_as_the_phones_person(proj, run, rel, lea):
+def test_a_move_is_recorded_as_the_phones_person(proj, run, rel, lea):
     _general_text(proj, run, rel)
     tid = tickets.create(proj, "Team lunch at the Linde", "human:tester")["id"]
     _move(run, rel, "m_mv00000000000005", tid)

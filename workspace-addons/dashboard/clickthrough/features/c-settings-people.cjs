@@ -8,6 +8,7 @@ module.exports = {
     await open('#settings');
     await page.locator('[data-key="settings-tab-people"]').click();  // its own page (owner, 21 Nov), a tab (ORCH-4149 q4)
     must(page.url().endsWith('#settings/people'), 'the People page has no address of its own');
+    await open('#settings/people');
     await box().locator('[data-key="settings-people-owner"]').waitFor({ timeout: 15000 });
     const text = await box().innerText();
     must(text.includes('Owner') && text.includes('Only you work here.'), 'People does not say that only the owner works here: ' + text.slice(0, 300));
