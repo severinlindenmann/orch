@@ -886,10 +886,10 @@ final class AppModel {
             else if let mock { back = await mock.signInBack() }
             else { back = try await RelaySignInWindow().open(page) }
             guard let code = RelaySignIn.code(from: back, state: state) else { throw RelayError.badLink }
-            let key = try PhoneKey.makeNew()
+            // this install's key stays across sign-ins: the relay then keeps one record of this phone
+            let key = try PhoneKey.current() ?? PhoneKey.makeNew()
             let r = try await client.signInToken(code: code, verifier: verifier, publicKey: PhoneKey.publicKeyText(key))
             if !adopt(r, relay: relay, phoneName: phoneName) {
-                PhoneKey.delete()
                 message = AppModel.credentialsNotSavedMessage; errorTick += 1; announcement = message
             }
         } catch is CancellationError {

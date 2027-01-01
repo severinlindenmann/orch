@@ -627,6 +627,22 @@ def _relay_decides(root: Path, doc: dict | None, phone: str) -> dict | None:
     return relay_person(root, phone)
 
 
+def relay_phones_of(root: Path, doc: dict | None, phone: str) -> list[str] | None:
+    """`phone` and the other paired, uncut phones of its relay person, `phone` first. None: the relay does
+    not decide for `phone`."""
+    rp = _relay_decides(root, doc, phone)
+    if rp is None:
+        return None
+    rest = []
+    for p in _relay_phones(root):
+        pid = p.get("id")
+        if pid != phone and isinstance(pid, str) and PHONE_RE.fullmatch(pid):
+            other = _relay_decides(root, doc, pid)
+            if other and other["label"] == rp["label"] and not (_device(doc or {}, pid) or {}).get("cut_at"):
+                rest.append(pid)
+    return [phone, *(rest if rp["label"] else [])]
+
+
 def owner_phone(doc: dict | None, phone: str, root: Path | None = None) -> bool:
     """ORCH-3059: the phone is the owner's own: the relay says so, or no people list (one person), or the
     list ties this phone, not cut off, to the owner."""
@@ -792,10 +808,11 @@ def phone_may_start(root: Path, phone: str, queued_at: str | None = None) -> boo
     uncut phone of a person who may start work, and only for work queued after the phone's latest tie (tying a
     cut phone again never revives what it queued before). Never raises."""
     try:
-        if load(root) is None:
-            return True  # list off
+        doc = load(root)
+        if doc is None and relay_person(root, phone) is None:
+            return True  # list off and the relay names nobody
         who_sent(root, phone, "start", paired=paired_now(root, phone))
-        d = _device(load(root), phone) or {}
+        d = _device(doc or {}, phone) or {}
         if d.get("tied_at") and not queued_at:
             return False  # no time on the queued item: it can't be shown to come after the tie (fail closed)
         # same second as the tie counts as before it (times have 1 s steps): fail closed
@@ -815,6 +832,9 @@ def phones_of_writer(root: Path, phone: str) -> list[str] | None:
         doc = load(root)
     except Broken:
         return None
+    if (mine := relay_phones_of(root, doc, phone)) is not None:
+        named = {(relay_person(root, str(p.get("id"))) or {}).get("label") for p in _relay_phones(root)}
+        return mine if len(named - {None}) > 1 else None
     if doc is None or len([p for p in doc["people"] if not p.get("removed_at")]) < 2:
         return None
     d = _device(doc, phone)
@@ -930,14 +950,14 @@ def ticket_may_start(root: Path, tid: str) -> tuple[bool, str | None]:
         return True, None
     try:
         doc = load(root)
-        if doc is None:
+        if doc is None and relay_person(root, phone) is None:
             return True, None
         who_sent(root, phone, "start", paired=paired_now(root, phone))
     except PhoneRefused as e:
         return False, str(e)
     except Broken:
         return False, "the people list is damaged"
-    tied = (_device(doc, phone) or {}).get("tied_at")
+    tied = (_device(doc or {}, phone) or {}).get("tied_at")
     if tied and str(t.get("created_at") or "") <= str(tied):
         # made before the phone's latest tie (cut, then tied again, maybe to someone else): never revived
         return False, "this ticket came from the phone before it was tied again"
@@ -972,13 +992,6 @@ def person_may(root: Path, by: str, *rights: str) -> bool:
     except Broken:
         return False
     return doc is None or may(doc, pid, *rights)  # list off: nothing is checked, as before
-
-
-def _load_or_none(root: Path) -> dict:
-    try:
-        return load(root) or {}
-    except Broken:
-        return {}
 
 
 def _answers_path(root: Path) -> Path:
@@ -1017,9 +1030,15 @@ def answer_still_ok(root: Path, tid: str, qid: str, by: str, *rights: str, via: 
     if relay_id:
         if via != "phone":
             return True  # a relay sign-in on the dashboard
-        rp = relay_person(root, phone)
-        cut_here = bool((_device(_load_or_none(root), phone) or {}).get("cut_at"))
-        return bool(rp and rp["label"] == pid and rp["right"]) and not cut_here
+        try:
+            doc = load(root)
+        except Broken:
+            return False
+        rp = _relay_decides(root, doc, phone)
+        if not rp or rp["label"] != pid or (_device(doc or {}, phone) or {}).get("cut_at"):
+            return False
+        # an allow (decide and start) is an owner's, also at the moment it takes effect
+        return rp["right"] == "owner" if {"decide", "start"} <= set(rights) else bool(rp["right"])
     try:
         doc = load(root)
     except Broken:

@@ -100,3 +100,37 @@ def test_settings_shows_the_relay_person_and_no_tie(proj, run, rel, pair):
     phones = {p["id"]: p for p in people.view(proj)["phones"]}
     assert phones[MINE]["relay"] == {"name": "Anna", "right": "owner"}
     assert "Anna (from the relay)" in run("people")[1]
+
+
+def test_queued_work_is_checked_against_the_relay_also_with_the_list_off(proj, run, rel):
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, {**ANNA, "right": None})]
+    connect(run, rel)
+    assert not people.phone_may_start(proj, MINE, "2027-01-01T00:00:00Z")
+
+
+def test_an_answer_taking_effect_later_is_checked_against_the_relay(proj, run, rel, new_ticket):
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA)]
+    connect(run, rel)
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000004", MINE, tid, qmid)
+    by = "human:relay." + ANNA["id"]
+    assert people.answer_still_ok(proj, tid, "q1", by, "decide", via="phone")
+    assert people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, {**ANNA, "right": "member"})]
+    run("relay", "refresh")
+    assert people.answer_still_ok(proj, tid, "q1", by, "decide", via="phone")
+    assert not people.answer_still_ok(proj, tid, "q1", by, "decide", "start", via="phone")  # no owner now
+
+
+def test_a_member_phone_reads_only_its_own_persons_things(proj, run, rel, pair):
+    from orch import phone_inbox
+
+    rel.snapshot["workspaces"]["phones"] = [
+        _phone(MINE, ANNA),
+        _phone(OTHER, BEN),
+        _phone("ph_ben00000002", BEN),
+    ]
+    run("relay", "refresh")
+    assert phone_inbox.scope(proj, MINE) is None
+    assert phone_inbox.scope(proj, OTHER) == {OTHER, "ph_ben00000002"}
+    assert people.phones_of_writer(proj, OTHER) == [OTHER, "ph_ben00000002"]

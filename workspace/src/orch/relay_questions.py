@@ -1174,8 +1174,9 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
             if people.someone_else_may(root, str(msg.get("from", "")), action):
                 _ask_again(root, asked, str(msg.get("reply_to") or ""))
             return f"refused: {e}", None
-        if who is not None and action == "allow":
-            people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
+        # a relay person's phone is remembered for every answer: what takes effect later is checked against it
+        if who is not None and asked and (action == "allow" or who[0].startswith("relay.")):
+            people.remember_answer(root, str(asked.get("ticket")), str(asked.get("question_id")), who[1])
         with people.acting(who), tickets.answered_on(_device_name(root, msg)):
             return _apply_answer_checked(root, msg, final)
     with tickets.answered_on(_device_name(root, msg)):
