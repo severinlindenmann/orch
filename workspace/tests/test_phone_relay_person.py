@@ -155,12 +155,11 @@ def test_a_late_second_answer_keeps_the_record_of_the_first(proj, run, rel, pair
 def test_a_dropped_phone_is_nobody_with_the_list_off(proj, run, rel, new_ticket):
     from orch import phone_inbox
 
-    for listed in ([_phone(OTHER, BEN)], []):
-        rel.snapshot["workspaces"]["phones"] = listed
-        connect(run, rel) if listed else run("relay", "refresh")
-        with pytest.raises(people.PhoneRefused, match="not paired"):
-            people.who_sent(proj, MINE, "answer")
-        assert phone_inbox.scope(proj, MINE) == {MINE}
+    rel.snapshot["workspaces"]["phones"] = [_phone(OTHER, BEN)]
+    connect(run, rel)
+    with pytest.raises(people.PhoneRefused, match="not paired"):
+        people.who_sent(proj, MINE, "answer")
+    assert phone_inbox.scope(proj, MINE) == {MINE}
     tid = new_ticket()
     tickets_dir = proj / ".orch" / "tickets"
     f = next(tickets_dir.glob(tid + "*.json"))
@@ -184,3 +183,22 @@ def test_a_refused_phone_makes_a_question_come_back_once_at_most(proj, run, rel,
         assert _questions(rel) == 2
     _answer(rel, run, "m_ans0000000000010", OTHER, tid, qmid)
     assert tickets.load(proj, tid)["questions"][0]["answer"] == "Tue"
+
+
+@pytest.mark.parametrize("listed", [[], [_phone(MINE)], [_phone(OTHER)]])
+def test_a_phone_of_today_works_as_before_then_counts_as_its_person(proj, run, rel, new_ticket, listed):
+    """A relay that names nobody yet (or no list read): the phone answers under its own name as always. Once
+    the relay names the person, the same phone answers as that person, with nothing to do here."""
+    rel.snapshot["workspaces"]["phones"] = listed
+    connect(run, rel)
+    assert people.who_sent(proj, MINE, "answer") is None and people.phone_may_start(proj, MINE)
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000021", MINE, tid, qmid)
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] == "Tue" and not q["answered_by"].startswith("human:relay.")
+    rel.snapshot["workspaces"]["phones"] = [_phone(MINE, ANNA)]
+    run("relay", "refresh")
+    tid, qmid = _ask(run, new_ticket, rel)
+    _answer(rel, run, "m_ans0000000000022", MINE, tid, qmid)
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] == "Tue" and q["answered_by"] == "human:relay." + ANNA["id"]

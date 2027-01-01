@@ -619,14 +619,11 @@ def relay_person(root: Path, phone: str) -> dict | None:
 
 
 def _relay_silent(root: Path, phone: str) -> bool:
-    """The relay does not say whose `phone` is: it is listed without a person, or it is gone while the other
-    listed phones have none either (an older relay). A phone gone from a relay that names people is not
-    silent, and neither is any phone when none is listed (or the list can't be read): fail closed."""
+    """The relay does not say whose `phone` is: it is listed without a person, or it is not listed and no
+    listed phone has one (an older relay, or no list read yet: as before, the relay itself lets only paired
+    phones in). A phone gone from a relay that names people is not silent."""
     p = _relay_phone(root, phone)
-    if p is not None:
-        return "person" not in p
-    phones = _relay_phones(root)
-    return bool(phones) and not any("person" in x for x in phones)
+    return "person" not in p if p is not None else not any("person" in x for x in _relay_phones(root))
 
 
 def _relay_decides(root: Path, doc: dict | None, phone: str) -> dict | None:
