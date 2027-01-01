@@ -6,6 +6,8 @@
 //   node e2e/focus_d/clickthrough.cjs --only 1,2,9               only these step numbers
 //   node e2e/focus_d/clickthrough.cjs --shard 2/2                every second ready step, starting with the second (CI
 //                                                                runs the parts in jobs of their own, ORCH-1654)
+//   node e2e/focus_d/clickthrough.cjs --widths 1920,390          only these widths (CI runs two such processes side by
+//                                                                side, ORCH-6997)
 //   node e2e/focus_d/clickthrough.cjs --only 18 --video          also a recording of each step: <out>/<picture>-<width>.webm
 //   node e2e/focus_d/clickthrough.cjs --list                     print the click-through, no browser
 //   node e2e/focus_d/clickthrough.cjs --write-md                 write e2e/focus_d/CLICKTHROUGH.md from the steps
@@ -37,7 +39,7 @@ const FILLED = () => [...document.querySelectorAll('.btn.primary')].filter(b => 
 }).map(b => `"${(b.getAttribute('aria-label') || b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`);
 
 function args(argv) {
-  const o = { target: 'dashboard', out: path.join(os.tmpdir(), 'focus-d-clickthrough'), repo: REPO, only: null };
+  const o = { target: 'dashboard', out: path.join(os.tmpdir(), 'focus-d-clickthrough'), repo: REPO, only: null, sizes: SIZES };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--list') o.list = true;
@@ -52,6 +54,11 @@ function args(argv) {
       o.shard = [+m[1], +m[2]];
     }
     else if (a === '--video') o.video = true;
+    else if (a === '--widths') {
+      const want = String(argv[++i]).split(',').map(Number);
+      if (!want.every(w => SIZES.some(([x]) => x === w))) throw new Error(`--widths takes some of ${SIZES.map(([w]) => w).join(',')}`);
+      o.sizes = SIZES.filter(([w]) => want.includes(w));
+    }
     else if (a === '--axe') o.axe = argv[i + 1] && !argv[i + 1].startsWith('--') ? path.resolve(argv[++i]) : 'find';
     else throw new Error(`unknown option ${a}`);
   }
@@ -71,6 +78,14 @@ function pick(o) {
   const [k, n] = o.shard || [1, 1];
   const todo = ready.filter((s, i) => i % n === k - 1);
   return { todo, listed: steps.filter(s => todo.includes(s) || (k === 1 && !ready.includes(s))) };
+}
+
+/** The widths dealt to `lanes` processes that run side by side, neighbours together: every width in exactly one. */
+function laneWidths(lanes) {
+  const per = Math.ceil(SIZES.length / Math.max(1, lanes));
+  const out = [];
+  for (let i = 0; i < SIZES.length; i += per) out.push(SIZES.slice(i, i + per).map(([w]) => w));
+  return out;
 }
 
 const shot = (s, w, draft) => `${s.pic}-${w}${draft ? '-draft' : ''}.png`;
@@ -225,7 +240,7 @@ async function runOne(ctx, step, [w, h], o, urls) {
     // The steps dress the page's state (/api/state) with their stand-in data. A poll that holds a revision gets only
     // what changed (ORCH-517), and that answer cannot be dressed: once the test server's own settings move, the page
     // would take them (Preview off) a few minutes into the run. So the page always asks for the whole state here.
-    // (set on the browser, so a second tab a step opens asks the same way: see main)
+    // (set on the context, so a second tab a step opens asks the same way: see main)
     await page.setViewportSize({ width: w, height: h });
     if (w <= 720) phoneLiveTab(page);
     if (step.reduce) await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -273,7 +288,7 @@ async function main() {
   }
   fs.mkdirSync(o.out, { recursive: true });
   const results = [];
-  let browser, chrome, profile;
+  let chrome, profile;
   try {
     if (o.target === 'dashboard' && todo.length) {
       servers.push(await serve('workspace-addons/dashboard', 'e2e/focus_insights/dashboard_server.py', 'focus-d-dash'));
@@ -284,11 +299,16 @@ async function main() {
     // a fake microphone that is always allowed (step 19 speaks into the message box with it, ORCH-696)
     // launch() + newContext(), never a profile folder: with one macOS may show a keychain window (AGENTS.md, 20 Nov)
     chrome = await headless.launch(chromium, { headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-    browser = await chrome.newContext(o.video ? { recordVideo: { dir: path.join(profile, 'video'), size: { width: 1280, height: 800 } } } : {});
-    if (o.target !== 'draft') await browser.addInitScript(() => {
-      const f = window.fetch;
-      window.fetch = (u, opts) => f(typeof u === 'string' && u.startsWith('/api/state') ? u.replace(/([?&])have=[^&]*&?/, '$1').replace(/[?&]$/, '') : u, opts);
-    });
+    // A context of its own for every step and width, so no step finds what another one kept in the browser: the
+    // widths can then be split between processes (ORCH-6997).
+    const context = async () => {
+      const ctx = await chrome.newContext(o.video ? { recordVideo: { dir: path.join(profile, 'video'), size: { width: 1280, height: 800 } } } : {});
+      if (o.target !== 'draft') await ctx.addInitScript(() => {
+        const f = window.fetch;
+        window.fetch = (u, opts) => f(typeof u === 'string' && u.startsWith('/api/state') ? u.replace(/([?&])have=[^&]*&?/, '$1').replace(/[?&]$/, '') : u, opts);
+      });
+      return ctx;
+    };
     for (const s of listed) {
       if (!todo.includes(s)) {
         const why = s.waits ? `waits for: ${s.waits}` : 'not in draft D, today\'s page only';
@@ -297,9 +317,10 @@ async function main() {
         continue;
       }
       const per = [];
-      for (const size of SIZES) {
+      for (const size of o.sizes) {
         progress(`Focus click-through step ${s.n} "${s.title}" at ${size[0]} px`);
-        per.push({ w: size[0], problems: await runOne(browser, s, size, o, urls) });
+        const ctx = await context();
+        try { per.push({ w: size[0], problems: await runOne(ctx, s, size, o, urls) }); } finally { await ctx.close(); }
       }
       const bad = per.filter(p => p.problems.length);
       results.push({ s, state: bad.length ? 'failed' : 'passed', per });
@@ -307,7 +328,6 @@ async function main() {
       for (const b of bad) console.log(`     ${b.w}: ${[...new Set(b.problems)].join(' | ')}`);
     }
   } finally {
-    if (browser) await browser.close();
     if (chrome) await chrome.close();
     servers.forEach(x => x.stop());
     if (profile) fs.rmSync(profile, { recursive: true, force: true });
@@ -317,11 +337,11 @@ async function main() {
   const lines = [`# Focus draft D click-through: ${draft ? 'draft pictures' : 'dashboard run'}`, '',
     `${count('passed')} passed, ${count('failed')} failed, ${count('pending')} pending.`, '',
     '| Step | State | Pictures |', '| --- | --- | --- |',
-    ...results.map(r => `| ${r.s.n}. ${r.s.title} | ${r.state} | ${!r.per ? '' : SIZES.map(([w]) => shot(r.s, w, draft)).join(' ')} |`)];
+    ...results.map(r => `| ${r.s.n}. ${r.s.title} | ${r.state} | ${!r.per ? '' : o.sizes.map(([w]) => shot(r.s, w, draft)).join(' ')} |`)];
   fs.writeFileSync(path.join(o.out, 'report.md'), lines.join('\n') + '\n');
   console.log(`\n${count('passed')} passed, ${count('failed')} failed, ${count('pending')} pending. Pictures and report.md in ${o.out}`);
   return count('failed') ? 1 : 0;
 }
 
-module.exports = { markdown, pick, args };
+module.exports = { markdown, pick, args, laneWidths };
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

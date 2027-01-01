@@ -264,6 +264,8 @@ def place(
         "relay_message",
         "space",
         "hops",
+        "mail_to",
+        "mail_from",
     ):
         if k in item:
             entry[k] = item[k]
@@ -300,6 +302,8 @@ def add_drop(root: Path, entry: dict) -> dict | None:
         "sent_for",
         "relay_message",
         "hops",
+        "mail_to",
+        "mail_from",
     ):
         if k in entry:
             line[k] = entry[k]
