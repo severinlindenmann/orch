@@ -1,5 +1,6 @@
 # Path globs (fnmatch) whose added lines may contain the banned words of R4.1.
 # Keep this small; every entry needs a reason.
+relay/src/phonesignin.rs  # reads the phone's existing key column, named sign_key (ORCH-1204)
 scripts/check_banned_words.py        # the word list itself
 scripts/banned_words_allowlist.txt
 brand/tests/test_banned_words.py     # planted samples

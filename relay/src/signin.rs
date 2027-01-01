@@ -618,6 +618,7 @@ pub fn finish(
     }
     if flow.workspace != crate::webapp::APP_FLOW
         && flow.workspace != crate::mac::MAC_FLOW
+        && flow.workspace != crate::phonesignin::PHONE_FLOW
         && right_of(c, person, &flow.workspace)?.is_none()
     {
         let ws = store::ws_name(c, &flow.workspace).unwrap_or_else(|| "this workspace".into());
@@ -1278,6 +1279,16 @@ async fn reset_person(
         "UPDATE signin_flows SET step='done' WHERE person=?1 AND step!='done'",
         [&id],
     )?;
+    // ORCH-6954: phones that signed in with the account end with it (phones the admin paired stay)
+    let signed: Vec<String> = tx
+        .prepare("SELECT id FROM phones WHERE person_id=?1 AND signed_in_gen IS NOT NULL")?
+        .query_map([&id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut lost = vec![];
+    for phone in &signed {
+        lost.extend(crate::idle::remove_phone(&tx, phone)?);
+    }
+    store::bump_and_hint(&tx, &app.key, &lost)?;
     let url = new_setup(&app, &tx, &id)?;
     tx.commit()?;
     // a Reset signs every browser of the person out (ORCH-4140)
