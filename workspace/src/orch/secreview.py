@@ -92,6 +92,8 @@ DEFAULT_PATHS = (
     "*/secdelta.py",
     "*/seccall.py",
     "*/releasekeeper.py",
+    "*/releasedeploy.py",
+    "*/releasehandover.py",
     "workspace-addons/pull*/runner.py",  # the merge queue: it asks for the hold
     "workspace-addons/pull*/github.py",
 )
