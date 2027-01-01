@@ -397,8 +397,8 @@ if len(sys.argv) == 2:  # the start: leave a long-running child behind, like an 
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sys.exit(0)
 time.sleep(0.5)  # the start job is gone by now: what is measured is what it left running
-ps = ["ps", "-o", "pri=", "-p", str(os.getpid())]
-pri = subprocess.run(ps, capture_output=True, text=True).stdout.strip()
+from orch import normalprio
+pri = normalprio.priority(os.getpid())  # the base one: the current one sinks on a busy Mac (ORCH-6975)
 ms = []
 for _ in range(5):
     t = time.perf_counter()
