@@ -251,6 +251,7 @@ test('a Mac in control: clicks and keys go up as lines of JSON for the page show
   l.sent.length = 0;
   l.on.page({tabs: [{id: 'B', site: '', title: ''}, {id: 'C', site: 'accounts.example', title: ''}], front: 'C'});
   l.on.page({shown: 'C'});
+  clock += 5000;  // a slow picture: the moment counts from when it is drawn, not from when it was announced
   l.on.picture(new Uint8Array([4]));
   await settle();
   enter();

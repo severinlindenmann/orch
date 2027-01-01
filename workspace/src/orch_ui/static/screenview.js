@@ -77,7 +77,7 @@
 
     let mode = 'watch', phase = 'connecting', why = '', ctl = null, link = null, rfb = null, channel = null, run = 0, tries = 0, timer = 0, disposed = false, drawn = '';
     let empty = false, decoding = false, next = null;  // a Mac: no page; one picture is decoded at a time
-    let front = '', listed = '', coming = '', chosen = '', quiet = 0, queue = [], later = 0, picked = 0, held = '', last = {x: 0, y: 0}, spot = 0, touched = null;  // spot: where the last click was, across  // a Mac in control
+    let front = '', listed = '', coming = '', chosen = '', quiet = 0, unasked = false, queue = [], later = 0, picked = 0, held = '', last = {x: 0, y: 0}, spot = 0, touched = null;  // spot: where the last click was, across  // a Mac in control
 
     function show() {
       const p = paint(mode, phase, ctl, why, o.pictures ? {empty} : null), sig = JSON.stringify(p);
@@ -114,7 +114,7 @@
       if (rfb) { try { rfb.disconnect(); } catch (e) { /* it ended already */ } }
       if (link) link.close();
       rfb = link = channel = null; ctl = null; next = null; empty = false; decoding = false;
-      clearTimeout(later); later = 0; queue = []; front = listed = coming = chosen = ''; quiet = 0; held = ''; touched = null;
+      clearTimeout(later); later = 0; queue = []; front = listed = coming = chosen = ''; quiet = 0; unasked = false; held = ''; touched = null;
       tabs.replaceChildren(); closeList();
       if (o.pictures) pic.replaceChildren();  // no picture stays after the view ends
     }
@@ -142,7 +142,12 @@
         if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; }
         canvas.getContext('2d').drawImage(img, 0, 0);
         img.close();
-        if (bytes.of && bytes.of === listed) front = listed;  // it is on the screen now: it may be typed into
+        if (bytes.of && bytes.of === listed && front !== listed) {  // on the screen now: it may be typed into
+          front = listed;
+          // one that came up by itself takes nothing for a moment, counted from when it can be seen
+          quiet = unasked ? Date.now() + SETTLE : 0;
+          unasked = false;
+        }
         empty = false; phase = 'live'; tries = 0;
         show();
       }
@@ -219,7 +224,7 @@
       }
     }
     function put(ev) {
-      // a page that just came up by itself takes nothing for a moment: it was not what the person was typing into
+      // (not into a page that has only just come up by itself: it was not what the person was typing into)
       if (!hands() || Date.now() < quiet) return;
       const end = queue[queue.length - 1];
       if (ev.t === 'move' && end && end.t === 'move') queue.pop();  // only where the pointer is now
@@ -306,7 +311,7 @@
       if (d.tabs) {
         const now = String(d.front || '');
         if (now !== listed) {  // another page: nothing goes to it before its picture is drawn
-          quiet = listed && now !== chosen ? Date.now() + SETTLE : 0;
+          unasked = !!listed && now !== chosen;
           listed = now; front = ''; chosen = ''; coming = '';
           queue = []; held = '';
           closeList();
