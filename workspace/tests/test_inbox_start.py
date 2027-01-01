@@ -335,6 +335,12 @@ def test_a_persons_undo_wins_over_a_pass_that_read_the_list_before(proj, space, 
     assert _row(proj, mid)["space"]["state"] == "undone"
 
 
+def test_an_address_rule_never_starts_a_helper(proj, space, starts):
+    inbox_space.set_rule(proj, "mail", "", space, to="a@me.example", by=ME)
+    inbox_drop.drop(proj, text="by rule", source="mail", frm="mail script", mail_to="a@me.example")
+    assert inbox_space.run(proj)["starts"] == {"no": 1} and starts == []
+
+
 def test_who_may_not_start_work_makes_no_space_or_rule_do_it(proj, space, starts, monkeypatch):
     inbox_space.set_rule(proj, "mail", "bob@example.com", space, by=ME)
     inbox_drop.drop(proj, text="by rule", source="mail", frm="bob@example.com")

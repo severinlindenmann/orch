@@ -2360,6 +2360,7 @@ from orch.relay_send import (  # noqa: E402, F401
     _update_title,
     _with_push_copy,
     chat_wire,
+    check_reply_to,
     cut_links,
     drop_from_outbox,
     dry_run,

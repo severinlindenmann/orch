@@ -281,7 +281,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   background tab; `Page.bringToFront` and `Target.activateTarget` are answered, not done. A tab a page opens by itself
   (`target=_blank`, `window.open`) does bring the browser to the front: tried minimised, open in the background, with
   Cmd-click and a script's click. No idle close: a person uses the window itself, which orch does not see. No live view
-  or control: `ask-person` does not wait, it gives the words for an `orch ask`. The list of kept logins and forget work as on Linux. Processes are found with `/bin/ps`.
+  in control: `ask-person` does not wait, it gives the words for an `orch ask`. The dashboard shows the browser
+  watch only (ORCH-7003, below). The list of kept logins and forget work as on Linux. Processes are found with `/bin/ps`.
   The keychain-safe start flags mean a Mac does not encrypt the stored logins with a key of its own: the folder's
   0700 is their only protection, as on Linux, also in a backup.
 - **The door** (`door.py`, CDP on 127.0.0.1): `http://127.0.0.1:<port>/<key>` (`/json/version`) or
@@ -333,9 +334,15 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **Who controlled when**: one line on the ticket the view was opened from and on every ticket whose helper waited, "<who>
   controlled the browser from 10:02 to 10:09."; control moved to another page of the person writes one line each. Never what
   was typed, nor where.
-- **Through the dashboard** (`screenview.py`; Linux only, the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
+- **On a Mac the view only watches** (`screencast.py`, ORCH-7003). The browser films one helper's tab itself
+  (`Page.startScreencast` on the door's private connection, with focus emulation and an active lifecycle state, or a
+  minimised window sends nothing): the ticket's tab used last, or, on the Browser page, any ticket's. Never a tab no
+  ticket owns. The socket takes `{"mode": "watch", "ticket"}`, refuses control, give back and stop, and sends each
+  picture as four bytes length and a JPEG (length 0: no page). A viewer that sends anything is ended. The dashboard
+  refuses a control pass, every input and every act; `screen.watch_only` tells the page to offer no Control.
+- **Through the dashboard** (`screenview.py`; Linux and Mac, the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
   move}` gives a pass for one view: 30 s, once, for this sign-in, and the mode is kept by the server. `GET
-  /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (0 VNC, 1 JSON: `hello
+  /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (0 VNC, 2 one JPEG on a Mac, 1 JSON: `hello
   {stream, mode}`, `control`, `beat`, `end {why}`), four bytes length, the part. `POST .../input {stream, n, data}` carries the viewer's bytes
   in order (a gap ends the view), `POST .../act {stream, action: give|stop, epoch}` the buttons. A sign-out ends that
   sign-in's views within seconds, also while control is still on its way; other devices keep theirs. Every 5 s the owner's right is read again. `GET /api/browse/list` has `screen: {tickets, control}` for the owner.
@@ -347,5 +354,6 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   pages, also with real keys on the real screen), `test_hold.py` (control), the dashboard's `test_screenview.py` and click-through
   `n-browser-screen`, `test_real_browser.py` (two
   Playwright clients at once, logins over a close, a crash and a killed process, idle close, nothing left running;
-  skipped without Linux, Xvfb, a full Chromium and its sandbox; `test_mac_browser.py` covers the Mac
+  skipped without Linux, Xvfb, a full Chromium and its sandbox; `test_screencast.py` the Mac's view, the workspace's
+  `test_sandbox_macos.py` that a limited helper cannot reach the socket; `test_mac_browser.py` covers the Mac
   rules without a browser).

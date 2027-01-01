@@ -304,6 +304,8 @@ function inboxRowTitle(g) {
 function inboxRowFrom(g) {
   const o = INBOX_OUTSIDE[g.source], who = clean(g.from_name || g.from || '');
   if (!o) return inboxFrom(g)[0];
+  const to = inboxMailTo(g);  // the address says more than the script that handed the mail in
+  if (to) return o[0] + ' · to ' + to;
   return o[0] + (who && who.toLowerCase() !== String(g.source) ? ' · ' + who : '');
 }
 function inboxWhat(g, view) {
@@ -382,16 +384,23 @@ function inboxElseRows(ids, query) {
     ...(q ? [] : [head('Or'), row('start', {}, INBOX_START), row('new', {}, 'New ticket'), inboxForwardTo().length ? row('forward', {}, 'Forward') : null,
       items.length && items.every(it => it.space && it.space.state !== 'undone') ? row('space', {}, 'Take it back') : null, row('delete', {}, 'Delete')])].filter(Boolean);
 }
+// ORCH-7007: the own address a mail came to ('' when it does not say, or orch cannot read it)
+const INBOX_UNREADABLE = '?';  // inbox_drop.UNREADABLE
+function inboxMailTo(g) {
+  const [to, ...rest] = new Set(inboxArr(g?.items).map(it => clean(it.mail_to || '')));
+  return !to || rest.length || to === INBOX_UNREADABLE ? '' : to;
+}
 const INBOX_RULED = {mail:'Mail', webhook:'What comes', workspace:'What comes', tool:'What comes', phone:'What comes'};  // inbox_space.RULE_SOURCES
 function inboxOffer(g) {
   const o = inboxUi.offer;
   if (!o || !g.items.some(it => it.id === o.item)) return null;
-  const who = h('strong', {}, o.who), what = INBOX_RULED[o.source] + ' from ';
+  const who = h('strong', {}, o.who), what = INBOX_RULED[o.source] + (o.to ? ' to ' : ' from ');
   return h('div', {className:'ib-under'}, o.done
-    ? h('div', {className:'sp-offer is-done', role:'status', 'data-key':'offer'}, iconEl('check'), h('p', {className:'grow'}, 'From now on ' + what.charAt(0).toLowerCase() + what.slice(1), who, ' goes to ' + o.name + '.'),
+    ? h('div', {className:'sp-offer is-done', role:'status', 'data-key':'offer'}, iconEl('check'), h('p', {className:'grow'}, 'From now on ' + what.charAt(0).toLowerCase() + what.slice(1), who, o.only ? [' from ', h('strong', {}, o.sender)] : null, ' goes to ' + o.name + '.'),
       h('button', {type:'button', className:'btn ghost sm', 'data-inbox-act':'not-always', 'data-key':'offer-undo'}, 'Undo'))
     : h('div', {className:'sp-offer', 'data-key':'offer'}, h('p', {className:'grow'}, 'Next time too? ' + what, who, ' then goes to ' + o.name + ' without a click.'),
-      h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'always', 'data-key':'offer-always'}, 'Always for this sender'),
+      h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'always', 'data-key':'offer-always'}, o.to ? 'Always for this address' : 'Always for this sender'),
+      o.to && o.sender ? h('button', {type:'button', className:'btn outline sm', title:'Only mail from ' + o.sender, 'data-inbox-act':'always', 'data-only':'true', 'data-key':'offer-only'}, 'Only from this sender') : null,
       h('button', {type:'button', className:'btn ghost sm', 'data-inbox-act':'offer-close', 'data-key':'offer-close'}, 'Not now')));
 }
 function inboxRow(g) {
@@ -563,9 +572,10 @@ async function inboxGive(ids, space) {
   const g = [...inboxUi.data.values()].flatMap(d => inboxArr(d?.groups)).find(x => inboxArr(x.items).some(it => it.id === ids[0]));
   if (!space) { if (await inboxDo('inbox.space', {items:ids, space:null}, ids, 'Back in the Inbox') && inboxUi.offer && ids.includes(inboxUi.offer.item)) inboxUi.offer = null; return; }
   const same = g && ids.every(id => inboxArr(g.items).some(it => it.id === id));
-  const ruled = g && inboxArr(inboxUi.data.get('waiting')?.rules).some(r => r.source === g.source && r.from === g.from && r.space === space);
+  const to = inboxMailTo(g), from = clean(inboxArr(g?.items)[0]?.mail_from || ''), lost = !to && inboxArr(g?.items).some(it => it.mail_to);  // no one address: no offer
+  const ruled = g && inboxArr(inboxUi.data.get('waiting')?.rules).some(r => r.source === g.source && r.space === space && (to ? r.to === to && (!r.sender || r.sender === from) : !r.to && r.from === g.from));
   const ok = await inboxDo('inbox.space', {items:ids, space}, ids, (ids.length > 1 ? ids.length + ' items' : 'It') + ' went to ' + name, () => inboxUndoGive(ids));
-  if (ok && same && !ruled && g.from && INBOX_RULED[g.source] && inboxMay('inbox.rule')) { inboxUi.offer = {item:ids[0], source:g.source, who:clean(g.from_name || g.from), space, name, done:false}; render(); }
+  if (ok && same && !ruled && !lost && g.from && INBOX_RULED[g.source] && inboxMay('inbox.rule')) { inboxUi.offer = {item:ids[0], source:g.source, who:to || clean(g.from_name || g.from), to, sender:from, space, name, done:false}; render(); }
 }
 // the toast's Undo: the space may have put it on a ticket meanwhile
 async function inboxUndoGive(ids) {
@@ -584,10 +594,10 @@ async function inboxSet(key, op, args, said) {
   if (said) window.orch.toast(said, 'ok');
   return true;
 }
-async function inboxAlways(on) {
+async function inboxAlways(on, only) {
   const o = inboxUi.offer;
-  if (!o || !await inboxSet('rule', 'inbox.rule', {item:o.item, space:on ? o.space : null}, on ? '' : 'Not any more')) return;
-  inboxUi.offer = on ? {...o, done:true} : null;
+  if (!o || !await inboxSet('rule', 'inbox.rule', {item:o.item, space:on ? o.space : null, ...(only ? {only_sender:true} : {})}, on ? '' : 'Not any more')) return;
+  inboxUi.offer = on ? {...o, only, done:true} : null;
   render();
 }
 // Forward: the one-click Send of a proposal, and the window behind the Forward button
@@ -710,7 +720,7 @@ document.addEventListener('click', e => {
   if (a === 'through') { inboxDo('inbox.through', {items:ids}, ids, 'Let through. It waits like any other item.'); return; }
   if (a === 'keeper') { inboxSet('keeper', 'inbox.gatekeeper', {on:c.dataset.on === 'true'}, 'Gatekeeper ' + (c.dataset.on === 'true' ? 'on' : 'off')); return; }
   if (a === 'level') { inboxSet('level-' + c.dataset.space, 'inbox.level', {space:c.dataset.space, level:c.dataset.level}); return; }
-  if (a === 'always' || a === 'not-always') { inboxAlways(a === 'always'); return; }
+  if (a === 'always' || a === 'not-always') { inboxAlways(a === 'always', a === 'always' ? c.dataset.only === 'true' : inboxUi.offer?.only === true); return; }
   if (a === 'offer-close') { inboxUi.offer = null; render(); return; }
   if (a === 'forget') { inboxSet('rule', 'inbox.rule', {forget:[c.dataset.source, c.dataset.from]}, 'It waits in the Inbox from now on'); return; }
   if (a === 'start') { inboxStart(ids); return; }
@@ -721,6 +731,12 @@ document.addEventListener('click', e => {
   if (a === 'sort') { inboxSortSet(c); return; }
 });
 document.addEventListener('change', e => {
+  const to = e.target?.dataset?.inboxAddress;
+  if (to) {
+    const sender = e.target.dataset.sender, space = e.target.value || null;
+    inboxSet('rule', 'inbox.rule', {address:to, space, ...(sender ? {sender} : {})}, space ? 'Mail to ' + to + (sender ? ' from ' + sender : '') + ' goes to ' + e.target.selectedOptions[0].textContent : sender ? 'It goes where the rest goes' : 'It waits in the Inbox from now on');
+    return;
+  }
   const ids = e.target?.dataset?.inboxPick;
   if (!ids) return;
   for (const id of ids.split(' ')) e.target.checked ? inboxUi.picked.add(id) : inboxUi.picked.delete(id);
@@ -821,19 +837,42 @@ function inboxSettingsPanel() {
     h('div', {className:'stack-sm'}, h('p', {className:'muted'}, 'A drop that names its ticket goes there at once. For the rest orch proposes a ticket and you decide.')),
     h('div', {className:'stack-sm'}, h('h3', {}, 'Put on the proposed ticket by itself'), h('p', {className:'meta'}, 'Per source: turn it on and say how sure orch has to be. Below that level the drop waits in the Inbox.')),
     h('div', {className:'source-rows'}, rows),
+    inboxAddresses(d),
     inboxRules(d),
     h('ul', {className:'meta stack-sm'}, h('li', {}, 'It only adds a note to a ticket that exists. It never makes a ticket and never starts a helper.'),
       h('li', {}, 'From mail, website forms and tools only a clear booking code goes by itself. For the rest you decide.'),
       h('li', {}, 'Everything put by itself shows at the top of the Inbox, with Undo. Today: ' + (d.counts?.put_by_itself_today || 0) + '. ', h('a', {href:'#inbox'}, 'Back to the Inbox'))));
 }
+// ORCH-7007: each own mail address with a rule or waiting mail, and where its mail goes; one sender there under it
+function inboxAddresses(d) {
+  const list = inboxArr(d.addresses), lost = Number(d.unreadable_to) || 0, may = inboxMay('inbox.rule'), off = !may || inboxUi.busy.has('rule');
+  if (!list.length && !lost) return null;
+  const pick = (to, now, sender) => {
+    const spaces = inboxArr(d.spaces).map(s => [s.id, clean(s.name)]);
+    if (now && !spaces.some(s => s[0] === now)) spaces.unshift([now, clean(inboxArr(d.rules).find(r => r.space === now)?.name || 'A finished space')]);
+    const s = h('select', {className:'input', 'aria-label':'Where mail to ' + to + (sender ? ' from ' + sender : '') + ' goes', 'data-inbox-address':to, 'data-sender':sender || null,
+      disabled:off, title:may ? null : 'Only the owner changes this.', 'data-key':'address-pick-' + to + '-' + (sender || '')},
+    h('option', {value:''}, sender ? 'Same as the rest' : 'You choose'), spaces.map(([v, words]) => h('option', {value:v}, words)));
+    s.value = now || '';
+    return s;
+  };
+  const row = (to, sender, now, small) => h('div', {className:'source-row', 'data-key':'address-' + to + '-' + (sender || '')}, iconEl(sender ? 'user' : 'mail'),
+    h('span', {className:'source-name'}, h('strong', {}, sender || to), h('small', {}, small)), h('span', {className:'source-level'}, now ? 'goes to' : ''), h('span', {className:'source-switch'}, pick(to, now, sender)));
+  return h('div', {className:'stack-sm', 'data-key':'inbox-addresses'}, h('h3', {}, 'Your mail addresses'),
+    h('p', {className:'meta'}, 'Say where mail to each address goes. Mail to a new address waits in the Inbox until you choose.'),
+    list.length ? h('div', {className:'source-rows'}, list.flatMap(a => [row(clean(a.to), '', a.space, a.waiting ? a.waiting + (a.waiting === 1 ? ' mail waits' : ' mails wait') : 'Nothing waits'),
+      ...inboxArr(a.senders).map(x => row(clean(a.to), clean(x.sender), x.space, 'Only this sender, to ' + clean(a.to)))])) : null,
+    Number(d.addresses_more) ? h('p', {className:'meta'}, 'And ' + d.addresses_more + ' more. Their mail waits in the Inbox.') : null,
+    lost ? h('p', {className:'meta'}, (lost === 1 ? '1 mail waits' : lost + ' mails wait') + ' with an address orch cannot read.') : null);
+}
 // ORCH-6223: "Always for this sender", each with a way back
 function inboxRules(d) {
-  const rules = inboxArr(d.rules), may = inboxMay('inbox.rule');
+  const rules = inboxArr(d.rules).filter(r => !r.to), may = inboxMay('inbox.rule');
   if (!rules.length) return null;
   return h('div', {className:'stack-sm', 'data-key':'inbox-rules'}, h('h3', {}, 'Always to a space'),
     h('div', {className:'source-rows'}, rules.map(r => h('div', {className:'source-row', 'data-key':'rule-' + r.source + '-' + r.from}, iconEl((INBOX_OUTSIDE[r.source] || ['', 'phone'])[1]),
       h('span', {className:'source-name'}, h('strong', {}, clean(r.from)), h('small', {}, (INBOX_OUTSIDE[r.source] || ['Your phone'])[0])),
-      h('span', {className:'source-level'}, 'goes to ' + clean(r.name)),
+      h('span', {className:'source-level'}, (r.bare_only ? 'only mail without an address goes to ' : 'goes to ') + clean(r.name)),
       h('span', {className:'source-switch'}, h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'forget', 'data-source':r.source, 'data-from':r.from, disabled:!may || inboxUi.busy.has('rule'), title:may ? null : 'Only the owner changes this.', 'data-key':'forget-' + r.source + '-' + r.from}, 'Remove'))))));
 }
 async function inboxSortSet(c) {

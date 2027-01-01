@@ -142,7 +142,7 @@ def refuse_blocked(items: list[dict]) -> None:
 
 def text_of(root: Path, item: dict) -> tuple[str, bool]:
     """(everything a helper would get from this item, raw; whether a file in it cannot be read)."""
-    parts = [str(item.get("from_name") or ""), str(item.get("from") or "")]
+    parts = [str(item.get(k) or "") for k in ("from_name", "from", "mail_to", "mail_from")]
     unreadable = False
     if not item.get("files"):
         body = inbox_drop._message(root, item["id"]).get("body")

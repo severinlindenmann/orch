@@ -766,6 +766,7 @@ def reply(
     gid = tickets.general_id(root)
     if not gid or tickets.resolve(root, ticket) != gid:
         raise Refused("A Chat answer belongs to the Chat ticket.")
+    relay.check_reply_to(reply_to)
     if "relay" in addons.active(root):
         try:
             to, asked = _writer_phones(root, reply_to)

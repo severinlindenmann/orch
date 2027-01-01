@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from orch import config, dispatcher, runs, runs_live, tickets
+from orch import adapters, config, dispatcher, runs, runs_live, runs_start, tickets
 
 AUTO = runs_live.AUTOMATION_BY
 
@@ -159,4 +159,34 @@ def test_a_start_no_person_made_or_from_before_the_wait_still_waits(proj, run, c
     if later:  # the wait was set after the person's start: the newer word counts
         at = runs._iso(time.time() + 60)
         tickets.apply_op(proj, b, lambda t: t["waiting_on"].update(at=at), by="human:t")
+    assert runs_live.waiting_line(proj) == []
+
+
+def test_a_helpers_run_start_of_a_ticket_that_waits_until_later_is_kept(proj, run, calm, monkeypatch):
+    """ORCH-7011: `orch run start` by a helper said "starts by itself when that passes", and the line left
+    the ticket out, as it waited until the next morning."""
+    monkeypatch.setattr(adapters, "missing_program", lambda *a, **kw: None)  # no claude on a test machine
+    monkeypatch.setattr(runs_start, "_wait_for_tool", lambda *a, **kw: None)
+    config.set_key(proj, "workspace", "agent", "claude")
+    monkeypatch.setattr(runs_live, "_too_soon", lambda root: True)  # other helpers are just starting
+    b = _ticket(run, "Waits until tomorrow")
+    assert run("wait", b, "--until", "2099-01-02 09:00", "--by", "human:t")[0] == 0
+    code, out, err = run("run", "start", b, "--json", "--by", "agent:claude")
+    assert code == 2 and json.loads(out).get("pending") is True and "starts by itself" in err, (out, err)
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+    assert run("run", "start", b, "--by", "agent:claude")[0] == 2  # asked again: one place, said once
+    assert [h["text"] for h in tickets.load(proj, b)["history"]].count(runs_live.START_KEPT) == 1
+    started = []
+    monkeypatch.setattr(runs_live, "_too_soon", lambda root: False)
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: started.append(tid) or {"run": "r"})
+    assert runs_live.start_waiting(proj) == [b] and started == [b]
+
+
+def test_a_persons_start_over_a_wait_until_a_time_is_kept(proj, run, calm):
+    """ORCH-7011: a time wait says nothing about when it was set, so a person's start was left out too."""
+    b = _ticket(run)
+    assert run("wait", b, "--until", "2099-01-02 09:00", "--by", "human:t")[0] == 0
+    runs_live._queue_for_slot(proj, b, "human:t", "start please")
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+    assert run("wait", b, "--until", "2099-02-02 09:00", "--by", "human:t")[0] == 0  # a newer wait counts
     assert runs_live.waiting_line(proj) == []

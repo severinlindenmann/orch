@@ -2975,6 +2975,12 @@ def test_gatekeeper_and_space_actions():
     assert ops["inbox.rule"]({"item": m, "space": None}) == (["inbox", "rules"], ["--not-always", m], [])
     forget = {"forget": ["mail", "anna@example.com"]}
     assert ops["inbox.rule"](forget)[1] == ["--forget", "mail", "anna@example.com"]
+    rule, to = ops["inbox.rule"], "a@me.example"
+    assert rule({"item": m, "space": sid, "only_sender": True})[1] == ["--always", m, sid, "--only-sender"]
+    assert rule({"address": to, "space": sid})[1] == ["--address", to, sid]
+    assert rule({"address": to, "space": None, "sender": "s@x.example"})[1] == [
+        *("--forget-address", to, "--sender", "s@x.example")
+    ]
     for level in ("suggest", "sort", "start"):
         assert ops["inbox.level"]({"space": sid, "level": level})[2] == [sid, level]
     assert ops["inbox.gatekeeper"]({"on": False})[2] == ["off"]
@@ -2982,6 +2988,8 @@ def test_gatekeeper_and_space_actions():
         ("inbox.space", {"items": [m], "space": "--out"}),
         ("inbox.rule", {"item": "b_abcdef", "space": sid}),
         ("inbox.rule", {"forget": ["mail", "--by"]}),
+        ("inbox.rule", {"address": "--by", "space": sid}),
+        ("inbox.rule", {"item": m, "space": sid, "sender": "s@x.example"}),
         ("inbox.rule", {"forget": ["computer", "you"]}),
         ("inbox.level", {"space": sid, "level": "always"}),
         ("inbox.gatekeeper", {"on": "off"}),
