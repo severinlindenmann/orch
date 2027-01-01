@@ -131,7 +131,7 @@ def deploy_answered(w, st: dict, role: str, dep: dict) -> list[str]:
         w.note(role, f"Release {dep['n']}: the {dep['what']} server already runs it; no deploy ticket.")
         return [f"deploy: {dep['what']} already runs release {dep['n']}"]
     if not ans and dep.get("qid") and dep.get("sha") and all(w.running(x, dep["sha"]) for x in parts):
-        return take_back_card(w, st, role, dep)  # ORCH-7026: installed another way while the card was open
+        return withdraw_card(w, st, role, dep)  # ORCH-7026: installed another way while the card was open
     if ans == "Already deployed":
         if dep.get("sha"):
             w.record_deployed(parts, dep["sha"], "owner (Already deployed)")
@@ -160,7 +160,7 @@ def deploy_answered(w, st: dict, role: str, dep: dict) -> list[str]:
     return []
 
 
-def take_back_card(w, st: dict, role: str, dep: dict) -> list[str]:
+def withdraw_card(w, st: dict, role: str, dep: dict) -> list[str]:
     """The servers run the release without an answer: the open card leaves the person's list."""
     from orch import releasekeeper as rk
 
