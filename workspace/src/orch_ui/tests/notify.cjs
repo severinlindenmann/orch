@@ -222,6 +222,44 @@ test('two failures with a button stay two, and a double click acts once', { time
   assert.deepEqual(await page.evaluate(() => window.ran), ['a']);
 });
 
+// ORCH-6962: a press that ends beside its button is no click to the browser, so x did nothing when the pile moved meanwhile
+test('the pile stands still while one of its buttons is pressed, so x always closes', { timeout: 30000 }, async t => {
+  const grow = () => { const n = document.createElement('div'); n.dataset.toastClear = 'box'; n.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:150px'; document.body.append(n); window.UI.toastPlace(); };
+  const meanwhile = {
+    'the message box under it grows': grow,
+    'the message below goes away': () => { [...document.querySelectorAll('.ui-toast')].pop().remove(); },
+    'a new one comes': () => { window.UI.toast('Newer', null, 'error'); },
+  };
+  for (const [what, happens] of Object.entries(meanwhile)) {
+    const page = await desk(t);
+    await page.evaluate(() => { UI.toast('Mine', null, 'error'); UI.toast('Below', null, 'error'); });
+    await page.focus('#top-1');   // the press takes the focus from here
+    await page.waitForTimeout(300);
+    const at = await box(page, 'Mine').locator('.ui-toast-x').boundingBox();
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down();
+    await page.evaluate(happens); await page.waitForTimeout(300);
+    await page.mouse.up();
+    await box(page, 'Mine').waitFor({ state: 'detached' }).catch(() => assert.fail('x did nothing when ' + what));
+    await look2(page, what);
+  }
+  // pressed while it still slides to its place; let go beside the button: not closed, and the pile goes on
+  const page = await desk(t);
+  await page.evaluate(() => { UI.toast('Mine', null, 'error'); });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { document.documentElement.style.setProperty('--dur-settle', '3000ms'); UI.toast('Below', null, 'error'); });
+  const at = await box(page, 'Mine').locator('.ui-toast-x').boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down(); await page.waitForTimeout(600);
+  assert.ok(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.ui-toast-x'), [at.x + at.width / 2, at.y + at.height / 2]), 'the x stays under the pointer');
+  await page.evaluate(grow);
+  await page.mouse.move(20, 20); await page.mouse.up();
+  await look2(page, 'let go beside it');
+  assert.equal(await page.locator('.ui-toast').count(), 2);
+});
+const look2 = (page, what) => page.waitForFunction(() => {   // after the press the pile stands where it belongs, above the message box
+  const n = document.querySelector('[data-toast-clear=box]'), h = document.getElementById('ui-toasts').getBoundingClientRect();
+  return !n || h.bottom <= n.getBoundingClientRect().top;
+}).catch(() => assert.fail('the pile did not move on after: ' + what));
+
 test('Show more keeps its message although newer ones wait; the waiting ones say so, also at the top', { timeout: 30000 }, async t => {
   for (const top of [false, true]) {
     const page = await desk(t);
