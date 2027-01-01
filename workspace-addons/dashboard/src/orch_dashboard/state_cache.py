@@ -713,16 +713,17 @@ class StateCache:
             gone = {f"core:down:{name}" for name in up}
             out["needs"] = [n for n in state["needs"] if n.get("id") not in gone]
         if state.get("counts"):
-            out["counts"] = load_counts(
-                state["tickets"],
-                state.get("runs") or {},
-                self.root,
-                out.get("needs"),
-                logins=state.get("logins"),
-                services=out["services"],
-                line=state.get("start_line"),
-                signins=state.get("signins"),
-            )
+            with contextlib.suppress(Exception):  # the old numbers beat a failed page
+                out["counts"] = load_counts(
+                    state["tickets"],
+                    state.get("runs") or {},
+                    self.root,
+                    out.get("needs"),
+                    logins=state.get("logins"),
+                    services=out["services"],
+                    line=state.get("start_line"),
+                    signins=state.get("signins"),
+                )
         # part of the base revision (no "-"): a delta is then made against this copy, not the one that said stopped
         base, dash, rest = str(out.get("rev", state.get("rev", ""))).partition("-")
         out["rev"] = f"{base}.up.{'.'.join(sorted(up)).replace('-', '_')}{dash}{rest}"
