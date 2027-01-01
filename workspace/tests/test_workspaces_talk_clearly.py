@@ -317,6 +317,7 @@ def test_a_bare_acknowledgement_leaves_a_finished_ticket_finished(proj, run, rel
     "words",
     [
         "OK",
+        "All clear.",
         "Great, bye",
         "Received, but row 3 is wrong.",
         "Received, all good?",

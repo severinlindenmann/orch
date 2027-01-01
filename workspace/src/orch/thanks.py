@@ -36,10 +36,10 @@ _POLITE = re.compile(
     r"|(?:liebe|viele|beste|freundliche) grüsse|schönen (?:tag|abend)"
 )
 # the phrases that say "it reached me": one of them makes a text of nothing but these phrases an
-# acknowledgement. A bare "ok" or "great" is none: it may be a yes
+# acknowledgement. A bare "ok", "great", "all good" or "all clear" is none: it may be a yes
 _ACK = re.compile(
     r"understood|noted|got it|(?:all |well |everything )?(?:received|arrived)"
-    r"|(?:alles |gut )?(?:erhalten|angekommen)|all good|all clear|alles gut|alles klar|verstanden"
+    r"|(?:alles |gut )?(?:erhalten|angekommen)|verstanden"
 )
 _PARTS = re.compile(r"[.!,;:\n]+| [-–—] ")
 _GREETING = (
