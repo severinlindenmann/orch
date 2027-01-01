@@ -34,8 +34,7 @@ Nearly the same text is saved once and counted. A secret is refused and named; t
   customers and people.
 - `rules` or a file: does your ticket already work on that file? Then change it now and run `orch lessons fixed <id>`.
   Else leave it: the person finds it under Suggested changes on the Lessons page. Never ask about it.
-- Fits none of them: no `--target`.
-
+- Fits none of them: no `--target`. A place that cannot be used never loses the lesson: a script, folder or skill\n  name goes to its .md file, else it is saved without a place and the answer says so.\n
 **Asked to write one** (after a send-back or the same refusal twice): only when it would help on another ticket too.
 
 **See, change or remove**

@@ -239,19 +239,96 @@ def test_the_line_goes_to_the_end_of_an_existing_lessons_part():
     assert flow._with_line("", "one") == "## Lessons\n\n- one\n"
 
 
-def test_targets_are_text_files_of_this_workspace(cli, ws, tmp_path):
+PLACES = (
+    "Offers carry the customer logo.",
+    "Mail search needs quoted subjects.",
+    "Invoices leave on Fridays only.",
+    "Printer drivers live under tools.",
+    "Calendar exports use Zurich time.",
+    "Screenshots go into the shared folder.",
+    "Passwords never appear inside reports.",
+)
+
+
+def test_a_place_that_cannot_be_used_never_loses_the_lesson(cli, ws, tmp_path):
     (ws / "tools").mkdir()
     (ws / "tools" / "README.md").write_text("Tool\n", encoding="utf-8")
-    (ws / "tools" / "run.py").write_text("x\n", encoding="utf-8")
     (tmp_path / "out.md").write_text("x\n", encoding="utf-8")
+    (ws / ".orch" / "x.md").write_text("x\n", encoding="utf-8")
     _, a = jrun(cli, "add", "Subject search needs the quotes.", "--target", "tools/README.md")
     assert a["lesson"]["target"] == "tools/README.md"
-    for bad in ("tools/run.py", "tools/none.md", "../out.md", str(tmp_path / "out.md"), ".orch/x.md"):
-        code, err = jrun(cli, "add", "Another thing entirely.", "--target", bad)
-        assert code == 2 and "--target" in err["error"], bad
+    bad = ("none", "tools/none.md", "../out.md", str(tmp_path / "out.md"), ".orch/x.md", "x" * 400, "<id>")
+    for n, target in enumerate(bad):
+        code, got = jrun(cli, "add", PLACES[n], "--target", target)
+        assert code == 0 and got["added"] and not got["lesson"].get("target"), target
+        assert "without a place" in got["next"], target
     code, _out = jrun(cli, "fixed", a["lesson"]["id"])
-    assert code == 0 and store.load(ws)["lessons"] == []
+    assert code == 0 and len(store.load(ws)["lessons"]) == len(bad)
     assert (ws / "tools" / "README.md").read_text(encoding="utf-8") == "Tool\n"
+
+
+def test_a_script_folder_or_skill_name_goes_to_its_text_file(cli, ws):
+    for folder_, name in (("tools", "README.md"), (".agents/skills/mail", "SKILL.md")):
+        (ws / folder_).mkdir(parents=True)
+        (ws / folder_ / name).write_text("x\n", encoding="utf-8")
+    (ws / "tools" / "run.py").write_text("x\n", encoding="utf-8")
+    cases = (
+        ("tools/run.py", "tools/README.md"),
+        ("tools", "tools/README.md"),
+        ("mail", ".agents/skills/mail/SKILL.md"),
+        (".agents/skills/mail", ".agents/skills/mail/SKILL.md"),
+    )
+    for n, (typed, stored) in enumerate(cases):
+        code, got = jrun(cli, "add", PLACES[n], "--target", typed)
+        assert code == 0 and got["lesson"]["target"] == stored, typed
+        assert f"Filed under {stored}." in got["next"], typed
+
+
+def test_a_skill_orch_links_into_a_workspace_never_loses_the_lesson(cli, ws):
+    real = ws / ".orch" / "harness" / "skills" / "orch"
+    real.mkdir(parents=True)
+    (real / "SKILL.md").write_text("orch\n", encoding="utf-8")
+    (ws / ".agents" / "skills").mkdir(parents=True)
+    try:
+        (ws / ".agents" / "skills" / "orch").symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system cannot make links")
+    for n, typed in enumerate((".agents/skills/orch/SKILL.md", ".agents/skills/orch", "orch/none")):
+        code, got = jrun(cli, "add", PLACES[n], "--target", typed)
+        assert code == 0 and not got["lesson"].get("target"), typed
+        assert ("--target orch" in got["next"]) is (typed != "orch/none"), typed
+    assert (real / "SKILL.md").read_text(encoding="utf-8") == "orch\n"
+
+
+def test_a_skill_only_in_an_agent_tools_folder_is_found_by_name(cli, ws):
+    from orch.adapters import folder_switches
+
+    links = [tool["skills_link"] for tool in folder_switches().values() if tool["skills_link"]]
+    (ws / links[0] / "mail").mkdir(parents=True)
+    (ws / links[0] / "mail" / "SKILL.md").write_text("x\n", encoding="utf-8")
+    _, got = jrun(cli, "add", PLACES[0], "--target", "mail")
+    assert got["lesson"]["target"] == f"{links[0]}/mail/SKILL.md"
+
+
+def test_a_repeat_says_nothing_of_a_place_it_did_not_store(cli, ws):
+    jrun(cli, "add", PLACES[0], "--target", "rules")
+    _, got = jrun(cli, "add", PLACES[0], "--target", "none")
+    assert got["added"] is False and "without a place" not in got["next"]
+
+
+def test_orch_files_are_no_place_in_any_spelling(cli, ws):
+    (ws / ".orch" / "x.md").write_text("x\n", encoding="utf-8")
+    _, got = jrun(cli, "add", PLACES[0], "--target", ".ORCH/x.md")
+    assert not got["lesson"].get("target")
+
+
+def test_use_it_still_writes_only_to_a_text_file_of_this_workspace(cli, ws):
+    (ws / "notes.md").write_text("x\n", encoding="utf-8")
+    _, a = jrun(cli, "add", "Subject search needs the quotes.", "--target", "notes.md")
+    (ws / "notes.md").unlink()
+    with pytest.raises(store.Refused):
+        flow.use(ws, a["lesson"]["id"], "human:sam")
+    assert not (ws / "notes.md").exists()
 
 
 def test_a_repeat_that_names_the_place_makes_it_a_suggestion(cli, ws):
