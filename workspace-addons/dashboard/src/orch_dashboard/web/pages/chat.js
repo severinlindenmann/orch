@@ -953,17 +953,21 @@ async function chatLoad(day) {
   } catch { entry.status = 'error'; }
   render();
 }
-async function chatOperation(op, args, failure) {
+// `out` (optional): gets the server's reason as `out.why`, for a caller that shows it under its own box.
+async function chatOperation(op, args, failure, out) {
   let why = '';
   try {
     const result = await window.orchAct(op, args);
     if (result?.ok) return true;
-    try { why = String(JSON.parse(result?.text || '{}').error || ''); } catch { why = ''; }  // the server's own reason
+    // the server's own reason: a plain sentence (act() already replaced anything else), or JSON {error}
+    const text = String(result?.text || '');
+    try { why = String(JSON.parse(text || '{}').error || ''); } catch { why = text === 'That did not work. Try again.' ? '' : text; }
   } catch { /* Keep drafts and controls available after failure. */ }
+  if (out && why) out.why = why;
   const base = failure || 'Could not update the group.';
   const said = why && why.length <= 160 ? base.replace(/\.$/, '') + ': ' + why.replace(/[.\s]*$/, '.') : base;
   // R8.4: the server's reason may say what to do; else the toast ends with the one next step there is
-  window.orch.toast(/\b(try|run|orch [a-z]|ask|open|turn|start|pick|add|reload)\b/i.test(why) ? said : said + ' Try again.', 'error'); return false;
+  window.orch.toast(/\b(try|run|orch [a-z]|ask|open|turn|start|pick|add|reload|send|remove|take)\b/i.test(why) ? said : said + ' Try again.', 'error'); return false;
 }
 // Send: the words (and, in the helper chat, the files) of the open chat. A message that did not go out stays in the
 // conversation with "Not sent" and Try again; the box is free for the next one.
