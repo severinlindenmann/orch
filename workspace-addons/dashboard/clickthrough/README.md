@@ -107,6 +107,8 @@ module.exports = {
   the newer state after, so poll for what you expect instead of sleeping (`waitForTimeout`) and reading once.
 - `slowOk(address)`: an add-on page's GET that may answer 503 while its first answer is built (the page says Try
   again) is no error; a RegExp names every address it matches.
+- Each lane is a Node process of its own with its own browser and server (`lane.cjs`): `orch(...)`, `python(...)` and
+  `git(...)` stop the clock of their own lane only, never a wait in the other one.
 - Each click-through starts clean on its lane: a new browser context (no tab, route or page state of the one before), and
   every file of the demo home as seeded (tickets, add-ons, settings, usage, webhooks). Only what the running server owns
   stays: sessions, run records, logs. Helpers left running are stopped and Spaces left open are finished. To look for
