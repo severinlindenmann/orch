@@ -52,10 +52,10 @@ const isOrchCmd=cmd=>/^orch(\s|$)/.test(cmd);
 const runFacts=o=>JSON.stringify([o.underway&&[o.underway.state,o.underway.terminal],o.last&&[o.last.at,o.last.exit,o.last.error],o.left&&(o.left.at||1),o.ran&&(o.ran.at||1)]);
 /* a page that draws its cards anew keeps the one on screen (its terminal, its keyboard): that card takes the new one's handlers
    and facts. False when they are two kinds of card: the page then puts the new one in its place. */
-UI.runTake=(a,b)=>{const c=a&&a.runSwap||a;if(!c||!b||!c.runOpts||!b.runOpts||c.runKind!==b.runKind)return false;
+UI.runTake=(a,b)=>{const c=a&&a.runSwap||a;if(c&&c.runOnce&&b&&['once','started'].includes(c.dataset.state))return true;/* Run once in hand: it stays */if(!c||!b||!c.runOpts||!b.runOpts||c.runKind!==b.runKind)return false;
  const {underway,last,left,ran,...rest}=b.runOpts;Object.assign(c.runOpts,rest);c.runUpdate({underway,last,left,ran});return true};
 const runWhen=a=>{const d=new Date(a);return isNaN(d)?'':String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
-UI.runCard=(item,o)=>{o=o||{};item=item||{};if(['copy','login'].includes((item.run||{}).class)&&!o.phone&&typeof o.termRun==='function')return UI.runTermCard(item,o);const r=item.run||{},cmd=String(r.command||''),cwd=String(r.cwd||''),cls=r.class==='other'||r.class==='login'||r.class==='copy'?r.class:'orch',
+UI.runCard=(item,o)=>{o=o||{};item=item||{};if(['copy','login'].includes((item.run||{}).class)&&!o.phone&&!o.started&&typeof o.termRun==='function')return UI.runTermCard(item,o);const r=item.run||{},cmd=String(r.command||''),cwd=String(r.cwd||''),cls=r.class==='other'||r.class==='login'||r.class==='copy'?r.class:'orch',
  noLabel=String(item.no_label||item.noLabel||'Leave it off for now'),okLabel=String(item.ok_label||item.okLabel||'I ran it'),
  inTerm=cls==='login'&&!!o.terminal,copyOnly=(cls==='login'&&!inTerm)||cls==='copy',phoneOnly=!!o.phone&&!o.phoneRun&&!copyOnly,root=el('div','run-card');
  let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false,
@@ -85,9 +85,9 @@ UI.runCard=(item,o)=>{o=o||{};item=item||{};if(['copy','login'].includes((item.r
    ()=>{onceBusy=false;onceErr='orch did not answer. Try again in a moment.';setSt('copy',back?'[data-act="once"]':null)})};
  let stopping=false;const stop=()=>{if(stopping)return;stopping=true;draw();Promise.resolve().then(()=>o.stop()).catch(()=>({ok:false,error:'Could not reach orch.'})).then(x=>{if(x&&x.ok===false){stopping=false;draw();if(UI.toast)UI.toast(String((x.error&&x.error.message)||x.error||'It did not stop.'),null,'error')}})};
  /* how it went, in the person's words (ORCH-7015): orch cannot see a command that ran somewhere else */
- const say=worked=>{if(pending)return;const back=hadFocus();pending=true;draw();let p;try{p=Promise.resolve(o.said({worked}))}catch(e){p=Promise.reject(e)}
-  p.then(x=>{pending=false;if(!x||x.ok===false){draw();if(UI.toast)UI.toast(String((x&&(x.error&&x.error.message||x.error))||'Could not save your answer.'),null,'error');return}
-   if(worked){at=hm();res={ok:true,said:true};setSt('done',back?'[data-act="next"]':null);if(o.onDone)o.onDone(res)}else{sayErr='You said it did not work. The helper was told.';draw()}},()=>{pending=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
+ const say=worked=>{if(pending)return;const back=hadFocus();pending=true;root.dataset.saying='1';draw();let p;try{p=Promise.resolve(o.said({worked}))}catch(e){p=Promise.reject(e)}
+  p.then(x=>{pending=false;delete root.dataset.saying;if(!x||x.ok===false){draw();if(UI.toast)UI.toast(String((x&&(x.error&&x.error.message||x.error))||'Could not save your answer.'),null,'error');return}
+   if(worked){at=hm();res={ok:true,said:true};setSt('done',back?'[data-act="next"]':null);if(o.onDone)o.onDone(res)}else{sayErr='You said it did not work. The helper was told.';draw()}},()=>{pending=false;delete root.dataset.saying;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
  const leave=()=>{if(st==='running'||pending)return;pending=true;draw();let p;try{p=Promise.resolve(o.no?o.no({}):{ok:true})}catch(e){p=Promise.reject(e)}
   p.then(x=>{pending=false;if(x&&x.ok===false){draw();if(UI.toast)UI.toast((x.error&&x.error.message)||x.error||x.text||'Could not save your answer.',null,'error');return}at=hm();setSt('left');if(o.onNo)o.onNo()},()=>{pending=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
  const term=()=>{const t=el('div','term run-out'),h=el('div','term-h'),b=el('div','term-b');h.append(el('span','','In '+cwd));
@@ -180,8 +180,8 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
    ()=>{err='orch did not answer. Try again in a moment.';setSt(res?'failed':'ready',back?'[data-act="term"]':null)})};
  const stop=()=>{if(stopping)return;stopping=true;draw();let p;try{p=Promise.resolve(o.stop())}catch(e){p=Promise.reject(e)}
   p.then(x=>{if(x&&x.ok===false){stopping=false;draw();if(UI.toast)UI.toast(String((x.error&&x.error.message)||x.error||'It did not stop. Press Ctrl+C in the terminal.'),null,'error')}},()=>{stopping=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
- const say=()=>{if(pending)return;const back=hadFocus();pending=true;draw();let p;try{p=Promise.resolve(o.said({worked:true}))}catch(e){p=Promise.reject(e)}
-  p.then(x=>{pending=false;if(!x||x.ok===false){draw();if(UI.toast)UI.toast(String((x&&(x.error&&x.error.message||x.error))||'Could not save your answer.'),null,'error');return}at=hm();res={...(res||{}),said:true};setSt('done',back?'[data-act="next"]':null)},()=>{pending=false;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
+ const say=()=>{if(pending)return;const back=hadFocus();pending=true;root.dataset.saying='1';draw();let p;try{p=Promise.resolve(o.said({worked:true}))}catch(e){p=Promise.reject(e)}
+  p.then(x=>{pending=false;delete root.dataset.saying;if(!x||x.ok===false){draw();if(UI.toast)UI.toast(String((x&&(x.error&&x.error.message||x.error))||'Could not save your answer.'),null,'error');return}at=hm();res={...(res||{}),said:true};setSt('done',back?'[data-act="next"]':null)},()=>{pending=false;delete root.dataset.saying;draw();if(UI.toast)UI.toast('Could not reach orch.',null,'error')})};
  /* the time it runs, each second, outside the status line so a screen reader is not told every second */
  const since=()=>{const t=Date.parse(o.underway&&(o.underway.started||o.underway.at)||'');if(!isFinite(t))return '';const s=Math.max(0,Math.floor(((o.now?+new Date(o.now):Date.now())-t)/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
  const tickOn=n=>{if(clock)clearInterval(clock);clock=setInterval(()=>{if(n.isConnected===false){clearInterval(clock);return}n.textContent=' \u00b7 '+since()},1000);if(clock&&clock.unref)clock.unref()};
@@ -238,7 +238,7 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='done'&&o.next){const b=btn((o.primary?'primary':'outline')+' sm','Next card',()=>o.next(res));b.dataset.act='next';row.append(b)}
   /* Run once stays (ORCH-3274): it turns this card into the copy card at orch's own confirm step */
   if(typeof o.once==='function'&&!isOrchCmd(cmd)&&(st==='ready'||st==='failed')){const b=btn('ghost sm','Run once',()=>{const c=UI.runCard(item,{...o,termRun:undefined});
-   if(root.replaceWith){root.replaceWith(c);root.runSwap=c;if(root.dataset.key)c.dataset.key=root.dataset.key;root.runUpdate=n=>c.runUpdate(n);const k=c.querySelector&&c.querySelector('[data-act="once"]');if(k)k.click()}});b.dataset.act='once';if(pending)b.disabled=true;row.append(b)}
+   if(root.replaceWith){root.replaceWith(c);root.runSwap=c;c.runOnce=true;if(root.dataset.key)c.dataset.key=root.dataset.key;root.runUpdate=n=>c.runUpdate(n);const k=c.querySelector&&c.querySelector('[data-act="once"]');if(k)k.click()}});b.dataset.act='once';if(pending)b.disabled=true;row.append(b)}
   if(st!=='done'&&st!=='left'&&!(st==='live'&&typeof o.stop==='function')){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(pending||st==='opening')n.disabled=true;row.append(n)}
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
   if(st==='done'){const l=el('p','meta run-result');l.append(el('strong','',okLabel),res&&res.said?' \u00b7 You said so'+(at?' at '+at:''):' \u00b7 You ran it'+(at?' at '+at:'')+' \u00b7 what it printed is saved as evidence'+(o.ticket?' on '+o.ticket:'')+' (never the password)');body.push(l)}
@@ -246,7 +246,7 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   root.replaceChildren(...body);
   if(keys&&keys.focus&&document.activeElement!==keys&&hostEl&&hostEl.contains(keys))keys.focus()}
  let seen=runFacts(o);root.runOpts=o;root.runKind='term';
- root.runUpdate=n=>{n=n||{};const f=runFacts(n);if(f===seen)return;seen=f;Object.assign(o,{underway:n.underway,last:n.last,left:n.left,ran:n.ran});if(st==='left'||st==='done'||pending)return;const back=hadFocus();err='';
+ root.runUpdate=n=>{n=n||{};if(st==='opening')return;/* its own click answers first; the next poll says it again */const f=runFacts(n);if(f===seen)return;seen=f;Object.assign(o,{underway:n.underway,last:n.last,left:n.left,ran:n.ran});if(st==='left'||st==='done'||pending)return;const back=hadFocus();err='';
   if(n.underway){res=n.last||null;if(termId!==String(n.underway.terminal||''))termId=String(n.underway.terminal||'');setSt('live');return}
   stopping=false;res=n.ran||n.last||null;if(n.ran)at=runWhen(n.ran.at)||hm();
   setSt(n.ran?'done':n.last?'failed':'ready',back?(n.ran?'[data-act="next"]':'[data-act="term"]'):null)};

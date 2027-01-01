@@ -93,8 +93,8 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
                 "A command of this chat still waits or runs in its terminal. Finish or stop it first."
             )
         localrun._prune(root, tid)  # noqa: SLF001
-        term = sessions.reserve_command(root, by, tid)  # its own terminal (ORCH-7015)
         job = _job_id()
+        term = sessions.reserve_command(root, by, tid, job)  # its own terminal (ORCH-7015)
         d = localrun.jobs_dir(root, tid) / job
         d.mkdir(parents=True, mode=0o700)
         at = _now()
@@ -126,7 +126,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
                 _guard_write(root, tid, job, {**guard, "window": win})
         except BaseException:
             runcard._take_claim(root, nonce)  # noqa: SLF001
-            sessions.end_command(root, term, kill=True)
+            sessions.end_command(root, term, job, kill=True)
             _drop(d)
             with contextlib.suppress(OSError):
                 _guard(root, tid, job).unlink()
@@ -248,7 +248,7 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
                        run_argv=run_argv)  # fmt: skip
     finally:
         for x in term:
-            sessions.end_command(root, x)
+            sessions.end_command(root, x, job)
 
 
 def _window(root, tid, job, nonce, term, *, say, ask, wait, timeout, run_argv) -> int:

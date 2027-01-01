@@ -571,3 +571,13 @@ test('ORCH-7015: a sign-in in its terminal has Cancel; after it the card is read
   c.runUpdate({left: {at: AT}});
   assert.equal(c.dataset.state, 'waiting');
 });
+
+test('ORCH-7015: a poll while the terminal opens never gives the button back', async () => {
+  let n = 0;
+  const c = termCard({mount: () => true, termRun: () => { n++; return new Promise(() => {}); }});
+  c.byAct('term').click();
+  c.runUpdate({left: {at: AT}});
+  assert.equal(c.dataset.state, 'opening');
+  assert.equal(c.byAct('term').disabled, true);
+  assert.equal(n, 1);
+});

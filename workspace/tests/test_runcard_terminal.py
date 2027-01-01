@@ -655,4 +655,39 @@ def test_in_a_real_tmux_enter_runs_only_its_own_card_and_stop_ends_it(tk, run, c
         assert not sessions.shell_on(root, terms[1])
     finally:
         for x in terms:
-            sessions.end_command(root, x, kill=True)
+            sessions.end_command(root, x, tickets.load(root, x).get("command_use"), kill=True)
+
+
+@POSIX
+def test_a_number_used_again_is_never_closed_by_the_command_before(tk, run, here):
+    """The runner of a stopped command ends late: the next card may have its number by then."""
+    from orch import sessions
+
+    root, tid = tk
+    a, b = _card(run, tid, "sh tools/a.sh"), _card(run, tid, "sh tools/b.sh")
+    term = _open(root, tid, a["id"])["terminal"]
+    old = tickets.load(root, term)["command_use"]
+    sessions.end_command(Path(root), term, old)  # Stop
+    assert _open(root, tid, b["id"])["terminal"] == term
+    assert sessions.end_command(Path(root), term, old) is False  # the late end of the first one
+    now = tickets.load(root, term)
+    assert not now.get("closed_at") and now["bound_to"] == tid
+    got = _last(root, tid, a["id"])  # the first card never follows the second one's terminal
+    assert got.get("run_login", {}).get("state") in (None, "starting")
+    tickets.apply_op(
+        Path(root), tid, lambda t: t["run_attempts"][a["id"]].update(
+            state="waiting", started=t["run_attempts"][a["id"]]["at"]), by=ME)  # fmt: skip
+    assert "run_left" in _last(root, tid, a["id"])
+    assert runcard.stop_run(Path(root), tid, a["id"], by=ME, person=True) == {"ok": True, "stopped": False}
+
+
+@POSIX
+def test_stop_before_its_runner_is_up_leaves_the_card_ready(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, "sh tools/a.sh")
+    term = _open(root, tid, q["id"])["terminal"]
+    assert runcard.stop_run(Path(root), tid, q["id"], by=ME, person=True, wait=0)["stopped"] is True
+    assert "run_left" in _last(root, tid, q["id"]) and tickets.load(root, term)["closed_at"]
+    for who, person in ((ME, False), ("agent:x", True)):
+        with pytest.raises(Refused, match="Only the signed-in person"):
+            runcard.stop_run(Path(root), tid, q["id"], by=who, person=person)

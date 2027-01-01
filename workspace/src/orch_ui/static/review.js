@@ -490,16 +490,16 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const overtaken=cards=>{const ids=new Set(cards.map(c=>c.id));[...held].forEach(([k,h])=>{if(!members(h.it).some(m=>!/^core:/.test(m.id)||ids.has(m.id)))flushOne(k)})};
  /* ORCH-7015: the card on screen follows its command in place (the deck is drawn again only for other cards), and a command
     that worked answers its card: the card then stays, with what it printed, until the person presses Next card. */
- const runNodes=new Map(),ranFacts=new Map();
+ const runNodes=new Map(),ranFacts=new Map(),ranTries=new Map();
  const runNow=()=>{const it=deck&&deck.items[deck.index];return it&&it.run&&!deck.answers[it.id]?it:null};
  const followRuns=cards=>{const it=runNow();if(!it)return cards;const k=sig(it),n=runNodes.get(k),now=cards.find(c=>c.id===it.id);if(!n)return cards;
   if(now){if(now.digest===it.digest){const m=mapCard(now,api,o.now);n.runUpdate({underway:m.runLogin,last:m.runLast,left:m.runLeft})}return cards}
   if(gone.has(k))return cards;const st=(n.runSwap||n).dataset.state,at=Math.max(0,lastCards.findIndex(c=>c.id===it.id)),keep=()=>{const l=cards.slice();l.splice(at,0,it.raw);return l};
-  if(st==='done')return keep();
+  if(st==='done'||(n.runSwap||n).dataset.saying)return keep();/* the page hears of the answer before the click does */
   if(!api.ranOf||!['live','opening','running','terminal','started'].includes(st)||ranFacts.get(k)===null)return cards;/* answered another way */
-  if(!ranFacts.has(k)){ranFacts.set(k,undefined);Promise.resolve().then(()=>api.ranOf({id:it.id})).then(r=>{ranFacts.set(k,r||null);if(r)n.runUpdate({ran:r});load(true)},()=>ranFacts.delete(k))}
+  if(!ranFacts.has(k)){ranFacts.set(k,undefined);Promise.resolve().then(()=>api.ranOf({id:it.id})).then(r=>{ranFacts.set(k,r||null);if(r)n.runUpdate({ran:r});load(true)},()=>{const n=(ranTries.get(k)||0)+1;ranTries.set(k,n);if(n<3)ranFacts.delete(k);else ranFacts.set(k,null)})}/* never said: it was taken back, or the page cannot know */
   return keep()};
- const apply=(cards,force)=>{loaded=true;cards=followRuns(cards);lastCards=cards;if(held.size)overtaken(cards);const own=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it)));if(o.startId&&own.some(i=>i.id===o.startId))apart.add(o.startId);/* opened for one result: its own card */
+ const apply=(cards,force)=>{loaded=true;cards=followRuns(cards);lastCards=cards;{const on=new Set(cards.map(c=>c.id+'@'+c.digest));[runNodes,ranFacts,ranTries].forEach(m=>[...m.keys()].forEach(k=>{if(!on.has(k))m.delete(k)}))}if(held.size)overtaken(cards);const own=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it)));if(o.startId&&own.some(i=>i.id===o.startId))apart.add(o.startId);/* opened for one result: its own card */
   /* ORCH-5059: what waits first; R2 A: the list's groups in order, the stack's own order inside */
   const all=joinItems(foldResults(own,apart).map((it,i)=>[it,i]).sort((a,b)=>waitsRank(a[0])-waitsRank(b[0])||laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]),alone);
   lastItems=all;if(firstGroup){const g=firstGroup;firstGroup='';if(all.some(i=>groupOf(i)===g))round={group:g,decided:[]}}/* a group with no card left opens Waiting */

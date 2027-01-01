@@ -1090,6 +1090,7 @@ def login_now(t: dict, qid: str) -> dict | None:
     if _age(row.get("at" if row["state"] == "starting" else "started")) > limit:
         return None
     return {"at": row.get("at"), "state": row["state"], "terminal": row.get("terminal"),
+            **({"use": row["use"]} if row.get("use") else {}),
             **({"started": row["started"]} if row.get("started") else {})}  # fmt: skip
 
 
@@ -1103,7 +1104,10 @@ def live_now(root: Path | None, t: dict, qid: str) -> tuple[dict | None, str | N
     from orch import sessions
 
     try:
-        there = not now["terminal"] or sessions.shell_on(Path(root), now["terminal"])
+        if now.get("use"):  # its number may have another command by now
+            there = sessions.command_terminal(Path(root), now["terminal"], now["use"])
+        else:
+            there = not now["terminal"] or sessions.shell_on(Path(root), now["terminal"])
     except Exception:  # noqa: BLE001 - the terminal host did not answer: as the ticket says
         there = True
     return (now, None) if there else (None, "interrupted" if now["state"] == "running" else "left")
@@ -1153,6 +1157,8 @@ def _still_open(root: Path, tid: str, qid: str) -> bool:
         tickets.refuse_if_taken_back(q)
     except Refused:
         return False
+    except Exception:  # noqa: BLE001 - not read this time: asked again in a moment
+        return True
     return True
 
 
@@ -1163,19 +1169,27 @@ def stop_run(root: Path, tid: str, qid: str, *, by: str, person: bool, wait: flo
 
     if not person or not history.is_person_line(by):
         _refuse(PERSON_REFUSAL)
-    now, _ = live_now(root, tickets.load(root, tid), qid)
-    if now is None:
-        return {"ok": True, "stopped": False}
-    term = now.get("terminal")
-    if not sessions.command_terminal(root, term, tid):
-        _refuse("It runs in the plain terminal. Stop it there with Ctrl+C.")
-    runs_live.tmux(root, "send-keys", "-t", runs_live.target(term), "C-c")
+    with _Lock(root, tid, qid):  # never in the middle of a start
+        now, _ = live_now(root, tickets.load(root, tid), qid)
+        if now is None:
+            return {"ok": True, "stopped": False}
+        term, use = now.get("terminal"), now.get("use")
+        if not sessions.command_terminal(root, term, use):
+            _refuse("It runs in the plain terminal. Stop it there with Ctrl+C.")
+        runs_live.tmux(root, "send-keys", "-t", runs_live.target(term), "C-c")
     end = time.monotonic() + wait
     while time.monotonic() < end:
         if login_now(tickets.load(root, tid), qid) is None:
             return {"ok": True, "stopped": True}
         time.sleep(0.1)
-    sessions.end_command(root, term, kill=True)
+    sessions.end_command(root, term, use, kill=True)
+
+    def op(t):  # its runner was not up yet, so it never said so itself: nothing ran
+        row = (t.get("run_attempts") or {}).get(qid) or {}
+        if row.get("use") == use and row.get("state") in ("starting", "waiting"):
+            row.update(state=None, reason="left")
+
+    tickets.apply_op(root, tid, op, by=by)
     return {"ok": True, "stopped": True}
 
 
@@ -1305,17 +1319,21 @@ def _start_signin(
         check, exe = None, cardrun_exe(spec)
     else:
         check, exe = login_check(root, spec["argv"]), _login_exe(root, spec["argv"][0])
-    term = sessions.reserve_command(root, by, tid)
-    nonce = secrets.token_urlsafe(24)
+    nonce, use = secrets.token_urlsafe(24), secrets.token_hex(8)
+    term = sessions.reserve_command(root, by, tid, use)
     # the proof of the click lives in the guarded orch home (never the ticket file a helper may write);
     # the ticket only says what the card shows
     claim = {"ticket": tid, "question": qid, "by": by, "digest": digest, "exe": exe,
              "real": cardrun_real(exe) if cardrun else None,
              "check": check["name"] if check else None, "kind": kind}  # fmt: skip
-    _put_claim(root, nonce, {**claim, "terminal": term, "at": attempt["at"]})
-    row = {"at": attempt["at"], "by": by, "ok": None, "state": "starting",
-           "terminal": term}  # fmt: skip
-    _set_row(root, tid, qid, row, by)
+    row = {"at": attempt["at"], "by": by, "ok": None, "state": "starting", "terminal": term, "use": use}
+    try:
+        _put_claim(root, nonce, {**claim, "terminal": term, "use": use, "at": attempt["at"]})
+        _set_row(root, tid, qid, row, by)
+    except BaseException:
+        _take_claim(root, nonce)
+        sessions.end_command(root, term, use)
+        raise
     env = ["-e", f"{CARDRUN_ENV if cardrun else 'ORCH_SIGNIN'}={nonce}", "-e", f"ORCH_ROOT={root}"]
     for k in ("ORCH_HOME", "ORCH_HOME_STRICT"):  # the same orch home as this orch
         if os.environ.get(k):
@@ -1326,7 +1344,7 @@ def _start_signin(
     what = "the command" if cardrun else "the sign-in"
     if started is None:
         _take_claim(root, nonce)
-        sessions.end_command(root, term, kill=True)
+        sessions.end_command(root, term, use, kill=True)
         with contextlib.suppress(Refused, OSError, ValueError):
             _set_row(root, tid, qid, None, by)
         _log(root, {**attempt, "refused": f"the terminal did not start {what}"})
@@ -1409,12 +1427,12 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print,
     (0 = answered)."""
     from orch import sessions
 
-    term: list[str] = []
+    term: list[tuple] = []
     try:
         return _signin(root, tid, qid, nonce, term, say=_quiet(say), timeout=timeout)
     finally:
-        for x in term:
-            sessions.end_command(root, x)
+        for x, use in term:
+            sessions.end_command(root, x, use)
 
 
 def _signin(root, tid, qid, nonce, term, *, say, timeout) -> int:
@@ -1433,12 +1451,12 @@ def _signin(root, tid, qid, nonce, term, *, say, timeout) -> int:
         or taken.get("kind", "login") != "login"
     ):
         _refuse(PERSON_REFUSAL)
-    term.append(str(taken.get("terminal") or ""))
+    term.append((str(taken.get("terminal") or ""), taken.get("use")))
     by = str(taken.get("by") or "")
     if not history.is_person_line(by):  # the claim orch wrote at the click: who clicked
         _refuse(PERSON_REFUSAL)
     row = {"at": taken.get("at"), "by": by, "ok": None, "state": "running", "terminal": taken.get("terminal"),
-           "started": started}  # fmt: skip
+           "use": taken.get("use"), "started": started}  # fmt: skip
     _set_row(root, tid, qid, row, by)
     attempt = {"at": started, "by": by, "via": SIGNIN_VIA, "ticket": tid, "question": qid}
 
@@ -1779,14 +1797,14 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
     the person who clicked when it ended with exit 0. Returns the exit code for the window (0 = answered)."""
     from orch import sessions
 
-    term: list[str] = []
+    term: list[tuple] = []
     try:
         return _termrun(
             root, tid, qid, nonce, term, say=_quiet(say), ask=ask, timeout=timeout, run_argv=run_argv
         )
     finally:
-        for x in term:
-            sessions.end_command(root, x)
+        for x, use in term:
+            sessions.end_command(root, x, use)
 
 
 def _termrun(root, tid, qid, nonce, term, *, say, ask, timeout, run_argv) -> int:
@@ -1804,11 +1822,12 @@ def _termrun(root, tid, qid, nonce, term, *, say, ask, timeout, run_argv) -> int
         or taken.get("kind") != "cardrun"
     ):
         _refuse(PERSON_REFUSAL)
-    term.append(str(taken.get("terminal") or ""))
+    term.append((str(taken.get("terminal") or ""), taken.get("use")))
     by = str(taken.get("by") or "")
     if not history.is_person_line(by):
         _refuse(PERSON_REFUSAL)
-    base = {"at": taken.get("at"), "by": by, "ok": None, "terminal": taken.get("terminal"), "started": opened}
+    base = {"at": taken.get("at"), "by": by, "ok": None, "terminal": taken.get("terminal"),
+            "use": taken.get("use"), "started": opened}  # fmt: skip
     attempt = {"at": opened, "by": by, "via": SIGNIN_VIA, "ticket": tid, "question": qid, "cls": "copy"}
 
     def card() -> dict:

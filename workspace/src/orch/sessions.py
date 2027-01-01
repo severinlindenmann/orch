@@ -224,8 +224,9 @@ COMMAND_TITLE = "Command"
 # own) whose only program is that command's window, so it ends with it.
 
 
-def reserve_command(root: Path, by: str, ticket: str) -> str:
-    """Hold a terminal for one command of this ticket: its id. See start_command and end_command."""
+def reserve_command(root: Path, by: str, ticket: str, use: str) -> str:
+    """Hold a terminal for one command of this ticket: its id. use names this command: a number is used again,
+    and what belongs to the command before (its runner, a Stop) must never touch the next one."""
     with tickets.locked(root, "pick-terminal"):
         try:
             n = free_number(root, "terminal", first=2)
@@ -236,7 +237,7 @@ def reserve_command(root: Path, by: str, ticket: str) -> str:
 
         def op(t):
             _reopen(t)
-            t.update(one_command=True, opening_at=tickets.now(), bound_to=ticket)
+            t.update(one_command=True, opening_at=tickets.now(), bound_to=ticket, command_use=use)
 
         tickets.apply_op(root, tid, op, by=by)
     return tid
@@ -255,20 +256,22 @@ def start_command(root: Path, tid: str, window: str, cwd: str, env: list[str], a
     return str(getattr(r, "stdout", "") or "").strip()
 
 
-def end_command(root: Path, tid: str | None, *, kill: bool = False) -> bool:
+def end_command(root: Path, tid: str | None, use: str, *, kill: bool = False) -> bool:
     """The command of this terminal is over: its number is free. kill: also end the terminal when it still
-    runs (its program is told and stops the command). Only ever a terminal of one command."""
+    runs (its program is told and stops the command). Only ever the terminal of this use."""
     try:
         t = tickets.load(root, tid)
     except Exception:  # noqa: BLE001 - no such terminal
         return False
-    if not t.get("one_command") or tickets.hidden_kind(t) != "terminal":
+    if not t.get("one_command") or tickets.hidden_kind(t) != "terminal" or t.get("command_use") != use:
         return False
     if kill:
         stop_shell(root, t["id"])
     if not t.get("closed_at"):
 
         def op(x):
+            if x.get("command_use") != use:
+                return
             x["closed_at"] = tickets.now()
             x.pop("bound_to", None)
             x.pop("opening_at", None)
@@ -277,13 +280,13 @@ def end_command(root: Path, tid: str | None, *, kill: bool = False) -> bool:
     return True
 
 
-def command_terminal(root: Path, tid, ticket: str) -> bool:
-    """tid is the open terminal of one command of this ticket."""
+def command_terminal(root: Path, tid, use) -> bool:
+    """tid is the open terminal of this use (reserve_command)."""
     try:
         t = tickets.load(root, tid)
     except Exception:  # noqa: BLE001 - no such terminal
         return False
-    return bool(t.get("one_command")) and t.get("bound_to") == ticket and not closed(root, t)
+    return bool(use and t.get("one_command")) and t.get("command_use") == use and not closed(root, t)
 
 
 def _signin_shown(root: Path, tid: str) -> bool:

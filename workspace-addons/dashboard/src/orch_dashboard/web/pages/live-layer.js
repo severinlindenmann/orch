@@ -1082,8 +1082,8 @@ function liveAskFill(box, id) {
   const sig = [okSig, open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
   if (box.dataset.sig === sig) {  // the same asks: a run card still follows its command (ORCH-7015)
     for (const q of view.shown) {
-      const old = q.run && typeof runCardNode === 'function' ? [...box.querySelectorAll('.live-pin')].find(n => n.dataset.q === q.id)?.querySelector('.run-card') : null;
-      if (old) window.UI?.runTake?.(old, runCardNode(id, q.q, {started:started(q)}));
+      const old = q.run ? [...box.querySelectorAll('.live-pin')].find(n => n.dataset.q === q.id)?.querySelector('.run-card') : null;
+      old?.runUpdate?.({underway:q.q?.run_login, last:q.q?.run_last, left:q.q?.run_left});
     }
     return;
   }

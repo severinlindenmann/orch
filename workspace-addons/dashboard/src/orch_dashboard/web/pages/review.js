@@ -475,7 +475,8 @@ async function runCardRan(ticket, key) {
 const runCardsGoing = new Map();  // 'ticket key' -> {ticket, key} of a card seen with its command in a terminal
 window.addEventListener?.('orch:state', () => {
   for (const [k, x] of runCardsGoing) {
-    const q = array(ticketOf(x.ticket)?.questions).find(y => y?.id === x.key);
+    const t = ticketOf(x.ticket), q = array(t?.questions).find(y => y?.id === x.key);
+    if (!t) continue;
     if (q && q.answer == null) continue;
     runCardsGoing.delete(k);
     const ran = q?.decision?.ran;

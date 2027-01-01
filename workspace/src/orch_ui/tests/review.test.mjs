@@ -1237,3 +1237,16 @@ test('ORCH-7015: a card answered another way while its terminal was open leaves'
   await poll(); await poll();
   assert.deepEqual([...decks.at(-1).items.map(i => i.id)], ['b']);
 });
+
+test('ORCH-7015: a card that left with no answer (taken back) does not stay for ever', async () => {
+  const {decks, poll} = await runDeck([[runCardRow('a'), card('b')], [card('b')]], {ranOf: async () => { throw new Error('not answered yet'); }});
+  for (let i = 0; i < 6; i++) await poll();
+  assert.deepEqual([...decks.at(-1).items.map(i => i.id)], ['b']);
+});
+
+test('ORCH-7015: a card whose It worked is being saved stays, though the page no longer lists it', async () => {
+  const {decks, node, poll} = await runDeck([[runCardRow('a')], [card('b')]]);
+  node.dataset = {state: 'failed', saying: '1'};
+  await poll();
+  assert.ok(decks.at(-1).items.some(i => i.id === 'a'));
+});
