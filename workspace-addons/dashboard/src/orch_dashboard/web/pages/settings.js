@@ -1133,7 +1133,7 @@ function relayPaste() {
 }
 async function relayNote() {
   const name = clean(state?.workspace) || 'this workspace';
-  const text = 'Please connect ' + name + ' on the relay admin page and send me the connect text. Then tell me which workspaces I may write to.';
+  const text = 'Please connect ' + name + ' on the relay admin page and send me the connect text. Then tell me which workspaces I may write to. For my phone, add me under People and send me the setup link.';
   try { await navigator.clipboard.writeText(text); window.orch.toast('Copied. Send it to your admin.', 'ok'); }
   catch (_) { window.orch.toast('Could not copy. Ask your admin to connect ' + name + '.', 'error'); }
 }

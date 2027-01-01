@@ -30,6 +30,7 @@ struct OnboardingView: View {
 
     private var signInStep: some View {
         VStack(spacing: 10) {
+            Text("Relay address").themeFont(15, .semibold).frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
             TextField("relay.example.com", text: $address)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .keyboardType(.URL).textContentType(.URL).submitLabel(.go).onSubmit { signIn() }.padding(14).frame(minHeight: 48)
