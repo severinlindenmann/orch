@@ -390,8 +390,8 @@ def _proof_list(args, root: Path) -> None:
 
     if args.action != "show" and not settingrules.is_person(_actor(args)):
         raise Refused(
-            "Only a person changes what finished work must show. Propose a line with a card: orch ask <ticket> "
-            '"Add this to What finished work must show?" --option yes --option no'
+            "Only a person changes what finished work must show. Propose a line with a card: "
+            'orch ask <ticket> "Add this to What finished work must show?" --option yes --option no'
         )
     before, changed, text = prooflist.read(root), False, ""
     if args.action == "set":

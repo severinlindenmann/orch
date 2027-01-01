@@ -1042,6 +1042,8 @@ def _run(root: Path, dry_run: bool, facts_of) -> dict:
     propose = config.reviewer_mode(root) == "propose"
     look = plain and lookreview.on(root) and not propose  # its second look accepts too: never in propose mode
     own = lookreview.own(root) if look else set()
+    if look and points and not dry_run:
+        lookreview.empty_line(root)
     state = _read_state(root)
     actions = []
     queue = mergequeue.Queue(root)

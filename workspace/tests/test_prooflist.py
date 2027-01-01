@@ -61,7 +61,8 @@ def test_other_text_in_the_file_stays_and_a_kind_left_out_goes_back_to_the_defau
     p = prooflist.path(proj)
     p.parent.mkdir(exist_ok=True)
     p.write_text(
-        "# Our rules\n\nAsk Anna first.\n\n## code\n\n- tests\n\nLong runs on the big Mac.\n\n## data\n- file\n"
+        "# Our rules\n\nAsk Anna first.\n\n## code\n\n- tests\n\n"
+        "Long runs on the big Mac.\n\n## data\n- file\n"
     )
     assert prooflist.kinds(proj)["code"][1] == ("tests",)
     assert prooflist.save(proj, ["code: pull request", "screen: pictures"]) is True

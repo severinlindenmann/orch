@@ -2,12 +2,13 @@
 
 One heading per kind of work (`proofcheck.KINDS`), one bullet per word of a fixed list (`proofcheck.PROOFS`);
 "(welcome)" after a word means shown on the card, never a reason to send work back; the one bullet "nothing"
-means that kind needs nothing. A kind without a heading, and a workspace without the file, keep orch's defaults.
+means that kind needs nothing. A kind without a heading, and a workspace without the file, keep orch's
+defaults.
 
-Settings and `orch config proof-list` show and take one line per kind ("code: pull request, tests"). A word or a
-kind orch does not know is kept and named, never silently dropped: "orch understood ..." (`said`). Other text in
-the file stays where it was. Only a person changes the list. Two rules are not on it and always hold: every part
-of Done when has evidence, and visual work shows a picture of the result.
+Settings and `orch config proof-list` show and take one line per kind ("code: pull request, tests"). A word
+or a kind orch does not know is kept and named, never silently dropped (`said`). Other text in the file stays
+where it was. Only a person changes the list. Two rules are not on it and always hold: every part of Done
+when has evidence, and visual work shows a picture of the result.
 """
 
 from __future__ import annotations
@@ -93,8 +94,9 @@ def _default_bullets(kind: str) -> list[str]:
 
 
 def read(root: Path) -> dict:
-    """{own, words: what a line may say, lines: one per kind (as Settings shows them), kinds: {kind: (label, must, also)}, unknown: [plain
-    words], said, unreadable?, by_hand?}. A file orch cannot read: the defaults count, and it says so."""
+    """{own, words: what a line may say, lines: one per kind (as Settings shows them), kinds: {kind:
+    (label, must, also)}, unknown: [plain words], said, unreadable?, by_hand?}. A file orch
+    cannot read: the defaults count, and it says so."""
     from orch import proofcheck
 
     text, why = askwhen._load(root, FILE)
@@ -178,8 +180,8 @@ def clean(lines: list[str]) -> list[tuple[str, list[str]]]:
 
 
 def save(root: Path, lines: list[str]) -> bool:
-    """Write the list; the file's other text stays. False when nothing changed (no write). A kind left out goes
-    back to orch's default."""
+    """Write the list; the file's other text stays. False when nothing changed (no write). A kind left out
+    goes back to orch's default."""
     new = clean(lines)
     text, why = askwhen._load(root, FILE)
     if why:

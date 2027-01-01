@@ -129,8 +129,8 @@ def triage(
 
 def by_points(ticket: dict, kinds: set[str], left: str = "") -> dict | None:
     """ORCH-4329: stage 2 without a helper. Accepted only when the evidence challenger saw every part of this
-    very move to Review, in full, and the change holds no look, words or new command (by its files, and by why the small Reviewer `left` it);
-    else None (the owner's)."""
+    very move to Review, in full, and the change holds no look, words or new command (by
+    its files, and by why the small Reviewer `left` it); else None (the owner's)."""
     from orch import challenger, reviewer
 
     ch = ticket.get("challenge") if isinstance(ticket.get("challenge"), dict) else {}
@@ -141,11 +141,11 @@ def by_points(ticket: dict, kinds: set[str], left: str = "") -> dict | None:
         or not ch.get("move")
         or ch.get("cut")
         or ch.get("missing")
-        or not parts
+        or len(parts) != len(tickets.done_when_parts(str(ticket.get("done_when") or "")))
         or any(p.get("verdict") != "seen" for p in parts)
         or kinds - {"code", "test"}
         or any(text in left for text in reviewer.KIND_TEXT.values())
-        or not str(ticket.get("done_when") or "").strip()
+        or not parts
     ):
         return None
     n = len(parts)
@@ -180,6 +180,14 @@ def read_state(root: Path) -> dict:
     )
     line = {k: v for k, v in line.items() if isinstance(v, dict)}
     return {"line": line, "open": opened, "looked": looked, "mine": mine[-MINE_MAX:]}
+
+
+def empty_line(root: Path) -> None:
+    """The points decide now (by_points): nothing waits for a helper's look any more."""
+    st = read_state(root)
+    if st["line"]:
+        st["line"] = {}
+        _write_state(root, st)
 
 
 def own(root: Path) -> set[str]:

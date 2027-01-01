@@ -1,7 +1,8 @@
 """ORCH-4329 (owner picked plan A on ORCH-3588, Part C): the proof check before Review.
 
 Stage 1, a program (no AI), runs when a helper moves its ticket to Review (or Done): it finds the kind of
-work, checks the must-proofs of that kind (the workspace's own list, else orch's defaults below), that every part of Done when has
+work, checks the must-proofs of that kind (the workspace's own list, else orch's
+defaults below), that every part of Done when has
 evidence as on the Review card (ORCH-4425) and that visual work shows its result (ORCH-4328,
 `pictures.check`). The points go on the ticket (`proof_check`) and on its Review card ("Evidence check: 4
 of 4 shown").
@@ -38,8 +39,8 @@ PROOFS = {
     "video": "a video of the result",
 }
 
-# kind of work -> (label, must, also). orch's defaults (proposal table on ORCH-3588, Part A); a workspace's own
-# list (.orch/proof.md, prooflist.py) wins over them
+# kind of work -> (label, must, also). orch's defaults (proposal table on ORCH-3588, Part A); a workspace's
+# own list (.orch/proof.md, prooflist.py) wins over them
 KINDS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "code": ("code", ("pull request", "tests"), ()),
     "screen": ("screen", ("pull request", "tests", "pictures"), ()),
