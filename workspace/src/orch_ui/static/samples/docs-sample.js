@@ -2295,7 +2295,7 @@ window.DOCS_SAMPLE = {
    "id": "browse-shared",
    "icon": "eye",
    "title": "Shared browser: watch or control",
-   "one": "On Linux and macOS a workspace keeps one browser that stays signed in; on Linux you watch or take control.",
+   "one": "On Linux and macOS a workspace keeps one browser that stays signed in; you watch it or take control.",
    "steps": [
     {
      "who": "helper",
@@ -2310,7 +2310,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Shows it live on that ticket and on the Browser page",
-     "detail": "The picture comes through the dashboard and its sign-in. It opens to watch: orch drops every key and click of a watcher. Only the owner sees it, and the view ends when they sign out."
+     "detail": "The picture comes through the dashboard and its sign-in. It opens to watch: orch takes no key or click from a watcher. Only the owner sees it, and the view ends when they sign out."
     },
     {
      "who": "you",
@@ -2341,7 +2341,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
-    "On a Mac you watch and control it on the ticket and the Browser page, and its window stays minimised. A site that opens a window of its own can still bring it to the front there.",
+    "The view shows the web page, without the browser around it. On a Mac the browser's window stays minimised; a site that opens a window of its own can still bring it to the front there.",
     "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
     "No AI call in any of this: a program decides who has the browser."
    ],

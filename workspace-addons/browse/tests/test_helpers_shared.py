@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from test_hold import control, until
 from test_real_browser import A, B, _pw, _Site, folder, real, site, up  # noqa: F401 - fixtures
-from test_screen import seen
 
 from orch_browse import cli, screen, shared, use
 
@@ -194,7 +193,6 @@ def test_a_helper_fills_chooses_uploads_and_downloads_in_its_own_tab(ws, up, sit
 
 
 @real
-@seen
 def test_a_helper_asks_a_person_who_gets_that_page_and_gives_back(ws, up, site, monkeypatch):
     asked = []
     do_get = _Site.do_GET

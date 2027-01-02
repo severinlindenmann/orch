@@ -1,12 +1,15 @@
-"""A Mac's live view (ORCH-7003): what the browser's own process shows and takes on its socket, and pictures of a real
-tab. The socket rules run with a stand-in film; the last tests film the downloaded browser (headless here, so that no
-window opens on the machine that runs them)."""
+"""The live view (ORCH-7003, Linux too since ORCH-7005): what the browser's own process shows and takes on its socket,
+and pictures of a real tab. The socket rules run with a stand-in film; the last tests film the downloaded browser
+(headless here, so that no window opens on the machine that runs them; test_screen.py and test_hold.py film the real
+one on its own screen)."""
 
 import asyncio
 import contextlib
 import http.server
 import json
+import os
 import socket
+import stat
 import struct
 import sys
 import threading
@@ -65,7 +68,7 @@ class Hold:
 
 
 def with_views(tmp_path, ask, watch=True):
-    """Views as on a Mac; ask(views, filmed) talks to its socket."""
+    """ask(views, filmed) talks to the views' socket."""
 
     async def go():
         filmed = []
@@ -80,9 +83,8 @@ def with_views(tmp_path, ask, watch=True):
         def where():
             if not watch:
                 raise screen.NoView("No browser is open.")
-            return "", tmp_path
 
-        views = screen.Views(tmp_path, where, program=lambda: None, hold=Hold(), film=film)
+        views = screen.Views(tmp_path, where, film, hold=Hold())
         await views.listen()
         try:
             await ask(views, filmed)
@@ -100,9 +102,9 @@ async def say(views, asked):
 
 
 @unix
-def test_a_watcher_gets_pictures_and_needs_no_screen_program(tmp_path):
+def test_a_watcher_gets_pictures(tmp_path):
     async def ask(views, filmed):
-        for asked in ({"mode": "watch", "ticket": "t_abc123"}, {"mode": "watch"}):
+        for asked in ({"mode": "watch", "ticket": "t_abc123"}, {"mode": "watch", "ticket": ""}):
             reader, writer, said = await say(views, asked)
             assert said == {"ok": True} and await reader.readexactly(4) == bytes(4)
             writer.close()
@@ -113,7 +115,15 @@ def test_a_watcher_gets_pictures_and_needs_no_screen_program(tmp_path):
 
 @unix
 @pytest.mark.parametrize(
-    "asked", [{"mode": "watch", "ticket": 1}, {"mode": "watch", "ticket": "t_abc123", "more": 1}]
+    "asked",
+    [
+        {"mode": "watch"},
+        {"mode": "watch", "ticket": 1},
+        {"mode": "watch", "ticket": "t_abc123", "more": 1},
+        {"mode": "control"},
+        {"mode": "watch", "ticket": "x" * 5000},
+        [],
+    ],
 )
 def test_an_unknown_request_shows_nothing(tmp_path, asked):
     async def ask(views, filmed):
@@ -127,19 +137,39 @@ def test_an_unknown_request_shows_nothing(tmp_path, asked):
 @unix
 def test_without_a_browser_the_reason_comes_back_and_a_fifth_watcher_waits(tmp_path):
     async def none(views, filmed):
-        _r, writer, said = await say(views, {"mode": "watch"})
+        _r, writer, said = await say(views, {"mode": "watch", "ticket": ""})
         assert said == {"ok": False, "why": "No browser is open."} and filmed == []
         writer.close()
 
     async def full(views, _filmed):
-        held = [await say(views, {"mode": "watch"}) for _ in range(screen.MAX_VIEWS)]
-        _r, writer, said = await say(views, {"mode": "watch"})
+        held = [await say(views, {"mode": "watch", "ticket": ""}) for _ in range(screen.MAX_VIEWS)]
+        _r, writer, said = await say(views, {"mode": "watch", "ticket": ""})
         assert said["ok"] is False and "watching already" in said["why"]
         for _reader, w, _said in [*held, (None, writer, None)]:
             w.close()
 
     with_views(tmp_path, none, watch=False)
     with_views(tmp_path, full)
+
+
+@unix
+def test_only_this_user_gets_to_the_view_and_it_ends_with_the_browser(tmp_path, monkeypatch):
+    async def ask(views, _filmed):
+        assert stat.S_IMODE(views.address.stat().st_mode) == 0o600
+        reader, writer, said = await say(views, {"mode": "watch", "ticket": ""})
+        assert said == {"ok": True} and await reader.readexactly(4) == bytes(4)
+        await views.end_all()
+        async with asyncio.timeout(10):
+            assert await reader.read(1) == b""
+        assert views.open == 0
+        writer.close()
+        uid = os.getuid()
+        monkeypatch.setattr(screen, "_uid", lambda _s: uid + 1)
+        _r, writer, said = await say(views, {"mode": "watch", "ticket": ""})
+        assert said == {"ok": False, "why": "Not for this user."}
+        writer.close()
+
+    with_views(tmp_path, ask)
 
 
 # ------------------------------------------------------------------ a real tab

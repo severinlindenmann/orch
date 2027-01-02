@@ -1,17 +1,17 @@
 """The workspace's one browser, live in the dashboard: watch or control (ORCH-4536 c4; contracts/addons/browse).
 
-The browser add-on shows the screen on a private socket (orch_browse.screen); this carries it over the dashboard's own
+The browser add-on shows the browser on a private socket (orch_browse.screen); this carries it over the dashboard's own
 address and sign-in. POST pass gives a one-time pass for one mode; GET stream spends it and sends the picture down; POST
-input sends the viewer's bytes up, in order; POST act gives back or stops. The server keeps the mode with the pass and the
-stream, never the page. Every step is bound to the sign-in that asked for the pass. A view ends within seconds of that
-sign-in's sign-out, also while control is still on its way (ORCH-6113), and every few seconds the whole right to it is
-read afresh. Owner only: this browser shows the owner's signed-in sites.
+input sends what the view in control does up, in order; POST act gives back or stops. The server keeps the mode with the
+pass and the stream, never the page. Every step is bound to the sign-in that asked for the pass. A view ends within
+seconds of that sign-in's sign-out, also while control is still on its way (ORCH-6113), and every few seconds the whole
+right to it is read afresh. Owner only: this browser shows the owner's signed-in sites.
 
-On a Mac (ORCH-7003, control ORCH-7004) the pictures are whole JPEGs (orch_browse.screencast), one part each (kind 2;
-an empty one: no page to show), and what the view in control needs beside them is JSON (kind 3: the person's pages, an
-open drop-down list). A watcher there can say nothing at all.
+The pictures are whole JPEGs (orch_browse.screencast), one part each (kind 2; an empty one: no page to show), and what
+the view in control needs beside them is JSON (kind 3: the person's pages, an open drop-down list). A watcher can say
+nothing at all.
 
-The stream is a row of parts: one byte kind (0 picture bytes, 1 JSON, 2 one picture, 3 JSON about the pages), four bytes
+The stream is a row of parts: one byte kind (1 JSON, 2 one picture, 3 JSON about the pages), four bytes
 length, the part. JSON: hello {stream, mode}, control {state, epoch, mine, since?, asking?}, beat, end {why}. What a
 person types is never logged or kept.
 """
@@ -50,16 +50,11 @@ PICTURE_MAX = 8 * 1024 * 1024
 TEXT = 0x80000000  # screencast.py: the top bit of a length says "JSON, not a picture"
 
 
-def filmed() -> bool:
-    """A Mac: the browser sends the pictures itself (no screen program, no VNC)."""
-    return sys.platform == "darwin"
-
-
 class Stream:
     def __init__(self, given: dict):
         self.id = secrets.token_urlsafe(24)
         self.tag, self.mode, self.ticket = given["tag"], given["mode"], given["ticket"]
-        self.pictures = bytearray()  # a Mac: the part of a picture that has come so far
+        self.pictures = bytearray()  # the part of a picture that has come so far
         self.sock = None
         self.n = 0
         self.busy = threading.Lock()
@@ -107,7 +102,6 @@ def state(root: Path) -> dict | None:
     return {
         "tickets": tickets,
         "control": str(st.get("control") or "helper"),
-        **({"pictures": True} if filmed() else {}),
         **({"first": True} if first else {}),  # nothing is signed in yet: the page says what to expect
         **({"asking": asking} if asking else {}),
     }
@@ -178,8 +172,7 @@ def stream(
     if s.mode == "control":
         control = {"page": s.id, **{k: given[k] for k in ("ticket", "who", "move")}}
     try:
-        only = {"ticket": s.ticket} if filmed() else {}
-        s.sock = screen.connect(root, control, lambda: gone() or signed_out(), **only)
+        s.sock = screen.connect(root, control, lambda: gone() or signed_out(), s.ticket)
     except shared.Refused as e:
         write(_say("end", why=SIGNED_OUT if signed_out() else str(e)))
         return
@@ -228,9 +221,6 @@ def _carry(root, s: Stream, screen, shared, write, gone, signed_out, may) -> str
             data = s.sock.recv(65536)
             if not data:
                 return ""
-            if not filmed():
-                write(_part(0, data))
-                continue
             s.pictures += data
             while len(s.pictures) >= 4:
                 n = struct.unpack_from(">I", s.pictures)[0]
@@ -262,13 +252,13 @@ def _mine(body: dict, tag: str) -> Stream | None:
 
 
 def send(root: Path, body: dict, tag: str) -> tuple[int, str]:
-    """POST /api/browse/screen/input {stream, n, data}: the viewer's next bytes (base64, may be empty: still here). A gap
-    or two at the same time end the view, so nothing arrives in another order. What a watcher may say is decided by
-    the browser's own process. On a Mac a watcher's view takes nothing at all."""
+    """POST /api/browse/screen/input {stream, n, data}: the next bytes of the view in control (base64, may be empty:
+    still here). A gap or two at the same time end the view, so nothing arrives in another order. A watcher's view takes
+    nothing at all."""
     s = _mine(body, tag)
     if s is None:
         return 409, ENDED
-    if filmed() and s.mode != "control":
+    if s.mode != "control":
         return 403, WATCH_ONLY
     n, data = body.get("n"), body.get("data")
     if not isinstance(data, str) or not isinstance(n, int) or isinstance(n, bool):

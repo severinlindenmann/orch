@@ -1,8 +1,8 @@
-// The workspace's one browser, watch or control (ORCH-4536). On a Linux computer with Xvfb, x11vnc and a full Chromium: a
+// The workspace's one browser, watch or control (ORCH-4536). On a Linux computer with Xvfb and a full Chromium: a
 // helper has a sign-in page open in the real browser; the person sees it live in the ticket, presses Control, types the
-// sign-in on the real screen while the helper's connection is gone, gives back, and the ticket says who controlled when.
-// Anywhere else (a Mac keeps the browser's window and the small live view; CI's Ubuntu has no x11vnc) the ticket shows no
-// such view and the server refuses one.
+// sign-in into the live page while the helper's connection is gone, gives back, and the ticket says who controlled when.
+// Anywhere else (a Mac; a Linux without Xvfb, or one that blocks the browser's sandbox, as Ubuntu does by default) no
+// real browser is started, and the ticket shows no such view.
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -10,6 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const has = name => { try { execFileSync('which', [name], { stdio: 'ignore' }); return true; } catch { return false; } };
+// the browser's sandbox needs this right, and orch never starts the browser without it (test_real_browser.py asks the same)
+const sandbox = () => { try { execFileSync('unshare', ['-Ur', 'true'], { stdio: 'ignore' }); return true; } catch { return false; } };
 const PY = `import json, sys
 from pathlib import Path
 from orch_browse import shared
@@ -29,7 +31,7 @@ module.exports = {
     const tid = JSON.parse(orch('ticket', 'new', 'Check our listing on the partner site', '--json')).id;
     orch('check', 'add', tid, 'Open the partner directory');
     const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
-    const real = process.platform === 'linux' && has('Xvfb') && has('x11vnc') && fs.existsSync(browsers)
+    const real = process.platform === 'linux' && has('Xvfb') && sandbox() && fs.existsSync(browsers)
       && fs.readdirSync(browsers).some(d => /^chromium-\d+$/.test(d));
     if (!real) {
       await open('#ticket/' + tid);
@@ -70,7 +72,7 @@ module.exports = {
         .catch(async () => { throw new Error(`the view is not ${state} with ${control}: ` + (await view.innerText().catch(() => 'no view'))); });
       await phase('live', 'helper');
       await view.getByText('You are watching. Nothing you press reaches the browser.').waitFor();
-      await page.waitForTimeout(1500);   // the first whole picture
+      await view.locator('canvas').waitFor();
       if (shot) await shot('watching');
       await view.locator('canvas').first().click();
       await page.keyboard.type('nothing');   // not into the site, and no shortcut of the page either (n: New ticket)
@@ -83,10 +85,7 @@ module.exports = {
       if (shot) await shot('controlling');
       await page.keyboard.type('anna@example.com');
       await page.keyboard.press('Tab');
-      await page.keyboard.type('Pa55-w');
-      // Playwright puts an ö in without a key press; a Swiss keyboard presses one
-      await page.evaluate(() => { for (const t of ['keydown', 'keyup']) document.activeElement.dispatchEvent(new KeyboardEvent(t, { key: 'ö', code: 'Semicolon', bubbles: true, cancelable: true })); });
-      await page.keyboard.type('rt!');
+      await page.keyboard.type('Pa55-wört!');
       await page.waitForTimeout(700);
       if (shot) await shot('typed');
       await page.keyboard.press('Enter');

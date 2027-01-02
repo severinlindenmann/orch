@@ -86,13 +86,13 @@
 .bview[data-full=true] .bview-bar{display:none}
 .bview[data-full=true] .bview-screen{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center}
 .bview[data-full=true] .bview-canvas{width:auto;height:auto;max-width:100%;max-height:100%;aspect-ratio:auto}
-/* The workspace's one browser (screenview.js, ORCH-4536): noVNC draws into this box and scales to it. */
+/* The workspace's one browser (screenview.js, ORCH-4536): its picture is drawn into this box and scaled to it. */
 .bview-bar:has(>.segmented){flex-wrap:wrap}.bview-bar>.segmented{flex:none;flex-wrap:nowrap}.bview-say:has(~.segmented:not([hidden])){flex:1 1 14rem;white-space:normal}
-.bview-vnc{width:100%;aspect-ratio:1280/800;max-height:70vh}
-.bview-screen[hidden]{display:none}.bview-vnc>canvas{display:block;width:100%;height:100%;object-fit:contain}
-.bview[data-state=connecting] .bview-vnc{opacity:.5;filter:grayscale(1)}
+.bview-pic{width:100%;aspect-ratio:1280/800;max-height:70vh}
+.bview-screen[hidden]{display:none}.bview-pic>canvas{display:block;width:100%;height:100%;object-fit:contain}
+.bview[data-state=connecting] .bview-pic{opacity:.5;filter:grayscale(1)}
 .bview-say.wrap{white-space:normal}
-.bview[data-full=true] .bview-vnc{height:100%;max-height:none;aspect-ratio:auto}
+.bview[data-full=true] .bview-pic{height:100%;max-height:none;aspect-ratio:auto}
 @media (max-width:720px){.bview[data-full=true] .bview-ctl{order:9;border-top:1px solid var(--border);border-bottom:0}.bview-ctl-acts{width:100%}.bview-ctl-acts .btn{flex:1 1 auto}}
 /* A Mac in control (ORCH-7004): the picture is ours, so a finger scrolls the page, not the dashboard; a drop-down list
    of the page is drawn over it. */

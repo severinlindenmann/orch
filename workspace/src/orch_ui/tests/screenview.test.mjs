@@ -29,36 +29,36 @@ const press = (v, words) => { const b = all(v.el, 'button').find(x => x.textCont
 const settle = async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); };
 
 function setup() {
-  const links = [], keys = [], shown = [];
-  class RFB {
-    constructor(_el, ch) { this.l = {}; this.ch = ch; shown.push(this); ch.onmessage = () => {}; }
-    addEventListener(t, f) { this.l[t] = f; }
-    sendKey(...k) { keys.push(k); }
-    focus() {} disconnect() {}
-  }
-  const v = screenView({load: async () => ({RFB}), onHide() {}, connect: (mode, move, on) => {
-    const link = {mode, move, on, acts: [], send() {}, act: async (...a) => { link.acts.push(a); return {ok: true}; }, close() { link.closed = true; }};
+  const links = [];
+  globalThis.createImageBitmap = async () => ({width: 640, height: 400, close() {}});
+  Node_.prototype.getContext = () => ({drawImage() {}});
+  const v = screenView({onHide() {}, connect: (mode, move, on) => {
+    const link = {mode, move, on, acts: [], sent: [], send: b => link.sent.push(JSON.parse(new TextDecoder().decode(b))), act: async (...a) => { link.acts.push(a); return {ok: true}; }, close() { link.closed = true; }};
     links.push(link); return link;
   }});
-  const live = async state => { await settle(); const l = links.at(-1); l.on.data(new Uint8Array([1])); shown.at(-1).l.connect(); if (state) l.on.control(state); return l; };
-  return {v, links, keys, shown, live};
+  const live = async state => {
+    await settle();
+    const l = links.at(-1);
+    if (l.mode === 'control') { l.on.page({tabs: [{id: 'A', site: 'example.com', title: ''}], front: 'A'}); l.on.page({shown: 'A'}); }
+    l.on.picture(new Uint8Array([1]));
+    await settle();
+    if (state) l.on.control(state);
+    return l;
+  };
+  return {v, links, live};
 }
 
 test('it opens to watch, without input; Control opens a second view that types and fills the window', async () => {
-  const {v, links, shown, live} = setup();
+  const {v, links, live} = setup();
   assert.match(v.el.textContent, /Connecting to the browser/);
   await live({state: 'helper', epoch: 1});
   assert.equal(links[0].mode, 'watch');
-  assert.equal(shown[0].viewOnly, true);
   assert.match(v.el.textContent, /You are watching\. Nothing you press reaches the browser\./);
-  let told = 0;
-  shown[0].ch.onclose = () => { told += 1; };
-  shown[0].ch.close(); shown[0].ch.close();
   press(v, 'Control');
   assert.equal(links[0].closed, true);
   await live({state: 'person', epoch: 3, mine: true});
-  assert.deepEqual([links[1].mode, links[1].move, shown[1].viewOnly, v.el.dataset.full], ['control', false, false, 'true']);
-  assert.equal(told, 1, 'noVNC hears once that its channel closed');
+  assert.deepEqual([links[1].mode, links[1].move, v.el.dataset.full], ['control', false, 'true']);
+  assert.deepEqual(links[0].sent, []);
   assert.match(v.el.textContent, /Your sign-in stays, and helpers can use it\./);
   press(v, 'Give back');
   assert.deepEqual(links[1].acts, [['give', 3]]);
@@ -103,13 +103,14 @@ test('a refused control watches again; an ended watch says why and tries again',
 });
 
 test('in control: F6 leaves, a paste is typed without Ctrl, while watching no key goes anywhere', async () => {
-  const {v, keys, live} = setup();
+  const {v, links, live} = setup();
   await live({state: 'helper', epoch: 1});
   const paste = {preventDefault() {}, clipboardData: {getData: () => 'pä€\n'}};
   v.el.emit('paste', paste);
-  assert.deepEqual(keys, []);
+  assert.deepEqual(links[0].sent, []);
   let kept = 0;
   const pic = v.el.children[1].children[0], letter = (target, more) => v.el.emit('keydown', {key: 'n', target, stopImmediatePropagation() { kept += 1; }, ...more});
+  assert.equal(pic.tabIndex, -1, 'a click on the picture focuses it');
   letter(pic);
   assert.equal(kept, 1, 'a letter on the picture runs no shortcut of the page');
   letter(v.el.children[0]); letter(pic, {ctrlKey: true});
@@ -125,9 +126,7 @@ test('in control: F6 leaves, a paste is typed without Ctrl, while watching no ke
   assert.equal(stopped, 2);
   assert.equal(all(v.el, 'button').find(b => b.textContent === 'Give back').focused, true);
   v.el.emit('paste', paste);
-  const up = keys.filter(k => k[2] === false), typed = keys.filter(k => k.length === 1).map(k => k[0]);
-  assert.ok(up.some(k => k[0] === 0xFFE3));
-  assert.deepEqual(typed, [0x70, 0xE4, 0x01000000 | 0x20AC, 0xFF0D]);
+  assert.deepEqual(links.at(-1).sent.flatMap(b => b.events), [{t: 'paste', text: 'pä€\n'}]);
 });
 
 test('the phone keyboard: what went and what came', () => {
@@ -142,12 +141,12 @@ test('a helper that asks shows its words as text', () => {
   assert.deepEqual(p.acts, [['Take control', 'primary', 'control']]);
 });
 
-test('a Mac watching: no noVNC, nothing is sent, pictures are drawn and go with the view', async () => {
+test('watching: nothing is sent, pictures are drawn and go with the view', async () => {
   const drawn = [];
   globalThis.createImageBitmap = async () => ({width: 640, height: 400, close() {}});
   Node_.prototype.getContext = () => ({drawImage: (...a) => drawn.push(a)});
   const links = [];
-  const v = screenView({pictures: true, load: async () => { throw new Error('noVNC is not loaded'); }, connect: (mode, move, on) => {
+  const v = screenView({connect: (mode, move, on) => {
     const link = {mode, on, sent: [], send: b => link.sent.push(b), act: async () => ({ok: true}), close() { link.closed = true; }};
     links.push(link); return link;
   }});
@@ -185,12 +184,12 @@ test('a Mac watching: no noVNC, nothing is sent, pictures are drawn and go with 
   v.dispose();
 });
 
-test('a Mac in control: clicks and keys go up as lines of JSON for the page shown; a list is drawn and picked', async () => {
+test('in control: clicks and keys go up as lines of JSON for the page shown; a list is drawn and picked', async () => {
   globalThis.createImageBitmap = async () => ({width: 1000, height: 500, close() {}});
   Node_.prototype.getContext = () => ({drawImage() {}});
   Node_.prototype.getBoundingClientRect = () => ({left: 0, top: 0, width: 500, height: 250});
   const links = [];
-  const v = screenView({pictures: true, connect: (mode, move, on) => {
+  const v = screenView({connect: (mode, move, on) => {
     const link = {mode, on, sent: [], send: b => link.sent.push(JSON.parse(new TextDecoder().decode(b))), act: async () => ({ok: true}), close() {}};
     links.push(link); return link;
   }});
