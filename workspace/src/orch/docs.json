@@ -912,17 +912,17 @@
     },
     {
      "who": "orch",
-     "text": "A question or a change starts the work again",
-     "detail": "A Done or Won't do ticket opens again and goes on on a new branch, never on one that was merged."
+     "text": "A question or a change starts the work again"
     },
     {
      "who": "helper",
-     "text": "A helper reads your message first and goes on"
+     "text": "A helper reads your message first and goes on",
+     "detail": "In a closed ticket: on a new branch, never on a merged one."
     },
     {
      "who": "you",
      "text": "Stop, or Undo: the ticket is where it was",
-     "detail": "Undo works until the helper finished a step, asked you something or linked what it made.",
+     "detail": "Undo works until the helper finished a step, asked you, or linked or changed something.",
      "end": true
     }
    ],
