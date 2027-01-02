@@ -37,7 +37,7 @@ CAP_CALLS = 60  # quick calls in a day
 CAP_USD = 1.0
 RESERVE_USD = 0.02  # counted before the call, corrected by what it really cost
 TIMEOUT = 25  # seconds: then the ticket goes on without it
-AWAY_SECONDS = 20  # after the set-up; the page counts 10 and starts first while somebody looks at it
+CHANGE_SECONDS = 10  # after a change by the person before it starts: the next change may follow
 WAITS = ("person", "edit")  # why it does not start by itself: Wait was pressed, or something is being changed
 EDIT_SECONDS = 90  # an open change holds it this long; its page says so again every 30 s while it lives
 AWAY_MAX = 1800  # longest time start_away() stays
@@ -503,10 +503,10 @@ def _goes(root: Path, t: dict) -> bool:
     )
 
 
-def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> bool:
-    """ORCH-7021: start the new ticket in the name of the person who made it when its page did not. The
-    countdown lived only in the browser tab, and a phone stops a tab when it is locked or shows another app:
-    the request then lay there until somebody looked again. True: this started it, or put it in line."""
+def start_away(root: Path, tid: str, by: str, seconds: float = CHANGE_SECONDS) -> bool:
+    """ORCH-7021: start the new ticket in the name of the person who made it, as soon as it is set up. No
+    countdown, and no page needed: a phone stops a tab when it is locked or shows another app. Something is
+    being changed: it starts `seconds` after the last change. True: this started it, or put it in line."""
     from orch import people, runs, startrule
 
     _person(by)
@@ -519,8 +519,9 @@ def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> 
             return False
         edited = _edited(of(t))
         now = [edited, t["title"], t.get("note"), t["checklist"], {**of(t), "wait": None, "wait_at": None}]
-        if now != seen:  # a change by the person: the time begins again
-            seen, end = now, time.monotonic() + seconds
+        if now != seen:  # as it was set up: at once; a change by the person: `seconds` after it
+            end = time.monotonic() + (seconds if edited or seen is not None else 0)
+            seen = now
         left = end - time.monotonic()
         if left <= 0 and not edited:
             break
