@@ -74,6 +74,8 @@ RULES: dict[str, Rule] = {
     "waiting_text": Rule("a person's words that wait on a ticket or in Chat", (SENDER,)),
     "queued": Rule("waiting words no helper read", (SWITCH, STATUS)),
     "in_line": Rule("a start that waited in line for a place", (SENDER,)),
+    # ORCH-7021: a ticket made on New ticket whose page did not start it (a locked phone, a closed tab)
+    "made": Rule("a new ticket whose page is gone", (STATUS, SENDER, IDLE)),
     # other workspaces
     "peer_request": Rule("a new request of a workspace", (SENDER,)),
     "peer_text": Rule("a workspace's text on a ticket", (SWITCH,)),

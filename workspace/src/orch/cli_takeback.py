@@ -11,6 +11,32 @@ from orch import cli_review, history, relay, tickets
 from orch.errors import Refused
 
 
+def gone_with_step(before: dict, after: dict) -> str:
+    """The lines `orch check done` and `check wont-do` add for the questions they just took back with their
+    task (ORCH-7045): without them a helper does not notice that it lost a question it still needs."""
+    was_open = {q.get("id") for q in before.get("questions") or [] if not q.get("taken_back")}
+    out = ""
+    for q in after.get("questions") or []:
+        gone = q.get("taken_back") or {}
+        if q.get("id") in was_open and gone.get("reason") == tickets.STEP_FINISHED:
+            text = " ".join(str(q.get("text") or "").split())
+            text = text if len(text) <= 120 else text[:117] + "..."
+            out += (
+                f'\nQuestion {q["id"]} ("{text}") was taken back: its task is finished. '
+                "Still needed? Ask it again on an open task, or without --check."
+            )
+    return out
+
+
+def goes_with_step(q: dict) -> str:
+    """The line `orch ask --check` adds: this question leaves by itself with its task (a card stays)."""
+    cids = tickets.checks_of(q)
+    if not cids or not tickets.plain_question(q):
+        return ""
+    done = f"{cids[0]} is" if len(cids) == 1 else f"{', '.join(cids)} are all"
+    return f"\nIt is taken back by itself once {done} finished. Must it stay open? Ask without --check."
+
+
 def ask_take_back(args: argparse.Namespace, root: Path, by, out) -> None:
     """orch ask --take-back"""
     if (
