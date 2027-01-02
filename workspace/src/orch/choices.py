@@ -10,7 +10,7 @@ The person only takes out or adds.
 - **The answer is a proposal the program checks:** only offers from the list, short plain lines, no secret. It
   is written only on a ticket nobody touched or started meanwhile; one edit by the person and it is dropped.
 - **Nothing holds the ticket up:** over the day's limit, no AI login, a slow or a broken answer: plain word
-  rules choose (rules), the ticket stays as written and does not start by itself.
+  rules choose (rules), the ticket stays as written and starts all the same (ORCH-7021): its helper plans it.
 - **After the yes:** an offer with `yes` (it leaves the workspace, goes to other people or costs extra) is
   only prepared. The commands it names (`holds`) are refused to a helper on this ticket until the person said
   yes to that offer's question (hold, ask_yes).
@@ -37,7 +37,7 @@ CAP_CALLS = 60  # quick calls in a day
 CAP_USD = 1.0
 RESERVE_USD = 0.02  # counted before the call, corrected by what it really cost
 TIMEOUT = 25  # seconds: then the ticket goes on without it
-AWAY_SECONDS = 20  # after the set-up; the page counts 10 and starts first while somebody looks at it
+CHANGE_SECONDS = 10  # after a change by the person before it starts: the next change may follow
 WAITS = ("person", "edit")  # why it does not start by itself: Wait was pressed, or something is being changed
 EDIT_SECONDS = 90  # an open change holds it this long; its page says so again every 30 s while it lives
 AWAY_MAX = 1800  # longest time start_away() stays
@@ -491,7 +491,7 @@ def _goes(root: Path, t: dict) -> bool:
 
     c, tid = of(t), t["id"]
     return (
-        c.get("state") == SET
+        c.get("state") in (SET, RULES)  # RULES: no plan came back; its helper plans from the person's words
         and not c.get("unclear")
         and c.get("wait") != "person"
         and t.get("status") == "open"
@@ -503,10 +503,10 @@ def _goes(root: Path, t: dict) -> bool:
     )
 
 
-def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> bool:
-    """ORCH-7021: start the new ticket in the name of the person who made it when its page did not. The
-    countdown lived only in the browser tab, and a phone stops a tab when it is locked or shows another app:
-    the request then lay there until somebody looked again. True: this started it, or put it in line."""
+def start_away(root: Path, tid: str, by: str, seconds: float = CHANGE_SECONDS) -> bool:
+    """ORCH-7021: start the new ticket in the name of the person who made it, as soon as it is set up. No
+    countdown, and no page needed: a phone stops a tab when it is locked or shows another app. Something is
+    being changed: it starts `seconds` after the last change. True: this started it, or put it in line."""
     from orch import people, runs, startrule
 
     _person(by)
@@ -519,8 +519,9 @@ def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> 
             return False
         edited = _edited(of(t))
         now = [edited, t["title"], t.get("note"), t["checklist"], {**of(t), "wait": None, "wait_at": None}]
-        if now != seen:  # a change by the person: the time begins again
-            seen, end = now, time.monotonic() + seconds
+        if now != seen:  # as it was set up: at once; a change by the person: `seconds` after it
+            end = time.monotonic() + (seconds if edited or seen is not None else 0)
+            seen = now
         left = end - time.monotonic()
         if left <= 0 and not edited:
             break
@@ -839,6 +840,11 @@ def helper_lines(root: Path, ticket: dict) -> list[str]:
         for m in c.get("held") or []
         if m["id"] not in on
     ]
+    if c.get("state") == RULES and not ticket.get("checklist"):
+        out.append(
+            "No plan came back for this ticket. Write its tasks from the person's words first. When "
+            "something is unclear, ask with orch ask and go on with the rest."
+        )
     if not out:
         return []
     out.append(

@@ -498,7 +498,7 @@ MCP = standin_mcp()
 from orch import mcpapps, pagelaunch
 from orch.pagesession import SELF
 
-from orch_dashboard import state_cache
+from orch_dashboard import actions, state_cache
 from orch_dashboard.server import make_server
 
 
@@ -517,6 +517,18 @@ def slow_build(*args, _build=state_cache.load_state, **kw):
 
 
 state_cache.load_state = slow_build
+
+
+def held_start(argv, *args, _run=actions._run, **kw):
+    """A new ticket starts as soon as it is set up (ORCH-7021); the stand-in helper has no plan, so that is at once.
+    While <home>/hold-start says on it is set up but not started: the runner's ticket.new presses Wait meanwhile."""
+    hold = D / "hold-start"
+    if "--start" in argv and "--fill" in argv and hold.is_file() and hold.read_text() == "on":
+        argv = [a for a in argv if a != "--start"]
+    return _run(argv, *args, **kw)
+
+
+actions._run = held_start
 
 
 def app_server(root, server, method, params):

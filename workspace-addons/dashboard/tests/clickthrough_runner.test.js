@@ -645,7 +645,8 @@ test('soon counts its seconds in the page: a runner that stood still meanwhile i
 // Issue 7588: orch's answer swaps Wait for Full page; it came between the look and the click
 test('a new ticket opens on its full page also when Wait goes away before the click on it', async () => {
   const { tools } = require('../clickthrough/run.cjs');
-  const pressed = [];
+  const pressed = [], dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ct-hold-'));
+  const hold = () => fs.readFileSync(path.join(dir, 'hold-start'), 'utf8');  // ORCH-7021: not started meanwhile
   let phase = 'writing', setup = true;
   const part = key => ({
     isVisible: async () => key === (phase === 'writing' ? 'wait' : 'full'),
@@ -658,9 +659,10 @@ test('a new ticket opens on its full page also when Wait goes away before the cl
   });
   const rec = { ops: [], refusedOk: new Set(), pages: new Set() };
   const t = tools({ waitForTimeout: async () => {}, waitForFunction: async () => {}, evaluate: async () => true,
-    locator: q => part(/setup-wait/.test(q) ? 'wait' : /setup-full/.test(q) ? 'full' : 'view') }, { dir: '/tmp/x', base: 'http://127.0.0.1:1', ids: {} }, rec);
-  await t.act('ticket.new', async () => { rec.ops.push({ op: 'ticket.new', status: 200, text: '' }); });
+    locator: q => part(/setup-wait/.test(q) ? 'wait' : /setup-full/.test(q) ? 'full' : 'view') }, { dir, base: 'http://127.0.0.1:1', ids: {} }, rec);
+  await t.act('ticket.new', async () => { assert.equal(hold(), 'on'); rec.ops.push({ op: 'ticket.new', status: 200, text: '' }); });
   assert.deepEqual(pressed, ['full']);
+  assert.equal(hold(), 'off');
 });
 
 /** runLanes with a stand-in browser, server and uv: {results, secondTry} of the walks given as file -> source.

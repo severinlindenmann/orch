@@ -1,10 +1,11 @@
 // ORCH-6421 (draft R of ORCH-6356): press Create ticket and the ticket sets itself up. The plan comes from a quick call
 // of the helper; here the stand-in helper cannot give one, so the click-through writes a real answer through orch's own
 // code (choices.fill with the answer below). Then, as a person: the plan with what orch chose, take one thing out and
-// Undo, add one under More options, change a guess with a click, open the example on the phone, the countdown rests
-// meanwhile, Wait, a reload keeps waiting, Start
-// now starts the helper. A second ticket is left alone: it counts to 0 and starts by itself. A third one starts with
-// its page gone, as on a locked phone (ORCH-7021). Without a plan nothing starts, and the page says so.
+// Undo, add one under More options, change a guess with a click, open the example on the phone, Wait, a reload
+// keeps waiting, Start now starts the helper. A second ticket is left alone: the computer starts it at once, with no
+// countdown, but not while something is open. A third one starts with its page gone, as on a locked phone (ORCH-7021).
+// Without a plan it starts all the same, and the page says so. That one goes the whole way from Create ticket; the others
+// are made in the terminal and opened as this tab's own, so nothing starts them before their plan is there.
 const PLAN = {
   title: 'Summer party: three places and a Friday', kind: 'other', clear: true,
   tasks: ['Find three places around Zurich for about 40 people', 'Compare cost, travel and what is included against CHF 3000', 'Set up a page to vote on Fridays', 'Collect the answers and recommend a date and place'],
@@ -48,23 +49,36 @@ module.exports = {
       await page.locator('[data-setup]').waitFor({ timeout: 15000 });
       return page.evaluate(() => document.querySelector('[data-setup]').dataset.setup);
     };
+    const seed = async words => {
+      const id = JSON.parse(orchAsPerson('ticket', 'new', words, '--note', words, '--choose', '--json')).id;
+      await page.evaluate(i => sessionStorage.setItem('orch-ticket-setup', JSON.stringify([i])), id);
+      await open('#ticket/' + id);
+      await reload();
+      await page.locator(`[data-setup="${id}"]`).waitFor({ timeout: 15000 });
+      return id;
+    };
     const phase = async (want, ms = 20000) => page.waitForFunction(w => w.split('|').includes(document.querySelector('.setup-bar')?.dataset.phase), want, { timeout: ms })
       .catch(async () => { throw new Error(`the bar never said ${want}: ` + await page.locator('.setup-bar').innerText().catch(() => 'no bar')); });
     const started = id => page.evaluate(async i => { const t = ((await (await fetch('/api/state', { cache: 'no-store' })).json()).tickets || []).find(x => x.id === i); return !!(t && (t.started || t.status !== 'open' || (t.sessions || []).length)); }, id);
 
-    // no plan came back: the ticket is there with the person's words, and nothing starts
-    const id = await create(WISH);
-    await phase('held', 45000);
-    must(/No plan came back/.test(await page.locator('.setup-bar').innerText()), 'the page does not say that no plan came back');
+    // no plan came back: the page says so, the person's words are there, and it starts all the same (ORCH-7021)
+    const bare = await create('Order new paper for the printer, budget 30 francs');
+    await until(s => (s.tickets || []).some(t => t.id === bare && t.status !== 'open'), 'the ticket without a plan that starts by itself', 30);
+    await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 20000 });
+    // the same while the computer has not started it yet: the page says what it knows
+    const id = await seed(WISH);
+    await phase('writing');
+    python('import sys; from pathlib import Path; from orch import choices; choices.fill(Path.cwd(), sys.argv[1])', id);
+    await phase('ready');
+    must(/No plan came back\. Your helper starts now\./.test(await page.locator('.setup-line').innerText()), 'the page does not say that no plan came back');
     must((await page.locator('[data-setup]').innerText()).includes('budget 3000 francs'), 'the person\'s words are not on the page');
     await shot('no-plan');
 
-    // the plan arrives: title, tasks, what was chosen under its task, the example, and the countdown
+    // the plan arrives: title, tasks, what was chosen under its task, the example, and it starts
     const got = JSON.parse(python(ANSWER, id, JSON.stringify(PLAN)));
     must(got.state === 'set', 'orch did not take the answer: ' + JSON.stringify(got));
     must(got.on.some(c => c.id === 'publish.answers' && c.yes), 'the poll is not chosen with its yes: ' + JSON.stringify(got.on));
-    await phase('counting');
-    must(/All set\. Starts in \d+ seconds?\./.test(await page.locator('.setup-line').innerText()), 'no countdown');
+    await page.locator('.setup-line').filter({ hasText: 'All set. Your helper starts now.' }).waitFor({ timeout: 15000 });
     must(/Nothing goes out before your yes\./.test(await page.locator('.setup-bar').innerText()), 'the bar does not say that nothing goes out');
     await by('pick-way.table').waitFor();
     must(await page.locator('.setup-see .expic').isVisible(), 'the example is not shown');
@@ -181,24 +195,29 @@ module.exports = {
     await by('ticket-chosen').waitFor({ timeout: 15000 });
     await shot('started', by('ticket-chosen'));
 
-    // the next one is left alone: it starts by itself at 0
-    const second = await create('Compare three printers for the office in a table');
-    await phase('held', 45000);
+    // the next one is left alone: the computer starts it, and the page goes on to the ticket by itself
+    const second = await seed('Compare three printers for the office in a table');
+    await phase('writing');
     python(ANSWER, second, JSON.stringify({ title: 'Compare three printers', tasks: ['Find three printers', 'Compare them in a table'], done_when: 'One is recommended', clear: true,
       use: [{ id: 'way.table', how: 'Compares the printers side by side', task: 2, own: false, why: 'in a table' }], assumed: ['A printer for ten people'] }));
-    await phase('counting');
-    // while a guess is changed the countdown rests, then it counts again
+    await phase('ready');
+    // while a guess is changed it does not start, then it does
     await page.getByRole('button', { name: 'Change: A printer for ten people' }).click();
     await phase('resting');
     await by('setup-guess-cancel').click();
-    await phase('counting');
+    await phase('ready');
+    await shot('starts-now');
+    const begun = Date.now();
+    orchAsPerson('ticket', 'choices', second, '--start');  // what the computer runs by itself once a plan came
     await until(s => (s.tickets || []).some(t => t.id === second && t.status !== 'open'), 'the ticket that starts by itself', 30);
+    await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 20000 });
+    must(Date.now() - begun < 12000 + 8000, 'the start took longer than the page would wait for it');
 
-    // ORCH-7021: the page is gone before the countdown ends (a locked phone): the computer starts the ticket
-    const third = await create('List the birthdays of the team');
-    await phase('held', 45000);
+    // ORCH-7021: the page is gone (a locked phone): the computer starts the ticket
+    const third = await seed('List the birthdays of the team');
+    await phase('writing');
     python(ANSWER, third, JSON.stringify({ title: 'Birthdays of the team', tasks: ['List them'], done_when: 'The list is there', clear: true }));
-    await phase('counting');
+    await phase('ready');
     await page.goto('about:blank');
     must(!JSON.parse(orch('ticket', 'show', third, '--json')).started, 'it started before the computer did it');
     orchAsPerson('ticket', 'choices', third, '--start');

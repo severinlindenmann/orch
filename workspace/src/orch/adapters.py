@@ -711,8 +711,20 @@ def permission_env_keys(name: str, root: Path | None = None) -> set[str]:
     return {str(k) for env in table.values() if isinstance(env, dict) for k in env}
 
 
-def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
-    """The tool's hook settings for one live run (for .orch/run/hooks-<run>.json)."""
+def live_words(name: str, root: Path | None = None) -> bool:
+    """This tool hands over its words while it writes them (`words_hooks`, ORCH-7021); its hooks can run."""
+    from orch import reminder_settings
+
+    if not load(name, root).get("words_hooks"):
+        return False
+    with contextlib.suppress(ValueError):
+        return bool(reminder_settings.words_hook_command()) and reminder_settings.can_import_cached()
+    return False
+
+
+def hooks_doc(name: str, run_id: str, root: Path | None = None, words: bool = False) -> dict | None:
+    """The tool's hook settings for one live run (for .orch/run/hooks-<run>.json). words: the Chat helper,
+    whose words the page shows while it writes them."""
     hooks = load(name, root).get("hooks")
     if not hooks:
         return None
@@ -747,6 +759,14 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
     for event, groups in ((reminder_doc(name, root) or {}).get("hooks") or {}).items():
         doc["hooks"].setdefault(event, [])
         doc["hooks"][event] += groups  # its own group: the run-event group's matcher does not apply
+    if words and live_words(name, root):
+        from orch import reminder_settings
+
+        hook = {"type": "command", "command": reminder_settings.words_hook_command()}
+        ends = load(name, root).get("stop_hooks") or {}
+        for event in load(name, root)["words_hooks"]:  # the end of a turn saves the answer: more time
+            hooked = {"hooks": [{**hook, "timeout": 60 if event in ends else 10}]}
+            doc["hooks"].setdefault(event, []).append(hooked)
     return _with_pinned_env(doc, load(name, root), root)
 
 
