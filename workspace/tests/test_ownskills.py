@@ -67,7 +67,9 @@ def test_plugins_with_skills_are_off_as_one_and_come_back_one_by_one(plugged):
 
 def test_a_plugin_the_team_settings_turn_on_stays(plugged):
     (plugged / ".claude").mkdir(exist_ok=True)
-    (plugged / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {"powers@market": True}}))
+    (plugged / ".claude" / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"powers@market": True}})
+    )
     ownskills.set_value(plugged, "off")
     assert _start(plugged)["enabledPlugins"] == {"extra@market": False}
 

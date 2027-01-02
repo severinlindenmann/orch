@@ -1,9 +1,10 @@
 """The person's own skills in helper runs (ORCH-4715): `workspace.personal_skills`.
 
-A person's own skills are the ones in the agent tool's skill folder of this computer, the ones of the plugins
-the person installed in the tool (ORCH-7070), and the ones the tool brings from its signed-in account. In a workspace several people share they cost every helper tokens and show
-one person's topics to the others: a person turns them off there (`... personal_skills off`), and then turns
-single ones on (the skill's own switch) or all of them (`orch config set workspace.personal_skills on`).
+A person's own skills are the ones in the agent tool's skill folder of this computer, the ones of the
+plugins the person installed in the tool (ORCH-7070), and the ones the tool brings from its signed-in
+account. In a workspace several people share they cost every helper tokens and show one person's topics to
+the others: a person turns them off there (`... personal_skills off`), and then turns single ones on (the
+skill's own switch) or all of them (`orch config set workspace.personal_skills on`).
 
 Nothing changes for a workspace that never had the setting, shared or not: no entry = everything is there.
 Kept per machine in the orch home (like workspace.account_connectors), so no file in the folder decides it:
@@ -17,9 +18,10 @@ Only helper runs are changed, through the settings orch gives the tool at its st
 sees them.
 
 Plugins: the tool turns only a whole plugin off, so a plugin that brings skills or commands is off or on as
-one (its id "<plugin>@<marketplace>" on the list). A plugin that brings neither stays. One the workspace's own
-team settings turn on is the workspace's and stays. Off also takes the plugin's hooks and agents; its connected
-services are handed to the run by themselves where the run had them (`plugin_servers`, workspace.tool_mcp on).
+one (its id "<plugin>@<marketplace>" on the list). A plugin that brings neither stays. One the workspace's
+own team settings turn on is the workspace's and stays. Off also takes the plugin's hooks and agents; its
+connected services are handed to the run by themselves where the run had them (`plugin_servers`,
+workspace.tool_mcp on).
 """
 
 from __future__ import annotations
@@ -164,7 +166,7 @@ def _tool_homes(spec: dict) -> list[Path]:
 
 
 def _skill_names(base: Path, manifests: list[str]) -> list[str]:
-    """The skills and commands one plugin folder brings (its usual folders and the ones its manifest names)."""
+    """The skills and commands one plugin folder brings (its usual folders and those its manifest names)."""
     manifest: dict = {}
     for m in manifests:
         manifest = _json(base / m)
@@ -204,9 +206,10 @@ def _skill_names(base: Path, manifests: list[str]) -> list[str]:
 
 
 def plugins(adapter: dict, root: Path) -> list[dict]:
-    """The plugins with skills or commands the person installed in the tool: [{"id", "name", "folder", "data",
-    "skills", "enabled"}]. A plugin the workspace's team settings turn on is the workspace's own and is not one
-    of them, nor is one installed for another folder only. enabled: the tool's settings have it on."""
+    """The plugins with skills or commands the person installed in the tool: [{"id", "name", "folder",
+    "data", "skills", "enabled"}]. A plugin the workspace's team settings turn on is the workspace's own
+    and is not one of them, nor is one installed for another folder only. enabled: the tool's settings
+    have it on."""
     spec = (adapter.get("personal_skills") or {}).get("plugins")
     if not isinstance(spec, dict):
         return []
@@ -227,7 +230,9 @@ def plugins(adapter: dict, root: Path) -> list[dict]:
                 path = inst.get("installPath") if isinstance(inst, dict) else None
                 if not isinstance(path, str):
                     continue
-                if inst.get("scope") not in (None, "user") and inst.get("projectPath") != str(Path(root).resolve()):
+                if inst.get("scope") not in (None, "user") and inst.get("projectPath") != str(
+                    Path(root).resolve()
+                ):
                     continue
                 names = _skill_names(Path(path), spec.get("manifests") or [])
                 if names:
@@ -250,9 +255,20 @@ def _plugins_off(spec: dict, root: Path, st: dict) -> list[dict]:
     return [p for p in plugins({"personal_skills": spec}, root) if p["id"] not in st["on"]]
 
 
+def _filled(x, words: dict[str, str]):
+    """`x` with every word replaced in its texts, however deep."""
+    if isinstance(x, str):
+        for k, v in words.items():
+            x = x.replace(k, v)
+        return x
+    if isinstance(x, list):
+        return [_filled(i, words) for i in x]
+    return {k: _filled(v, words) for k, v in x.items()} if isinstance(x, dict) else x
+
+
 def plugin_servers(adapter: dict, root: Path | None) -> dict[str, dict]:
-    """The connected services of the plugins `off_settings` turns off, with the plugin's own folders filled in:
-    the tool would start them with the plugin, so a run that may use the tool's own services gets them by
+    """The connected services of the plugins `off_settings` turns off, with the plugin's own folders filled
+    in: the tool would start them with the plugin, so a run that may use the tool's own services gets them by
     themselves. Named "plugin_<plugin>_<server>": their tools keep the names they have inside the plugin, so a
     rule written for them still holds and no server of the same name is replaced."""
     from orch import inventory
@@ -266,17 +282,8 @@ def plugin_servers(adapter: dict, root: Path | None) -> dict[str, dict]:
         named = (("folder_word", p["folder"]), ("data_word", p["data"]))
         words = {spec["plugins"][k]: str(v) for k, v in named if spec["plugins"].get(k)}
 
-        def fill(x):
-            if isinstance(x, str):
-                for k, v in words.items():
-                    x = x.replace(k, v)
-                return x
-            if isinstance(x, list):
-                return [fill(i) for i in x]
-            return {k: fill(v) for k, v in x.items()} if isinstance(x, dict) else x
-
         for name, server in inventory._plugin_folder_servers(p["folder"], spec["plugins"]).items():
             if isinstance(server, dict):
                 own = re.sub(r"[^A-Za-z0-9_-]", "_", f"plugin_{p['name']}_{name}")  # the tool's own spelling
-                out.setdefault(own, fill(server))
+                out.setdefault(own, _filled(server, words))
     return out
