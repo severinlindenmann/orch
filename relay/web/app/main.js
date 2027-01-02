@@ -78,6 +78,36 @@
   let rec = null;
   // Send while it listens (ORCH-5784): the recording ends, its words come into the box to read, then Send sends them.
   const sendEndsRec = () => { if (!V.rec) return false; if (!V.recBusy) stopRec(false); return true; };
+  // The relay writes down two minutes at a time (ORCH-7056): a longer recording is made in pieces, each cut at a quiet
+  // moment of its last 20 seconds, and written down in order. It stops by itself after half an hour.
+  const REC_MAX = 1800e3, REC_PIECE = 110e3, REC_QUIET = 20e3;
+  const VOICE_NOTE = '(Voice transcript: some words may be misheard.)', VOICE_GAP = '[part missing]';
+  const recOpts = (r) => (r.type ? { mimeType: r.type, audioBitsPerSecond: 32000 } : undefined);
+  function meterOn(r) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { r.audio = new AC(); r.meter = r.audio.createAnalyser(); r.meter.fftSize = 512; r.audio.createMediaStreamSource(r.stream).connect(r.meter); } catch (_) { r.meter = null; }
+  }
+  const micOff = (r) => { clearTimeout(r.timer); r.stream.getTracks().forEach((t) => t.stop()); if (r.audio) { r.audio.close().catch(() => {}); r.audio = null; r.meter = null; } };
+  function quiet(r) {
+    if (!r.meter) return false;
+    const s = new Uint8Array(r.meter.fftSize); r.meter.getByteTimeDomainData(s);
+    return Math.sqrt(s.reduce((a, v) => a + ((v - 128) / 128) ** 2, 0) / s.length) < 0.0125;
+  }
+  // The sound comes every second, also from a tab in the background, where timers sleep: that is the clock.
+  function recPiece(r) {
+    const mr = new MediaRecorder(r.stream, recOpts(r)), p = { parts: [], ended: false, mr };
+    mr.ondataavailable = (e) => {
+      if (e.data && e.data.size) p.parts.push(e.data);
+      const age = Date.now() - r.at;
+      if (r.mr !== mr || r.ending || age < REC_PIECE - REC_QUIET || (age < REC_PIECE && !quiet(r))) return;
+      try { recPiece(r); } catch (_) { return; } // the next piece listens before this one stops
+      mr.stop();
+    };
+    mr.onstop = () => { p.ended = true; if (r.mr === mr) r.ending = true; if (r.ending && r.pieces.every((x) => x.ended)) finishRec(r); };
+    mr.start(1000);
+    r.pieces.push(p); r.mr = mr; r.at = Date.now();
+  }
   async function startRec(where) {
     if (V.rec) return stopRec(false);
     if (startRec.asking) return; // a second press while the browser still asks for the microphone: one recording
@@ -86,43 +116,69 @@
       const dev = DEV, stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => { startRec.asking = false; });
       if (DEV !== dev) { stream.getTracks().forEach((t) => t.stop()); return; } // signed out while the browser asked
       const type = ['audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
-      const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), parts = [];
-      rec = { mr, stream, parts, where, convo: convoNow(), drop: false, timer: setTimeout(() => stopRec(false), 115000) };
-      mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
-      mr.onstop = () => finishRec(rec);
-      mr.start();
+      rec = { stream, type, pieces: [], where, convo: convoNow(), drop: false, timer: setTimeout(() => stopRec(false), REC_MAX) };
+      meterOn(rec);
+      recPiece(rec);
       V.rec = where; V.recBusy = false; render();
     } catch (_) { toast('This browser may not use the microphone. Allow it in the browser, or type instead.', true); }
   }
   function stopRec(drop) {
     if (!rec) return;
     if (drop) { recDrop(); return render(); }
-    rec.drop = false; clearTimeout(rec.timer);
-    try { rec.mr.stop(); } catch (_) { finishRec(rec); }
-    rec.stream.getTracks().forEach((t) => t.stop());
+    const r = rec;
+    r.drop = false; r.ending = true;
+    try { r.mr.stop(); } catch (_) { finishRec(r); }
+    micOff(r);
   }
   // The recording is thrown away and the microphone let go, with nothing drawn (also at sign-out, signin.js).
   function recDrop() {
-    if (rec) { rec.drop = true; clearTimeout(rec.timer); try { rec.mr.stop(); } catch (_) { /* not started */ } rec.stream.getTracks().forEach((t) => t.stop()); }
+    if (rec) { rec.drop = true; rec.ending = true; try { rec.mr.stop(); } catch (_) { /* not started */ } micOff(rec); }
     rec = null; V.rec = null; V.recBusy = false;
   }
   async function finishRec(r) {
-    if (!r || r.drop) return;
+    if (!r || r.drop || r.done) return;
+    r.done = true; micOff(r);
     rec = null; V.recBusy = true; render();
     const dev = DEV;
     try {
-      const blob = new Blob(r.parts, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
-      const out = await api('POST', '/v1/phone/transcribe', undefined, blob);
+      const out = await writeDown(r, () => DEV === dev);
       if (DEV !== dev) return; // signed out meanwhile: the words are not for whoever signs in next
       const box = r.convo !== convoNow() ? null : r.where === 'new' ? $('#new-text') : $('[data-composer] [name=text]');
-      if (box && out && out.text) { box.value = (box.value ? box.value + ' ' : '') + out.text; draftKeep(); box.focus(); growBox(); }
-      else if (out && out.text) draftBack(r.convo, out.text); // another chat is open by now: the words wait in their own
-      else if (out && !out.text) toast('Nothing could be understood. Try again or type it.', true);
+      if (box && out.text) { const was = box.value.replace(VOICE_NOTE, '').trim(); box.value = (was ? was + ' ' : '') + out.text + '\n\n' + VOICE_NOTE; draftKeep(); box.focus(); growBox(); }
+      else if (out.text) draftBack(r.convo, out.text + '\n\n' + VOICE_NOTE); // another chat is open by now: the words wait in their own
+      else toast('Nothing could be understood. Try again or type it.', true);
+      if (out.missing) toast('A part could not be written down. It is marked in the text.', true);
     } catch (x) {
       if (DEV !== dev) return;
       if (x instanceof Cut) return cut();
       toast(x.code === 'transcription_off' ? 'Voice is not set up on this relay yet. Type it instead.' : x.message, true);
     } finally { if (DEV === dev) { V.rec = null; V.recBusy = false; render(); } }
+  }
+
+  // The pieces to words, in order; each gets two more tries when the relay is busy or out of reach. A piece that still
+  // does not work is marked where it is; when no piece works, the reason is thrown.
+  async function writeDown(r, still) {
+    const words = []; let missing = null, heard = false;
+    for (const p of r.pieces.filter((x) => x.parts.length)) {
+      const blob = new Blob(p.parts, { type: (p.mr.mimeType || 'audio/webm').split(';')[0] });
+      for (const pause of [2000, 5000, 0]) {
+        try {
+          const out = await api('POST', '/v1/phone/transcribe', undefined, blob);
+          heard = true;
+          if (out && out.text) words.push(out.text.trim());
+          break;
+        } catch (x) {
+          if (x instanceof Cut || !still()) throw x;
+          const again = !x.status || x.status === 429 || (x.status >= 500 && x.code !== 'transcription_off');
+          if (pause && again && r.pieces.length > 1) { await new Promise((ok) => setTimeout(ok, pause)); if (still()) continue; throw x; }
+          missing = x; words.push(VOICE_GAP);
+          break;
+        }
+      }
+      if (missing && !heard) throw missing; // nothing works: no wait for the other pieces
+      if (!still()) break;
+    }
+    return { text: heard && words.some((w) => w !== VOICE_GAP) ? words.join(' ') : '', missing: !!missing };
   }
 
   // ---- settings ----

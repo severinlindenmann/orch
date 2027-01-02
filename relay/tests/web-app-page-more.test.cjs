@@ -48,7 +48,7 @@ function load({ net, local = {}, kept = {}, mic, tab, blobAgain }) {
   let shown = '';
   Object.defineProperty(one('.toasts'), 'innerHTML', { get: () => shown, set: (v) => { shown = v; if (v) toasts.push(v.replace(/<[^>]+>/g, '')); } });
   class Audio { constructor() { this.paused = true; audios.push(this); } addEventListener() {} async play() { this.paused = false; } pause() { this.paused = true; } }
-  class MediaRecorder { constructor(stream) { this.stream = stream; this.mimeType = 'audio/webm'; } static isTypeSupported() { return true; } start() {} stop() {} }
+  class MediaRecorder { constructor(stream) { this.stream = stream; this.mimeType = 'audio/webm'; } static isTypeSupported() { return true; } start() { this.ondataavailable({ data: new Blob(['x']) }); } stop() {} }
   const ctx = {
     console, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, AbortController, atob, btoa, crypto: globalThis.crypto, Audio, MediaRecorder,
     document: { body: el(), hidden: false, activeElement: null, querySelector: one, querySelectorAll: () => [], getElementById: one, createElement: () => el(), addEventListener() {} },

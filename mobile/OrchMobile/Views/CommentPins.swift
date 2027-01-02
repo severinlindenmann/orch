@@ -152,7 +152,8 @@ struct PinEditorSheet: View {
                     let words = await model.voiceDraft(for: more).transcript
                     draft.transcript = [draft.transcript, words].filter { !$0.isEmpty }.joined(separator: " ")
                 }
-                draft.transcript = String(draft.transcript.prefix(2000))   // what a comment holds (message.schema.json)
+                let fit = PinWords.fit(draft.transcript)
+                draft.transcript = fit.text
                 guard !Task.isCancelled, store.editing != nil else { return }
                 do {
                     // The recorder owns segment.url and deletes it on disappearance.
@@ -165,6 +166,7 @@ struct PinEditorSheet: View {
                         store.editing?.text = draft.transcript
                     }
                     recorder.cancel()
+                    if fit.cut { error = PinWords.tooLong }   // never cut without a word (issue 7730)
                 } catch { self.error = "Could not save the voice comment. Try again." }
             } else {
                 do {

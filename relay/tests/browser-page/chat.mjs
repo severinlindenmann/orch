@@ -65,7 +65,7 @@ const sendFile = async (ws, text, name, bytes) => {
     must(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), `${width}: the listening hint is readable in full: ${await hint.innerText()}`);
     await page.screenshot({ path: `${OUT}/chat-listening-${width}.png` });
     await page.getByRole('button', { name: 'Send' }).click();
-    await page.waitForFunction(() => document.querySelector('#b-thread [data-composer] [name=text]').value === 'Three laptops for the office');
+    await page.waitForFunction(() => document.querySelector('#b-thread [data-composer] [name=text]').value === 'Three laptops for the office\n\n(Voice transcript: some words may be misheard.)');
     must(!(await hint.count()), `${width}: Send while it listens ends the recording and writes the words into the box`);
     await page.locator('#b-thread [data-composer] [name=text]').fill('');
 

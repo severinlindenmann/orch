@@ -62,6 +62,10 @@ struct SharedDropState: Codable, Sendable, Equatable {
     var answer: String? = nil
     /// Uploads that came back with another SHA-256 than the file (a changed or broken copy) or a refusal.
     var badTries: Int = 0
+    /// One voice note: what was said, or a plain sentence why there are no words (then `spoken` is false).
+    struct VoiceNote: Codable, Sendable, Equatable { var text: String; var spoken: Bool }
+    /// The words of its voice notes (SharedDrop.File.file -> note), written down by the app (`DropWords`).
+    var words: [String: VoiceNote]? = nil
 
     static let maxBadTries = 3
     var phase: SharedDropPhase {
