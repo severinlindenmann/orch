@@ -1328,7 +1328,10 @@ def _log(a):
 def _chat_say(a):
     """The person writes in Chat (history by "you", via dashboard; the background host starts the helper).
     With `ticket`: in that ticket's chat on the Chats page (a chat line on the ticket, handed to its helper)."""
-    _only(a, ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model", "fresh"))
+    _only(
+        a,
+        ("text", "new", "ticket", "files", "chat", "id", "mentions", "on", "model", "fresh", "work", "talk"),
+    )
     if a.get("ticket") is not None:
         if (
             _flag(a.get("new"))
@@ -1339,7 +1342,14 @@ def _chat_say(a):
             or a.get("on")
         ):
             raise BadRequest("A ticket chat has no new conversation and no files here.")
-        return ["chat", "say"], ["--ticket", _tid(a.get("ticket"))], [_text(a.get("text"))]
+        # ORCH-7040: work = a finished or closed ticket starts again with these words (orch.again)
+        # talk = it asks for nothing: the ticket stays as it is
+        if _flag(a.get("work")) and _flag(a.get("talk")):
+            raise BadRequest("Words start the work or they do not.")
+        more = ["--work"] if _flag(a.get("work")) else ["--talk"] if _flag(a.get("talk")) else []
+        return ["chat", "say"], ["--ticket", _tid(a.get("ticket")), *more], [_text(a.get("text"))]
+    if a.get("work") is not None or a.get("talk") is not None:
+        raise BadRequest("Only a ticket starts again.")
     # files: names already attached to the Chat ticket (ticket.attach first, as the ticket page does)
     files = a.get("files") or []
     if not isinstance(files, list) or len(files) > 10:
@@ -1375,6 +1385,20 @@ def _chat_say(a):
             raise BadRequest("A fresh chat is a new chat.")
         flags.append("--fresh=" + _mid(a.get("fresh"), "chat"))
     return ["chat", "say"], flags, [_text(a.get("text"), empty=bool(files))]
+
+
+def _chat_start(a, sub="start"):
+    """Start the work again, on the line under a message in a finished or closed ticket's chat (ORCH-7040)."""
+    _only(a, ("ticket", "id"))
+    mid = a.get("id")
+    if not isinstance(mid, str) or not re.fullmatch(r"m_[a-z0-9]{16}", mid):
+        raise BadRequest("That is not a message id.")
+    return ["chat", sub, _tid(a.get("ticket")), mid], [], []
+
+
+def _chat_unstart(a):
+    """Undo of exactly that start."""
+    return _chat_start(a, "unstart")
 
 
 MENTION_KINDS = ("ticket", "space", "workspace", "person", "helper")
@@ -3202,6 +3226,8 @@ OPS = {
     "ticket.choices": _ticket_choices,
     "log": _log,
     "chat.say": _chat_say,
+    "chat.start": _chat_start,
+    "chat.unstart": _chat_unstart,
     "chat.read": _chat_read,
     "chat.make_ticket": _chat_make_ticket,
     "chat.name": _chat_name,
@@ -3415,7 +3441,17 @@ EVERYONE_OPS = frozenset(
         *("session.new", "session.reopen", "session.end", "session.bind", "session.unbind"),
         *("session.pin", "session.name"),
         # chat, also with phones and connected workspaces
-        *("chat.say", "chat.read", "chat.make_ticket", "chat.name", "chat.pin", "chat.on", "chat.model"),
+        *(
+            "chat.say",
+            "chat.start",
+            "chat.unstart",
+            "chat.read",
+            "chat.make_ticket",
+            "chat.name",
+            "chat.pin",
+            "chat.on",
+            "chat.model",
+        ),
         *("chat.delete", "chat.seen", "chat.rate", "chat.again", "chat.card", "chat.make", "chat.unmake"),
         *("chat.move", "chat.send_ws", "chat.sync_ws"),
         *EVERYONE_MOBILE_OPS,

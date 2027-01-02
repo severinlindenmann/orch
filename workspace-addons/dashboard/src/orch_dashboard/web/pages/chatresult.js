@@ -53,6 +53,7 @@ if (typeof module === 'object' && module.exports) module.exports = {chatResultVi
 
 // --- the page ---
 const chatResultLater = new Map();   // ticket id -> the digest put off here (another result of the ticket shows again)
+const chatResultBack = new Map();    // ticket id -> takes Done back while its Undo time runs (chatsaid.js)
 const chatResultSaving = new Set();  // ticket ids whose Done waits for its Undo or is being saved
 
 // The page beside this chat shows the result already: Review's card, or the ticket's own page (not on a phone: the
@@ -94,16 +95,17 @@ function chatResultRefill(id, focus = '') {
   if (!from || from.contains(document.activeElement)) return;
   (focus && from.querySelector('[data-key="chat-result-' + focus + '-' + id + '"]') || from).focus({preventScroll:true});
 }
-// Done: the Review page's answer "ok" after the Undo time. Meanwhile the ticket shows Done everywhere, as on Review.
+// true: saved. Done: the Review page's answer "ok" after the Undo time. Meanwhile the ticket shows Done everywhere, as on Review.
 async function chatResultDone(id, raw, title) {
   const slot = id + '/review', it = {id:raw.id, digest:raw.digest}, api = reviewApi();
-  if (chatResultSaving.has(id) || liveAskPending.has(slot)) return;
+  if (chatResultSaving.has(id) || liveAskPending.has(slot)) return false;
   chatResultSaving.add(id);
   const log = document.activeElement?.closest?.('[data-live-chat]');
   let toast = null, over = false;
   const undone = await new Promise(done => {
-    const finish = back => { clearTimeout(timer); if (over) return; over = true; liveAskPending.delete(slot); done(back); };
+    const finish = back => { clearTimeout(timer); if (over) return; over = true; chatResultBack.delete(id); liveAskPending.delete(slot); done(back); };
     const timer = setTimeout(() => finish(false), LIVE_ASK_UNDO_MS);
+    chatResultBack.set(id, () => { toast?.endAction?.(); finish(true); });
     liveAskPending.set(slot, () => finish(false));  // leaving the page sends it at once
     api.hold(it, 'ok');
     chatResultRefill(id);
@@ -112,7 +114,7 @@ async function chatResultDone(id, raw, title) {
   if (undone) { chatResultSaving.delete(id); api.release(it); chatResultRefill(id, 'done');
     // Undo was pressed in the toast, outside the chat: the keyboard goes back to Done
     if (log?.isConnected) (log.querySelector('[data-key="chat-result-done-' + id + '"]') || log).focus({preventScroll:true});
-    return;
+    return false;
   }
   toast?.endAction?.();  // sent: a late Undo would do nothing
   const r = await Promise.resolve(api.answer({id:raw.id, digest:raw.digest, verdict:'ok'})).catch(() => ({ok:false}));
@@ -124,4 +126,5 @@ async function chatResultDone(id, raw, title) {
   }
   chatResultRefill(id);
   if (!r.ok) refresh();
+  return !!r.ok;
 }

@@ -601,6 +601,8 @@ ACT_ARGS = {
     "review.answer": {"ticket": TID, "key": "q1", "verdict": "ok", "digest": "a" * 64},
     "ticket.changes": {"ticket": TID, "text": "more"},
     "chat.say": {"text": "hi"},
+    "chat.start": {"ticket": TID, "id": "m_abcdefghijklmnop"},
+    "chat.unstart": {"ticket": TID, "id": "m_abcdefghijklmnop"},
     "chat.read": {"ticket": TID},
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
     "chat.name": {"chat": "m_abcdefghijkl", "title": "Price list"},  # ORCH-4585: the list of chats

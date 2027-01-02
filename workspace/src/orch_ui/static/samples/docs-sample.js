@@ -892,7 +892,8 @@ window.DOCS_SAMPLE = {
     "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
-    "new-ticket"
+    "new-ticket",
+    "chat-goes-on"
    ],
    "tech": {
     "cmds": [
@@ -909,6 +910,77 @@ window.DOCS_SAMPLE = {
      [
       ".orch/chat/",
       "the conversation, one file per day"
+     ]
+    ]
+   },
+   "group": "orch"
+  },
+  {
+   "id": "chat-goes-on",
+   "icon": "chat",
+   "title": "Write in a ticket's chat",
+   "one": "Your words go on with the work, also when the ticket is finished or closed.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You write in the ticket's chat"
+    },
+    {
+     "who": "orch",
+     "text": "Fixed word rules read it: an answer, work or talk",
+     "detail": "No AI reads it. When it is not clear, it is talk. English and German."
+    },
+    {
+     "who": "orch",
+     "text": "An answer goes to the open card, with Undo"
+    },
+    {
+     "who": "orch",
+     "text": "A question or a change starts the work again"
+    },
+    {
+     "who": "helper",
+     "text": "A helper reads your message first and goes on",
+     "detail": "In a closed ticket: on a new branch, never on a merged one."
+    },
+    {
+     "who": "you",
+     "text": "Stop the helper, or Undo: the ticket goes back",
+     "detail": "Undo works until the helper finished a step, asked you, or linked or changed something.",
+     "end": true
+    }
+   ],
+   "good": [
+    "Talk starts nothing: one button under it starts the work after all.",
+    "Put it live and Run it are only pressed, never said.",
+    "A ticket that repeats by itself keeps your words for its next run."
+   ],
+   "related": [
+    "chat"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch chat say \"<text>\" --ticket <ticket> --work",
+      "a finished ticket starts again with these words"
+     ],
+     [
+      "orch chat say \"<text>\" --ticket <ticket> --talk",
+      "only a line in the chat"
+     ],
+     [
+      "orch chat start <ticket> <message id>",
+      "the button under talk"
+     ],
+     [
+      "orch chat unstart <ticket> <message id>",
+      "what Undo does"
+     ]
+    ],
+    "files": [
+     [
+      "ticket.json, again",
+      "what Undo needs"
      ]
     ]
    },

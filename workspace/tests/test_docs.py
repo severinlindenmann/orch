@@ -59,7 +59,7 @@ def test_collect_orders_groups_marks_off_and_keeps_links_inside():
     assert [p["addon"] for p in pages if p["group"] == "builtin"][0] == "relay"
     ids = [p["id"] for p in pages]
     assert (
-        len(ids) == len(set(ids)) == 39
+        len(ids) == len(set(ids)) == 40
     )  # with the shared browser (ORCH-4536), Fleet (ORCH-4476), Network reach (ORCH-5234) and the
     # helper sandbox (ORCH-4386), without Context (ORCH-4745) and Insights (ORCH-4795)
     assert next(p for p in pages if p["id"] == "sync")["on"] is False

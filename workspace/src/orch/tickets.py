@@ -1109,6 +1109,8 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
                 raise Refused("Only a person marks a step as won't do, or opens it again.")
         if result is NO_WRITE:  # the op found nothing to change: no new revision, no history
             return ticket, None
+        if ticket.get("status") != eff_status and ticket.get("status") in ("review", *CLOSED):
+            ticket.pop("again", None)  # ORCH-7040: finished since: that start can't be undone any more
         if was_review and ticket.get("status") != "review":
             # leaving Review closes the phones' review round in the same lock (fb8): an old "accept"
             # can never apply to work that came back to Review later

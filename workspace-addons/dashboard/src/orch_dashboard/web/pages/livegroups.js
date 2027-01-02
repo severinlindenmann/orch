@@ -201,8 +201,11 @@ function liveMsgComposer(sess, stopped = false) {
     draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (window.oneDraft) window.oneDraft(sess.id, v, liveMsgBoxes.get(liveMsgKey(sess, stopped))?.composer?.field || null); else if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
     fieldAttrs:{'data-live-msg-text':sess.id}, sendAttrs:{'data-key':'live-msg-send'},
     onStop:stopped ? null : () => window.boxStop(sess.id),
-    onSend:async message => {
+    onSend:message => {
       if (stopped) return window.liveStoppedSend(liveLayerSession(sess.id) || sess, message);  // ORCH-3272
+      return sess.kind || typeof chatSaidSend !== 'function' ? plain(message) : chatSaidSend(sess.id, message, () => plain(message));  // ORCH-7040
+    }});
+  async function plain(message) {
       // a session without a ticket (Manager, empty or chat helper) keeps its files in its own hidden ticket's folder,
       // and the message names that folder, since it has no ticket to read them from (ORCH-1755)
       // ORCH-3929: the message shows in the chat at once, dimmed with "Sending", until the send is through
@@ -218,7 +221,7 @@ function liveMsgComposer(sess, stopped = false) {
       if (typeof liveChatNote === 'function') { liveChatNote(sess.id, r.said || message.text, {done:true}); if (typeof liveLayerFill === 'function') liveLayerFill(); }  // shows in the chat at once, as Sent
       window.orch?.toast?.('Sent to ' + who() + '.', 'ok');
       return {ok:true, text:''};
-    }});
+  }
   const kept = {root, composer};
   liveMsgBoxes.set(liveMsgKey(sess, stopped), kept);
   return kept;

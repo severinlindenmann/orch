@@ -4212,6 +4212,99 @@ def on_closed(root: Path, ticket: str) -> None:
         pass
 
 
+def _merged_pull(t: dict) -> bool:
+    return any(isinstance(r, dict) and r.get("status") == "merged" for r in t.get("refs") or [])
+
+
+def new_round(root: Path, ticket: str) -> None:
+    """ORCH-7040: a closed ticket is about to start again. Its copy goes the regular way first (remove: only
+    what is saved elsewhere), so the next copy is a new one from the newest version. A branch that is still
+    there although the ticket's pull request was merged (a squash leaves its own commits) is set aside under
+    `orch-before/<ticket>-<n>`: nothing is deleted, and nobody goes on on a merged branch. Without a merged
+    pull request the branch stays: its work is not in yet. Never raises: the helper is told the same in words
+    (again.NEW_ROUND)."""
+    try:
+        t = tickets.load(root, ticket)
+        if t.get("status") not in _DONE:
+            return
+        if _has_work(root, ticket) or _had_project_copy(root, ticket):
+            remove(root, ticket, wait=SWEEP_WAIT)
+        if not _merged_pull(t):
+            return
+        with _scoped(root), runs.locked(root, LOCK_ID, wait=SWEEP_WAIT):
+            own = _repo(root)
+            tops = [own[0]] if own else [top for _, top, _ in _projects(root)[0]]
+            if ticket in registry(root):
+                return  # its copy is still there (unsaved work): never renamed under it
+            for top in tops:
+                _set_aside(top, ticket)
+    except Exception as e:  # noqa: BLE001 - a start never fails on an old branch
+        _log(root, f"{ticket}: its earlier branch was not set aside ({e})")
+
+
+def note_start(root: Path, ticket: str, mid: str) -> None:
+    """ORCH-7040: what the ticket's branch holds as the message `mid` starts it again, in its own store:
+    Undo compares it (made_since). Never raises."""
+    with contextlib.suppress(Exception):
+        if not _has_work(root, ticket):
+            return _copy_authority(root, ticket, lambda r: r.pop("again", None)) and None
+        with _scoped(root):
+            top = _top_of(root)
+            tip = _branch_tip(top, ticket) if top is not None else None
+            clean = tip is not None and _copy_holds_tip(root, top, ticket, tip)
+            _copy_authority(root, ticket, lambda r: r.update(again={"id": mid, "tip": tip, "clean": clean}))
+
+
+CHANGED = "the helper changed files"
+NOT_KNOWN = "orch can't tell whether the helper changed files"
+
+
+def made_since(root: Path, ticket: str, mid: str) -> str:
+    """Did the files of this ticket's copy or branch change since the message `mid` started it again? Nobody
+    looked at that, so the ticket does not go back to Review or Done over it. "" when nothing did, else why
+    in words; what cannot be compared is never "nothing". A ticket without a copy and a branch of its own has
+    nothing to compare."""
+    try:
+        with _scoped(root):
+            top, known_copy = _top_of(root), ticket in registry(root)
+            if top is None:  # several projects: a copy of theirs has no one tip to compare
+                return NOT_KNOWN if known_copy else ""
+            name = f"refs/heads/orch/{ticket}"
+            rc, found, _ = _git(["for-each-ref", "--format=%(objectname)", name], top, read_only=True)
+            if rc != 0:
+                return NOT_KNOWN
+            tip = found.strip() or None
+            if tip is None:
+                return NOT_KNOWN if known_copy else ""
+            known = _copy_authority(root, ticket).get("again") or {}
+            if known.get("id") == mid:
+                if tip != known.get("tip"):
+                    return CHANGED
+                if known.get("clean") is not True:
+                    return NOT_KNOWN  # it held unsaved work already as the message came
+            else:  # a new branch since: only commits that stand elsewhere too
+                others = ["--not", f"--exclude={name}", "--all"]
+                rc, n, _ = _git(["rev-list", "--count", tip, *others], top, read_only=True)
+                if rc != 0:
+                    return NOT_KNOWN
+                if n.strip() != "0":
+                    return CHANGED
+            return "" if _copy_holds_tip(root, top, ticket, tip) else CHANGED
+    except Exception:  # noqa: BLE001 - not known is not "nothing"
+        return NOT_KNOWN
+
+
+def _set_aside(top: Path, ticket: str) -> None:
+    def there(name: str) -> bool:
+        ref = f"refs/heads/{name}"
+        return _git(["show-ref", "--verify", "--quiet", ref], top, read_only=True)[0] == 0
+
+    if not there(f"orch/{ticket}"):
+        return
+    n = next(n for n in range(1, 1000) if not there(f"orch-before/{ticket}-{n}"))
+    _git(["branch", "-m", f"orch/{ticket}", f"orch-before/{ticket}-{n}"], top)
+
+
 def _withdraw_waiting(root: Path, ticket: str) -> None:
     """A Done ticket was opened again: "its work waits to be brought back" was the answer to that Done, and
     the ticket no longer says it (Home showed "Apply the changes?" for a ticket in work, and the click was

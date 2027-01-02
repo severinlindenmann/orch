@@ -1540,6 +1540,26 @@ def test_chat_move_validation():
             op(args)
 
 
+def test_words_in_a_finished_ticket_start_it_again_or_only_talk():
+    """ORCH-7040: chat.say with work or talk, chat.start and chat.unstart name one message."""
+    say, t, m = actions.OPS["chat.say"], "t_abcdef", "m_abcdefgh12345678"
+    for flag in ("work", "talk"):
+        assert say({"text": "hi", "ticket": t, flag: True}) == (
+            ["chat", "say"],
+            ["--ticket", t, f"--{flag}"],
+            ["hi"],
+        )
+        with pytest.raises(actions.BadRequest):
+            say({"text": "hi", flag: True})
+    with pytest.raises(actions.BadRequest):
+        say({"text": "hi", "ticket": t, "work": True, "talk": True})
+    for op in ("start", "unstart"):
+        assert actions.OPS["chat." + op]({"ticket": t, "id": m}) == (["chat", op, t, m], [], [])
+        for bad in ({"ticket": t}, {"ticket": t, "id": "--help"}, {"id": m}):
+            with pytest.raises(actions.BadRequest):
+                actions.OPS["chat." + op](bad)
+
+
 def test_chat_new_and_make_ticket_validation():
     assert actions.OPS["chat.say"]({"text": "hi", "new": True}) == (["chat", "say"], ["--new"], ["hi"])
     assert actions.OPS["chat.make_ticket"]({"id": "m_abcdefghij"}) == (

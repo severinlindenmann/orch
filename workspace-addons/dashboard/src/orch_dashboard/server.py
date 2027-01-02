@@ -2540,7 +2540,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|ticketsetup|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatresult|chatcards|chatacts|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|settings-reach|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|ticketsetup|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatresult|chatcards|chatacts|chatwords|chatsaid|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|settings-reach|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -4041,14 +4041,26 @@ def act_reply(body: dict, extra) -> dict:
         ):
             # a sign-in card (ORCH-865): its sign-in started in the plain terminal; the page opens that session
             reply["run_result"].update(in_terminal=True, terminal=term)
+    if body.get("op") == "chat.say" and isinstance(extra, dict) and extra.get("talk") is True:
+        reply["talk_result"] = {
+            "id": str(extra.get("id") or "")[:64]
+        }  # ORCH-7040: Start the work again names it
     if (
-        body.get("op") == "chat.say"
+        body.get("op") in ("chat.say", "chat.start")
         and isinstance(extra, dict)
         and isinstance(extra.get("send"), dict)
         and isinstance((body.get("args") or {}).get("ticket"), str)
     ):  # a ticket chat (Chats page): what was done with the words for its helper, as run.send says it
+        started = extra.get("again")
+        if isinstance(started, dict) and isinstance(started.get("id"), str):  # ORCH-7040: Undo names it
+            reply["again_result"] = {"id": started["id"][:64], "from": str(started.get("from") or "")[:20]}
         extra = {**extra["send"]}
         body = {**body, "op": "run.send"}
+    if body.get("op") == "chat.unstart" and isinstance(extra, dict):
+        reply["unstart_result"] = {
+            "status": str(extra.get("status") or "")[:20],
+            "read": extra.get("read") is True,
+        }
     if body.get("op") == "run.send" and isinstance(extra, dict):
         # what orch did with the person's message: delivered to the agent now, or queued for it (an id). The
         # embedded Factory page says "Sent" only on one of these, never on a bare 200.

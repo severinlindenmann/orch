@@ -56,7 +56,9 @@ Every command also takes `--json` and `--by`. **You** means a person only. **Hel
 | Command | What it does | Who | Chat helper |
 |---|---|---|---|
 | `orch chat say [text] [--new] [--chat ID] [--file NAME]... [--mention KIND:ID]... [--on KIND:ID] [--anyway] [--model M] [--fresh CHAT] [--id ID]` | write in Chat. `--file` names a file already attached to the Chat ticket. `--on` sets what a chat works on. `--fresh` (with `--new`) starts from another chat | You | no |
-| `orch chat say <text> --ticket T [--name NAME]` | write in a ticket's chat; its helper is told | You | no |
+| `orch chat say <text> --ticket T [--name NAME] [--work\|--talk]` | write in a ticket's chat; its helper is told. `--work`: a ticket in Review, Done or Won't do starts again with it (a closed one on a new branch). `--talk`: it stays as it is, nobody is told | You | no |
+| `orch chat start T <message>` | start a finished ticket again with a message that stands in its chat | You | no |
+| `orch chat unstart T <message>` | undo that start: the helper stops and the ticket is where it was. Refused once the helper finished a step, asked or linked something | You | no |
 | `orch chat reply <text> [--reply-to ID] [--ref KIND:VALUE]... [--summary LINE] [--follow Q]...` | the helper answers. `--ref` adds a card (`ticket:`, `reference:`, `file:`, `proposal:`, `connection:`); `--follow` adds up to 3 follow-up questions | Helper | yes |
 | `orch chat reply ... --ref proposal:<title> [--about TEXT] [--done-when TEXT] [--step TEXT]...` | fill in the Make ticket card (up to 8 steps) | Helper | yes |
 | `orch chat reply --said [--reply-to ID] ...` | save the words the Chat helper just wrote as its message, which the person read line by line on the Chat page (ORCH-7021); a plain answer with no reply is saved when the turn ends | Helper | no |
