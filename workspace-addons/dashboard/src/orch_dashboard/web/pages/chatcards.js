@@ -7,7 +7,7 @@
 //     out-of-date one is refused
 //   - the newest card stands open, older ones are a line with their question that opens in place
 //   - an answered card is one line with Change (you decided) or Open again (you looked)
-//   - what only you can press (a command, a merge, putting something live) is never a card here: it stays above the box
+//   - what only you can press, and where a helper is stuck, is drawn and pressed by pages/chatacts.js (ORCH-7039)
 const CHAT_DECIDE = {question:'Question', choice:'Choice', ideas:'Ideas', before_after:'Before and after', changed_words:'Changed words'};
 const CHAT_LOOK = {pictures:'Pictures', document:'Document', numbers:'Numbers'};
 const CHAT_CARD_KINDS = {...CHAT_DECIDE, ...CHAT_LOOK};
@@ -81,7 +81,7 @@ const chatCardNth = id => Number(/:q(\d+)$/.exec(String(id))?.[1] || 0);  // ask
 // (also while the newest is being answered: the next one opens only when that answer is in, never under the Undo)
 // Which cards stand open: the newest that is not put off, and the ones the person opened. cards: [{id, digest, at}]
 function chatCardStates(cards, later, shown) {
-  const newest = cards.filter(c => later.get(c.id) !== c.digest).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || chatCardNth(b.id) - chatCardNth(a.id))[0];
+  const newest = cards.filter(c => later.get(c.id) !== c.digest && !(c.it?.raw?.done && !shown.has(c.id))).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || chatCardNth(b.id) - chatCardNth(a.id))[0];
   return new Map(cards.map(c => [c.id, later.get(c.id) === c.digest ? 'later' : c === newest || shown.has(c.id) ? '' : 'line']));
 }
 // {1: 'Keep', 3: 'No'} as the answer's note: Keep / Later / No by number, or each line's own word.
@@ -112,7 +112,7 @@ function chatCardsHere(box, id) {
   return true;
 }
 function chatCardItems(id) {
-  const raws = array(state?.review?.cards).filter(c => c?.ticket === id && chatCardOk(c)), api = reviewApi();
+  const acts = typeof chatActKind === 'function', raws = [...array(state?.review?.cards).filter(c => c?.ticket === id && (chatCardOk(c) || (acts && chatActKind(c)))), ...(acts ? chatActStuck(id) : [])], api = reviewApi();
   return window.UI.review.joinItems(raws.map(c => window.UI.review.mapCard(c, api, now()))).map(it => ({it, id:it.id, digest:it.digest, at:it.raw.since}));
 }
 const chatCardParts = it => it.joint || [it];
@@ -126,15 +126,20 @@ function chatCardsIn(rows, box, id) {
   const cards = chatCardItems(id), states = chatCardStates(cards, chatCardLater, chatCardShown);
   const answered = new Map(reviewAnswered().filter(e => e?.ticket === id).map(e => [e.key, e]));
   let out = rows.map(r => {
-    const e = r.q && (r.w === 'd' || r.w === 'y') ? answered.get(r.q) : null, raw = chatCardAgain(e);
+    const e = r.q && (r.w === 'd' || r.w === 'y') ? answered.get(r.q) : null, done = typeof chatActAgain === 'function' ? chatActAgain(e) : null, raw = done ? done.raw : chatCardAgain(e);
     // a long answer in your own words stays your message, whole (ORCH-4701); how ideas were sorted is one line
     if (!raw || (r.w === 'y' && e.decision?.action === 'send_back')) return r;
     const saving = chatCardSaving.get(raw.id);
-    return chatCardRow(r.at, window.UI.review.mapCard(raw, reviewApi(), now()), saving ? 'saving' : chatCardBack.has(raw.id) ? '' : 'done', saving || chatCardSaid(r, e), true);
+    return {...chatCardRow(r.at, window.UI.review.mapCard(raw, reviewApi(), now()), saving ? 'saving' : chatCardBack.has(raw.id) ? '' : 'done', saving || (e?.decision?.ran?.undone ? 'You ran it, then took it back' : chatCardSaid(r, e)), true), undo:done?.undo || ''};
   });
   cards.sort((a, b) => chatCardNth(a.id) - chatCardNth(b.id));
-  for (const c of cards) out = chatResultPlace(out, chatCardRow(c.at, c.it, chatCardSaving.has(c.id) ? 'saving' : states.get(c.id), chatCardSaving.get(c.id) || '', false));
-  const open = out.filter(r => r.w === 'k' && !r.again && r.phase !== 'saving' && r.phase !== 'later').pop();
+  for (const c of cards) {
+    // a way on was taken already (Remind, Start fresh): one line says so, the card comes back with Another way
+    const took = c.it.raw.done && !chatCardShown.has(c.id) ? c.it.raw.done : null;
+    const row = chatCardRow(c.at, c.it, chatCardSaving.has(c.id) ? 'saving' : took ? 'done' : states.get(c.id), chatCardSaving.get(c.id) || (took ? took.word + ' ' + time(new Date(took.at).toISOString()) : ''), false);
+    out = c.it.raw.key === 'stuck' ? [...out, row] : chatResultPlace(out, row);  // stuck is how it stands now: always last
+  }
+  const open = out.filter(r => r.w === 'k' && !r.again && !['saving', 'later', 'done'].includes(r.phase)).pop();
   if (open && out.slice(out.indexOf(open) + 1).some(r => r.w !== 'k')) chatCardTail.set(id, open.it.id); else chatCardTail.delete(id);
   return out;
 }
@@ -145,10 +150,11 @@ function chatCardSaid(r, e) {
 }
 function chatCardRow(at, it, phase, said, again) {
   const sort = chatCardSort.get(it.id);
-  return {w:'k', at, text:it.title, it, phase, said, again, sig:[it.id, it.digest, phase, said, again ? 1 : 0, it.holds, sort ? JSON.stringify(sort) : ''].join('\u0003')};
+  return {w:'k', at, text:it.title, it, phase, said, again, sig:[it.id, it.digest, phase, said, again ? 1 : 0, it.holds, sort ? JSON.stringify(sort) : '', typeof chatActSig === 'function' && chatActKind(it.raw) ? chatActSig(it) : ''].join('\u0003')};
 }
 const chatCardSlot = it => { const m = /^core:q:([^:]+):(q\d+)$/.exec(String(chatCardParts(it)[0].id)); return m ? m[1] + '/' + m[2] : it.id; };
 function chatCardNode(r, tid) {
+  if (typeof chatActNode === 'function' && chatActKind(r.it.raw)) return chatActNode(r, tid);
   const it = r.it, id = it.id, view = chatCardView(it, r.at ? time(r.at) : ''), look = view.family === 'look', slot = chatCardSlot(it);
   // the newest open card keeps the names its controls always had (live-layer.js liveAskItem)
   const first = !r.phase && !r.again && !chatCardShown.has(id);
@@ -177,7 +183,9 @@ function chatCardNode(r, tid) {
 }
 // The chats of this ticket again; the keyboard goes to the control with this name, or stays in the chat.
 function chatCardRefill(tid, key = '') {
-  const from = document.activeElement?.closest?.('[data-live-chat]');
+  const from = document.activeElement?.closest?.('[data-live-chat]'), sel = document.getSelection?.();
+  // a double click on a button selects words, and the chat is not drawn again over a selection: this press must show
+  if (sel && !sel.isCollapsed && sel.anchorNode?.parentElement?.closest('.asked-card')) sel.removeAllRanges();
   if (typeof liveLayerFill === 'function') liveLayerFill(); else oneChatRefill(tid);
   if (!from?.isConnected || (from.contains(document.activeElement) && document.activeElement !== from)) return;
   ([...from.querySelectorAll('[data-key]')].find(n => n.dataset.key === key && !n.disabled) || from).focus({preventScroll:true});
@@ -207,7 +215,7 @@ async function chatCardSend(tid, it, answer, said) {
     bad = bad || r;
     if (!change) { if (r.error?.code === 'decided') api.settled(p); else api.release(p); }
   }
-  if (!bad) { chatCardBack.delete(it.id); chatCardSort.delete(it.id); chatCardShown.delete(it.id); }
+  if (!bad) { chatCardBack.delete(it.id); chatCardSort.delete(it.id); chatCardShown.delete(it.id); if (typeof chatActTicks === 'object') chatActTicks.delete(it.id); }
   await Promise.resolve(refresh()).catch(() => {});  // the line stays until the page knows the answer: never a second one
   back();
   if (bad) window.orch?.toast?.(clean(bad.error?.message || 'Not saved. Try again.'), 'error');
@@ -231,5 +239,5 @@ function chatCardPointer(tid) {
     const log = b.closest('[data-one-chat], .live-pane')?.querySelector('[data-live-chat]'), card = log && [...log.querySelectorAll('.asked-card')].find(n => n.dataset.key === 'asked-card-card-' + id);
     card?.scrollIntoView({block:'center'}); card?.focus({preventScroll:true});
   });
-  return h('div', {className:'chat-result-acts', 'data-key':'asked-card-pointer'}, h('span', {}, 'A question waits further up.'), b);
+  return h('div', {className:'chat-result-acts', 'data-key':'asked-card-pointer'}, h('span', {}, 'Something waits for you further up.'), b);
 }

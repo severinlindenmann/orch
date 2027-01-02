@@ -242,6 +242,17 @@ def _card_run(a):
     return ["review", "run", _tid(a.get("ticket")), key], flags, []
 
 
+def _card_undo(a):
+    """Undo of a setting a run card's click changed (ORCH-7039): `orch review run <ticket> <q> --digest D --undo`. A
+    person-grant op, as the click that ran it."""
+    _only(a, ("ticket", "key", "digest"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    return ["review", "run", _tid(a.get("ticket")), key], ["--digest", _question_digest(a), "--via", "dashboard",
+                                                           "--undo"], []  # fmt: skip
+
+
 def _card_term(a):
     """Run in terminal on a card with a command orch did not check (ORCH-3600, draft A): `orch review run <ticket>
     <q> --digest D --terminal --via dashboard`. The core opens a terminal of the card's own (ORCH-7015), the command
@@ -3176,6 +3187,7 @@ OPS = {
     "review.answer": _review_answer,
     "card.run": _card_run,
     "card.term": _card_term,
+    "card.undo": _card_undo,
     "card.said": _card_said,
     "card.stop": _card_stop,
     "ticket.new": _ticket_new,
@@ -4633,6 +4645,7 @@ PERSON_GRANT_OPS = frozenset(
         "logins.code",
         "logins.replace",
         "card.run",
+        "card.undo",  # ORCH-7039: taking back what a card's click changed is the person's click too
         "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
         "card.said",  # ORCH-7015: how its command went, and Stop
         "card.stop",

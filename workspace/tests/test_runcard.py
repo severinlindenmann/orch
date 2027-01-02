@@ -1298,3 +1298,115 @@ def test_card_environment_really_reaches_systemctl(tmp_path):
         env=runcard._env(tmp_path), capture_output=True, text=True, timeout=30,
     )  # fmt: skip
     assert cp.returncode == 0, cp.stderr
+
+
+# ------------------------------------------------------------------ Undo of a setting (ORCH-7039)
+
+
+def _undo(run, root, tid, qid, *extra, by=ME):
+    d = _digest(root, tid, qid)
+    return run("review", "run", tid, qid, "--digest", d, "--undo", *extra, "--json", "--by", by)
+
+
+def test_undo_puts_the_setting_back_once_and_the_helper_reads_it(tk, run, person_grant):
+    root, tid = tk
+    q = _card(run, tid, "orch config set workflow.reviewer_look on")
+    assert runcard.undo_words(root, _q(root, tid, q["id"])) is None, "nothing ran yet"
+    row = next(r for r in review.stack(Path(root)) if r["key"] == q["id"])
+    assert row["run_undo"], "the card says what Undo will do before the click"
+    person_grant(root)
+    assert _run_card(run, root, tid, q["id"])[0] == 0
+    done = json.loads(run("review", "list", "--answered", "--json")[1])[0]
+    assert done["undo"] == row["run_undo"]
+    code, out, err = _undo(run, root, tid, q["id"])  # no grant: a helper cannot
+    assert code == 2 and runcard._current(Path(root), "workflow.reviewer_look") == "on", out + err
+    person_grant(root)
+    code, out, err = _undo(run, root, tid, q["id"])
+    assert code == 0, out + err
+    assert runcard._current(Path(root), "workflow.reviewer_look") == "off"
+    stored = _q(root, tid, q["id"])
+    assert "then taken back" in tickets.answer_words(stored)
+    assert "took it back" in review.applies_now_block(tickets.load(root, tid))
+    assert "undo" not in json.loads(run("review", "list", "--answered", "--json")[1])[0]
+    person_grant(root)
+    code, out, err = _undo(run, root, tid, q["id"])
+    assert code == 2 and "taken back already" in out + err
+
+
+def test_undo_is_refused_when_the_setting_changed_since(tk, run, person_grant):
+    root, tid = tk
+    q = _card(run, tid, "orch config set workflow.reviewer_look on")
+    person_grant(root)
+    assert _run_card(run, root, tid, q["id"])[0] == 0
+    run("config", "set", "workflow.reviewer_look", "off", "--by", ME)
+    person_grant(root)
+    code, out, err = _undo(run, root, tid, q["id"])
+    assert code == 2 and "changed again since" in out + err
+
+
+@POSIX
+def test_a_command_that_is_no_setting_has_no_undo(tk, run, person_grant):
+    root, tid = tk
+    q = _card(run, tid, "echo hi")
+    person_grant(root)
+    assert _run_card(run, root, tid, q["id"], "--confirmed")[0] == 0
+    assert runcard.undo_words(root, _q(root, tid, q["id"])) is None
+    person_grant(root)
+    assert _undo(run, root, tid, q["id"])[0] == 2
+
+
+# ------------------------------------------------------------------ words never press a real act (ORCH-7039)
+
+
+def _link(run, tid):
+    card = ("--link", "The trip page", "--open", "https://example.com/trip", "--then", "I publish it")
+    code, out, err = run("ask", tid, "Put the trip page online?", *card, "--json", "--by", "agent:x")
+    assert code == 0, out + err
+    return json.loads(out)["id"]
+
+
+@pytest.mark.parametrize("words", ["yes", "Put it live", "Looks good", "ok, publish it"])
+def test_typed_words_never_put_a_link_live(tk, run, words):
+    root, tid = tk
+    qid = _link(run, tid)
+    code, out, err = run("answer", tid, qid, words, "--by", ME)
+    assert code == 2 and "buttons on its card" in out + err, out + err
+    assert _q(root, tid, qid)["answer"] is None
+    code, out, err = run("review", "answer", tid, qid, "--verdict", "talk", "--note",
+                         json.dumps({"text": words}), "--by", ME)  # fmt: skip
+    assert _q(root, tid, qid)["decision"]["action"] == "send_back", "words on the card ask for a change"
+
+
+def test_a_second_yes_is_refused(tk, run):
+    root, tid = tk
+    qid = _link(run, tid)
+    d = _digest(root, tid, qid)
+    assert run("review", "answer", tid, qid, "--verdict", "ok", "--digest", d, "--by", ME)[0] == 0
+    code, out, err = run("review", "answer", tid, qid, "--verdict", "ok", "--digest", d, "--by", ME)
+    assert code == 2 and "already" in out + err
+
+
+# ------------------------------------------------------------------ Try it yourself (ORCH-7039)
+
+
+def test_steps_to_try_by_hand_are_their_own_card(tk, run, person_grant):
+    root, tid = tk
+    code, out, err = run("ask", tid, "Please try the card reader once.", "--try", "Switch it on", "--try",
+                         "Hold a card to it", "--json", "--by", "agent:x")  # fmt: skip
+    assert code == 0, out + err
+    qid = json.loads(out)["id"]
+    row = next(r for r in review.stack(Path(root)) if r["key"] == qid)
+    assert row["card_kind"]["kind"] == "try_yourself" and row["card"]["ok_label"] == "It works"
+    assert row["card"]["preview"]["steps"] == ["Switch it on", "Hold a card to it"]
+    person_grant(root)
+    assert run("review", "answer", tid, qid, "--verdict", "no", "--by", ME)[0] == 0
+    assert _q(root, tid, qid)["answer"] == "It does not work"
+    assert "It does not work." in review.applies_now_block(tickets.load(root, tid))
+
+
+@pytest.mark.parametrize(
+    "extra", [("--option", "A"), ("--try", " "), sum((("--try", "x"),) * 6, ()), ("--ok", "Fine")]
+)
+def test_steps_to_try_take_no_other_answers(tk, run, extra):
+    _root, tid = tk
+    assert run("ask", tid, "Try it?", "--try", "One", *extra, "--by", "agent:x")[0] == 2

@@ -638,6 +638,7 @@
   //   UI.service(row, o)                 -> a background service that stopped, with Start again
   //   UI.chatResult(o)                   -> the review card inside the chat: picture, what you got, Later and Done (ORCH-7008)
   //   UI.chatCard(o)                     -> the same for everything you decide on or look at (ORCH-7038)
+  //   UI.chatAct(o)                      -> what only you can do, and where a helper is stuck, in the chat (ORCH-7039)
   const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
     handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull', unqueued: 'pull'};
   const STATUS_WORD = {todo: 'To do', doing: 'Doing', waiting: 'Waiting', review: 'Review', done: 'Review', closed: 'Done', blocked: 'Blocked'};
@@ -961,7 +962,7 @@
     o = o || {};
     const key = o.keyOf || (k => 'asked-card-' + k + (o.id ? '-' + o.id : ''));
     const box = el('section', 'chat-result asked-card'); box.dataset.key = key('card'); box.dataset.kind = o.kind || 'question';
-    box.dataset.family = o.family === 'look' ? 'look' : 'decide'; box.setAttribute('aria-label', (o.label || 'Question') + ': ' + (o.title || ''));
+    box.dataset.family = ['look', 'only', 'needs'].includes(o.family) ? o.family : 'decide'; box.setAttribute('aria-label', (o.label || 'Question') + ': ' + (o.title || ''));
     const act = (label, cls, name, fn) => { const b = button(label, cls, fn); b.dataset.key = key(name); return b; };
     const stay = (list, b) => { const on = document.activeElement === b; b.remove(); if (on) { list.tabIndex = -1; list.focus(); } };  // the keyboard stays where the rest came
     const more = n => el('p', 'meta', n + ' more'), fill = on => (!on ? 'outline' : o.quiet ? 'outline suggested' : 'primary') + ' sm';
@@ -1104,11 +1105,97 @@
     return box;
   }
 
+  // ORCH-7039 (draft H of ORCH-7008): the cards beside deciding and looking, inside a ticket's chat.
+  // o: {id, kind: live | run | try | hands | blocked, family: only (its own surface, a lock) | needs (no card around it: the
+  //   helper talks), label, holds, when, title, text, state and did as UI.chatCard, busy (what happens now: every button is
+  //   off), error, output (what a failed command printed), open (link to the whole card), onShow, onLater,
+  //   facts [{name, text, command}], status {tone, text}, notes [str], rows [str] with rowsName, links [{label, url}], then}
+  //   the act: act {label, icon, say}, onArm; armed: the one plain step shows above that button, o.step with Not yet (onDisarm) and
+  //   o.now (onNow). On a folded line (state done) the same act is Undo. noWord, onNo: the other answer, quiet.
+  //   ways [{label, suggested, onClick}] and onSay(button) (write what to try). steps [str] with ticked (Set), onTick(i, on), okWord,
+  //   onOk; asking: what went wrong, in words (draft, onDraft, onWrite). node: a part the page made (a command with its terminal).
+  function chatAct(o) {
+    o = o || {};
+    const key = k => 'asked-card-' + k + (o.id ? '-' + o.id : ''), only = o.family === 'only', busy = !!o.busy;
+    const act = (label, cls, name, fn) => { const b = button(label, cls, fn); b.dataset.key = key(name); if (busy) b.disabled = true; return b; };
+    const step = () => {
+      const s = el('div', 'asked-card-step'), p = el('p', '', o.step || ''), g = el('span', 'asked-card-step-acts'), now = act(o.now || 'Yes', 'outline sm', 'now', o.onNow);
+      p.setAttribute('role', 'status'); if (o.act.icon) now.prepend(ic(o.act.icon, 16));
+      g.append(act('Not yet', 'outline sm', 'not-yet', o.onDisarm), now); s.append(p, g); return s;
+    };
+    const waits = () => { const p = el('p', 'asked-card-busy'); p.setAttribute('role', 'status'); p.append(el('span', 'spinner'), el('span', '', o.busy)); return p; };
+    const wrong = () => { const p = el('p', 'asked-card-error', o.error); p.setAttribute('role', 'alert'); return p; };
+    if (o.state) {
+      const line = UI.chatCard(o);
+      if (o.state === 'done' && o.act) {
+        const b = act(o.act.label, 'ghost sm', 'act', o.onArm); b.setAttribute('aria-label', o.act.say || o.act.label); if (o.armed) b.disabled = true;
+        line.children[0].append(b);
+        if (busy) line.append(waits()); else if (o.armed) line.prepend(step());
+        if (o.error && !busy) line.append(wrong());
+      }
+      return line;
+    }
+    const box = el('section', 'chat-result asked-card'); box.dataset.key = key('card'); box.dataset.kind = o.kind || 'live'; box.dataset.family = only ? 'only' : 'needs';
+    box.setAttribute('aria-label', (o.label || '') + ': ' + (o.title || '')); if (busy) box.setAttribute('aria-busy', 'true');
+    const top = el('p', 'asked-card-top meta');
+    if (only) { const l = el('span', 'asked-card-lock'); l.append(ic('lock', 12)); top.append(l); } else top.append(el('span', 'asked-card-dot'));
+    top.append(el('strong', '', o.label || ''), document.createTextNode([o.holds, o.when].filter(Boolean).map(x => ' \u00b7 ' + x).join('')));
+    box.append(top, el('strong', 'chat-result-title', o.title || ''));
+    if (o.text) box.append(el('p', 'chat-result-text', o.text));
+    if (o.status && o.status.text) { const p = el('p', 'asked-card-status'); p.dataset.tone = o.status.tone || ''; p.append(ic(o.status.tone === 'done' ? 'check' : o.status.tone === 'failed' ? 'alert' : 'clock', 16), el('span', '', o.status.text)); box.append(p); }
+    (o.notes || []).filter(Boolean).forEach(x => box.append(el('p', 'meta', x)));
+    const rows = (o.rows || []).filter(Boolean);
+    if (rows.length) {
+      const ul = el('ul', 'asked-card-rows'); if (o.rowsName) box.append(el('p', 'meta', o.rowsName));
+      rows.slice(0, ROWS_SHOWN).forEach(x => ul.append(el('li', '', x))); box.append(ul);
+      if (rows.length > ROWS_SHOWN) { const b = act('Show all ' + rows.length, 'ghost sm', 'rows', () => { rows.slice(ROWS_SHOWN).forEach(x => ul.append(el('li', '', x))); b.remove(); ul.tabIndex = -1; ul.focus(); }); b.classList.add('asked-card-more'); box.append(b); }
+    }
+    const facts = (o.facts || []).filter(f => f && (f.text || f.command));
+    if (facts.length) { const dl = el('dl', 'asked-card-kv'); facts.forEach(f => { const d = el('div'), dd = el('dd'); if (f.text) dd.append(el('span', '', f.text)); if (f.command) dd.append(el('code', 'run-code', f.command)); d.append(el('dt', 'meta', f.name), dd); dl.append(d); }); box.append(dl); }
+    const steps = (o.steps || []).filter(Boolean);
+    if (steps.length) {
+      const ol = el('ol', 'asked-card-ticks');
+      steps.forEach((x, i) => { const li = el('li'), l = el('label', 'asked-card-tick'), c = el('input'); c.type = 'checkbox'; c.checked = !!(o.ticked && o.ticked.has(i)); c.dataset.key = key('tick-' + i); if (busy) c.disabled = true;
+        c.addEventListener('change', () => o.onTick && o.onTick(i, c.checked)); l.append(c, el('span', '', x)); li.append(l); ol.append(li); });
+      box.append(ol);
+    }
+    if (o.node) box.append(o.node);
+    if (o.then) box.append(el('p', 'meta chat-result-then', o.then));
+    if (o.error && !busy) box.append(wrong());
+    if (o.output && !busy) box.append(el('pre', 'code-block asked-card-out', o.output));
+
+    const acts = el('div', 'chat-result-acts'), quiet = el('div', 'chat-result-acts asked-card-quiet');
+    if (busy) box.append(waits());
+    if (o.act) {
+      if (o.armed && !busy) box.append(step());
+      const b = act(o.act.label, 'outline sm', 'act', o.onArm); if (o.act.icon) b.prepend(ic(o.act.icon, 16)); if (o.armed) b.disabled = true;
+      acts.append(b); if (o.onLater) acts.append(act('Later', 'outline sm', 'later', o.onLater));
+      if (o.onNo) quiet.append(act(o.noWord || 'Don\u2019t do it', 'ghost sm', 'no', o.onNo));
+    } else {
+      (o.ways || []).forEach((w, i) => { const b = act(w.label, 'outline sm' + (w.suggested ? ' suggested' : ''), 'way-' + i, w.onClick); if (w.suggested) b.append(el('span', 'asked-card-sug', 'suggested')); acts.append(b); });
+      if (o.onOk) acts.append(act(o.okWord || 'It works', 'outline sm', 'ok', o.onOk));
+      if (o.onNo) { const b = act(o.noWord || 'It does not work', 'outline sm', 'no', o.onNo); b.setAttribute('aria-expanded', String(!!o.asking)); acts.append(b); }
+      if (o.onSay) { const b = act('Say what to try', 'ghost sm', 'say', () => o.onSay(b)); acts.append(b); }
+      if (o.onLater) quiet.append(act('Later', 'ghost sm', 'later', o.onLater));
+    }
+    if (acts.children.length) box.append(acts);
+    if (o.asking && o.onWrite) {
+      const line = el('div', 'live-ask-line'), input = el('input', 'input'); input.type = 'text'; input.value = o.draft || ''; input.placeholder = 'What went wrong?'; input.setAttribute('aria-label', 'What went wrong'); input.dataset.key = key('text');
+      input.addEventListener('input', () => o.onDraft && o.onDraft(input.value)); input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) o.onWrite(input.value); });
+      line.append(input, act('Send', 'outline sm', 'send', () => o.onWrite(input.value))); box.append(line);
+    }
+    if (o.onBack) quiet.append(act('Keep my answer', 'ghost sm', 'back', o.onBack));
+    (o.links || []).forEach((l, i) => { const a = appLink(l.label, l.url, 'ghost sm'); if (a) { a.dataset.key = key('link-' + i); if (/^https?:/.test(l.url)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } quiet.append(a); } });
+    const link = appLink('Open in Review', o.open, 'ghost sm'); if (link) { link.dataset.key = key('open'); quiet.append(link); }
+    if (quiet.children.length) box.append(quiet);
+    return box;
+  }
+
   result.TYPES = TYPES; result.kindOf = kindOf; result.LIMIT = LIMIT; result.parseRows = parseRows;
   result.gist = gist; result.safeHref = safeHref;
   UI.result = result; UI.resultOverlay = resultOverlay;
   UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
   UI.noteWords = noteWords; UI.saidNo = saidNo; UI.plan = plan; UI.prCard = prCard; UI.ticketChip = ticketChip;
   UI.ticketChange = ticketChange; UI.handover = handover; UI.secondOpinion = secondOpinion; UI.compare = compare; UI.forYou = forYou;
-  UI.service = service; UI.chatResult = chatResult; UI.chatCard = chatCard;
+  UI.service = service; UI.chatResult = chatResult; UI.chatCard = chatCard; UI.chatAct = chatAct;
 })();

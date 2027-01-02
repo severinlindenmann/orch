@@ -876,7 +876,9 @@ def summary(decision: dict, card: dict | None = None) -> str:
         line = f"{word}: {tail}" if tail else word
     elif act == "dont":
         # a run card's other answer in its own words ("Leave it off for now"), never "None of these"
-        line = (card.get("no_label") if card.get("kind") == "run" else None) or "Don't do"
+        line = (card.get("no_label") if card.get("kind") == "run" else None) or (
+            cardkinds.TRY_NO if cardkinds.is_try(card) else "Don't do"
+        )
     elif act == "none_of_these":
         line = "None of these"
     else:
@@ -2370,8 +2372,8 @@ def _decide_check(
 
 
 def can_change(q: dict) -> bool:
-    """A plain question's answer that `change` takes again with one click (ORCH-7038): not one replaced already,
-    nor one that acted or went elsewhere (a command, a merge, a link, an add-on's or another workspace's)."""
+    """A plain question's answer that `change` takes again with one click (ORCH-7038): not one replaced
+    already, nor one that acted or went elsewhere (a command, merge, link, add-on or other workspace)."""
     kind = (q.get("card") or {}).get("kind") if isinstance(q.get("card"), dict) else None
     return (
         q.get("answer") is not None
@@ -2546,6 +2548,10 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
     rows = t.get("run_attempts") if isinstance(t.get("run_attempts"), dict) else {}
     last = rows.get(q["id"]) if isinstance(rows.get(q["id"]), dict) else None
     out: dict = {"phone_run": runcard.phone_ok(q)}
+    if words := runcard.undo_words(
+        root, q, ran_only=False
+    ):  # ORCH-7039: what Undo will do, said before the click
+        out["run_undo"] = words
     if (card.get("run") or {}).get("class") in ("login", "copy"):  # copy: Run in terminal (ORCH-3600)
         out["run_terminal"] = runcard.terminal_ok(root, q)
         out["run_here"] = runcard.run_here(root, q)  # ORCH-7015: Run in terminal has a terminal of its own
@@ -2854,6 +2860,8 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "send_back": f"{card.get('no_label') or 'Sent back for changes'}.",
             "dont": f"{card.get('no_label')}."
             if card.get("kind") == "run" and card.get("no_label")
+            else f"{cardkinds.TRY_NO}."
+            if cardkinds.is_try(card)
             else "Do not do this.",
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
@@ -2862,6 +2870,9 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             head, then = f"Answered in their own words ({cur['id']}: {cur.get('text', '')}).", None
         if d.get("action") == "send_back" and card.get("kind") == "check":
             then = "The helper makes a new version."  # not the card's "The ticket is done."
+        undone = (d.get("ran") or {}).get("undone")
+        if isinstance(undone, dict):  # ORCH-7039: the person took the command back
+            then = f"Then they took it back: {undone.get('words') or 'undone'}. Do not count on it."
         lines.append(
             f"{head}{' ' + then if then and d.get('action') not in ('dont', 'none_of_these') else ''}"
         )

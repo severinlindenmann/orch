@@ -2695,6 +2695,7 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
     for op, args in (("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}),
                      ("card.term", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64}),
+                     ("card.undo", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64}),
                      ("card.said", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "worked": True}),
                      ("card.stop", {"ticket": "t_abcdef", "key": "q1"}),
                      ("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}),

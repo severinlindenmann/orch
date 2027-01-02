@@ -877,6 +877,89 @@ def record_ran(root: Path, tid: str, qid: str, digest: str, attempt: dict, by: s
     _save_attempt(root, tid, qid, attempt, None)
 
 
+def _undo_of(root: Path | None, q, *, ran_only: bool = True) -> dict | None:
+    """The setting a card's click changes and the command that puts it back, or None when orch cannot take it
+    back: only a setting orch itself set from this card, once. {argv, op, words, was}. ran_only=False: before
+    the click, what its Undo would do."""
+    card = card_of(q)
+    spec = card.get("run") if card else None
+    d = q.get("decision") if card else None
+    ran = d.get("ran") if isinstance(d, dict) else None if ran_only else {}
+    if (
+        root is None
+        or not isinstance(spec, dict)
+        or spec.get("class") != "orch"
+        or (spec.get("op") or {}).get("verb") != "config.set"
+        or not spec.get("undo")
+        or not isinstance(ran, dict)
+        or ran.get("said")
+        or ran.get("undone")
+    ):
+        return None
+    with contextlib.suppress(Refused, ValueError):
+        back = parse(root, spec["undo"])
+        if (
+            back["class"] == "orch"
+            and back["op"]["verb"] == "config.set"
+            and back["op"]["key"] == spec["op"]["key"]
+        ):
+            return {
+                "argv": back["argv"],
+                "op": back["op"],
+                "words": back["changes"],
+                "was": spec["op"]["value"],
+            }
+    return None
+
+
+def undo_words(root: Path | None, q, *, ran_only: bool = True) -> str | None:
+    """What Undo on a run card does, in orch's words; None when there is no Undo (ORCH-7039)."""
+    back = _undo_of(root, q, ran_only=ran_only)
+    return back["words"] if back else None
+
+
+def undo_run(
+    root: Path, tid: str, qid: str, digest: str | None, *, by: str, person: bool, via: str = "cli"
+) -> dict:
+    """Take back the setting a card's Run it now changed (ORCH-7039): the person's own click, once, and only
+    while the setting still has the value that click gave it. Returns {ok, said | error}."""
+    from orch import tickets
+
+    tickets.load(root, tid)  # a plain ticket id before the lock file is named after it
+    with _Lock(root, tid, qid):
+        q = next((x for x in tickets.load(root, tid).get("questions") or [] if x.get("id") == qid), None)
+        if not person or not by.startswith("human:"):
+            _refuse(PERSON_REFUSAL)
+        if q is None or digest is None or tickets.question_digest(q) != digest:
+            _refuse(CHANGED)
+        if ((q.get("decision") or {}).get("ran") or {}).get("undone"):
+            _refuse("This was taken back already.")
+        back = _undo_of(root, q)
+        if back is None:
+            _refuse("This cannot be taken back here.")
+        if _current(root, back["op"]["key"]) != back["was"]:
+            _refuse("The setting was changed again since. Look at it in Settings.")
+        code, out, _ = _exec([*_orch_argv(), *back["argv"][1:], "--by", by], root.resolve(), TIMEOUT)
+        ok = code == 0 and _current(root, back["op"]["key"]) == back["op"]["value"]
+        at = datetime.now(UTC).isoformat(timespec="seconds")
+        _log(root, {"at": at, "by": by, "via": via, "ticket": tid, "question": qid, "undo": back["argv"],
+                    "exit": code, "ok": ok})  # fmt: skip
+        if not ok:
+            return {
+                "ok": False,
+                "error": "It was not taken back: " + (_tail(masked(root, out), 3) or "no answer") + ".",
+            }
+        said = f"Taken back: {back['words']}"
+
+        def op(t):
+            x = next(x for x in t["questions"] if x["id"] == qid)
+            x["decision"]["ran"]["undone"] = {"at": tickets.now(), "by": by, "words": back["words"]}
+            tickets.add_history(t, by, f"{said} ({qid})", via)
+
+        tickets.apply_op(root, tid, op, by=by)
+    return {"ok": True, "said": said}
+
+
 def _checked(
     root: Path,
     tid: str,

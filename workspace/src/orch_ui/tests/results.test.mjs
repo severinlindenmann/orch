@@ -375,3 +375,20 @@ test('ORCH-7038: a look ends with Later and its word; folded it is one line with
   assert.ok(asked({state: 'line', onShow() {}}).by('show') && asked({state: 'later', onShow() {}}).by('show'));
   const r = UI.chatResult({id: 'a', title: 'Trip', state: 'done', onAgain() {}}); assert.ok(keyed(r, 'again-a'));
 });
+const acts = o => { const c = UI.chatAct({id: 'q', title: 'Put it online?', label: 'Put it live', family: 'only', ...o}); return {c, by: k => c.all(n => n.dataset?.key === 'asked-card-' + k + '-q')[0], said: words(c)}; };
+test('ORCH-7039: a real act shows its step only after the first button; while it goes nothing can be pressed', () => {
+  const got = [], o = {act: {label: 'Put it live'}, step: 'This is the real step.', now: 'Put it live now', onArm: () => got.push('arm'), onDisarm: () => got.push('back'), onNow: () => got.push('now'), onNo() {}, onLater() {}};
+  const one = acts(o); assert.ok(!one.by('now')); one.by('act').click();
+  const two = acts({...o, armed: true}); assert.match(two.said, /real step/); assert.equal(two.by('act').disabled, true); two.by('not-yet').click(); two.by('now').click();
+  assert.deepEqual(got, ['arm', 'back', 'now']);
+  const busy = acts({...o, armed: true, busy: 'Putting it live'}); assert.ok(!busy.by('now')); assert.ok(['act', 'later', 'no'].every(k => busy.by(k).disabled));
+});
+test('ORCH-7039: Undo on an answered line has its own step; without an act there is none', () => {
+  const o = {state: 'done', did: 'You ran it', onArm() {}, onNow() {}, step: 'It goes off again.', now: 'Undo now'};
+  assert.ok(!acts(o).by('act')); assert.ok(acts({...o, act: {label: 'Undo'}}).by('act') && !acts({...o, act: {label: 'Undo'}}).by('now'));
+  assert.ok(acts({...o, act: {label: 'Undo'}, armed: true}).by('now'));
+});
+test('ORCH-7039: steps to try are ticked; what went wrong is written only after It does not work', () => {
+  const o = {family: 'needs', kind: 'try', steps: ['One', 'Two'], ticked: new Set([1]), onOk() {}, onNo() {}, onWrite() {}};
+  const t = acts(o); assert.equal(t.by('tick-1').checked, true); assert.equal(t.by('tick-0').checked, false); assert.ok(!t.by('text')); assert.ok(acts({...o, asking: true}).by('text'));
+});
