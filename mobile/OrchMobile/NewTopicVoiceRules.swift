@@ -45,12 +45,20 @@ struct NewTopicVoiceFlow: Equatable {
     /// Sending failed: back to where the person was.
     mutating func sendFailed() { if phase == .sending { phase = before } }
 
+    static let most = 19_000
     /// The transcript each recorded segment is sent with: the whole text goes with the first segment, the rest carry none
-    /// (a voice memo has one transcript, and the edit applies to the whole recording).
+    /// (a voice memo has one transcript, and the edit applies to the whole recording). Words over what one message holds
+    /// (20000 characters, message.schema.json) go on with the next segment (ORCH-7056).
     static func transcripts(text: String, segmentCount: Int, voiceOnly: Bool) -> [String] {
         guard segmentCount > 0 else { return [] }
         var out = [String](repeating: "", count: segmentCount)
-        if !voiceOnly { out[0] = text }
+        guard !voiceOnly else { return out }
+        var rest = Substring(text)
+        for i in out.indices where !rest.isEmpty {
+            if rest.unicodeScalars.count <= most { out[i] = String(rest); break }
+            let head = rest.unicodeScalars.prefix(most), at = Substring(head).lastIndex(where: \.isWhitespace) ?? head.endIndex
+            out[i] = String(rest[..<at]); rest = rest[at...].drop(while: \.isWhitespace)
+        }
         return out
     }
 
@@ -59,8 +67,8 @@ struct NewTopicVoiceFlow: Equatable {
         if isFirst { return .newTopic(workspace: workspace) }
         return ticket.map { .topic(workspace: workspace, ticket: $0) }
     }
-    /// The memos that join the topic after the first one, with no transcript (the text went with the first memo).
+    /// The memos that join the topic after the first one, each with the words `transcripts` gave it (mostly none).
     static func restDrafts(_ drafts: [DraftVoice]) -> [DraftVoice] {
-        drafts.dropFirst().map { var d = $0; d.transcript = ""; return d }
+        Array(drafts.dropFirst())
     }
 }

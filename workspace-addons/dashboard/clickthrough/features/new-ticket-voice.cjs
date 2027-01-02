@@ -19,7 +19,7 @@ module.exports = {
   name: 'New ticket: speak what needs doing',
   covers: ['ticket.new', 'page:new'],
   async run({ page, open, reload, act, must, text }) {
-    let relayOn = false;
+    let relayOn = false, broken = false;
     const heard = [];
     await page.route(/\/api\/state(\?.*)?$/, async route => {
       const res = await route.fetch(), st = await res.json();
@@ -31,6 +31,7 @@ module.exports = {
       const r = route.request(), kind = (r.headers()['content-type'] || '').split(';')[0];
       heard.push({ kind, size: (r.postDataBuffer() || Buffer.alloc(0)).length });
       if (!/^audio\/(webm|ogg|mp4|m4a|wav)$/.test(kind) || !heard[heard.length - 1].size) return route.fulfill({ status: 415, contentType: 'text/plain', body: 'no' });
+      if (broken) return route.fulfill({ status: 502, contentType: 'text/plain', body: 'Your words could not be written down right now; try again or type them.' });
       route.fulfill({ json: { text: 'list every job application with the day it was sent.' } });
     });
     const form = '.new-ticket-page', mic = `${form} [data-key="voice-field-mic"]`, strip = `${form} [data-key="voice-field-strip"]`;
@@ -64,12 +65,30 @@ module.exports = {
     must(/new-ticket|#new/.test(await page.evaluate(() => location.hash)), 'the page left #new by itself: nothing may be saved by itself');
     await shoot(page, 'new-ticket-voice-words');
 
+    // ORCH-7056: whoever reads the words knows that they were spoken
+    must((await box.inputValue()).endsWith('\n\n(Voice transcript: some words may be misheard.)'), 'the words do not say that they are a transcript');
+
+    // ORCH-7056: words that could not be written down are not lost: Try again sends the same recording once more
+    broken = true;
+    await page.click(mic);
+    await page.waitForFunction(s => /Listening \d:\d\d/.test(document.querySelector(s)?.textContent || ''), strip, { timeout: 10000 });
+    await page.waitForTimeout(1300);
+    await page.click(`${strip} [data-key="voice-field-stop"]`);
+    const again = `${form} [data-key="voice-field-again"]`;
+    await page.waitForSelector(again, { timeout: 10000 });
+    await shoot(page, 'new-ticket-voice-again');
+    broken = false;
+    await page.click(again);
+    await page.waitForFunction(() => (document.querySelector('.new-ticket-page .new-ticket-text')?.value.match(/list every job application/g) || []).length === 2, null, { timeout: 10000 });
+    must(heard.length === 3 && heard[1].size === heard[2].size, 'Try again did not send the same recording');
+    must((await box.inputValue()).split('(Voice transcript').length === 2, 'the transcript line stands there twice');
+
     // Cancel drops the recording: nothing is sent, the box keeps what it had
     await page.click(mic);
     await page.waitForFunction(s => /Listening/.test(document.querySelector(s)?.textContent || ''), strip, { timeout: 10000 });
     await page.click(`${strip} [data-key="voice-field-cancel"]`);
     await page.waitForSelector(mic, { timeout: 5000 });
-    must(heard.length === 1, 'Cancel still sent the sound');
+    must(heard.length === 3, 'Cancel still sent the sound');
 
     await act('ticket.new', () => page.getByRole('button', { name: 'Create ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });

@@ -75,6 +75,10 @@ final class NewTopicVoiceFlowTests: XCTestCase {
         XCTAssertEqual(NewTopicVoiceFlow.transcripts(text: "All", segmentCount: 3, voiceOnly: false), ["All", "", ""])
         XCTAssertEqual(NewTopicVoiceFlow.transcripts(text: "All", segmentCount: 2, voiceOnly: true), ["", ""])
         XCTAssertEqual(NewTopicVoiceFlow.transcripts(text: "x", segmentCount: 0, voiceOnly: false), [])
+        // ORCH-7056: words one message cannot hold go on with the next segment, none is lost
+        let long = (0..<5000).map { "word\($0)" }.joined(separator: " ")
+        let out = NewTopicVoiceFlow.transcripts(text: long, segmentCount: 4, voiceOnly: false)
+        XCTAssertEqual(out.filter { !$0.isEmpty }.joined(separator: " "), long); XCTAssertTrue(out.allSatisfy { $0.count <= 20000 })
     }
 }
 
@@ -85,11 +89,11 @@ final class NewTopicOneTopicTests: XCTestCase {
         XCTAssertNil(NewTopicVoiceFlow.target(workspace: "w", ticket: nil, isFirst: false))
         XCTAssertEqual(NewTopicVoiceFlow.target(workspace: "w", ticket: "T-1", isFirst: false), .topic(workspace: "w", ticket: "T-1"))
     }
-    func testRestDraftsSkipTheFirstAndCarryNoText() {
+    func testRestDraftsSkipTheFirstAndKeepTheirWords() {
         func d(_ n: String) -> DraftVoice { DraftVoice(url: URL(fileURLWithPath: "/\(n)"), duration: 2, transcript: "text \(n)", lang: "en", langSource: .detected) }
         let rest = NewTopicVoiceFlow.restDrafts([d("a"), d("b"), d("c")])
         XCTAssertEqual(rest.map(\.url.lastPathComponent), ["b", "c"])
-        XCTAssertTrue(rest.allSatisfy { $0.transcript.isEmpty })
+        XCTAssertEqual(rest.map(\.transcript), ["text b", "text c"])
         XCTAssertTrue(NewTopicVoiceFlow.restDrafts([d("a")]).isEmpty)
     }
 }

@@ -35,16 +35,19 @@ test('the words of all pieces, in order; a silent piece is no failure', async ()
   const r = await V.liveVoiceWrite(files(3), writer([reply(200, {text:'one'}), reply(422, 'No words'), reply(200, {text:'three'})]));
   assert.deepEqual(r, {text:'one three', fail:''});
 });
-test('a busy service gets more tries; a piece that never works is marked, the other words stay', async () => {
+test('a busy service gets more tries; one that never works fails the whole', async () => {
   const asked = [];
   let r = await V.liveVoiceWrite(files(2), writer([[reply(502, 'no'), new TypeError('offline'), reply(200, {text:'one'})], reply(200, {text:'two'})], asked));
   assert.deepEqual(r, {text:'one two', fail:''}); assert.deepEqual(asked, [0, 0, 0, 1]);
-  r = await V.liveVoiceWrite(files(2), writer([reply(502, 'no'), reply(200, {text:'two'})]));
-  assert.deepEqual(r, {text:'[part missing] two', fail:''});
-  r = await V.liveVoiceWrite(files(2), writer([reply(502, 'Not now.'), reply(502, 'Not now.')]));
-  assert.deepEqual(r, {text:'', fail:'Not now.'});
+  r = await V.liveVoiceWrite(files(2), writer([reply(502, 'Not now.'), reply(200, {text:'two'})]));
+  assert.deepEqual(r, {text:'', fail:'Not now.'}, 'the whole waits for Try again, no words go missing unseen');
 });
-test('a box with Try again: the pieces already written down are not sent again', async () => {
+test('a box that keeps its limit says when the words do not fit', () => {
+  assert.equal(V.liveVoiceOver('', 'y'.repeat(3000), 2000), true);
+  assert.equal(V.liveVoiceOver('', 'y'.repeat(3000), -1), false, 'a long text goes whole as a file');
+  assert.equal(V.liveVoiceOver('Hi.', 'there', 2000), false);
+});
+test('Try again: the pieces already written down are not sent again', async () => {
   const fs = files(2), done = new Map(), asked = [];
   let r = await V.liveVoiceWrite(fs, {...writer([reply(200, {text:'one'}), reply(409, 'Off.')], asked), done});
   assert.deepEqual(r, {text:'', fail:'Off.'}); assert.deepEqual(asked, [0, 1], 'a refusal is not tried again by itself');

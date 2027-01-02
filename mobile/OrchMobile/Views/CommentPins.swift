@@ -148,9 +148,9 @@ struct PinEditorSheet: View {
                 guard let segment = segments.first else { return }
                 var draft = await model.voiceDraft(for: segment)
                 // a call in between makes several takes: the words of all of them (ORCH-7056)
-                for more in segments.dropFirst() {
+                for more in segments.dropFirst() where !Task.isCancelled {
                     let words = await model.voiceDraft(for: more).transcript
-                    draft.transcript += " " + words
+                    draft.transcript = [draft.transcript, words].filter { !$0.isEmpty }.joined(separator: " ")
                 }
                 draft.transcript = String(draft.transcript.prefix(2000))   // what a comment holds (message.schema.json)
                 guard !Task.isCancelled, store.editing != nil else { return }

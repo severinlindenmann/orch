@@ -230,8 +230,8 @@ enum KeepAwake {
     static func release() { guard holders > 0 else { return }; holders -= 1; if holders == 0 { apply(false) } }
 }
 
-/// Records a voice memo: AAC m4a, metering levels for the waveform. One file is one message, up to `maxSegmentSeconds` (15 minutes: the
-/// words of a longer one may not fit in a message); then the file is closed and a new one starts without a gap, so `stop()` returns
+/// Records a voice memo: AAC m4a, metering levels for the waveform. One file is one message, up to `maxSegmentSeconds` (12 minutes: the
+/// words of a longer one may not fit in a message, 20000 characters); then the file is closed and a new one starts without a gap, so `stop()` returns
 /// several segments (each becomes its own message, in order). After `maxTotalSeconds` (30 minutes) it stops by itself and keeps the take.
 /// The relay writes down two minutes at a time: `VoiceTranscriber` cuts a longer file into pieces (ORCH-7056).
 /// A lock or interruption never loses the take (ORCH-1823): the phone stays awake while recording, the app keeps recording with the
@@ -240,7 +240,7 @@ enum KeepAwake {
 final class VoiceRecorder {
     enum Mode: Equatable { case live, scripted }
     static let barCount = 12
-    static let defaultMaxSegmentSeconds: TimeInterval = 900
+    static let defaultMaxSegmentSeconds: TimeInterval = 720
     static let defaultMaxTotalSeconds: TimeInterval = 1800
 
     private(set) var isRecording = false
@@ -404,6 +404,8 @@ struct VoiceTranscription: Equatable, Sendable {
     var usedOnDevice: Bool
     /// Nothing could be transcribed (the memo is still sent, with an empty transcript).
     var failed: Bool
+    /// Some pieces of a long memo could not be written down (marked in the text).
+    var missing = false
 }
 
 /// A long recording in pieces of under two minutes, what the relay writes down at a time (relay-api.md, `/v1/phone/transcribe`).
@@ -421,7 +423,8 @@ enum VoicePieces {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var out: [URL] = [], start: AVAudioFramePosition = 0
         while start < source.length {
-            let end = source.length - start > most ? try quietest(source, from: start + most - AVAudioFramePosition(quietWindow * rate), to: start + most) : source.length
+            var end = source.length
+            if end - start > most { end = try quietest(source, from: start + most - AVAudioFramePosition(quietWindow * rate), to: start + most) }
             let piece = dir.appendingPathComponent("piece-\(out.count).m4a")
             try copy(source, from: start, to: end, into: piece)
             out.append(piece); start = end
@@ -465,7 +468,8 @@ enum VoicePieces {
         let spoke = parts.first { !$0.failed && !$0.text.isEmpty } ?? parts.first { !$0.failed } ?? parts[0]
         let failed = parts.allSatisfy(\.failed)
         let text = failed ? "" : parts.map { $0.failed ? gap : $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
-        return VoiceTranscription(text: text, lang: spoke.lang, langSource: spoke.langSource, usedOnDevice: parts.contains(where: \.usedOnDevice), failed: failed)
+        return VoiceTranscription(text: text, lang: spoke.lang, langSource: spoke.langSource, usedOnDevice: parts.contains(where: \.usedOnDevice), failed: failed,
+                                  missing: parts.contains(where: \.failed))
     }
 }
 
@@ -493,7 +497,7 @@ struct VoiceTranscriber: Sendable {
         let pieces = (try? VoicePieces.split(file, into: dir)) ?? [file]
         guard pieces.count > 1 else { return await one(file, swissGerman: swissGerman, corrected: corrected) }
         var parts: [VoiceTranscription] = []
-        for piece in pieces {
+        for piece in pieces where !Task.isCancelled {
             var t = await one(piece, swissGerman: swissGerman, corrected: corrected)
             if t.failed {
                 try? await Task.sleep(for: retryPause)
@@ -501,6 +505,7 @@ struct VoiceTranscriber: Sendable {
             }
             parts.append(t)
         }
+        guard !parts.isEmpty else { return VoiceTranscription(text: "", lang: corrected ?? deviceLanguage, langSource: .detected, usedOnDevice: false, failed: true) }
         return VoicePieces.join(parts)
     }
 
