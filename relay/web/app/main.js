@@ -86,11 +86,11 @@
   function meterOn(r) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    try { r.audio = new AC(); r.meter = r.audio.createAnalyser(); r.meter.fftSize = 512; r.audio.createMediaStreamSource(r.stream).connect(r.meter); } catch (_) { r.meter = null; }
+    try { r.audio = new AC(); r.meter = r.audio.createAnalyser(); r.meter.fftSize = 16384; /* a third of a second: a pause, not the gap between two syllables */ r.audio.resume().catch(() => {}); r.audio.createMediaStreamSource(r.stream).connect(r.meter); } catch (_) { r.meter = null; }
   }
   const micOff = (r) => { clearTimeout(r.timer); r.stream.getTracks().forEach((t) => t.stop()); if (r.audio) { r.audio.close().catch(() => {}); r.audio = null; r.meter = null; } };
   function quiet(r) {
-    if (!r.meter) return false;
+    if (!r.meter || r.audio.state !== 'running') return false; // a meter that sleeps hears silence everywhere
     const s = new Uint8Array(r.meter.fftSize); r.meter.getByteTimeDomainData(s);
     return Math.sqrt(s.reduce((a, v) => a + ((v - 128) / 128) ** 2, 0) / s.length) < 0.0125;
   }
@@ -127,7 +127,7 @@
     if (drop) { recDrop(); return render(); }
     const r = rec;
     r.drop = false; r.ending = true;
-    try { r.mr.stop(); } catch (_) { finishRec(r); }
+    try { r.mr.stop(); } catch (_) { r.pieces.at(-1).ended = true; if (r.pieces.every((x) => x.ended)) finishRec(r); }
     micOff(r);
   }
   // The recording is thrown away and the microphone let go, with nothing drawn (also at sign-out, signin.js).
@@ -156,7 +156,8 @@
   }
 
   // The pieces to words, in order; each gets two more tries when the relay is busy or out of reach. A piece that still
-  // does not work is marked where it is; when no piece works, the reason is thrown.
+  // does not work is marked where it is (after a first one that fails the others get one try, no long wait); when no
+  // piece works, the reason is thrown.
   async function writeDown(r, still) {
     const words = []; let missing = null, heard = false;
     for (const p of r.pieces.filter((x) => x.parts.length)) {
@@ -170,14 +171,15 @@
         } catch (x) {
           if (x instanceof Cut || !still()) throw x;
           const again = !x.status || x.status === 429 || (x.status >= 500 && x.code !== 'transcription_off');
-          if (pause && again && r.pieces.length > 1) { await new Promise((ok) => setTimeout(ok, pause)); if (still()) continue; throw x; }
+          if (pause && again && r.pieces.length > 1 && (heard || !missing)) { await new Promise((ok) => setTimeout(ok, pause)); if (still()) continue; throw x; }
+          if (x.code === 'transcription_off') throw x;
           missing = x; words.push(VOICE_GAP);
           break;
         }
       }
-      if (missing && !heard) throw missing; // nothing works: no wait for the other pieces
       if (!still()) break;
     }
+    if (missing && !heard) throw missing;
     return { text: heard && words.some((w) => w !== VOICE_GAP) ? words.join(' ') : '', missing: !!missing };
   }
 

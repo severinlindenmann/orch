@@ -47,10 +47,14 @@ enum DropWords {
         let notes = drop.files.compactMap { f in state.words?[f.file].map { (f, $0) } }
         guard !notes.isEmpty else { return (drop.text, nil) }
         let typed = drop.text.map { [$0] } ?? []
-        let said = notes.map { f, n in (f.kind == "voice" ? "Voice note: " : "Voice note \(f.name): ") + n.text }.joined(separator: "\n\n")
+        let said = notes.map { f, n in (f.kind == "voice" ? "Voice note: " : "Recording \(f.name): ") + n.text }.joined(separator: "\n\n")
         let end = notes.contains { $0.1.spoken } ? [line] : []
         let all = (typed + [said] + end).joined(separator: "\n\n")
-        if all.unicodeScalars.count <= inline || drop.files.count >= maxFiles { return (all, nil) }   // no room for one more file
+        if all.unicodeScalars.count <= inline { return (all, nil) }
+        if drop.files.count >= maxFiles {   // no room for one more file: what a message holds, the cut marked
+            guard all.unicodeScalars.count > 20_000 else { return (all, nil) }
+            return (([cut((typed + [said]).joined(separator: "\n\n"), to: 19_800) + " " + VoicePieces.gap] + end).joined(separator: "\n\n"), nil)
+        }
         let start = cut(said, to: 300) + "… (all the words are in \(fileName))"
         return ((typed + [start] + end).joined(separator: "\n\n"), ([said] + end).joined(separator: "\n\n"))
     }
@@ -59,6 +63,7 @@ enum DropWords {
     static func cut(_ s: String, to most: Int) -> String {
         guard s.unicodeScalars.count > most else { return s }
         let head = String(String.UnicodeScalarView(s.unicodeScalars.prefix(most)))
+        if s.unicodeScalars.dropFirst(most).first?.properties.isWhitespace == true { return head }
         return head.lastIndex(where: \.isWhitespace).map { String(head[..<$0]) } ?? head
     }
 }

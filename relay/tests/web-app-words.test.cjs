@@ -265,13 +265,13 @@ test('Send while it listens ends the recording and writes the words down', async
 });
 
 // ORCH-7056: the relay writes down two minutes at a time; a longer recording goes up in pieces
-for (const [how, broken] of [['all written down', false], ['one that never works is marked', true]]) {
+for (const [how, broken] of [['all written down', null], ['one that never works is marked', [2, 3, 4]], ['also when it is the first', [1, 2, 3]]]) {
   test(`a recording of five minutes goes up in pieces, in order: ${how}`, async () => {
     const r = relay(); let n = 0;
     const net = (p, o) => {
       if (!p.startsWith('/v1/phone/transcribe')) return r.net(p, o);
       n += 1;
-      if (broken && n > 1 && n < 5) return { ok: false, status: 502, headers: { get: () => null }, json: async () => ({ error: 'bad', message: 'Not now.' }) };
+      if (broken && broken.includes(n)) return { ok: false, status: 502, headers: { get: () => null }, json: async () => ({ error: 'bad', message: 'Not now.' }) };
       return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ text: 'part ' + n }) };
     };
     const page = await start({ net }), app = page.app;
@@ -285,7 +285,7 @@ for (const [how, broken] of [['all written down', false], ['one that never works
     talk(191); assert.strictEqual(page.rec.all.length, 3, 'a new piece at the latest after 110 seconds');
     await page.submit('[data-composer]', { text: box });
     await settle(() => box.value.includes('misheard'), 'the words in the box');
-    assert.strictEqual(box.value.split('\n\n')[0], broken ? 'part 1 [part missing] part 5' : 'part 1 part 2 part 3');
+    assert.strictEqual(box.value.split('\n\n')[0], !broken ? 'part 1 part 2 part 3' : broken[0] === 2 ? 'part 1 [part missing] part 5' : '[part missing] part 4 part 5');
   });
 }
 

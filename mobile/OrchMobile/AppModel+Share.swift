@@ -92,7 +92,11 @@ extension AppModel {
     /// One voice note of a drop to words, like every other voice message (ORCH-7056). Cut off in the background: later.
     func dropWords(_ url: URL) async -> DropWords.Heard {
         if let s = DropWords.seconds(url), s > DropWords.maxSeconds + 5 { return .note(DropWords.tooLong) }
-        let t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        var t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        if t.failed {   // once more: the words are kept as they are from here on
+            try? await Task.sleep(for: .seconds(3))
+            t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        }
         #if canImport(UIKit)
         if t.failed || t.missing, UIApplication.shared.applicationState == .background { return .later }
         #endif

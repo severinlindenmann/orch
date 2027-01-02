@@ -156,7 +156,7 @@ final class SharedDropTests: XCTestCase {
         _ = await SharedDropSender.send(store, as: "ph_1", using: relay, workspaces: [ws], words: { _ in .note(.init(text: long, spoken: true)) })
         let last = await relay.requests.last
         let r = try XCTUnwrap(last), text = try XCTUnwrap(r.text)
-        XCTAssertTrue(text.hasPrefix("Voice note New Recording 4.m4a: word0 word1 ")); XCTAssertLessThan(text.count, 600)
+        XCTAssertTrue(text.hasPrefix("Recording New Recording 4.m4a: word0 word1 ")); XCTAssertLessThan(text.count, 600)
         XCTAssertTrue(text.contains("all the words are in Voice note words.txt")); XCTAssertTrue(text.hasSuffix(DropWords.line))
         XCTAssertEqual(r.attachments?.map(\.name), ["New Recording 4.m4a", "Voice note words.txt"])
         let blob = try XCTUnwrap(store.state(drop.id).blobIds[DropWords.localFile])
@@ -172,6 +172,15 @@ final class SharedDropTests: XCTestCase {
         XCTAssertEqual(DropWords.compose(drop, s).text, "Voice note: (This could not be written down. Listen to the file.)")
         XCTAssertNil(DropWords.compose(drop, SharedDropState()).text)
         XCTAssertNil(try JSONDecoder().decode(SharedDropState.self, from: Data(#"{"blobIds":{},"badTries":0}"#.utf8)).words)
+    }
+
+    func testLongWordsWithNoRoomForAFileAreMarkedWhereTheyEnd() {
+        let files = (1...10).map { SharedDrop.File(file: "\($0)-a.m4a", name: "a.m4a", type: "public.mpeg-4-audio", size: 1, sha256: "x", kind: $0 == 1 ? "voice" : nil) }
+        let drop = SharedDrop(id: "d", phone: "ph_1", createdAt: "2027-01-02T10:00:00Z", text: nil, files: files)
+        var s = SharedDropState(); s.words = ["1-a.m4a": .init(text: String(repeating: "word ", count: 6000), spoken: true)]
+        let c = DropWords.compose(drop, s)
+        XCTAssertNil(c.whole); XCTAssertLessThanOrEqual(c.text?.count ?? 0, 20000)
+        XCTAssertTrue(c.text?.hasSuffix("[part missing]\n\n" + DropWords.line) == true)
     }
 
     func testASpokenCommentThatIsTooLongSaysSo() {

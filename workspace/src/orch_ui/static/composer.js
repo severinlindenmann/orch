@@ -133,7 +133,7 @@ UI.voiceRecorder=(o={})=>{
  const tick=()=>{const n=secs();button.lastChild.textContent='Stop · '+clock(n);if(n>=maxSecs)stop()};
  const release=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;try{speech?.stop()}catch(_){/* already ended */}speech=null;try{audio?.close()}catch(_){/* closed */}audio=null;meter=null};
  let audio=null,meter=null,samples=null;  /* the sound level for level(): read on this computer, nothing is kept */
- const listenLevel=()=>{const AC=window.AudioContext||window.webkitAudioContext;if(!(o.level||partSecs)||!AC||!stream)return;try{audio=new AC();meter=audio.createAnalyser();meter.fftSize=512;samples=new Uint8Array(meter.fftSize);audio.createMediaStreamSource(stream).connect(meter)}catch(_){audio=null;meter=null}};
+ const listenLevel=()=>{const AC=window.AudioContext||window.webkitAudioContext;if(!(o.level||partSecs)||!AC||!stream)return;try{audio=new AC();audio.resume?.()?.catch?.(()=>{});meter=audio.createAnalyser();meter.fftSize=512;samples=new Uint8Array(meter.fftSize);audio.createMediaStreamSource(stream).connect(meter)}catch(_){audio=null;meter=null}};
  const level=()=>{if(!meter||!rec)return 0;meter.getByteTimeDomainData(samples);let sum=0;for(const v of samples){const d=(v-128)/128;sum+=d*d}return Math.min(1,Math.sqrt(sum/samples.length)*4)};
  async function listen(){  /* speech to words, only on this computer (Chrome's on-device recognition); else none */
   if(o.words===false)return;
@@ -151,7 +151,7 @@ UI.voiceRecorder=(o={})=>{
   r.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);if(rec===r&&r.state==='recording')turn()};
   r.onstop=()=>{mine.ended=true;if(rec===r)rec=null;if(!rec&&parts.every(p=>p.ended))finish()};
   r.start(1000);partAt=Date.now();return r};
- const turn=()=>{if(!partSecs)return;const at=(Date.now()-partAt)/1000;if(at<partSecs-20||(at<partSecs&&!(meter&&level()<.05)))return;
+ const turn=()=>{if(!partSecs)return;const at=(Date.now()-partAt)/1000;if(at<partSecs-20||(at<partSecs&&!(meter&&audio.state==='running'&&level()<.05)))return;
   const old=rec;try{rec=piece()}catch(_){parts=parts.filter(p=>p.chunks.length);return}old.stop()};
  const finish=()=>{const n=secs(),kept=parts.filter(p=>p.chunks.length);parts=[];release();idle();if(!gone)o.onState?.(false,{cancelled:dropped,empty:!kept.length});if(gone||dropped||!kept.length)return;
   const d=new Date(),name='voice-note-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');
