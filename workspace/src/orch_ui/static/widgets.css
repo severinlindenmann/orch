@@ -2694,6 +2694,9 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .swipe-act.suggested .ring{color:inherit}
 .swipe-act.suggested .act-sug{color:var(--on-brand);border-color:currentColor;background:transparent}
 .swipe-act.ok:not(.suggested) .act-sug{color:var(--brand-chip-text)}
+/* an answer that is off (blocked) looks off, as .btn does; a press still says why (ORCH-7035) */
+.swipe-act.ok.wait[aria-disabled=true]{background:var(--disabled-bg);border-color:var(--disabled-border);color:var(--disabled-text);cursor:not-allowed}
+.swipe-act.ok.wait[aria-disabled=true] .ring{color:inherit}
 .swipe-pair-bar{gap:var(--s2);padding:var(--s3) var(--s5) var(--s4)}
 .swipe-pair-acts,.swipe-pair-answers{gap:var(--s3)}
 .swipe-pair-acts .btn{min-height:var(--touch)}
