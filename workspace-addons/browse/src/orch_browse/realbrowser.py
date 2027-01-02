@@ -1,5 +1,5 @@
 """One real Chromium for the whole workspace (ORCH-4534, concept ORCH-4531 option A): its folder, its screen, how it
-starts and how it ends. Linux and macOS.
+starts and how it ends. Linux, macOS and Windows.
 
 - Started as a plain program, never by Playwright: automation switches, `--remote-debugging-port=0` and a debugging
   pipe all make a site see an automated browser and refuse it (spike ORCH-4533). orch picks a free port on 127.0.0.1;
@@ -7,10 +7,11 @@ starts and how it ends. Linux and macOS.
 - Its folder is in the person's own orch folder, never in the workspace: `<orch home>/browse/<workspace id>/` (0700),
   so a synced or copied workspace carries no sign-in.
 - On Linux it draws on a screen of its own (Xvfb: a free display number it picks itself, no network, its own access
-  cookie). On a Mac it is a window on the person's screen: it starts with none, and the door opens it minimised, the
-  one way that leaves the person's own program in front (spike ORCH-4533).
+  cookie). On a Mac and on Windows it is a window on the person's screen: it starts with none, and the door opens it
+  minimised, the one way that leaves the person's own program in front (spike ORCH-4533; Windows ORCH-7006).
 - `--restore-last-session` keeps logins that have no end date (session cookies) over a close and a crash.
-- It is always asked to close first; a kill can lose the last half minute of cookies.
+- It is always asked to close first; a kill can lose the last half minute of cookies. Windows has no such signal
+  (a stop there ends a program at once), so it is asked over its own debugging port.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 import select
 import shutil
@@ -30,6 +32,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import paths
 
@@ -73,6 +76,33 @@ ENV_KEEP = (
     "FONTCONFIG_FILE",
     "FONTCONFIG_PATH",
 )
+# Without these a program on Windows does not find its own folders, and some do not start at all.
+ENV_KEEP_WINDOWS = (
+    "ALLUSERSPROFILE",
+    "APPDATA",
+    "COMPUTERNAME",
+    "COMSPEC",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PUBLIC",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+)
+NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: no console flashes up
 
 
 class NoBrowser(Exception):
@@ -84,12 +114,23 @@ def mac() -> bool:
     return sys.platform == "darwin"
 
 
+def windows() -> bool:
+    return sys.platform == "win32"
+
+
+def own_window() -> bool:
+    """It draws on the person's own screen, minimised: there is no screen of its own to start or to miss."""
+    return mac() or windows()
+
+
 def supported() -> bool:
-    return sys.platform == "linux" or mac()
+    return sys.platform == "linux" or own_window()
 
 
 def child_env(**more: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k in ENV_KEEP or k.startswith("LC_")}
+    # Windows: os.environ's names are upper case
+    keep = (*ENV_KEEP, *ENV_KEEP_WINDOWS) if windows() else ENV_KEEP
+    env = {k: v for k, v in os.environ.items() if k in keep or k.startswith("LC_")}
     return {**env, **more}
 
 
@@ -110,7 +151,7 @@ def _is_snap(path: str) -> bool:
 
 
 def system_browser() -> str | None:
-    if mac():  # only the downloaded browser was tested there, and never the person's own Chrome
+    if own_window():  # only the downloaded browser was tested there, and never the person's own Chrome
         return None
     for name in ("chromium", "chromium-browser"):
         p = shutil.which(name)
@@ -133,11 +174,10 @@ def downloaded_browser() -> str | None:
         _, sep, where = line.partition("Install location:")
         folder = Path(where.strip())
         if sep and folder.name.startswith("chromium-") and (folder / "INSTALLATION_COMPLETE").is_file():
-            program = (
-                "chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
-                if mac()
-                else "chrome-linux*/chrome"
-            )
+            if mac():
+                program = "chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+            else:
+                program = "chrome-win*/chrome.exe" if windows() else "chrome-linux*/chrome"
             return next((str(p) for p in sorted(folder.glob(program))), None)
     return None
 
@@ -189,9 +229,42 @@ def _ps(*args: str) -> list[str]:
     return os.fsdecode(r.stdout).splitlines()
 
 
+# UTF-8 out, so that a folder with an umlaut reads as it is. A user sees the command lines of their own processes only.
+LIST_PROCESSES = (
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | "
+    'ForEach-Object { if ($_.CommandLine) { "$($_.ProcessId)`t$($_.CommandLine)" } }'
+)
+
+
+def _windows_processes() -> list[tuple[int, bytes]]:
+    """Through PowerShell, part of Windows. Quotes are taken out (no path holds one), so that an argument reads the
+    same however its writer quoted it."""
+    root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    program = os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    try:
+        r = subprocess.run(
+            [program, "-NoProfile", "-NonInteractive", "-Command", LIST_PROCESSES],
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []  # a browser left from an earlier run then keeps its profile, and the start says it did not start
+    out = []
+    for row in r.stdout.decode("utf-8-sig", "replace").splitlines():
+        pid, _, line = row.partition("\t")
+        if pid.isdigit():
+            out.append((int(pid), line.replace('"', "").strip().encode("utf-8")))
+    return out
+
+
 def _processes() -> list[tuple[int, bytes]]:
     """(pid, command line) of this user's processes."""
     out = []
+    if windows():
+        return _windows_processes()
     if mac():
         for row in _ps("-x", "-U", str(os.getuid()), "-o", "pid=,command="):
             pid, _, line = row.strip().partition(" ")
@@ -214,7 +287,7 @@ def command_words(pid: object) -> set[str] | None:
     apart, so an argument with a space in it stays one word; a Mac's ps only has the whole line."""
     if not isinstance(pid, int):
         return None
-    if mac():
+    if own_window():
         return next((set(os.fsdecode(line).split()) for p, line in _processes() if p == pid), None)
     try:
         return {os.fsdecode(w) for w in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")}
@@ -234,7 +307,40 @@ def _procs_with(word: str, skip: str = "") -> list[int]:
     return out
 
 
+def _windows_alive(pid: int) -> bool:
+    """Never os.kill(pid, 0) on Windows: signal 0 is Ctrl+C there."""
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ctypes.get_last_error() == 5  # access denied: it is there, and not ours
+    try:
+        code = wintypes.DWORD()
+        return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(h)
+
+
+def alive(pid: int) -> bool:
+    """There is a running process with that number."""
+    if windows():
+        return pid > 0 and _windows_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 def _alive(pid: int) -> bool:
+    if windows():
+        return _windows_alive(pid)
     with contextlib.suppress(OSError, ChildProcessError):
         os.waitpid(pid, os.WNOHANG)
     if mac():
@@ -247,8 +353,10 @@ def _alive(pid: int) -> bool:
 
 
 def _end(pids: list[int], wait: float) -> None:
-    """Ask first (Chromium writes its cookies on SIGTERM), then kill."""
-    for sig, seconds in ((signal.SIGTERM, wait), (signal.SIGKILL, 5)):
+    """Ask first (Chromium writes its cookies on SIGTERM), then kill. On Windows both end it at once: the caller
+    asked it to close before (_ask_close)."""
+    # there is no SIGKILL on Windows, and its SIGTERM already is the end
+    for sig, seconds in ((signal.SIGTERM, wait), (getattr(signal, "SIGKILL", signal.SIGTERM), 5)):
         for pid in pids:
             with contextlib.suppress(OSError):
                 os.kill(pid, sig)
@@ -260,6 +368,24 @@ def _end(pids: list[int], wait: float) -> None:
 
 
 # ------------------------------------------------------------------ the browser
+
+
+def _ask_close(url: str, port: int = 0) -> None:
+    """The polite end over the debugging port: the browser writes its cookies and goes. With no url, the browser at
+    this port of this computer is asked for it."""
+    from websockets.exceptions import WebSocketException
+    from websockets.sync.client import connect
+
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, WebSocketException):
+        if not url:
+            with direct.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
+                said = urlsplit(json.load(r)["webSocketDebuggerUrl"])
+            # only ever this computer at the port asked, whatever answers there names
+            url = f"ws://127.0.0.1:{port}{said.path}"
+        with connect(url, proxy=None, open_timeout=3, close_timeout=1) as ws:
+            ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
+            ws.recv(timeout=3)
 
 
 def free_port() -> int:
@@ -283,7 +409,7 @@ class Browser:
 
     @property
     def headless(self) -> bool:
-        return self.proc is not None and not self.display and not mac()
+        return self.proc is not None and not self.display and not own_window()
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -291,12 +417,38 @@ class Browser:
     def clear_leftovers(self) -> None:
         """An earlier run that was killed may have left its browser and screen running: end them, politely first.
         Only when no browser uses the profile any more are its own locks removed."""
+        if windows() and self._profile_free():
+            return  # nothing to look for, and listing the processes takes seconds
         profile_arg = f"--user-data-dir={self.profile}"
-        _end(_procs_with(profile_arg, skip=" --type="), CLOSE_SECONDS)
+        main = _procs_with(profile_arg, skip=" --type=")
+        if windows() and main:
+            self._close_left(main)
+            main = _procs_with(
+                profile_arg, skip=" --type="
+            )  # looked up again: Windows gives a number out anew soon
+        _end(main, CLOSE_SECONDS)
         _end(_procs_with(profile_arg), 2)
-        _end(_procs_with(str(self.xauth)), 2)
+        if not own_window():
+            _end(_procs_with(str(self.xauth)), 2)
         for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
             (self.profile / name).unlink(missing_ok=True)
+
+    def _profile_free(self) -> bool:
+        """Windows: a browser holds the profile's lockfile open while it runs, and it cannot be deleted then."""
+        try:
+            (self.profile / "lockfile").unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
+
+    def _close_left(self, pids: list[int]) -> None:
+        """Windows: a browser of an earlier run is asked at the port its own command line names."""
+        for pid, line in _processes():
+            if pid in pids and (m := re.search(rb"--remote-debugging-port=(\d+)", line)):
+                _ask_close("", int(m.group(1)))
+        deadline = time.monotonic() + CLOSE_SECONDS
+        while any(_alive(p) for p in pids) and time.monotonic() < deadline:
+            time.sleep(0.1)
 
     def block_pages(self) -> None:
         """No files, no settings pages, no window that lists this computer's folders. Before every start: the
@@ -319,7 +471,7 @@ class Browser:
 
     def _start_screen(self) -> None:
         self.display = ""
-        if mac() or not shutil.which("Xvfb"):
+        if own_window() or not shutil.which("Xvfb"):
             return
         # an access cookie of its own: without one any user of this computer could look at the screen
         cookie, name = secrets.token_bytes(16), b"MIT-MAGIC-COOKIE-1"
@@ -389,7 +541,7 @@ class Browser:
             "--proxy-bypass-list=<-loopback>",  # this computer's own addresses go through the filter too
             *FLAGS,
         ]
-        if mac():  # any window at start takes the front from the person's program (spike ORCH-4533)
+        if own_window():  # any window at start takes the front from the person's program (spike ORCH-4533)
             return [*out, "--no-startup-window"]
         if not self.display:
             out.append("--headless=new")  # no screen: the last resort, some sites refuse it
@@ -397,8 +549,8 @@ class Browser:
 
     def start(self, proxy_port: int, log: Path, program: str | None = None) -> None:
         if not supported():
-            raise NoBrowser("The real browser works on Linux and macOS. Use orch browse open here.")
-        if os.getuid() == 0:
+            raise NoBrowser("The real browser works on Linux, macOS and Windows. Use orch browse open here.")
+        if not windows() and os.getuid() == 0:
             raise NoBrowser("The real browser does not run as root. Run orch as a normal user.")
         program = program or find_browser()
         for p in (self.folder, self.profile):
@@ -471,8 +623,11 @@ class Browser:
         return True
 
     def stop(self) -> None:
-        """End it (SIGTERM first, which still writes the cookies) and its screen."""
+        """End it (asked first, which still writes the cookies) and its screen."""
         if self.proc is not None:
+            if windows() and self.proc.poll() is None and self.ws_url:
+                _ask_close(self.ws_url)
+                self.wait_closed()
             if self.proc.poll() is None:
                 _end([self.proc.pid], CLOSE_SECONDS)
             with contextlib.suppress(subprocess.TimeoutExpired):
