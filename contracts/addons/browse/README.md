@@ -214,7 +214,7 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
 ## Locked mode (ORCH-4538)
 A person's switch for the workspace: every ticket gets the walled browser of the sections above (site list, read only, a
 fresh profile, one browser per ticket) and the real browser below does not run. Off by default. It changes nothing where
-the real browser does not exist (Windows): the walled one answers there anyway.
+the real browser does not exist: the walled one answers there anyway.
 
 - **The switch**: `<orch home>/browse/<workspace id>/locked.json` `{"locked": true}`, next to the logins and never in the
   workspace, so a changed or copied workspace file does not unlock. No file = off; a file that cannot be read = on.
@@ -236,9 +236,9 @@ the real browser does not exist (Windows): the walled one answers there anyway.
   (concept ORCH-4531, option C) would close that.
 - **Tests**: `test_locked.py`; the walled browser's tests run with the switch on (`tests/conftest.py`).
 
-## The real browser (ORCH-4534, concept ORCH-4531 option A; Linux and macOS)
+## The real browser (ORCH-4534, concept ORCH-4531 option A; Windows since ORCH-7006)
 One headed Chromium per workspace that keeps its logins; helpers attach to it at the same time. Everything above
-(one walled browser per ticket) is what `orch browse` uses on Windows, and on Linux and macOS in locked mode.
+(one walled browser per ticket) is what `orch browse` uses in locked mode.
 
 - **Commands** (plumbing for the parts that attach, not in the usage text): `orch browse real start | stop | status
   [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what
@@ -265,7 +265,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   controls it, also while their page is away, or while a helper waits for one; never by itself on a Mac, below). The door's port and the keys outlive
   a restart, so a helper's address stays good. Ends when the add-on is turned off.
 - **The browser**: the system's Chromium package (never a snap), else Playwright's full Chromium (`orch browse setup`
-  downloads it on Linux and macOS; a Mac uses only that one, never the person's Chrome). Started plainly with a free port orch picks: automation switches, port 0 and a pipe make sites
+  downloads it; a Mac and Windows use only that one, never the person's Chrome). Started plainly with a free port orch picks: automation switches, port 0 and a pipe make sites
   refuse it (ORCH-4533). Its own screen: `Xvfb -displayfd`, no network, own access cookie; no Xvfb = headless, and
   `status` says some sites refuse it. Never `--no-sandbox`, never as root, no key or token in its environment.
   Where Linux blocks its sandbox (Ubuntu 23.10+: only programs with an AppArmor profile), it does not start; the reason
@@ -285,6 +285,16 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   watch only (ORCH-7003, below). The list of kept logins and forget work as on Linux. Processes are found with `/bin/ps`.
   The keychain-safe start flags mean a Mac does not encrypt the stored logins with a key of its own: the folder's
   0700 is their only protection, as on Linux, also in a backup.
+- **On Windows** (ORCH-7006; tried on Windows 11 in a virtual machine): the window is handled as on a Mac (no window at
+  start, minimised, no idle close, only the downloaded browser). A minimised window draws and takes input with the two
+  settings the live view sends; without them it does neither. A stop there ends a program at once, so orch asks first:
+  the browser over its debugging port (`Browser.close`, also one left by a killed process, found with
+  `Get-CimInstance Win32_Process`), and its own process with `{"do": "quit"}` on the view's way in before the service
+  or process is stopped. A stop from the Services page or a sign-out of Windows can still lose the last half minute of
+  cookies. The live view's way in is a named pipe, not a socket: `view.json` in the browser's folder holds its random
+  name and a random key per run; both ends prove the key (HMAC challenge) before one byte of the view passes, and each
+  end pumps the pipe into a local socket pair, so the protocol above is the same. The folder is the person's by the
+  rights of their profile (there is no 0700).
 - **The door** (`door.py`, CDP on 127.0.0.1): `http://127.0.0.1:<port>/<key>` (`/json/version`) or
   `ws://127.0.0.1:<port>/devtools/browser/<key>`; no tab list over HTTP; a request with an `Origin` or another `Host` is
   refused. A key sees its ticket's tabs: the ones it opened and the ones a page of theirs opened. Whole-browser commands
@@ -299,7 +309,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   before every start (`policy.url_blocklist`, `select_file_dialogs.allowed`), never by a policy file: that needs admin
   rights and would change the person's own Chromium. After every start orch tries `file:///` and `chrome://version`; when one
   opens, the live view stays off and helpers go on. A helper sets a file on a page without a window.
-- **Helpers** (ORCH-4535): on Linux and macOS every `orch browse` command goes here (`use.py`): attach for the ticket, one step
+- **Helpers** (ORCH-4535): every `orch browse` command goes here (`use.py`): attach for the ticket, one step
   in the run's own tab (its id in `run/<ticket>/tab`), leave; the tab stays. `open go look read click fill type select
   upload download press back shot status close ask-person`, no site list. Uploads never take `.orch/secrets` or the
   browser's own folder. The browser tools: manifest `[mcp_server]`, orch's MCP door starts `orch_browse real mcp` for
@@ -347,7 +357,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **Who controlled when**: one line on the ticket the view was opened from and on every ticket whose helper waited, "<who>
   controlled the browser from 10:02 to 10:09."; control moved to another page of the person writes one line each. Never what
   was typed, nor where.
-- **Through the dashboard** (`screenview.py`; Linux and Mac, the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
+- **Through the dashboard** (`screenview.py`; the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
   move}` gives a pass for one view: 30 s, once, for this sign-in, and the mode is kept by the server. `GET
   /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (2 one JPEG, 3 the JSON about the pages, 1 JSON: `hello
   {stream, mode}`, `control`, `beat`, `end {why}`), four bytes length, the part. `POST .../input {stream, n, data}` carries what the view in control sends,

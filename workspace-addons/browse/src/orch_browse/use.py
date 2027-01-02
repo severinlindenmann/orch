@@ -1,7 +1,7 @@
 """orch browse on the workspace's real browser (ORCH-4535): each command attaches to the door for its ticket, does
 one step in the run's own tab and leaves. The tab stays; its number is kept in the ticket's run folder. No site list
-and no read-only rule: the browser is the person's, with their logins (ORCH-4531). Linux and macOS; on Windows the
-walled per-ticket browser (broker.py) answers these commands."""
+and no read-only rule: the browser is the person's, with their logins (ORCH-4531). In locked mode the walled per-ticket browser
+(broker.py) answers these commands."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class Stop(Exception):
 
 
 def on(root: Path) -> bool:
-    """Helpers use the workspace's real browser here: Linux or macOS, and no locked mode (shared.locked)."""
+    """Helpers use the workspace's real browser here: a system that has it, and no locked mode (shared.locked)."""
     return realbrowser.supported() and not shared.locked(root)
 
 

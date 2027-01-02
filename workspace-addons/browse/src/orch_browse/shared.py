@@ -7,7 +7,8 @@ Services add-on on it is a service of the workspace (it is in `orch services lis
 Everything lives in `<orch home>/browse/<workspace id>/` (0700):
   profile/       the browser's own folder: every sign-in (as sensitive as a password)
   keys.json      one line per key: its sha256, the ticket, when it was last used. The key itself is never stored
-  b.sock         the live view of its screen (screen.py), for this user only
+  b.sock         the live view of its screen (screen.py), for this user only; on Windows view.json, the name and
+                 key of the named pipe that stands in for it
   state.json     {pid, port, state, browser, screen, view, tickets, control, why}: what runs, never a key or the
                  private debugging port
   locked.json    {"locked": true} while a person has locked mode on: this browser does not run (ORCH-4538)
@@ -299,8 +300,9 @@ def asks(folder: Path) -> dict[str, dict]:
     for f in (folder / "asks").glob("*.json"):
         try:
             doc = json.loads(f.read_text(encoding="utf-8"))
-            os.kill(int(doc["pid"]), 0)
-        except (OSError, ValueError, KeyError, TypeError):
+            if not realbrowser.alive(int(doc["pid"])):
+                continue
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
             continue
         out[f.stem] = {"why": str(doc.get("why") or "")[:300], "tab": str(doc.get("tab") or "")}
     return out
@@ -390,7 +392,7 @@ class Server:
             uploadable=lambda name: may_upload(root, folder, name),
             downloads=folder / "incoming",
             downloaded=lambda t, got, name, url: keep_download(root, folder, t, got, name, url),
-            own_window=realbrowser.mac(),
+            own_window=realbrowser.own_window(),
             visited=self.visited,
         )
         self.origins = dict.fromkeys(signins.visited(folder))  # in the order they were first opened
@@ -404,6 +406,7 @@ class Server:
             hold=self.hold,
             stop=self._stopped_by_person,
             signins=self.about_signins,
+            quit=self.stopping.set,
         )
         self.said: tuple = ()
 
@@ -413,7 +416,7 @@ class Server:
         """Why there is no live view now (screen.NoView), else nothing."""
         if self.stopping.is_set() or not self.browser.running() or not self.gone or self.gone.done():
             raise screen.NoView("No browser is open.")
-        if not realbrowser.mac() and not self.browser.display:
+        if not realbrowser.own_window() and not self.browser.display:
             raise screen.NoView("The browser has no screen here (Xvfb is missing). A person installs xvfb.")
         if not self.blocked:
             raise screen.NoView(
@@ -661,8 +664,9 @@ class Server:
                 if not self.browser.running():
                     await self._after_end()
                     self.state(why="the browser stopped by itself; it starts again on the next use")
-        elif self.browser.proc is not None and quiet > self.idle and not realbrowser.mac():
-            # on a Mac a person uses the window itself, which orch does not see: it never closes under their hands
+        elif self.browser.proc is not None and quiet > self.idle and not realbrowser.own_window():
+            # on a Mac or Windows a person uses the window itself, which orch does not see: it never closes under
+            # their hands
             await self.close_browser("nobody used it for a while")
         elif not self.service and self.browser.proc is None and not self.keys and quiet > self.idle:
             self.stopping.set()  # a process of its own does not stay for nothing
@@ -681,7 +685,10 @@ class Server:
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(sig, self.stopping.set)
+            if realbrowser.windows():  # its event loop takes no handler; a stop from outside is asked (stop())
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(self.stopping.set))
+            else:
+                loop.add_signal_handler(sig, self.stopping.set)
         await asyncio.to_thread(self.browser.clear_leftovers)
         await self.read_nat64()
         self.filter.start()
@@ -715,7 +722,7 @@ STILL_CLOSING = "The browser is still closing. Look again in a minute: orch brow
 
 def serve(root: Path, service: bool = False) -> int:
     if not realbrowser.supported():
-        print("The real browser works on Linux and macOS.")
+        print("The real browser works on Linux, macOS and Windows.")
         return 2
     if locked(root):
         print(LOCKED)
@@ -819,14 +826,18 @@ def _spawn(root: Path, folder: Path) -> None:
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
-            start_new_session=True,
+            **(
+                {"creationflags": 0x00000200 | 0x08000000}  # new process group, no window
+                if realbrowser.windows()
+                else {"start_new_session": True}
+            ),
         )
 
 
 def ensure(root: Path) -> int:
     """The door's port; starts the process that looks after the browser when it does not run."""
     if not realbrowser.supported():
-        raise Refused("The real browser works on Linux and macOS. Use orch browse open here.")
+        raise Refused("The real browser works on Linux, macOS and Windows. Use orch browse open here.")
     if locked(root):
         raise Refused(LOCKED)
     folder = home(root)
@@ -883,7 +894,15 @@ def stop(root: Path) -> bool:
     folder = home(root)
     if not health(folder):
         return False
-    if not (_is_service(root) and _services(root, "stop", SERVICE, "--json") is not None):
+    asked = False
+    if realbrowser.windows():
+        # a stop from outside ends a Windows process and its browser at once, and their newest sign-ins with them:
+        # ask it to close the browser and end by itself first
+        with contextlib.suppress(Refused):
+            screen.ask(root, "quit")
+            _wait_ended(folder)
+            asked = True
+    if not (_is_service(root) and _services(root, "stop", SERVICE, "--json") is not None) and not asked:
         pid = paths.read_state(folder).get("pid")
         words = realbrowser.command_words(
             pid
@@ -961,6 +980,8 @@ def mcp(root: Path, ticket: str) -> int:
         k: v for k, v in os.environ.items() if not k.upper().startswith("PLAYWRIGHT_")
     }  # none widens the rule
     env |= {
+        # Windows looks for a program in the current folder first, and helpers write into that one
+        "NoDefaultCurrentDirectoryInExePath": "1",
         "PLAYWRIGHT_MCP_CDP_ENDPOINT": doc["endpoint"],
         "PLAYWRIGHT_MCP_OUTPUT_DIR": str(pictures.resolve()),
         "PLAYWRIGHT_MCP_IGNORE_ROOTS": "true",
@@ -971,7 +992,10 @@ def mcp(root: Path, ticket: str) -> int:
     where = home(root) / "tools"
     where.mkdir(mode=0o700, exist_ok=True)
     os.chdir(files)
-    os.execve(npx, [npx, "--prefix", str(where), "-y", MCP_PACKAGE], env)
+    argv = [npx, "--prefix", str(where), "-y", MCP_PACKAGE]
+    if realbrowser.windows():  # exec there starts a second program and ends this one: the tools' pipe would close
+        return subprocess.run(argv, env=env, check=False).returncode
+    os.execve(npx, argv, env)
 
 
 def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tuple[int, str]:
