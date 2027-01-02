@@ -441,6 +441,11 @@
           "additionalProperties": { "type": "string", "pattern": "^orch work-check --hook [a-z][a-z0-9-]{0,31}$" },
           "description": "Optional. Tool hook event at the end of a turn -> `orch work-check --hook <tool>` (ORCH-1760): when the run's last reply asks the person something and its ticket has no open question, it prints reminder.stop_output once, which sends the helper back to put the question on the ticket with orch ask. Only in the run's own settings blob, never in the workspace's settings file. A tool without it gets one history line after a one-step turn instead. The command always exits 0."
         },
+        "words_hooks": {
+          "type": "object", "propertyNames": { "pattern": "^[A-Za-z]{1,32}$" },
+          "additionalProperties": { "const": "orch.livewords" },
+          "description": "Optional (ORCH-7021). Tool hook event -> `python -m orch.livewords`: each finished line of the helper's message while it is written, and the end of a turn. Only for the live session of the workspace's Chat, in its own per-run hooks file: the Chat page shows the lines as they come, and `orch chat reply --said` saves them as the answer. A tool without it answers with the whole text as before. The command prints nothing and always exits 0."
+        },
         "record_hooks": {
           "type": "object", "propertyNames": { "pattern": "^[A-Za-z]{1,32}$" },
           "additionalProperties": { "type": "string", "pattern": "^orch record hook$" },

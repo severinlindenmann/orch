@@ -59,6 +59,7 @@ Every command also takes `--json` and `--by`. **You** means a person only. **Hel
 | `orch chat say <text> --ticket T [--name NAME]` | write in a ticket's chat; its helper is told | You | no |
 | `orch chat reply <text> [--reply-to ID] [--ref KIND:VALUE]... [--summary LINE] [--follow Q]...` | the helper answers. `--ref` adds a card (`ticket:`, `reference:`, `file:`, `proposal:`, `connection:`); `--follow` adds up to 3 follow-up questions | Helper | yes |
 | `orch chat reply ... --ref proposal:<title> [--about TEXT] [--done-when TEXT] [--step TEXT]...` | fill in the Make ticket card (up to 8 steps) | Helper | yes |
+| `orch chat reply --said [--reply-to ID] ...` | save the words the Chat helper just wrote as its message, which the person read line by line on the Chat page (ORCH-7021); a plain answer with no reply is saved when the turn ends | Helper | no |
 | `orch chat reply <text> --ticket T [--summary LINE]` | answer in a ticket's chat (plain text only) | Helper | no |
 
 ### Your chats

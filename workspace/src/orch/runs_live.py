@@ -1129,7 +1129,7 @@ def start_live(
         )  # ORCH-4396: before plan() builds the command
         work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
         trust_start_folders(root, tid, name, work, subscription)
-        hooks = adapters.hooks_doc(name, run, root)
+        hooks = adapters.hooks_doc(name, run, root, words=tickets.is_general(root, tid))
         if hooks:
             runs._atomic(hooks_path, json.dumps(hooks, indent=2) + "\n", 0o600)
         runs.first_brief(root, tid, by, busy_text)
@@ -1602,6 +1602,11 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             runs._write(root, rec)
     if items:
         runs.notify_working(root)
+        if run and rec is not None and mode == "live" and tickets.general_id(root) == tid:
+            from orch import livewords
+
+            with contextlib.suppress(Exception):  # the message is read: nothing may keep it from the helper
+                livewords.begin(root, tid, run, items)
     return input_text(told) + _still_open(root, tid, items) + _chat_board(root, tid, items), len(items)
 
 
@@ -1650,6 +1655,12 @@ def notice_context(root: Path, tid: str | None, run: str | None, payload: dict |
         prompt = payload.get("prompt")
         lines = (notice_line(tid, True), notice_line(tid, False))
         if not isinstance(prompt, str) or prompt.strip() not in lines:
+            if (runs.read(root, tid) or {}).get("run") == run and tickets.general_id(root) == tid:
+                from orch import livewords
+
+                livewords.begin(
+                    root, tid, run, []
+                )  # not a person's Chat message: its answer goes to no phone
             return None
         rec = runs.read(root, tid)
         if not rec or rec.get("run") != run or rec.get("mode") != "live":

@@ -1,9 +1,9 @@
 // ORCH-1852 capture first, with the one button of ORCH-6421: on #new the text box has the focus; under the request sits
 // Create ticket with one line saying what happens next (what it costs stands beside Start now on the set-up view). Text left on the page comes back; a refused
 // save keeps it, and pressing Create ticket again makes exactly one ticket. No plan comes back here (the stand-in helper
-// gives none), so the ticket keeps the person's words and does not start by itself.
+// gives none), so the ticket keeps the person's words; Wait keeps it in Backlog (without a plan it starts all the same, new-ticket-setup.cjs).
 module.exports = {
-  name: 'New ticket: write one sentence, create it, without a plan nothing starts',
+  name: 'New ticket: write one sentence, create it, Wait keeps it in Backlog',
   covers: ['ticket.new', 'page:new'],
   async run({ page, open, reload, act, must, text, shot, seen }) {
     const wish = 'Spring campaign: one email to the newsletter list';

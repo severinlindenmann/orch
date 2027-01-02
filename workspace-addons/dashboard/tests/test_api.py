@@ -775,6 +775,45 @@ def test_events_send_the_first_rev_and_one_after_a_change(ws, server):
         c.close()
 
 
+def test_chat_words_come_line_by_line_and_only_for_a_person(ws, server, monkeypatch):
+    """ORCH-7021: GET /api/chat/words sends the helper's text again each time it grew."""
+    import http.client
+
+    from orch import livewords, tickets
+
+    from orch_dashboard import chatwords
+
+    gid = tickets.ensure_general(ws, "human:marco")
+    livewords.begin(ws, gid, "r_abcd1234", [{"id": "p_abcdefghijklmnop", "by": "human:marco"}])
+    assert _get(server, "/api/chat/words", {"Origin": "https://foreign.example"})[0] == 403
+    c = http.client.HTTPConnection("127.0.0.1", int(server.rsplit(":", 1)[1]), timeout=15)
+    c.request("GET", "/api/chat/words")
+    r = c.getresponse()
+
+    def told():
+        line = r.readline()
+        assert line.startswith(b"data: ") and r.readline() == b"\n"
+        return json.loads(line[6:])
+
+    try:
+        assert r.status == 200 and r.getheader("X-Accel-Buffering") == "no"
+        first = told()
+        assert first.pop("at") > 0
+        assert first == {"to": ["m_abcdefghijklmnop"], "text": "", "saved": None}
+        for i, words in enumerate(("First line.\n", "Second.")):
+            livewords.piece(
+                ws, gid, "r_abcd1234", {"message_id": "a", "index": i, "delta": words, "final": i == 1}
+            )
+            assert told()["text"] == ("First line." if i == 0 else "First line.\nSecond.")
+        livewords.saved(ws, gid, "m_ponmlkjihgfedcba")
+        assert told()["saved"] == "m_ponmlkjihgfedcba"
+    finally:
+        r.close()
+        c.close()
+    monkeypatch.setattr(chatwords, "_places", __import__("threading").BoundedSemaphore(1))
+    assert chatwords.join() and _get(server, "/api/chat/words")[0] == 503
+
+
 def test_events_origin_and_client_cap(server):
     import http.client
 
