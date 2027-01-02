@@ -899,6 +899,15 @@ def _review_was(root: Path, tid: str, by: str) -> bool:
     return last.get("by") == by and last.get("via") == "phone"
 
 
+def _answer_text(root: Path, tid: str, mid: str, value) -> str:
+    """An answer as it is saved (at most 2000 characters). A longer one says that it is shortened and names
+    the file with the whole of it (ORCH-7066): cut without a word, the helper asked for it again."""
+    if len(clean_untrusted(str(value), tickets.LONG_TEXT_MAX).strip()) <= 2000:
+        return clean_untrusted(str(value), 2000)
+    said, whole = relay.short_words(root, tid, mid, value, 1900, lines=True)
+    return f"{said} ({relay.shortened(whole)})"
+
+
 def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False) -> tuple[str, str | None]:
     """An answer to a review question. It acts only when ALL hold: it comes from a phone paired with this
     workspace (the relay-authenticated `from`, not a group-routed message), it answers THIS question message
@@ -936,6 +945,7 @@ def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False
         if ans.casefold() == "accept":
             tickets.accept_review(root, tid, by, via, person=True)  # a paired phone, checked above
             return f"accepted {tid} (via {via})", tid
+        ans = _answer_text(root, tid, msg["id"], msg.get("body", {}).get("answer")).strip()
         tickets.ask_for_changes(root, tid, ans, by, via=via, phone=frm, pid="p_" + str(msg["id"])[2:])
         return f"asked for changes on {tid} (via {via})", tid
     except LockBusy:
@@ -1068,7 +1078,8 @@ def _applied_ticket(root: Path, msg: dict) -> str | None:
         return None
     if (
         asked.get("group")
-        and q.get("answer") != clean_untrusted(str(msg.get("body", {}).get("answer")), 2000).strip()
+        and q.get("answer")
+        != _answer_text(root, asked["ticket"], msg["id"], msg.get("body", {}).get("answer")).strip()
     ):
         return None  # a second, different answer from a member is not the first one again
     return (
@@ -1263,7 +1274,9 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
             root,
             asked["ticket"],
             asked["question_id"],
-            _real_option(root, asked, clean_untrusted(str(msg.get("body", {}).get("answer")), 2000)),
+            _real_option(
+                root, asked, _answer_text(root, asked["ticket"], msg["id"], msg.get("body", {}).get("answer"))
+            ),
             by,
             via,
             expected_question_digest=digest,
@@ -1371,6 +1384,8 @@ def _card_plain(root: Path, msg: dict, asked: dict) -> tuple[str, str | None] | 
         return "ignored: an empty answer", None
     by, via = _phone_by(phone, frm), "phone"
     pick = ans in review._option_ids(q, q["card"])
+    if not pick:
+        ans = _answer_text(root, asked["ticket"], msg["id"], msg.get("body", {}).get("answer")).strip()
     try:
         out = review.decide(
             root,

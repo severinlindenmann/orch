@@ -2243,6 +2243,7 @@ from orch.relay_questions import (  # noqa: E402, F401
     TAKEN_BACK_REASON_MAX,
     _answer_asked,
     _answer_by,
+    _answer_text,
     _applied_ticket,
     _apply_answer,
     _apply_answer_checked,
