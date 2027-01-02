@@ -119,3 +119,13 @@ def test_doctor_says_what_the_relay_refused_in_its_one_line(proj, monkeypatch):
         {"now": time.time(), "collected": {"queues": {"data": {"relay_outbox": {}}}}, "events": events}
     )
     assert got["evidence"][0] == "3 refused: 3x chat message: No such chat."
+
+
+def test_doctor_never_calls_another_computers_claim_gone(proj, new_ticket):
+    tid = stuck(proj)
+    claim_dead(proj, tid)
+    (runs.run_dir(proj) / "tickets" / f"{tid}.lock").unlink()
+    rec = runs.read(proj, tid)
+    rec["host"] = "another-computer"
+    runs._write(proj, rec)
+    assert not [r for r in cli_leave.doctor(proj)["checks"] if r["name"] == "dead_lock_holder"]

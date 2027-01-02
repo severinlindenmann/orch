@@ -845,7 +845,8 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
             stamp = root.joinpath(".orch", *WAKES_PASS)
             stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
-        runs_live.free_leftovers(root, now)  # ORCH-7068: in every workspace, also while paused
+        with contextlib.suppress(Exception):  # ORCH-7068: in every workspace, also while paused
+            runs_live.free_leftovers(root, now)
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds

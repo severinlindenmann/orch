@@ -21,7 +21,7 @@ def check(snap):
                 f"{lk['path']}: held by pid {lk.get('holder_pid')} (started {lk.get('holder_start')}), gone"
             )
     for tid, r in run_recs.items():
-        if r.get("pid") and r.get("process") == "dead":
+        if r.get("pid") and r.get("process") == "dead" and not r.get("elsewhere"):
             claims.append(tid)
             bad.append(
                 f"claim of {tid} run {r['run']} - pid {r['pid']} (started {r.get('pid_started')}) is gone"
