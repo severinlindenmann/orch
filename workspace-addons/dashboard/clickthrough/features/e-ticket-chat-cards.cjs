@@ -107,7 +107,7 @@ module.exports = {
     // pictures: a look is over with its own word, and opens again
     await act('review.answer', () => control('pictures', 'done').click(), { timeout: 20000 });
     await control('pictures', 'again').waitFor({ timeout: 20000 });
-    must(/Open again/.test(await text('pictures')), 'a card you looked at does not say Open again');
+    must(/You answered: Looks good[^]*Open again/.test(await text('pictures')), 'a card you looked at does not say Open again');
     await control('pictures', 'again').click();
     await card('pictures').locator('.asked-card-pic').waitFor();
     await control('pictures', 'back').click();
@@ -126,13 +126,18 @@ module.exports = {
     must(!rows.some(c => c.id === ids.question) && rows.some(c => c.id === ids.choice), 'Review does not agree with the chat');
     ask('late', 'Book the museum for Tuesday?', '--option', 'Yes', '--option', 'No');
     await control('late', 'option-0').waitFor({ timeout: 30000 });
-    await page.route(/\/api\/state(\?.*)?$/, route => route.abort());  // this page does not hear of the answer given elsewhere
+    await page.route(/\/api\/state(\?.*)?$/, route => route.fulfill({ json: { unchanged: true } }));  // this page does not hear of the answer given elsewhere
     orchAsPerson('review', 'answer', tid, ids.late.split(':').pop(), '--verdict', 'ok', '--picked', 'No');
-    await control('late', 'option-0').click();
+    await act('review.answer', () => control('late', 'option-0').click(), { refused: true, timeout: 20000 });
     await page.getByText(/answered already/).first().waitFor({ timeout: 20000 });
     await page.unroute(/\/api\/state(\?.*)?$/);
     await control('late', 'again').waitFor({ timeout: 30000 });
     must(/: No/.test(await text('late')), 'the answer from elsewhere does not show: ' + await text('late'));
+
+    // a question that no longer matters: closed without an answer
+    if (await control('words', 'show').count()) await control('words', 'show').click();
+    await act('question.discard', () => control('words', 'discard').click());
+    await card('words').waitFor({ state: 'detached', timeout: 20000 });
 
     await reload();
     await card('late').waitFor({ timeout: 15000 });

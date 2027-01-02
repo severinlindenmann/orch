@@ -500,7 +500,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   you" (THE number). Blocked now stays first while anything stops work. Needs you lists the core's needs-you items,
   three rows at most, then "All N in Review": a plain question (the core's one tap, one or two choices) answers in its
   row with the master question card's compact mode (5 s Undo, the ticket page's send); anything else opens its Review
-  card ("Open to decide"); a result offers its card's own OK word (Close it) through the Review path and Comment. Only
+  card ("Open to decide"); a result offers its card's own OK word (Done) through the Review path and Comment. Only
   the first row's suggested answer is filled. Working now lists the helpers at work with their step (no minutes) and
   Watch opens the Live layer. One row says the tickets done today and the last one.
 - 2026-12-16 (ORCH-3546, C1 part left from ORCH-3540; owner pick A on voice): **extra takes of a new topic leave

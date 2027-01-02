@@ -20,9 +20,9 @@ module.exports = {
     await open('#chat/' + state.chat.chats.find(c => c.title === words).id);
 
     const card = page.locator('.chat-page .chat-ticket').last(), next = page.locator('.chat-page .chat-next');
-    await card.getByRole('button', { name: 'Done', exact: true }).waitFor();
+    await card.getByRole('button', { name: /^(Suggested )?Done/ }).waitFor();
     must(!(await next.count()), 'next steps show before the ticket is Done');
-    await card.getByRole('button', { name: 'Done', exact: true }).click();
+    await card.getByRole('button', { name: /^(Suggested )?Done/ }).click();
     await next.waitFor({ timeout: 30000 });
     const steps = next.locator('[data-hc="next"]');
     must((await steps.count()) === 2, 'not exactly two next steps');

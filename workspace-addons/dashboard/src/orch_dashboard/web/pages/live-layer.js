@@ -1202,7 +1202,7 @@ function liveLayerFill() {
     const idle = body.querySelector('[data-live-idle]');
     if (idle && typeof window.liveEndIdleFill === 'function') window.liveEndIdleFill(idle, body.dataset.liveBody);
     // only a question the card does not show (ORCH-2199, 687); a quiet helper shows only its pill (ORCH-2201)
-    now.hidden = live?.status !== 'needs-you' || (!!askBox && !askBox.hidden) || (!!idle && !idle.hidden);
+    now.hidden = live?.status !== 'needs-you' || (!!askBox && (!askBox.hidden || (typeof chatCardAsks === 'function' && chatCardAsks(askBox, body.dataset.liveBody).size > 0))) || (!!idle && !idle.hidden);
     if (!text) now.hidden = true;  // a sign-in in front: no line about the terminal (ORCH-865)
     const lines = live && Array.isArray(live.lines) ? live.lines.join('\n') : '';
     if (pre.textContent !== lines) {
@@ -1452,7 +1452,7 @@ function liveLayerTake() {
   if (Date.now() > liveLayerWant.until) { liveLayerWant = null; return; }
   const pane = document.querySelector('#live-dock .live-pane[data-session="' + String(liveLayerWant.id).replace(/["\\]/g, '') + '"]');
   if (!pane) return;
-  const a = document.activeElement, ask = liveLayerWant.ask && pane.querySelector('[data-live-ask]:not([hidden]) :is(button, input):not(:disabled), .asked-card:not([data-state]) .chat-result-acts :is(button, input):not(:disabled)');
+  const a = document.activeElement, ask = liveLayerWant.ask && pane.querySelector('[data-live-ask]:not([hidden]) :is(button, input):not(:disabled), .asked-card:not([data-state]) :is(button, input)[data-key^="live-ask-"]:not(:disabled)');
   if (a && a !== document.body && pane.contains(a) && !(ask && a.matches('[data-live-ask]'))) return;
   (ask || pane.querySelector('[data-key="live-status"]') || pane).focus({preventScroll:true});
 }

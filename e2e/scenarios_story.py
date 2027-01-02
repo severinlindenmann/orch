@@ -24,7 +24,7 @@ The story, per width (story_walk.cjs does the clicks):
   2. B's pass. B, page: the new request's card on Review, Work on it. B's pass: its helper answers.
   3. A's pass: the answer is on A's ticket; A's helper asks the person to put the change live (a Merge card).
   4. A, page: Review, Put it live. The stand-in gh merged exactly the shown commit. A's pass: the helper finishes.
-  5. A, page: Review, Close it. The ticket is Done on the page, after a reload and in its file; both Chats show
+  5. A, page: Review, Done. The ticket is Done on the page, after a reload and in its file; both Chats show
      the question and the answer.
 
 B's ticket stays open, waiting on A, when the second width starts: A's next question must still be a new request
@@ -319,7 +319,7 @@ def story(e):
         # 5. A's person closes it on the page: Done, also after a reload and in the file; both Chats show the exchange
         stage(tag, "close", title=title, ticket=tid, question=question)
         if not wait_for(lambda: a_ticket(tid)["status"] == "done", 30, 0.5):
-            fault(tag, f"close: after Close it the ticket file says {a_ticket(tid)['status']}, not done")
+            fault(tag, f"close: after Done the ticket file says {a_ticket(tid)['status']}, not done")
         stage(tag, "after", title=title, ticket=tid, question=question)
         late = n.log(F, "answer")[before:]
         if len(late) > max(1, len(ans)):

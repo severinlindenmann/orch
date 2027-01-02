@@ -963,6 +963,7 @@
     const box = el('section', 'chat-result asked-card'); box.dataset.key = key('card'); box.dataset.kind = o.kind || 'question';
     box.dataset.family = o.family === 'look' ? 'look' : 'decide'; box.setAttribute('aria-label', (o.label || 'Question') + ': ' + (o.title || ''));
     const act = (label, cls, name, fn) => { const b = button(label, cls, fn); b.dataset.key = key(name); return b; };
+    const stay = (list, b) => { const on = document.activeElement === b; b.remove(); if (on) { list.tabIndex = -1; list.focus(); } };  // the keyboard stays where the rest came
     const more = n => el('p', 'meta', n + ' more'), fill = on => (!on ? 'outline' : o.quiet ? 'outline suggested' : 'primary') + ' sm';
     if (o.state) {
       box.dataset.state = o.state;
@@ -989,7 +990,7 @@
       const row = r => { const li = el('li'); if (r.name) li.append(el('strong', '', r.name)); if (r.text) li.append(el('span', 'meta', r.text)); return li; };
       // one answer goes to all of them, so the hidden ones are one click away
       rows.slice(0, ROWS_SHOWN).forEach(r => ul.append(row(r))); box.append(ul);
-      if (rows.length > ROWS_SHOWN) { const b = act('Show all ' + rows.length, 'ghost sm', 'rows', () => { rows.slice(ROWS_SHOWN).forEach(r => ul.append(row(r))); b.remove(); }); b.classList.add('asked-card-more'); box.append(b); }
+      if (rows.length > ROWS_SHOWN) { const b = act('Show all ' + rows.length, 'ghost sm', 'rows', () => { rows.slice(ROWS_SHOWN).forEach(r => ul.append(row(r))); stay(ul, b); }); b.classList.add('asked-card-more'); box.append(b); }
     }
 
     // ---- the thing, small; a click opens it large
@@ -1015,7 +1016,7 @@
       const g = el('div', 'asked-card-changes');
       const one = x => { const p = el('p'); if (x.from) p.append(el('del', '', x.from)); if (x.to) p.append(el('ins', '', x.to)); return p; };
       changes.slice(0, CHANGES_SHOWN).forEach(x => g.append(one(x))); box.append(g);
-      if (changes.length > CHANGES_SHOWN) { const b = act('Show all ' + changes.length + ' changes', 'ghost sm', 'changes', () => { changes.slice(CHANGES_SHOWN).forEach(x => g.append(one(x))); b.remove(); }); b.classList.add('asked-card-more'); box.append(b); }
+      if (changes.length > CHANGES_SHOWN) { const b = act('Show all ' + changes.length + ' changes', 'ghost sm', 'changes', () => { changes.slice(CHANGES_SHOWN).forEach(x => g.append(one(x))); stay(g, b); }); b.classList.add('asked-card-more'); box.append(b); }
     }
     const shots = (o.shots || []).filter(x => x && x.src);
     if (shots.length) {

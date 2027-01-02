@@ -114,6 +114,13 @@ test('an answer waits for its Undo, is Review\'s own with the digest shown, and 
   assert.deepEqual([plain(u.calls.api), u.rows()[1].phase], [['hold q1 ok', 'release q1'], '']);
 });
 
+test('while the newest card waits for its Undo no older one opens under the click', () => {
+  const p = page({cards:[{id:'core:q:t_abcdef:q0', key:'q0', since:T(2)}]}), phases = () => p.rows().filter(r => r.w === 'k').map(r => r.phase);
+  assert.deepEqual(phases(), ['line', '']);
+  p.c.chatCardNode(p.rows().at(-1), 't_abcdef').onAnswer('Day');
+  assert.deepEqual(phases(), ['line', 'saving']);
+});
+
 test('own words are words, never a yes', async () => {
   const p = page(); p.c.chatCardNode(p.rows()[1], 't_abcdef').onWrite('  the cheaper one '); p.c.chatCardNode(p.rows()[1], 't_abcdef').onWrite('  ');
   p.calls.timers[0](); await new Promise(setImmediate);

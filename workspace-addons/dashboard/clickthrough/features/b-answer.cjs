@@ -28,10 +28,10 @@ module.exports = {
     const tid = (/^#ticket\/([^/?]+)/.exec(hash) || [])[1];
     await open('#review?card=' + encodeURIComponent('core:review:' + tid));
     await page.getByText('Review walk: choose the song').first().waitFor();
-    await page.getByRole('button', { name: 'Done', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^(Suggested )?Done/ }).waitFor();
     // ORCH-4241: no generic "ready for your check" line any more; the parts (or "Everything you asked for ...") say it
     must(!(await page.getByText('The helper says this is ready for your check.').count()), 'the card still shows the generic line');
-    await act('review.answer', () => page.getByRole('button', { name: 'Done', exact: true }).click());
+    await act('review.answer', () => page.getByRole('button', { name: /^(Suggested )?Done/ }).click());
     await open(hash);
     must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after "Done" and a reload');
     await reload();

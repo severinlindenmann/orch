@@ -77,6 +77,7 @@ function chatCardAgain(e) {
   return chatCardOk(raw) ? raw : null;
 }
 const chatCardNth = id => Number(/:q(\d+)$/.exec(String(id))?.[1] || 0);  // asked in the same second: the later one
+// (also while the newest is being answered: the next one opens only when that answer is in, never under the Undo)
 // Which cards stand open: the newest that is not put off, and the ones the person opened. cards: [{id, digest, at}]
 function chatCardStates(cards, later, shown) {
   const newest = cards.filter(c => later.get(c.id) !== c.digest).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || chatCardNth(b.id) - chatCardNth(a.id))[0];
@@ -98,13 +99,14 @@ const chatCardShown = new Set();    // older cards opened in place
 const chatCardBack = new Set();     // answered cards open again (Change, Open again)
 const chatCardSaving = new Map();   // card id -> what was answered, while Undo still works or it is being saved
 const chatCardSort = new Map();     // card id -> {digest, open, by: {n: word}}
+const chatCardLeaving = new Set();  // cards being discarded
 const chatCardTail = new Map();     // ticket id -> the card id that stands further up than the last message
 
 // The chat of this box shows the cards: not beside Review's or the ticket page's own card, not behind the terminal.
 function chatCardsHere(box, id) {
   if (snapshot || typeof reviewApi !== 'function' || !window.UI?.chatCard || !window.UI.review?.mapCard || !ticketOf(id)) return false;
   const one = box.closest?.('[data-one-chat]'), dock = box.closest?.('#live-dock');
-  if (one?.dataset.place === 'review' || (!one && !dock) || box.closest('[data-stopped-chat]')) return false;
+  if (one?.dataset.place === 'review' || (!one && !dock)) return false;
   if (dock && (liveAskOnPage(id) || (typeof liveViewOf === 'function' && liveViewOf(id) === 'term'))) return false;
   return true;
 }
@@ -120,7 +122,7 @@ function chatCardAsks(box, id) {
 }
 function chatCardsIn(rows, box, id) {
   if (!chatCardsHere(box, id)) return rows;
-  const cards = chatCardItems(id), states = chatCardStates(cards.filter(c => !chatCardSaving.has(c.id)), chatCardLater, chatCardShown);
+  const cards = chatCardItems(id), states = chatCardStates(cards, chatCardLater, chatCardShown);
   const answered = new Map(reviewAnswered().filter(e => e?.ticket === id).map(e => [e.key, e]));
   let out = rows.map(r => {
     const e = r.q && (r.w === 'd' || r.w === 'y') ? answered.get(r.q) : null, raw = chatCardAgain(e);
@@ -135,9 +137,9 @@ function chatCardsIn(rows, box, id) {
   if (open && out.slice(out.indexOf(open) + 1).some(r => r.w !== 'k')) chatCardTail.set(id, open.it.id); else chatCardTail.delete(id);
   return out;
 }
-// "You answered: Day ferry"; sorted ideas in the words of Review: "You answered: 3 kept, 1 no, 8 for later"
+// "You answered: Day ferry"; a card's answer in the words of Review: "You answered: 3 kept, 1 no, 8 for later", "Looks good"
 function chatCardSaid(r, e) {
-  const text = r.lead || r.text, by = Array.isArray(e.ideas) && window.UI.review.verdictWord ? window.UI.review.verdictWord(e) : '';
+  const text = r.lead || r.text, by = (Array.isArray(e.ideas) || e.card?.kind) && e.decision?.action !== 'send_back' && window.UI.review.verdictWord ? window.UI.review.verdictWord(e) : '';
   return by ? text.replace(/(answered(?: for you)?: )[^]*$/i, (_, lead) => lead + by) : text;
 }
 function chatCardRow(at, it, phase, said, again) {
@@ -191,8 +193,8 @@ async function chatCardSend(tid, it, answer, said) {
     const timer = setTimeout(() => finish(false), LIVE_ASK_UNDO_MS);
     slots.forEach(s => liveAskPending.set(s, () => finish(false)));  // leaving the page sends it at once
     if (!change) parts.forEach(p => api.hold(p, answer.verdict));
-    chatCardRefill(tid);
-    toast = window.orch?.toast?.((change ? 'Changed: ' : 'Answered: ') + said, 'ok', () => finish(true), {name:said});
+    // a page error while drawing never leaves the card on "You answered" with nothing sent
+    try { chatCardRefill(tid); toast = window.orch?.toast?.((change ? 'Changed: ' : 'Answered: ') + said, 'ok', () => finish(true), {name:said}); } catch (e) { console.error(e); }
   });
   const back = () => { chatCardSaving.delete(it.id); };
   if (undone) { back(); if (!change) parts.forEach(p => api.release(p)); chatCardRefill(tid, 'asked-card-card-' + it.id); return; }
@@ -211,7 +213,10 @@ async function chatCardSend(tid, it, answer, said) {
   chatCardRefill(tid);
 }
 async function chatCardDiscard(tid, it) {
-  const r = await reviewApi().discard({id:it.id, digest:it.digest});
+  if (chatCardLeaving.has(it.id) || chatCardSaving.has(it.id)) return;
+  chatCardLeaving.add(it.id);
+  const r = await Promise.resolve(reviewApi().discard({id:it.id, digest:it.digest})).catch(() => ({ok:false}));
+  chatCardLeaving.delete(it.id);
   if (r.ok) window.orch?.toast?.('Discarded · the helper is told', 'ok');
   else window.orch?.toast?.(clean(r.error?.message || 'Could not discard this question.'), 'error');
   chatCardRefill(tid);
@@ -225,5 +230,5 @@ function chatCardPointer(tid) {
     const log = b.closest('[data-one-chat], .live-pane')?.querySelector('[data-live-chat]'), card = log && [...log.querySelectorAll('.asked-card')].find(n => n.dataset.key === 'asked-card-card-' + id);
     card?.scrollIntoView({block:'center'}); card?.focus({preventScroll:true});
   });
-  return h('div', {className:'live-ask-opts', 'data-key':'asked-card-pointer'}, h('span', {className:'meta'}, 'A question waits further up.'), b);
+  return h('div', {className:'chat-result-acts', 'data-key':'asked-card-pointer'}, h('span', {}, 'A question waits further up.'), b);
 }
