@@ -259,7 +259,12 @@ def status(args: argparse.Namespace, root: Path, by) -> None:
     if hint and t["status"] == "review":
         shown = {**shown, "next_step": hint}
     text = (
-        tickets.KIDS_MESSAGE
+        tickets.RESTS_MESSAGE
+        if args.status in ("done", "review")
+        and who.startswith("agent:")
+        and t["status"] in ("ready", "waiting")
+        and tickets.permanent(t)
+        else tickets.KIDS_MESSAGE
         if args.status in ("done", "review") and tickets.waits_for_kids(t)
         else tickets.REVIEW_MESSAGE
         if args.status == "done" and t["status"] == "review"

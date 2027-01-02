@@ -469,3 +469,8 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
   conversation that can go on it stays "Paused" with Continue (ORCH-1696).
 - `ticket-replaced.html`: "Replaced by WS-4 New price list · today 15:41", the name is a link to that ticket.
 - An answer waits 5 seconds with Undo on the ticket page too, as on Home; leaving the page sends it.
+
+## Result card of a permanent ticket (ORCH-7035)
+A ticket that stays open for good (kept open, or it repeats) in Review: the usual Result card with Close it turned off,
+Keep working as the main button, and one line above the summary: "This ticket stays open for good, so it is not closed
+as finished work. Press Later on Review, or move it back to To do." Master parts only, no new style.

@@ -917,6 +917,7 @@ def _shape_ticket(
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
     _mark_repeat(t)
+    _mark_permanent(t)
     _mark_wait_workspace(root, t)
     _mark_wait_unreceived(root, t)
     _mark_unmerged(t)
@@ -1003,6 +1004,18 @@ def _mark_wait_unreceived(root: Path, t: dict) -> None:
         if at:
             t["wait_unreceived"] = at
     except Exception:  # noqa: BLE001 - an older orch core or an unreadable file: only "Waits: <name>"
+        return
+
+
+def _mark_permanent(t: dict) -> None:
+    """ORCH-7035: `permanent` on a ticket that is never closed as finished work (kept open, or it repeats)."""
+    t.pop("permanent", None)  # never a stored one
+    try:
+        from orch import tickets as core
+
+        if core.permanent(t):
+            t["permanent"] = True
+    except Exception:  # noqa: BLE001 - an older orch core: the page offers Close it as before
         return
 
 
