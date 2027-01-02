@@ -118,7 +118,7 @@ def read(root: Path, tid: str) -> dict | None:
     groups: list[list] = []
     for m, p in {} if over else parts.items():
         words = "".join(p[i] for i in sorted(p)).strip()
-        if not words or (saved and words.rstrip(".") == CLOSING):
+        if not words or (saved and words.rstrip(".!") == CLOSING):
             continue
         if groups and groups[-1][0] == asked[m]:
             groups[-1][1] += "\n\n" + words
@@ -183,6 +183,7 @@ def _save(root: Path, tid: str, asked: list[str], text: str) -> str:
     """Words nobody gave a --reply-to for. When the messages they may answer come from different people,
     nobody knows whose answer it is: it stays in the Chat and goes to no phone."""
     from orch import chat, msgsummary
+    from orch.errors import Refused
 
     text, short = text[:TEXT_MAX], None
     if not msgsummary.is_own_summary(text):
@@ -190,7 +191,10 @@ def _save(root: Path, tid: str, asked: list[str], text: str) -> str:
         if not msgsummary.is_own_summary(short):
             short = "The whole answer is under Details."
     one = bool(asked) and len({tuple(chat._writer_phones(root, x)[0]) for x in asked}) == 1  # noqa: SLF001
-    return chat.reply(root, text, tid, asked[-1] if one else None, summary=short, send=one)["id"]
+    if one:
+        with contextlib.suppress(Refused):  # not sent: nobody is there to read why, so it stays in the Chat
+            return chat.reply(root, text, tid, asked[-1], summary=short)["id"]
+    return chat.reply(root, text, tid, None, summary=short, send=False)["id"]
 
 
 def take(root: Path, tid: str, run: str | None, to: str | None) -> tuple[str, str | None]:
@@ -224,10 +228,12 @@ def ended(root: Path, tid: str, run: str, whole: str = "") -> list[str]:
         return []
     if not groups and now["groups"] and whole.strip():
         groups = [[now["groups"][-1][0], whole.strip()]]
-    mids = [_save(root, tid, asked, text) for asked, text in groups]
-    if mids:
-        saved(root, tid, mids[-1], on=True)  # the turn may be sent back by another hook and say more
-    _add(path(root, tid), {"end": True})
+    try:
+        mids = [_save(root, tid, asked, text) for asked, text in groups]
+        if mids:
+            saved(root, tid, mids[-1], on=True)  # the turn may be sent back by another hook and say more
+    finally:
+        _add(path(root, tid), {"end": True})
     return mids
 
 

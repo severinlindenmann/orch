@@ -171,6 +171,22 @@ def test_said_gives_each_person_only_their_own_words(proj, talk, monkeypatch, ru
     assert sorted(sent) == [("For Lea.", "ph_lea"), ("For Marco.", "ph_marco")]
 
 
+def test_an_answer_that_cannot_be_sent_stays_in_the_chat(proj, talk, monkeypatch):
+    gid, _ = talk
+    real = chat.reply
+
+    def reply(*a, send=True, **k):
+        if send:
+            raise Refused("The relay said no.")
+        return real(*a, send=False, **k)
+
+    monkeypatch.setattr(chat, "reply", reply)
+    _line(monkeypatch, 0, "Two tickets are open.", True)
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert [m["text"] for m in _answers(proj)] == ["Two tickets are open."]
+    assert livewords.read(proj, gid)["open"] == []
+
+
 def test_who_waited_first_still_gets_an_answer(proj, talk, monkeypatch, run):
     """Marco is answered first, with --reply-to; Lea's plain answer after it is still hers."""
     gid, lea = talk
