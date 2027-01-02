@@ -778,6 +778,7 @@ def test_events_send_the_first_rev_and_one_after_a_change(ws, server):
 def test_chat_words_come_line_by_line_and_only_for_a_person(ws, server, monkeypatch):
     """ORCH-7021: GET /api/chat/words sends the helper's text again each time it grew."""
     import http.client
+    import threading
 
     from orch import livewords, tickets
 
@@ -785,6 +786,7 @@ def test_chat_words_come_line_by_line_and_only_for_a_person(ws, server, monkeypa
 
     gid = tickets.ensure_general(ws, "human:marco")
     livewords.begin(ws, gid, "r_abcd1234", [{"id": "p_abcdefghijklmnop", "by": "human:marco"}])
+    monkeypatch.setattr(chatwords, "_places", threading.BoundedSemaphore(1))  # one page at once
     assert _get(server, "/api/chat/words", {"Origin": "https://foreign.example"})[0] == 403
     c = http.client.HTTPConnection("127.0.0.1", int(server.rsplit(":", 1)[1]), timeout=15)
     c.request("GET", "/api/chat/words")
@@ -807,11 +809,13 @@ def test_chat_words_come_line_by_line_and_only_for_a_person(ws, server, monkeypa
             assert told()["text"] == ("First line." if i == 0 else "First line.\nSecond.")
         livewords.saved(ws, gid, "m_ponmlkjihgfedcba")
         assert told()["saved"] == "m_ponmlkjihgfedcba"
+        assert _get(server, "/api/chat/words")[0] == 503  # while this page holds the only place
     finally:
         r.close()
         c.close()
-    monkeypatch.setattr(chatwords, "_places", __import__("threading").BoundedSemaphore(1))
-    assert chatwords.join() and _get(server, "/api/chat/words")[0] == 503
+    # the closed page gives its place back a look later: wait for it, before the limit is put back
+    assert chatwords._places.acquire(timeout=10)
+    chatwords.leave()
 
 
 def test_events_origin_and_client_cap(server):
