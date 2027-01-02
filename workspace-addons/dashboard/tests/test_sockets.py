@@ -205,13 +205,10 @@ def test_the_dashboard_itself_is_never_another_program(held, root):
 
 @pytest.mark.skipif(os.name == "nt", reason="the command line is not read there")
 def test_a_hand_run_serve_of_this_workspace_is_known_as_its_own(root, tmp_path_factory):
-    pkg = tmp_path_factory.mktemp("fake")
-    (pkg / "orch_dashboard").mkdir()
-    (pkg / "orch_dashboard" / "__main__.py").write_text("print('up', flush=True)\ninput()\n")
+    # only its command line and folder count: a program that shows them, without loading any dashboard
     p = subprocess.Popen(
-        [sys.executable, "-m", "orch_dashboard", "serve", "--port", "1"],
+        [sys.executable, "-c", "print('up', flush=True); input()", "-m", "orch_dashboard", "serve"],
         cwd=root,
-        env={**os.environ, "PYTHONPATH": str(pkg)},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
