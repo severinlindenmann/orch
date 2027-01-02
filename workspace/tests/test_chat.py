@@ -1650,6 +1650,6 @@ def test_titles_and_news_never_push_a_rule_out_of_the_chat_helpers_start(proj):
         tickets.create(proj, '"' * 200, by="human:me")
     prompt = chat.helper_prompt(proj, tickets.load(proj, gid), [], "n" * 20000)
     assert prompt.startswith(rules) and len(prompt) <= chat.PROMPT_MAX
-    for rule in (chat.STAY_IN_ORCH, "never goes in your text", "You never sign, approve"):
+    for rule in (chat.STAY_IN_ORCH, "never goes in your text", "You may write notes and answer questions"):
         assert rule in rules
     assert len(chat.board_text(proj)) <= chat.BOARD_CHARS + 200
