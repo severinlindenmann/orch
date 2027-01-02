@@ -75,10 +75,10 @@ function makeState() {
   failing.status = 'active';  // ORCH-2431: in Backlog it would be parked and give no row (the core then counts none)
   s.needs.push({id: `core:failing:${failing.id}`, source: 'core', kind: 'helper:failing', ticket: failing.id, title: failing.title,
     text: 'The check failed 2 times in a row on the step "Check the backups".', tone: 'bad', since: '2026-11-13T08:05:00Z', cli: `orch ticket show ${failing.key}`});
-  // report r-1130-1253-ws: a parked ticket (ORCH-2431: it waits on a time) with a question left open asks nothing now;
+  // report r-1130-1253-ws: a parked ticket (ORCH-2431: put off until a time with Later) with a question left open asks nothing now;
   // the Tickets page put it under Needs you while Home and Review (the core) left it out
   const later = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55'].includes(t.key) && !(t.questions || []).some(q => q.answer == null));
-  Object.assign(later, {status: 'waiting', waiting_on: {kind: 'time', until: '2999-01-01T09:00:00Z'}, questions: [{id: 'q1', text: 'Which menu later?', options: ['A', 'B']}]});
+  Object.assign(later, {status: 'waiting', waiting_on: {kind: 'time', until: '2999-01-01T09:00:00Z', ref: 'Not now'}, questions: [{id: 'q1', text: 'Which menu later?', options: ['A', 'B']}]});
   // ORCH-5633: a ticket in Backlog is parked too: its open question is in no Needs you number, filter, lane or word
   const used = ['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55', later.key];
   const backlog = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !used.includes(t.key) && !(t.questions || []).some(q => q.answer == null));

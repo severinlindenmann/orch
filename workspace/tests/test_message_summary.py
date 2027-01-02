@@ -166,8 +166,9 @@ def test_the_morning_list_for_the_phone_is_the_digest(proj, run, new_ticket):
 
 
 def test_the_digest_counts_what_the_needs_you_number_counts_for_parked_tickets(proj, run, new_ticket):
-    """ORCH-5633: a ticket in Backlog and a ticket that waits on a time are parked (parked.py): their open
-    questions are in neither the Needs you number nor the digest, and come back with the ticket."""
+    """ORCH-5633: a ticket in Backlog and a ticket put off with Later are parked (parked.py): their open
+    questions are in neither the Needs you number nor the digest, and come back with the ticket. A plain wait
+    until a time hides nothing (ORCH-7022)."""
 
     def numbers():
         code, out, _ = run("counts", "--json")
@@ -179,6 +180,12 @@ def test_the_digest_counts_what_the_needs_you_number_counts_for_parked_tickets(p
         assert run("ask", tid, "Which one?", "--option", "A", "--option", "B", "--by", "agent:x")[0] == 0
     assert run("ticket", "status", backlog, "open", "--by", "human:tester")[0] == 0  # back to Backlog
     assert run("ticket", "wait", later, "--until", "2999-01-01T09:00", "--by", "human:tester")[0] == 0
+    count, waiting = numbers()
+    assert count == 1 and [r["ticket"] for r in waiting] == [later]
+    p = proj / ".orch" / "tickets" / f"{later}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["waiting_on"]["ref"] = "Not now"  # as Later on the card writes it
+    p.write_text(json.dumps(t), encoding="utf-8")
     count, waiting = numbers()
     assert count == 0 and waiting == []
     code, out, _ = run("review", "accepted", "--phone", "--json")
