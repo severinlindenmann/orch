@@ -28,7 +28,18 @@ import contextlib
 import hashlib
 from pathlib import Path
 
-from orch import config, dispatcher, inbox_sorted, inbox_suggest, people, runs, startrule, tickets, worklimits
+from orch import (
+    config,
+    dispatcher,
+    inbox_sorted,
+    inbox_suggest,
+    people,
+    runs,
+    spoken,
+    startrule,
+    tickets,
+    worklimits,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -74,13 +85,16 @@ def _words(item: dict, msg: dict) -> str:
 
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     text = str(body.get("text") or "")
-    if not text.strip() and isinstance(body.get("voice"), dict):
-        text = str(body["voice"].get("transcript") or "")
+    said = spoken.of(body)
+    if said.strip():
+        text = said
     if not text.strip():
         text = str(item.get("text") or item.get("summary") or "")  # a call's point: its own words (ORCH-3062)
     text = phone_view.redact(clean_untrusted(text, WORDS_MAX * 2)).strip()
     if len(text) > WORDS_MAX:
         text = text[: WORDS_MAX - 1].rstrip() + "…"
+    if said.strip():
+        text = spoken.noted(text)
     return "\n".join(f"> {ln}" for ln in text.splitlines() or [""])
 
 

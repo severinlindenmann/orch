@@ -505,6 +505,16 @@ def test_a_phone_drop_stops_fetching_at_20_files(proj):
     assert "10 more files were not taken" in inbox_drop._message(proj, words)["body"]["text"]
 
 
+def test_spoken_words_from_the_phone_say_so_on_the_ticket(proj):
+    """ORCH-7056: the helper reads that the words are a transcript."""
+    tid = _ticket(proj, "Pots")
+    body = {"drop": True, "voice": {"transcript": "Order the blue pods"}}
+    r = inbox_drop.from_phone(proj, {"id": "m_ph0nedr0p0000002", "from": "phone", "body": body}, "T", None)
+    inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    (note,) = [h["text"] for h in _chat(proj, tid) if "blue pods" in h["text"]]
+    assert note.count("some words may be misheard") == 1
+
+
 # ------------------------------------------------------------------ any type of file (ORCH-4692)
 
 ZIP = b"PK\x03\x04handover"

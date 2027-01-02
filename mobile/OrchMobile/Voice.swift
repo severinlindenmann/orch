@@ -230,16 +230,18 @@ enum KeepAwake {
     static func release() { guard holders > 0 else { return }; holders -= 1; if holders == 0 { apply(false) } }
 }
 
-/// Records a voice memo: AAC m4a, metering levels for the waveform, and an automatic split every `maxSegmentSeconds` (2 minutes, the
-/// relay's transcription limit): at the cap the file is closed and a new one starts without a gap, so `stop()` returns several
-/// segments for a long recording (each becomes its own message, in order).
+/// Records a voice memo: AAC m4a, metering levels for the waveform. One file is one message, up to `maxSegmentSeconds` (15 minutes: the
+/// words of a longer one may not fit in a message); then the file is closed and a new one starts without a gap, so `stop()` returns
+/// several segments (each becomes its own message, in order). After `maxTotalSeconds` (30 minutes) it stops by itself and keeps the take.
+/// The relay writes down two minutes at a time: `VoiceTranscriber` cuts a longer file into pieces (ORCH-7056).
 /// A lock or interruption never loses the take (ORCH-1823): the phone stays awake while recording, the app keeps recording with the
 /// screen locked (background audio), and a call or Siri closes the current segment and a new one starts when it ends.
 @MainActor @Observable
 final class VoiceRecorder {
     enum Mode: Equatable { case live, scripted }
     static let barCount = 12
-    static let defaultMaxSegmentSeconds: TimeInterval = 120
+    static let defaultMaxSegmentSeconds: TimeInterval = 900
+    static let defaultMaxTotalSeconds: TimeInterval = 1800
 
     private(set) var isRecording = false
     private(set) var levels = [Double](repeating: 0, count: VoiceRecorder.barCount)    // 0...1, newest last
@@ -252,6 +254,7 @@ final class VoiceRecorder {
     private(set) var isPaused = false
     let mode: Mode
     let maxSegmentSeconds: TimeInterval
+    let maxTotalSeconds: TimeInterval
     private let directory: URL
     private var recorder: AVAudioRecorder?
     private var currentURL: URL?
@@ -260,8 +263,9 @@ final class VoiceRecorder {
     private var interruptions: NSObjectProtocol?
     private var awake = false
 
-    init(mode: Mode, maxSegmentSeconds: TimeInterval = VoiceRecorder.defaultMaxSegmentSeconds, directory: URL = FileManager.default.temporaryDirectory) {
-        self.mode = mode; self.maxSegmentSeconds = maxSegmentSeconds; self.directory = directory
+    init(mode: Mode, maxSegmentSeconds: TimeInterval = VoiceRecorder.defaultMaxSegmentSeconds,
+         maxTotalSeconds: TimeInterval = VoiceRecorder.defaultMaxTotalSeconds, directory: URL = FileManager.default.temporaryDirectory) {
+        self.mode = mode; self.maxSegmentSeconds = maxSegmentSeconds; self.maxTotalSeconds = maxTotalSeconds; self.directory = directory
     }
 
     /// Starts recording. Throws when the microphone is not allowed or cannot start.
@@ -380,6 +384,11 @@ final class VoiceRecorder {
         var level = 0.35 + 0.35 * abs(sin(elapsed * 9)) + 0.1 * abs(sin(elapsed * 28))      // scripted
         if let r = recorder { r.updateMeters(); level = max(0, min(1, (Double(r.averagePower(forChannel: 0)) + 50) / 50)) }
         levels.removeFirst(); levels.append(level)
+        if finished.reduce(elapsed, { $0 + $1.duration }) >= maxTotalSeconds {
+            endSegment(); halt()
+            error = "The recording stopped after 30 minutes. Tap Done to keep it."
+            return
+        }
         if elapsed >= maxSegmentSeconds {                  // the cap: close this file, start the next one
             endSegment()
             do { try beginSegment() } catch { fail() }
@@ -397,6 +406,69 @@ struct VoiceTranscription: Equatable, Sendable {
     var failed: Bool
 }
 
+/// A long recording in pieces of under two minutes, what the relay writes down at a time (relay-api.md, `/v1/phone/transcribe`).
+enum VoicePieces {
+    static let maxSeconds: Double = 110
+    /// The cut is at the quietest moment of the last seconds of a piece, so it rarely falls into a word.
+    static let quietWindow: Double = 20
+    static let gap = "[part missing]"
+
+    /// The pieces in order, as m4a files in `dir`; the file itself when it is short enough.
+    static func split(_ url: URL, into dir: URL) throws -> [URL] {
+        let source = try AVAudioFile(forReading: url)
+        let rate = source.processingFormat.sampleRate, most = AVAudioFramePosition(maxSeconds * rate)
+        guard source.length > most else { return [url] }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var out: [URL] = [], start: AVAudioFramePosition = 0
+        while start < source.length {
+            let end = source.length - start > most ? try quietest(source, from: start + most - AVAudioFramePosition(quietWindow * rate), to: start + most) : source.length
+            let piece = dir.appendingPathComponent("piece-\(out.count).m4a")
+            try copy(source, from: start, to: end, into: piece)
+            out.append(piece); start = end
+        }
+        return out
+    }
+
+    /// The middle of the quietest 0.3 seconds between two places.
+    private static func quietest(_ file: AVAudioFile, from: AVAudioFramePosition, to: AVAudioFramePosition) throws -> AVAudioFramePosition {
+        let block = Int(0.3 * file.processingFormat.sampleRate), total = AVAudioFrameCount(to - from)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: total) else { return to }
+        file.framePosition = from
+        try file.read(into: buffer, frameCount: total)
+        guard let samples = buffer.floatChannelData?[0] else { return to }
+        var best = Float.infinity, at = to, i = 0
+        while i + block <= Int(buffer.frameLength) {
+            var sum: Float = 0
+            for j in i..<(i + block) { sum += samples[j] * samples[j] }
+            if sum < best { best = sum; at = from + AVAudioFramePosition(i + block / 2) }
+            i += block / 2
+        }
+        return at
+    }
+
+    /// The file is closed (and so complete) when this returns.
+    private static func copy(_ source: AVAudioFile, from: AVAudioFramePosition, to: AVAudioFramePosition, into url: URL) throws {
+        let format = source.processingFormat
+        let out = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate,
+                                                              AVNumberOfChannelsKey: format.channelCount, AVEncoderBitRateKey: 32000 * Int(format.channelCount)])
+        source.framePosition = from
+        while source.framePosition < to {
+            let count = AVAudioFrameCount(min(to - source.framePosition, AVAudioFramePosition(10 * format.sampleRate)))
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw RelayError.network("audio") }
+            try source.read(into: buffer, frameCount: count)
+            guard buffer.frameLength > 0 else { return }
+            try out.write(from: buffer)
+        }
+    }
+
+    static func join(_ parts: [VoiceTranscription]) -> VoiceTranscription {
+        let spoke = parts.first { !$0.failed && !$0.text.isEmpty } ?? parts.first { !$0.failed } ?? parts[0]
+        let failed = parts.allSatisfy(\.failed)
+        let text = failed ? "" : parts.map { $0.failed ? gap : $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+        return VoiceTranscription(text: text, lang: spoke.lang, langSource: spoke.langSource, usedOnDevice: parts.contains(where: \.usedOnDevice), failed: failed)
+    }
+}
+
 /// Relay transcription first (`swiss_german` -> `de-CH`; a corrected language wins), the phone's own speech recognition when the relay
 /// has none or cannot be reached.
 struct VoiceTranscriber: Sendable {
@@ -405,13 +477,34 @@ struct VoiceTranscriber: Sendable {
     let relay: Relay
     let onDevice: OnDevice
     var deviceLanguage: String = Locale.current.language.languageCode?.identifier ?? "en"
+    /// Before the second try of a piece that could not be written down.
+    var retryPause: Duration = .seconds(3)
 
     init(relay: @escaping Relay, onDevice: @escaping OnDevice = OnDeviceSpeech.transcribe, deviceLanguage: String? = nil) {
         self.relay = relay; self.onDevice = onDevice
         if let deviceLanguage { self.deviceLanguage = deviceLanguage }
     }
 
+    /// A long recording goes in pieces the relay takes (ORCH-7056), in order; each gets a second try, and a piece that still could
+    /// not be written down is marked where it is instead of the whole memo arriving without words.
     func transcribe(file: URL, swissGerman: Bool, corrected: String? = nil) async -> VoiceTranscription {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("orch-pieces-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pieces = (try? VoicePieces.split(file, into: dir)) ?? [file]
+        guard pieces.count > 1 else { return await one(file, swissGerman: swissGerman, corrected: corrected) }
+        var parts: [VoiceTranscription] = []
+        for piece in pieces {
+            var t = await one(piece, swissGerman: swissGerman, corrected: corrected)
+            if t.failed {
+                try? await Task.sleep(for: retryPause)
+                t = await one(piece, swissGerman: swissGerman, corrected: corrected)
+            }
+            parts.append(t)
+        }
+        return VoicePieces.join(parts)
+    }
+
+    private func one(_ file: URL, swissGerman: Bool, corrected: String?) async -> VoiceTranscription {
         let requested: String? = corrected ?? (swissGerman ? "de-CH" : nil)
         let source: VoiceMemo.LangSource = corrected != nil ? .corrected : (swissGerman ? .setting : .detected)
         do {

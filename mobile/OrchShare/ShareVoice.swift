@@ -11,7 +11,7 @@ final class ShareVoice {
     private(set) var url: URL?
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var ticker: Task<Void, Never>?
-    static let maxSeconds = 300
+    static let maxSeconds = 1800
 
     func start(in dir: URL) async {
         guard phase != .recording else { return }
@@ -22,8 +22,8 @@ final class ShareVoice {
             try session.setActive(true)
             let file = dir.appendingPathComponent("Voice note.m4a")
             try? FileManager.default.removeItem(at: file)
-            let r = try AVAudioRecorder(url: file, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
-                                                              AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue])
+            let r = try AVAudioRecorder(url: file, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000,
+                                                              AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000, AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue])
             guard r.record(forDuration: TimeInterval(Self.maxSeconds)) else { phase = .unavailable; return }
             recorder = r; url = file; seconds = 0; phase = .recording
             ticker = Task { [weak self] in

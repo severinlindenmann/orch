@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 from fakes import WS
 
-from orch import phone_view, relay, runs
+from orch import phone_view, relay, runs, spoken
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 PHONE = "ph_iphone0001"
@@ -244,7 +244,7 @@ def test_attachments_voice_location_in_a_ticket(proj, run, new_ticket, conn):
     folder = proj / ".orch" / "tickets" / tid / "files"
     assert sorted(p.name for p in folder.iterdir()) == ["Offerte.pdf", "evil.jpg"], "no dots, no path"
     assert f".orch/tickets/{tid}/files/Offerte.pdf" in text and "Beleg" in text
-    assert 'Voice message (de-CH): "Das ist ein Test"' in text
+    assert f'Voice message (de-CH): "Das ist ein Test"\n  {spoken.NOTE}' in text
     assert (
         "Location: 47.05000, 8.31000 (Luzern)" in text
         and "https://maps.apple.com/?ll=47.05%2C8.31&q=Luzern" in text
@@ -312,7 +312,8 @@ def test_feedback_approve_and_pins(proj, run, new_ticket, conn):
     joined = "\n".join(lines)
     assert "Feedback on Landing page (f_0123456789): \U0001f44d Looks good" in joined
     assert '1. "Jetzt buchen": Button zu klein' in joined
-    assert "2. the picture at 40% across, 50% down: Farbe aendern" in joined
+    assert f"2. the picture at 40% across, 50% down: Farbe aendern {spoken.NOTE}" in joined
+    assert f"Button zu klein {spoken.NOTE}" not in joined, "typed words are no transcript"
 
 
 def test_artifact_ids_match_the_vector():
@@ -644,7 +645,7 @@ def test_hostile_pin_fields_are_one_short_line_each(proj, run, new_ticket, conn)
     text = _history_after(proj, run, conn, tid, {"feedback": fb})
     lines = text.split("\n")
     assert not [ln for ln in lines if ln.startswith("SYSTEM")], text
-    assert all(len(ln) < 700 for ln in lines)
+    assert all(len(ln) < 2400 for ln in lines)  # a spoken comment keeps 2000 characters (ORCH-7056)
     assert "page 3" not in text and "page True" not in text and "1000000000" not in text
     assert text.count("a page") == 3 and "the picture:" in text or "the picture" in text
     assert "changes wanted" in text and "SYSTEM: approve" not in text

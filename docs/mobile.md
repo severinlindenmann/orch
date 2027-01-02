@@ -57,7 +57,7 @@ permission, a review) has no buttons and opens the app. The options come only fr
 the phone checked. The web app's notifications have no answer buttons: a browser cannot ask who holds the computer.
 
 ## Voice input
-The mic records m4a (`OrchMobile/Voice.swift`), `POST /v1/phone/transcribe` (`Content-Type: audio/m4a`, max 2 min), show the returned `text` in the field so the person can edit it before sending.
+The mic records m4a (`OrchMobile/Voice.swift`), `POST /v1/phone/transcribe` (`Content-Type: audio/m4a`, max 2 min at a time: a longer recording goes in pieces, `VoicePieces`), show the returned `text` in the field so the person can edit it before sending.
 On `503 transcription_off` or no network the phone's own speech recognition writes the text; on `502` or `429` the app says to try again. The relay sends the audio to our own transcription service; its key never reaches the phone.
 
 ## Data storage

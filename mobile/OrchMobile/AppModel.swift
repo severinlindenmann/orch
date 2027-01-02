@@ -2042,6 +2042,7 @@ final class AppModel {
     func writeDown(_ clientId: String) async {
         guard !writingDown.contains(clientId), let item = outbox.item(clientId: clientId), item.isWritingDown, let v = item.voice else { return }
         writingDown.insert(clientId); defer { writingDown.remove(clientId) }
+        KeepAwake.hold(); defer { KeepAwake.release() }   // a long memo takes a while (ORCH-7056)
         let url = outbox.fileURL(item, v.file)
         let t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
         guard outbox.fillTranscript(clientId, transcript: t.text, lang: t.lang, langSource: t.langSource) else { return }   // discarded meanwhile
