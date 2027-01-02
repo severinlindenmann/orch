@@ -31,7 +31,9 @@ function setupResting(t, s) {
   if (at?.closest?.('[data-setup]') && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) return true;
   return ['title', 'note'].some(f => locks.has('inline-' + f + '-' + t.id));
 }
-// -> {phase, line, why}. phase: writing | ready | resting | held | waiting | starting
+// The computer asked for the start and it waits for a helper place (state.start_line, orch.runs_live.line_status).
+const setupInLine = t => array(state?.start_line?.waiting).includes(t.id);
+// -> {phase, line, why}. phase: writing | ready | line | resting | held | waiting | starting
 function setupPhase(t, s) {
   const c = setupChoices(t), late = c.state === 'writing' && Date.now() - (s.made || 0) > SETUP_LATE;
   const off = window.DashHelpers.helperStartReason?.(state?.logins) || '';
@@ -45,6 +47,7 @@ function setupPhase(t, s) {
   if (c.unclear) return {phase:'held', line:'Not started', why:'Say a bit more in your words, or press Start now.'};
   if (s.waiting || c.wait === 'person') return {phase:'waiting', line:'Waiting', why:'It starts when you press Start now.'};
   if (setupResting(t, s)) return {phase:'resting', line:'Paused while you change it', why:'It starts a few seconds after you are done.'};
+  if (setupInLine(t)) return {phase:'line', line:'In line', why:'It starts by itself when a helper is free.'};
   return {phase:'ready', line:'All set. Your helper starts now.', why:setupWho(t, c)};
 }
 // Who sees something, in one line.
@@ -171,7 +174,7 @@ function setupBar(t, s) {
   if (p.phase !== 'starting' && !p.stop) acts.push(start);
   if (p.stop) acts.push(h('a', {className:'btn primary sm', href:'#settings/helper', ...key('helper')}, 'Set up your helper'));
   if (['writing', 'ready', 'resting'].includes(p.phase) && !s.waiting) acts.push(ticketButton('Wait', 'outline sm', () => setupWait(t), key('wait')));
-  if (['held', 'waiting'].includes(p.phase)) acts.push(ticketButton('Full page', 'outline sm', () => { setupLeave(t.id); render(); }, key('full')));
+  if (['held', 'waiting', 'line'].includes(p.phase)) acts.push(ticketButton('Full page', 'outline sm', () => { setupLeave(t.id); render(); }, key('full')));
   if (p.phase !== 'starting') acts.push(ticketButton('Delete ticket', 'ghost sm', () => setupDelete(ticketOf(t.id) || t), key('delete')), h('span', {className:'meta'}, 'Uses paid helper time.'));
   const mark = ['writing', 'ready', 'starting'].includes(p.phase) ? h('span', {className:'spinner', 'aria-hidden':'true'}) : iconEl('pause');
   return h('div', {className:'banner setup-bar', role:'group', 'aria-label':'Start', 'data-phase':p.phase, 'data-key':'setup-bar'},

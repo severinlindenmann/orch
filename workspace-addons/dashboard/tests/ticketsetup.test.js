@@ -44,6 +44,13 @@ test('no countdown: the computer starts it; the page asks for the start only whe
   assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
   assert.equal(s.setups.size, 0, 'after the start it is the normal ticket page');
 });
+test('a start that waits in line says so, and the page asks for no second one (ORCH-7021)', () => {
+  const s = setup(); s.begin(); s.c.state.start_line = {waiting:[s.t.id]};
+  assert.deepEqual([s.phase().phase, s.phase().line], ['line', 'In line']);
+  run(s, 30000); assert.deepEqual(s.calls, []);
+  const b = buttons(s.page()); assert.ok(b.includes('Full page') && !b.includes('Wait'));
+  s.c.state.start_line = null; assert.equal(s.phase().phase, 'ready');
+});
 test('Wait and Escape hold it; nothing starts by itself any more', () => {
   for (const how of ['wait', 'key']) {
     const s = setup(); s.begin();
