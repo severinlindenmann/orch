@@ -3484,16 +3484,12 @@ def _helper_asked(root: Path, by) -> bool:
     False for one of orch's own programs, whose cards act on the setup."""
     if not isinstance(by, str) or not by.startswith("agent:"):
         return True
-    name = by.removeprefix("agent:")
-    if name == "unknown":  # a helper whose tool orch does not recognise (tickets.helper_tool)
-        return True
     try:
-        from orch import adapters
+        from orch import review
 
-        adapters.load(name, root)
-    except Exception:  # noqa: BLE001 - no agent tool of that name here: a program of orch
+        return not review.program_asked(root, by)
+    except Exception:  # noqa: BLE001 - cannot be told: the owner's (fail closed)
         return False
-    return True
 
 
 def everyone_may(op, args, root: Path | None = None) -> bool:
