@@ -790,3 +790,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - **1 Jan 2027, ORCH-6954: a phone is added only through sign-in.** Owner's pick: the QR code, the phone code and the
   invitation link are removed from the relay, its admin page and the app. The old addresses answer `410` with what to do.
   Phones that are connected stay connected. Another workspace on a phone: the admin gives the person a right on it.
+- 2027-01-02 (ORCH-7015, owner): **one terminal per command.** Run in terminal on a card, and Run here in a chat, open a
+  terminal of their own that closes when the command ends; the person's plain terminal is never used for them. A run card
+  may also be answered by the person's own word (I ran it, It worked anyway), saved as such; a helper never answers one.

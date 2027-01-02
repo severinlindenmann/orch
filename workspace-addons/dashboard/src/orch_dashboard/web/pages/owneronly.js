@@ -27,7 +27,7 @@ const OWNER_CONTROLS = [
   ['[data-action="update-check-back"]', 'update.start'],
   ['[data-action="update-check-ok"], [data-action="auto-update-note-ok"]', 'update.note.dismiss'],
   ['[data-key="live-ok-allow"], [data-key="live-ok-deny"]', 'term.confirm'],
-  ['.run-row :is([data-act="run"], [data-act="type"], [data-act="once"], [data-act="term"])', 'card.run'],
+  ['.run-row :is([data-act="run"], [data-act="type"], [data-act="once"], [data-act="term"], [data-act="stop"], [data-act="worked"], [data-act="not-worked"])', 'card.run'],
   ['[data-live-here-run], [data-live-run], [data-live-job-allow]', 'chat.term'],
   ['[data-key^="review-switch-"]', 'reviewer.set'],
   ['[data-key^="addons-on-"], [data-action="addon-catalog"]', 'addon.set'],

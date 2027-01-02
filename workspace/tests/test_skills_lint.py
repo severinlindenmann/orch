@@ -23,6 +23,7 @@ HUMAN_ONLY = {
     *(f"manager {x}" for x in ("read", "add", "remove", "propose", "set-up", "earned", "alone")),
     "relay act",  # ORCH-4802: the OK button of a Home line; `relay done` is the command for helpers
     "review run",  # ORCH-848: the signed-in person's Run it now click on a run card
+    "review ran",  # ORCH-7015: the person's Stop, It worked or It did not work on a run card
     "review signin",  # ORCH-865: only the terminal window a sign-in card's Run it now opened runs it
     "review termrun",  # ORCH-3600: only the terminal window a card's Run in terminal opened runs it
     "tools update",  # a person updates a tool (Settings > About & updates; agents are refused)
