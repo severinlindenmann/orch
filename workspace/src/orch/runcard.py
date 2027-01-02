@@ -1198,7 +1198,7 @@ SAID_NO = "The person says the command did not work (orch did not see it run)."
 
 
 def said(root: Path, tid: str, qid: str, digest: str | None, *, by: str, person: bool, worked: bool,
-         via: str = "dashboard") -> dict:  # fmt: skip
+         via: str = "cli") -> dict:  # fmt: skip
     """The person says how the card's command went (ORCH-7015, owner's pick of 1 Jan 2027): for one orch did
     not see end, or that worked although it ended with an error. worked: the card is answered "I ran it",
     marked as the person's word; else it stays open, says so, and the helper hears it. Only the signed-in
