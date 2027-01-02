@@ -49,6 +49,7 @@ the sign-in check is the existing `connection_check`. A new tool with such switc
 | orch's and the admin's skills | the name goes on `.orch/skills-off.json` (local-files.md); the core's linking skips it |
 | this workspace's and this computer's skills | `.claude/settings.local.json` `skillOverrides: {"<name>": "off"}` |
 | this computer's skills while `workspace.personal_skills` is off | the name leaves the workspace's list in the orch home; helper runs get the off setting at their start (`personal_skills` in the adapter), sessions started by hand keep the skill |
+| a plugin's skills on this computer (row `skill:plugin:<plugin>@<marketplace>`, one per plugin that brings skills or commands) | while `workspace.personal_skills` is off: the same list, and the run's settings turn the whole plugin off (`enabledPlugins`), with its hooks and agents. While it is on: no switch here (`locked`) |
 | the skills of the tool's account (row `skill:account:account-skills`, only while `workspace.personal_skills` is off) | the same list |
 | connected services | `.claude/settings.local.json` `permissions.deny: ["mcp__<server>__*"]`; for a service Codex has, also a marked block `[mcp_servers."<name>"] enabled = false` in the folder's `.codex/config.toml` (only when Codex trusts the folder; otherwise `tool_limit` says so) |
 | logins (key profiles) | `orch secret profile agents-disable <profile>`: helpers may use it only through its own command, or not at all when it has none. Kept in this workspace's key folder: **per workspace** |
@@ -63,9 +64,15 @@ as a file path, `orch secret file <profile>`), helper use on, `skills` = the ski
 whose profile name is taken, stays `locked`.
 
 `workspace.personal_skills` (ORCH-4715) is a person's setting, kept per machine in the orch home (`copies.json`). No entry:
-every personal skill is there. Adding the second person to the people list sets it to off, unless a person chose before;
-a workspace that was already shared keeps what it has. A skill whose name the workspace also has stays on: the tools
-switch by name only. A tool without the `personal_skills` data still sees them.
+every personal skill is there, in a shared workspace too; only a person turns the setting off. A skill whose name the
+workspace also has stays on: the tools switch by name only. A tool without the `personal_skills` data still sees them.
+
+Off covers the skill folder of this computer, the account's skills and the installed plugins that bring skills or
+commands (ORCH-7070). The tool turns only a whole plugin off. A plugin without skills or commands stays, and so does one
+the workspace's `.claude/settings.json` turns on. A run never had a plugin's connected services while
+`workspace.tool_mcp` is off; with it on, orch hands those of a plugin that is off to the run by themselves, under their
+own names (`<server>`, not the plugin's `plugin:<plugin>:<server>`). A service that needs the plugin's own stored
+settings (`${user_config.…}`) does not work that way: turn that plugin on.
 
 ## What Codex supports (Codex 0.170, checked 19 Nov 2026)
 Services: a per-folder switch in `.codex/config.toml`, honoured only in folders Codex trusts. Skills: none per folder
