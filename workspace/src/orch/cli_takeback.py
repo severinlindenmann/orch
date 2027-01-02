@@ -31,7 +31,7 @@ def gone_with_step(before: dict, after: dict) -> str:
 def goes_with_step(q: dict) -> str:
     """The line `orch ask --check` adds: this question leaves by itself with its task (a card stays)."""
     cids = tickets.checks_of(q)
-    if not cids or not tickets._plain_question(q):
+    if not cids or not tickets.plain_question(q):
         return ""
     done = f"{cids[0]} is" if len(cids) == 1 else f"{', '.join(cids)} are all"
     return f"\nIt is taken back by itself once {done} finished. Must it stay open? Ask without --check."

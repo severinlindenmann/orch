@@ -2072,7 +2072,7 @@ from orch.tickets_questions import (  # noqa: E402, F401
     _new_to_question,
     _parse_utc,
     _permission_question,
-    _plain_question,
+    plain_question,
     _refuse_owner_only,
     _release_wait,
     _reviewer_answer_stored,
