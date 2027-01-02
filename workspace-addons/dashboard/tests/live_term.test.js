@@ -402,16 +402,15 @@ test('ORCH-4294: a stream the server refuses (503) shows the error state, not a 
   assert.deepEqual(JSON.parse(JSON.stringify(made[0].got)).pop(), ['show', 'error']);
 });
 
-// ORCH-7015: the terminal of one command ends with it: typing off and the box size are not sent after its end
-// (the server answered 409, an error on the page each time).
-test('a terminal that ended gets no typing-off and no size any more', async () => {
+// ORCH-7015: the terminal of one command ends with it: the box size is not sent after its end (the server answers 409,
+// an error on the page).
+test('a terminal that ended gets no size any more', async () => {
   const {api, made, streams, posts} = load();
   const {b} = body('t_card01', {dataset: {liveKind: 'terminal'}});
   api.liveTermApply(b, null);
   streams[0].emit('hello', '{"typing_allowed":true,"page":"p1"}');
   await made[0].o.onSize({cols: 80, rows: 20});
   assert.equal(posts.length, 1);
-  made[0].end = () => made[0].o.onTyping(false);  // as the kit: the end turns typing off
   streams[0].emit('end', '{"state":"none"}');
   await made[0].o.onSize({cols: 90, rows: 20});
   assert.equal(posts.length, 1);

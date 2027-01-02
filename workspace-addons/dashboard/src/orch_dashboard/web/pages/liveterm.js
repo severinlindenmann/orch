@@ -88,7 +88,7 @@ function liveTermFor(id, label, plain, ticket) {
     onSize: size => t.ended ? {ok:true} : liveTermPost('/api/term/size', {ticket:id, cols:size.cols, rows:size.rows, page:t.page}),
     onTyping: async (on, byOther) => {
       liveTermTold();
-      if (!t.page || byOther || (t.ended && !on)) return;  // its session is over (ORCH-7015), no stream yet, or another page took it (nothing to give back)
+      if (!t.page || byOther) return;  // no stream yet, or another page took it (nothing to give back)
       const r = await liveTermPost('/api/term/typing', {ticket:id, page:t.page, on});
       if (on && !r.ok) { ui.setTyping(false); liveTermSay(r); }
     },

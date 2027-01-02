@@ -52,6 +52,9 @@ module.exports = {
       await card.getByRole('button', { name: 'Run in terminal' }).click();
       const one = await waits('sleep 900');
       must(one.tmux.session !== two.tmux.session, 'two cards share one terminal');
+      // the terminal on the card is ready for the person: typing is on and its size is set
+      await page.locator(front + ' [data-typing="on"]').first().waitFor({ timeout: 30000 });
+      await page.waitForTimeout(1000);
       tmux(one, 'send-keys', '-t', '=' + one.tmux.session + ':', 'Enter');  // the person's Enter in the first terminal
       await card.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30000 });  // followed by itself, no reload
       await shot('running', card);
@@ -72,7 +75,7 @@ module.exports = {
       must(q.answer && q.decision.ran.said === true, 'the answer is not kept as the word of the person');
       must(terms().length === 1, 'the terminal of the stopped command is still open');
       // the second card is answered on its own: its waiting terminal closes by itself
-      orchAsPerson('answer', second, 'q1', 'Leave it off');
+      orchAsPerson('answer', second, 'q1', '--discard');
       for (let i = 0; i < 30 && terms().length; i++) await page.waitForTimeout(500);
       must(!terms().length, 'the waiting terminal of an answered card stayed open');
     } finally {

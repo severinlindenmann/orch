@@ -389,6 +389,7 @@ def test_giving_the_typing_back_after_the_screen_closed_is_no_error():
     console error. Turning typing on into a screen nobody watches is still refused."""
     assert termbridge.claim("t_gone0001", "p" * 16, False) == (200, "{}")
     assert termbridge.claim("t_gone0001", "p" * 16, True)[0] == 409
+    assert termbridge.resize("t_gone0001", 90, 20, "p" * 16) == (200, "{}")  # a card's terminal that just ended (ORCH-7015)
 
 
 def test_watch_only_still_sizes_the_helpers_screen_but_never_types(helper, server, tmp_path):

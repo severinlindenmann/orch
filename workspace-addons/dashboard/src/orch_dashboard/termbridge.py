@@ -513,7 +513,7 @@ def resize(tid: str, cols, rows, page: str | None = None, may=None) -> tuple[int
         return 400, "That size is out of range."
     w = watching(tid)
     if w is None:
-        return 409, "There is no live session to resize."
+        return 200, "{}"  # it just ended: nothing to size, as giving back (ORCH-7015); a new stream sends its size again
     with w.typing:  # with the claim and give_back: the saved own size is never one a page made
         no = _refused(w, may)
         if no:
