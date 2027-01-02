@@ -712,7 +712,7 @@ def permission_env_keys(name: str, root: Path | None = None) -> set[str]:
 
 
 def live_words(name: str, root: Path | None = None) -> bool:
-    """This tool hands over its words while it writes them (`words_hooks`, ORCH-7021), and its hooks can run."""
+    """This tool hands over its words while it writes them (`words_hooks`, ORCH-7021); its hooks can run."""
     from orch import reminder_settings
 
     if not load(name, root).get("words_hooks"):
@@ -762,9 +762,11 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None, words: bool = Fa
     if words and live_words(name, root):
         from orch import reminder_settings
 
-        hook = {"type": "command", "command": reminder_settings.words_hook_command(), "timeout": 10}
-        for event in load(name, root)["words_hooks"]:
-            doc["hooks"].setdefault(event, []).append({"hooks": [hook]})
+        hook = {"type": "command", "command": reminder_settings.words_hook_command()}
+        ends = load(name, root).get("stop_hooks") or {}
+        for event in load(name, root)["words_hooks"]:  # the end of a turn saves the answer: more time
+            hooked = {"hooks": [{**hook, "timeout": 60 if event in ends else 10}]}
+            doc["hooks"].setdefault(event, []).append(hooked)
     return _with_pinned_env(doc, load(name, root), root)
 
 

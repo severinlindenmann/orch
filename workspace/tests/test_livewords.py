@@ -3,6 +3,7 @@
 import io
 import json
 import sys
+import time
 
 import pytest
 
@@ -19,14 +20,17 @@ def talk(proj, monkeypatch):
     gid = tickets.ensure_general(proj, ME)
     mid = chat.say(proj, "What is open?")["id"]
     livewords.begin(proj, gid, RUN, [{"id": "p_" + mid[2:], "by": ME}])
-    for k, v in {"ORCH_ROOT": str(proj), "ORCH_TICKET": gid, "ORCH_RUN": RUN, "ORCH_AGENT": "claude"}.items():
+    env = {"ORCH_ROOT": str(proj), "ORCH_TICKET": gid, "ORCH_RUN": RUN, "ORCH_AGENT": "claude"}
+    for k, v in env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(livewords, "LAST_WAIT", 0.2)
     return gid, mid
 
 
 def _hook(monkeypatch, **payload):
-    stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hook_event_name": "MessageDisplay", **payload}).encode()))
+    stdin = io.TextIOWrapper(
+        io.BytesIO(json.dumps({"hook_event_name": "MessageDisplay", **payload}).encode())
+    )
     monkeypatch.setattr(sys, "stdin", stdin)
     assert livewords.main() == 0
 
@@ -59,6 +63,7 @@ def test_said_saves_the_words_once(proj, talk, monkeypatch, run):
     assert [m["text"] for m in _answers(proj)] == ["Two tickets are open."]
     assert livewords.read(proj, gid)["saved"] == json.loads(out)["id"]
     _line(monkeypatch, 0, "Answered.", True, m="b")  # a last word after the reply is no second answer
+    assert livewords.read(proj, gid)["text"] == ""
     _hook(monkeypatch, hook_event_name="Stop")
     assert len(_answers(proj)) == 1
     code, out, err = run("chat", "reply", "--said", "--ticket", gid)
@@ -89,6 +94,40 @@ def test_a_turn_without_a_reply_is_saved_as_the_answer(proj, talk, monkeypatch):
     assert len(got) == 1 and got[0]["text"].startswith("First line.") and got[0]["summary"] == "First line."
     _hook(monkeypatch, hook_event_name="Stop")
     assert len(_answers(proj)) == 1
+
+
+def test_half_an_answer_is_never_saved_as_the_whole(proj, talk, monkeypatch, run):
+    gid, _ = talk
+    _line(monkeypatch, 0, "First.\n")
+    _line(monkeypatch, 2, "Third.", True)  # the second line never came
+    code, _, err = run("chat", "reply", "--said", "--ticket", gid)
+    assert code != 0 and "Give them" in err
+    _hook(monkeypatch, hook_event_name="Stop", last_assistant_message="First.\nSecond.\nThird.")
+    assert [m["text"] for m in _answers(proj)] == ["First.\nSecond.\nThird."]
+
+
+def test_a_message_in_between_loses_no_words_and_a_stopped_turn_is_over(proj, talk, monkeypatch):
+    from orch import stopstep
+
+    gid, mid = talk
+    _line(monkeypatch, 0, "The first answer.", True)
+    livewords.begin(proj, gid, RUN, [{"id": "p_bbbbbbbbbbbbbbbb", "by": ME}])
+    now = livewords.read(proj, gid)
+    assert now["to"] == [mid, "m_bbbbbbbbbbbbbbbb"] and now["text"] == "The first answer."
+    time.sleep(1.1)  # the stop is kept in whole seconds
+    at = tickets.now()
+    monkeypatch.setattr(stopstep, "stopped_at", lambda *a: at)
+    livewords.begin(proj, gid, RUN, [{"id": "p_cccccccccccccccc", "by": ME}])
+    now = livewords.read(proj, gid)
+    assert now["to"] == ["m_cccccccccccccccc"] and now["text"] == ""
+
+
+def test_a_turn_that_goes_on_after_its_end_says_more(proj, talk, monkeypatch):
+    _line(monkeypatch, 0, "One.", True)
+    _hook(monkeypatch, hook_event_name="Stop")
+    _line(monkeypatch, 0, "Two.", True, m="b")
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert [m["text"] for m in _answers(proj)] == ["One.", "Two."]
 
 
 def test_only_the_run_that_took_the_message_writes(proj, talk, monkeypatch):

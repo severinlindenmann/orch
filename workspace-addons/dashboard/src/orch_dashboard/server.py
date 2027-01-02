@@ -2633,13 +2633,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(403, b"forbidden", "text/plain")
         if not chatwords.join():
             return self._send(503, b"Too many open pages.", "text/plain")
-        signed_out = self._sign_in_watch()
 
         def write(b: bytes) -> None:
             self.wfile.write(b)
             self.wfile.flush()
 
         try:
+            signed_out = self._sign_in_watch()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")

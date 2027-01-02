@@ -16,7 +16,18 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import livewords, msgsummary, net, phone_view, relay, runs, runs_live, runs_switch, startnote, tickets
+from orch import (
+    livewords,
+    msgsummary,
+    net,
+    phone_view,
+    relay,
+    runs,
+    runs_live,
+    runs_switch,
+    startnote,
+    tickets,
+)
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before

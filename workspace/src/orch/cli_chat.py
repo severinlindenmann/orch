@@ -376,7 +376,9 @@ def dispatch(args, root: Path) -> bool:
             props[0].update({k: v for k, v in card.items() if v})
         gid = tickets.general_id(root)
         if args.said == (args.text is not None):
-            raise Refused('Give the answer, or --said for the words you just wrote: orch chat reply "<answer>"')
+            raise Refused(
+                'Give the answer, or --said for the words you just wrote: orch chat reply "<answer>"'
+            )
         if args.said and gid and tickets.resolve(root, args.ticket or gid) == gid:
             from orch import livewords
 

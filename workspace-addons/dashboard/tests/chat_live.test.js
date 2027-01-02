@@ -126,6 +126,9 @@ test('ORCH-7021: the words show in the chat they answer, until the answer stands
   assert.equal(W.clwWords({...words, saved:'m2'}, [mine]), 'Two tickets are open.', 'saved, and its message is not on the page yet');
   assert.equal(W.clwWords(words, [mine, {id:'m2', by:'helper', at:at(5)}]), '', 'the answer is there');
   assert.equal(W.clwWords(words, [other]), '', 'another chat');
+  const next = {id:'m3', by:'you', at:at(9)}, half = {...words, at:T0 / 1000};
+  assert.equal(W.clwWords(half, [mine, next]), 'Two tickets are open.', 'you wrote again while it writes');
+  assert.equal(W.clwWords(half, [mine, next], at(8)), '', 'you stopped it, then wrote again');
   assert.equal(W.clwWords(null, [mine]), '');
   assert.equal(W.clwWords({to:['m1'], text:''}, [mine]), '');
 });

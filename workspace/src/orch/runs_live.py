@@ -1605,7 +1605,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
         if run and rec is not None and mode == "live" and tickets.general_id(root) == tid:
             from orch import livewords
 
-            with contextlib.suppress(OSError, Refused):  # only the words on the page depend on it
+            with contextlib.suppress(Exception):  # the message is read: nothing may keep it from the helper
                 livewords.begin(root, tid, run, items)
     return input_text(told) + _still_open(root, tid, items) + _chat_board(root, tid, items), len(items)
 

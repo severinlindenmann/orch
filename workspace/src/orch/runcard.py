@@ -717,6 +717,9 @@ def _kill(p) -> None:
 _SIGNIN_LINK = re.compile(r"#(?:launch|setup|invite|reset)=[A-Za-z0-9_-]{8,}")
 
 
+UNCHECKED = "(what it printed is hidden: orch could not check it for secrets)"
+
+
 def masked(root: Path, text: str) -> str:
     """Lines that look like a secret or hold a sign-in link are hidden (secretscan); fail closed: on an error
     all of it is hidden."""
@@ -729,7 +732,7 @@ def masked(root: Path, text: str) -> str:
     except Exception:  # noqa: BLE001
         found = [{"kind": "keys-unreadable", "line": 1}]
     if any(f["kind"] == "keys-unreadable" for f in found):  # not compared with the saved keys: none shows
-        return "(what it printed is hidden: orch could not check it for secrets)"
+        return UNCHECKED
     bad = {f["line"] for f in found} | {i for i, ln in enumerate(lines, 1) if _SIGNIN_LINK.search(ln)}
     return "\n".join("(hidden: looks like a secret)" if i + 1 in bad else ln for i, ln in enumerate(lines))
 

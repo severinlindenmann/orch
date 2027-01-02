@@ -1,7 +1,8 @@
 """GET /api/chat/words: the Chat helper's words while it writes them, as server-sent events (ORCH-7021).
 
 Core keeps the lines of the turn now in one small file (orch.livewords); this looks at it ten times a second while
-a Chat page waits for an answer, and sends the whole text again when it grew. Read only."""
+a Chat page waits for an answer, and sends the whole text again when it grew. A line that looks like a secret is
+hidden, as in the helper's conversation. Read only."""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ def leave() -> None:
 
 
 def stream(root: Path, write: Callable[[bytes], None], gone: Callable[[], bool]) -> None:
-    from orch import livewords, tickets
+    from orch import livewords, runcard, tickets
 
     tid = tickets.general_id(root)
     if not tid:
@@ -44,7 +45,13 @@ def stream(root: Path, write: Callable[[bytes], None], gone: Callable[[], bool])
         if now != sig:
             sig = now
             got = livewords.read(root, tid) or {}
-            body = {k: got.get(k) for k in ("to", "text", "saved")}
+            body = {k: got.get(k) for k in ("to", "at", "text", "saved")}
+            if body["text"]:
+                body["text"] = runcard.masked(root, body["text"])
+                if body["text"] == runcard.UNCHECKED:
+                    body["text"] = (
+                        ""  # not checked, not shown: the page waits for the saved answer, as before
+                    )
             if got and body != last:
                 last = body
                 write(f"data: {json.dumps(body)}\n\n".encode())

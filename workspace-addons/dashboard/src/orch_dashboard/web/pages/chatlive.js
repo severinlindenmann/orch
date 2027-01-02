@@ -137,11 +137,12 @@ function clwJobsOf(jobs, mine, chat) {
 }
 
 // The words the helper writes now, when they answer this chat: its last message is yours and one of those the turn
-// took (`words` = {to, text, saved} of GET /api/chat/words). '' = nothing to show; also saved words stay until their
-// message is in the chat.
-function clwWords(words, messages) {
+// took (`words` = {to, at, text, saved} of GET /api/chat/words). '' = nothing to show; also saved words stay until
+// their message is in the chat. stoppedAt: a person stopped that turn, so your next message has nothing of it.
+function clwWords(words, messages, stoppedAt = null) {
   const list = Array.isArray(messages) ? messages : [], last = list[list.length - 1];
   if (!words || typeof words.text !== 'string' || !Array.isArray(words.to) || last?.by !== 'you') return '';
+  if (!words.to.includes(last.id) && clwMs(stoppedAt) >= words.at * 1000) return '';
   return list.some(m => m.by === 'you' && words.to.includes(m.id)) ? words.text.trim() : '';
 }
 
@@ -203,7 +204,7 @@ if (typeof module === 'object' && module.exports) {
     es.onerror = () => { es.close(); if (clwSay.es === es) { clwSay.es = null; clwSay.again = Date.now() + 2000; } };
   }
   function clwAnswer() {
-    const conv = chatConversation(), text = clwWords(clwSay.now, conv);
+    const conv = chatConversation(), text = clwWords(clwSay.now, conv, state?.chat?.stopped_at);
     if (!text) return null;
     chatUi.folds.add('message-live-words');  // a long answer stays open while it grows
     return clwMessageBefore({id:'live-words', by:'helper', at:new Date().toISOString(), text}, conv.at(-1), null, conv.length, true, -1);
@@ -310,7 +311,7 @@ if (typeof module === 'object' && module.exports) {
     const w = clwUi.model || {before:{}, live:null};
     // your newest message with the helper at work: the steps take the place of "Your helper is writing…"
     // (stopped: "Stopped after 12 s" says it)
-    if (m.by === 'you' && (w.live || clwWords(clwSay.now, chatConversation())) && after && /writing|^Stopped/.test(after.textContent || '')) after = null;
+    if (m.by === 'you' && (w.live || clwWords(clwSay.now, chatConversation(), state?.chat?.stopped_at)) && after && /writing|^Stopped/.test(after.textContent || '')) after = null;
     const el = clwMessageBefore(m, previous, g, index, readOnly, lastMine, after);
     const work = m.by !== 'you' ? w.before[m.id] : null;
     const jobs = clwUi.jobs.filter(r => clwMs(r.at) <= clwMs(m.at) && (!previous || clwMs(r.at) > clwMs(previous.at)));

@@ -79,8 +79,8 @@ def record_hook_command(tool: str | None = None) -> str:
 
 
 def words_hook_command() -> str:
-    """The Chat helper's words while it writes them (ORCH-7021): a module of its own, so a line costs one small
-    Python start and none of orch's command line."""
+    """The Chat helper's words while it writes them (ORCH-7021): a module of its own, so a line costs one
+    small Python start and none of orch's command line."""
     return command_line([*orch_argv()[:-1], "orch.livewords"])
 
 
