@@ -61,9 +61,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
   tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
   updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
-- 2027-01-02 (ORCH-7022, owner): **a wait never hides an open question.** It shows on Review, Home and the phone, in
-  Can wait while its ticket waits for a time; only Later on its card (and Backlog) puts it off. This changes ORCH-2431
-  for tickets with an open question.
+- 2027-01-02 (ORCH-7022, owner): **a wait until a time hides no open question.** It shows and counts on Review (in Can
+  wait), Home, the digest and the phone; only Later on its card puts it off. Backlog and waits on a ticket or something
+  outside hide it as before. This changes ORCH-2431 for time waits alone.
 - 2026-12-23 (ORCH-5059, owner picked A): **Review is ordered by what really waits**, in three groups: Work waits,
   Look at the result, Can wait, with three numbers on top of a wide page (a phone keeps the one sentence). Work waits
   comes from facts, no AI: the asking ticket has an open task, another ticket waits on it, or orch holds a release.

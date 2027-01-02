@@ -2,8 +2,8 @@
 
 A ticket is parked while it sits in Backlog, or while it waits on a time that has not come, on another
 ticket that is not finished, or on something outside (`orch ticket wait --until <time>`, `--on ticket:<key>`,
-`--on external:<what>`). A wait never parks an open question (ORCH-7022): only Later on its card does (the
-wait the page writes, ref NOT_NOW), and Backlog. A parked ticket gives no row in `orch needs`, on Home or
+`--on external:<what>`). A wait until a time does not park a ticket with an open question (ORCH-7022), unless
+it is the one Later on its card writes (ref NOT_NOW). A parked ticket gives no row in `orch needs`, on Home or
 Review and is not in the Needs you number. Nothing is lost: its questions and rows are kept on the ticket and
 show again as soon as the wait ends, a person brings it back (`orch ticket wait <key> --clear`) or it moves to
 To do; `orch needs --parked` and Home list what is parked, with the reason.
@@ -80,8 +80,8 @@ def why(ticket: dict, now: str | None = None, status_of: Callable[[str], str | N
         return None  # the time has come
     if w["kind"] == "ticket" and status_of is not None and status_of(w.get("ref") or "") in ENDED:
         return None  # the ticket it waited on is finished
-    if w.get("ref") != NOT_NOW and asking(ticket):
-        return None  # ORCH-7022: an open question stays in sight; only the person's Later puts it off
+    if w["kind"] == "time" and w.get("ref") != NOT_NOW and asking(ticket):
+        return None  # ORCH-7022: a wait until a time hides no open question; only the person's Later does
     out = {"kind": w["kind"]}
     if isinstance(w.get("ref"), str) and w["ref"].strip():
         out["ref"] = w["ref"].strip()

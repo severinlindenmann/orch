@@ -68,12 +68,11 @@ def test_the_reason_is_plain_words():
 
 def test_a_parked_ticket_is_not_in_the_needs_you_number():
     q = [{"id": "q1", "answer": None}]
-    later = {"kind": "external", "ref": "Not now"}
     ts = [
         _t("t_backlg", "open", questions=q),
-        _t("t_extern", on=later, questions=q),
+        _t("t_extern", on={"kind": "external", "ref": "x"}, questions=q),
         _t("t_future", on={"kind": "time", "until": "2999-01-01T00:00:00Z", "ref": "Not now"}, questions=q),
-        _t("t_onotha", on={"kind": "ticket", "ref": "t_extern"}),
+        _t("t_onotha", on={"kind": "ticket", "ref": "t_extern"}, questions=q),
         _t("t_asking", on={"kind": "question", "ref": "q1"}, questions=q),
         _t("t_pastaa", on={"kind": "time", "until": "2020-01-01T00:00:00Z"}, questions=q),
         _t("t_doneaa", "done"),
@@ -140,14 +139,14 @@ def test_parking_takes_the_question_off_and_bringing_back_returns_it(proj, run):
     assert [r["id"] for r in _needs(run)] == [f"core:q:{tid}:q1"]
     assert _number(proj, run) == 1 and len(review.stack(proj)) == 1
 
-    # Later, "When I bring it back"
-    assert run("ticket", "wait", tid, "--on", "external:Not now")[0] == 0
+    # "until I bring it back"
+    assert run("ticket", "wait", tid, "--on", "external:my own test on the notebook")[0] == 0
     assert _needs(run) == [] and _number(proj, run) == 0 and review.stack(proj) == []
     code, out, _ = run("needs")
     assert out.startswith("Nothing needs you.") and "1 parked, not listed here: orch needs --parked" in out
     (row,) = json.loads(run("needs", "--parked", "--json")[1])
     assert (row["ticket"], row["kind"], row["questions"]) == (tid, "external", 1)
-    assert row["reason"] == "Until you bring it back"
+    assert row["reason"] == "Until you bring it back: my own test on the notebook"
     key = tickets.load(proj, tid).get("key") or tid
     assert row["cli"] == f"orch ticket wait {key} --clear"
     text = run("needs", "--parked")[1]
@@ -161,11 +160,11 @@ def test_parking_takes_the_question_off_and_bringing_back_returns_it(proj, run):
     assert _number(proj, run) == 1 and len(review.stack(proj)) == 1
     assert run("needs", "--parked")[1].startswith("Nothing is parked.")
 
-    # Later until a day: off while the date is ahead, back once it has passed
+    # Later until a date: off while the date is ahead, back once it has passed
     assert run("ticket", "wait", tid, "--until", "2999-01-01T00:00:00Z")[0] == 0
     p = proj / ".orch" / "tickets" / f"{tid}.json"
     t = json.loads(p.read_text(encoding="utf-8"))
-    t["waiting_on"]["ref"] = "Not now"  # as the page writes it
+    t["waiting_on"]["ref"] = "Not now"  # as Later on the card writes it
     p.write_text(json.dumps(t), encoding="utf-8")
     assert _needs(run) == [] and _number(proj, run) == 0 and review.stack(proj) == []
     t["waiting_on"]["until"] = "2020-01-01T00:00:00Z"
@@ -224,12 +223,10 @@ def test_a_wait_on_a_ticket_ends_when_that_ticket_is_finished(proj, run):
     first, then = _new(run, "First"), _new(run, "Then")
     assert run("ask", then, "Go on?", "--option", "Yes", "--option", "No")[0] == 0
     assert run("ticket", "wait", then, "--on", f"ticket:{first}")[0] == 0
-    assert f"core:q:{then}:q1" in [r["id"] for r in _needs(run)]  # ORCH-7022: its open question stays
-    assert run("answer", then, "q1", "Yes")[0] == 0
-    assert run("ticket", "wait", then, "--on", f"ticket:{first}")[0] == 0
-    assert then in parked.ids(proj)
+    assert _needs(run) == [] and review.stack(proj) == []
     tickets.set_status(proj, first, "review", "agent:claude")
-    assert then not in parked.ids(proj)
+    assert f"core:q:{then}:q1" in [r["id"] for r in _needs(run)]
+    assert then in [c["ticket"] for c in review.stack(proj)]
 
 
 def _waits_on_a_failing_step(run, other_status):
@@ -288,12 +285,15 @@ def test_a_wait_for_a_time_never_hides_an_open_question(proj, run, kind):
     assert _needs(run) == [] and review.stack(proj) == [] and parked.ids(proj) == {tid}
 
 
-def test_what_counts_as_an_open_question_for_parking():
-    wait = {"kind": "time", "until": "2999-01-01T00:00:00Z"}
+def test_which_questions_and_waits_a_time_wait_rule_covers():
+    time = {"kind": "time", "until": "2999-01-01T00:00:00Z"}
     for q, shows in (
         ({"id": "q1", "answer": None, "kind": "relay:loop"}, True),
         ({"id": "q1", "answer": "Go on"}, False),
         ({"id": "q1", "answer": None, "asked_of": {"workspace": "ws_x"}}, False),
         ({"id": "q1", "answer": None, "left_from": "q0"}, False),
     ):
-        assert (parked.why(_t("t_waitaa", on=wait, questions=[q]), NOW) is None) is shows
+        assert (parked.why(_t("t_waitaa", on=time, questions=[q]), NOW) is None) is shows
+    open_q = [{"id": "q1", "answer": None}]
+    for other in ({"kind": "ticket", "ref": "X-9"}, {"kind": "external", "ref": "my own test"}):
+        assert parked.why(_t("t_waitaa", on=other, questions=open_q), NOW) is not None
