@@ -18,7 +18,7 @@ async function shoot(page, name) {
 module.exports = {
   name: 'New ticket: speak what needs doing',
   covers: ['ticket.new', 'page:new'],
-  async run({ page, open, reload, act, must, text }) {
+  async run({ page, open, reload, act, must, text, failOk }) {
     let relayOn = false, broken = false;
     const heard = [];
     await page.route(/\/api\/state(\?.*)?$/, async route => {
@@ -70,6 +70,7 @@ module.exports = {
 
     // ORCH-7056: words that could not be written down are not lost: Try again sends the same recording once more
     broken = true;
+    failOk('POST /api/voice/words');
     await page.click(mic);
     await page.waitForFunction(s => /Listening \d:\d\d/.test(document.querySelector(s)?.textContent || ''), strip, { timeout: 10000 });
     await page.waitForTimeout(1300);
