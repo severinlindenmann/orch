@@ -53,9 +53,12 @@ protocol RelayAPI: Sendable {
     /// The live stream (`GET /v1/feed/live`): every row after `after`, then live. Only while the app is in the
     /// foreground; push and `/v1/feed` cover the rest.
     func feedLive(after: String?) async throws -> AsyncThrowingStream<PhoneItem, Error>
+    /// This phone had the push of message `id` at `at` (milliseconds; `GET /v1/phone/push-seen`, ORCH-7021).
+    func pushSeen(id: String, at: Int) async throws
 }
 
 extension RelayAPI {
+    func pushSeen(id: String, at: Int) async throws {}
     func messages() async throws -> [PhoneMessage] { try await messages(after: nil, limit: nil).items }
     /// A plain text: `ticket` nil = a new topic (see Phone app v3). Fresh client_id; the Outbox is what retries.
     func send(to: String, text: String, ticket: String?) async throws -> String {
@@ -96,11 +99,15 @@ enum RelayError: Error, Equatable, LocalizedError {
 struct FeedEvents {
     private var event = "", data: [String] = [], id: String?
 
-    /// Feed one line; returns an item when this line ended an `msg` event.
+    /// Feed one line; returns an item when this line ended an `msg` or a `words` event.
     mutating func line(_ raw: String) -> PhoneItem? {
         let l = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         if l.isEmpty {
             defer { event = ""; data = []; id = nil }
+            if event == "words" {
+                return (try? JSONDecoder().decode(LiveWords.self, from: Data(data.joined(separator: "\n").utf8)))
+                    .map { PhoneItem(message: .object([:]), words: $0) }
+            }
             guard event == "msg" || (event.isEmpty && !data.isEmpty), !data.isEmpty,
                   var item = try? JSONDecoder().decode(PhoneItem.self, from: Data(data.joined(separator: "\n").utf8)) else { return nil }
             if item.cursor == nil { item.cursor = id }
@@ -309,6 +316,10 @@ struct URLSessionRelayClient: RelayAPI {
     func sendFeed(_ body: JSONValue) async throws -> FeedReceipt {
         try JSONDecoder().decode(FeedReceipt.self, from: try await request("POST", "/v1/feed/messages",
                                                                            raw: (Data(body.canonical.utf8), "application/json"), keepURLError: true))
+    }
+    func pushSeen(id: String, at: Int) async throws {
+        let id = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        _ = try await request("GET", "/v1/phone/push-seen?id=\(id)&at=\(at)")
     }
     func feedLive(after: String?) async throws -> AsyncThrowingStream<PhoneItem, Error> {
         guard let c = credentials, RelayURL.isSafe(base) else { throw RelayError.unauthorized }

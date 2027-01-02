@@ -183,6 +183,10 @@ final class AppModel {
     /// Live feed items not shown yet: applied together a moment later, so a burst of items redraws once (ORCH-3276).
     @ObservationIgnored var livePending: [PhoneItem] = []
     @ObservationIgnored var liveFlushTask: Task<Void, Never>?
+    /// Per workspace what its helper writes right now as the answer to this phone (ORCH-7021); never kept on the phone.
+    var liveWords: [String: LiveWords] = [:]
+    /// Pushes this start told the relay about (LiveWords.swift, `tellDelivered`).
+    @ObservationIgnored var toldDelivered: Set<String> = []
     /// A pull of `/v1/feed` is on its way: live items wait for its end (its fold was taken before they came).
     @ObservationIgnored var feedPulling = false
     /// How long a live item may wait for the next ones before they are shown (tests set it to zero).
@@ -2223,7 +2227,7 @@ final class AppModel {
         speech.reset(); settingsLine = SettingsLine(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
         FreezeReports.clear()
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
-        liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
+        liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false; liveWords = [:]; toldDelivered = []
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; ownReviews = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]

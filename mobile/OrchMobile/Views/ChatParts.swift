@@ -434,7 +434,7 @@ struct MessageBubble: View {
     /// The day the time stamp is written for ("14:05" today, "Yesterday" the day after): a new day draws the bubble again.
     var day = Date.distantPast
     @Environment(\.underDayHeading) private var underDayHeading
-    private var stampText: String { ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading) }
+    private var stampText: String { item.writing ? "Writing…" : ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading) }
     private var mine: Bool { item.side == .me }
     @State private var readerOpen = false
     @State private var gallery: GalleryStart?

@@ -122,6 +122,8 @@ struct PhoneItem: Decodable, Sendable, Equatable {
     /// The sending workspace's name (feed only, ORCH-2854): a card says who asks even when that workspace is not on
     /// this phone's list. An older relay leaves it out.
     var fromName: String? = nil
+    /// No row of the feed but what a helper writes right now (`event: words` of the live stream, ORCH-7021).
+    var words: LiveWords? = nil
     enum CodingKeys: String, CodingKey { case message, workspaceName = "workspace_name", cursor, fromName = "from_name" }
 }
 

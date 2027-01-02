@@ -1785,7 +1785,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
         return;
     }
     let once = OncePerReview::of(app, q, &from);
-    let targets: Vec<(bool, String)> = {
+    let targets: Vec<(bool, String, String)> = {
         let c = app.db.lock().unwrap();
         let mut st = match c.prepare(
             "SELECT sandbox,apns_token,workspaces,id FROM phones WHERE apns_token IS NOT NULL AND token_hash IS NOT NULL",
@@ -1822,7 +1822,7 @@ pub async fn push_message(app: &AppState, q: &Value) {
                         .allow(crate::util::now())
             })
             .filter(|(.., id)| once.push(id))
-            .map(|(s, t, ..)| (s, t))
+            .map(|(s, t, _, id)| (s, t, id))
             .collect()
     };
     let mut web = web_targets(app, &to, &from, q, is_text);
@@ -1878,6 +1878,11 @@ pub async fn push_message(app: &AppState, q: &Value) {
     }
     add_signed(&mut payload, q);
     let plain = crate::webpush::payload_from_apns(&payload);
+    let id = q["id"].as_str().unwrap_or("");
+    let wait = &app.pushes_waiting;
+    wait.sent(id, &from, "app", targets.iter().map(|x| &x.2));
+    wait.sent(id, &from, "web", web.iter().map(|x| &x.0));
+    let targets = targets.into_iter().map(|(s, t, _)| (s, t)).collect();
     futures_util::join!(
         send_pushes(app, targets, &payload),
         crate::webpush::send_all(app, web, &plain, q["type"] == "question"),

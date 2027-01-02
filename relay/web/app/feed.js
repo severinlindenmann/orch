@@ -2,7 +2,7 @@
   // /v1/feed, then the live stream /v1/feed/live (resumed with Last-Event-ID). Request and command cards, every
   // state of them as the relay keeps it, read marks. Nothing lives only in this tab: a card's label comes from the
   // state items in the feed. It runs next to the old /v1/phone/* view until the cut-over (ORCH-2836).
-  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), acted: new Set(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false, readAll: { marks: {}, news: {} } };
+  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), words: new Map(), acted: new Set(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false, readAll: { marks: {}, news: {} } };
   const RANK = { open: 0, read: 1, answered: 2, allowed: 2, refused: 2, expired: 2, taken_back: 2, started: 3, finished: 4, failed: 4 };
   const SETTLED = new Set(['answered', 'allowed', 'refused', 'expired', 'taken_back']);
   const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
@@ -210,7 +210,7 @@
   function feedSaveSoon() { if (!F.saveT) F.saveT = setTimeout(feedSave, 3000); }
   const feedForget = () => feedDb('readwrite', (st) => { st.clear(); }).catch(() => {});
   function feedStop() { F.gen += 1; if (F.ctl) F.ctl.abort(); F.ctl = null; clearTimeout(F.timer); clearTimeout(F.dog); F.conn = 'off'; }
-  function feedReset() { feedStop(); clearTimeout(F.saveT); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, reach: null, widening: false, catching: null, saveT: null, epoch: F.epoch + 1 }); }
+  function feedReset() { feedStop(); clearTimeout(F.saveT); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), words: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, reach: null, widening: false, catching: null, saveT: null, epoch: F.epoch + 1 }); }
   // Read the rest of the feed behind the drawn list, then go live. A kept place the relay no longer knows starts
   // over from the beginning.
   async function feedFill(dev) {
@@ -266,7 +266,8 @@
           let line = buf.slice(0, i); buf = buf.slice(i + 1);
           if (line.endsWith('\r')) line = line.slice(0, -1);
           if (line === '') {
-            if (ev.event === 'changed') refreshSoon(); // something in the old format (ORCH-4939): read over /v1/phone/*
+            if (ev.event === 'words') { try { wordsTake(JSON.parse(ev.data)); } catch (_) { /* not words: skipped */ } }
+            else if (ev.event === 'changed') refreshSoon(); // something in the old format (ORCH-4939): read over /v1/phone/*
             else if (ev.data != null && (!ev.event || ev.event === 'msg')) { try { feedTake(JSON.parse(ev.data)); } catch (_) { /* not one item: skipped */ } redraw(); }
             if (ev.id) { F.cursor = ev.id; feedSaveSoon(); }
             ev = {}; continue;
@@ -280,6 +281,15 @@
     } catch (_) { /* dropped, or stopped here */ }
     clearTimeout(F.dog);
     if (gen === F.gen) feedAgain(gen, false);
+  }
+
+  // ---- what a helper writes right now as the answer to this device's text (ORCH-7021, relay-api.md "Live words"):
+  // only here in memory, until the answer itself stands in the chat ----
+  function wordsTake(d) {
+    if (!d || typeof d.workspace !== 'string' || typeof d.text !== 'string') return; // the list of workspaces may still be on its way
+    R.wordsPut(F.words, d, Date.now());
+    clearTimeout(F.wordsT); F.wordsT = setTimeout(redraw, d.text ? R.WORDS_KEPT + 50 : R.WORDS_GAP + 50);
+    redraw();
   }
 
   // ---- writes of this browser on the new cards: signed, to the item's workspace ----

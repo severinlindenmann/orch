@@ -564,7 +564,24 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  // The helper's words while it writes its answer (ORCH-7021). `words`: workspace -> {reply_to, text, until}. The relay
+  // sends them again every 30 s, so words nobody renews go; an empty text is the end: the words stay a moment for the
+  // answer itself to take their place.
+  const WORDS_KEPT = 90000, WORDS_GAP = 3000;
+  function wordsPut(words, d, now) {
+    const old = words.get(d.workspace);
+    if (d.text) words.set(d.workspace, { reply_to: d.reply_to, text: d.text, until: now + WORDS_KEPT });
+    else if (old) old.until = Math.min(old.until, now + WORDS_GAP);
+  }
+  // What to show after the chat's `rows` ({id, reply_to, helper}, oldest first), or null: an answer to that text, or any
+  // line of the helper after it, stands there already.
+  function wordsNow(w, rows, now) {
+    if (!w || now >= w.until) return null;
+    const at = rows.findIndex((r) => r.id === w.reply_to);
+    return rows.some((r, i) => r.helper && (r.reply_to === w.reply_to || (at >= 0 && i > at))) ? null : w.text;
+  }
+
+  const api = { wordsPut, wordsNow, WORDS_KEPT, WORDS_GAP, suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupText, groupBody, groupItems, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak, refusedIds, noWorkspace };

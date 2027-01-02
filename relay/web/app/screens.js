@@ -179,8 +179,8 @@
     const mine = it.k === 'me', other = it.k === 'other'; // other = another person, named (ORCH-5459)
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
     const state = !mine ? '' : it.refused ? `<span class="msg-state x-wait" data-refused>${ic('x', 12)} Not accepted</span>` : it.read ? '<span class="msg-state sent">Read</span>' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} ${it.waits ? 'Waits for the connection' : 'Waiting to send'}</span>` : it.delivered ? '<span class="msg-state sent">Delivered</span>' : '<span class="msg-state saved">Sent</span>'; // the iPhone's words (Receipts.swift)
-    return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) + (it.typed ? ' · not signed in' : '') : it.result ? 'Result' : 'Helper'}</span>`}
-      ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
+    return `<div class="thread-line msg-row${mine ? ' mine' : ''}"${it.writing ? ' data-writing aria-busy="true"' : ''}>${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) + (it.typed ? ' · not signed in' : '') : it.result ? 'Result' : 'Helper'}</span>`}
+      ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${it.writing ? 'Writing…' : esc(when(it.at))}</span></div></div></div>`;
   }
   const personAvatar = (who) => `<span class="avatar" aria-hidden="true">${esc(R.initials(who))}</span>`;
   function cardLine(inner, at) { return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble is-card">${inner}<span class="msg-time">${esc(when(at))}</span></div></div>`; }
@@ -222,7 +222,7 @@
         if (m.ticket || (m.from === ws && R.isMark(m.body))) continue;
         if (m.body && m.body.group) continue; // a group's text stands in its own room
         if (isDev(m.from) && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, read: read.has(m.id), id: m.id });
-        else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
+        else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, reply_to: m.reply_to, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
       }
     }
     out.push(...outLines(t ? t.ws : ws, t ? t.ticket : null));
@@ -282,6 +282,8 @@
     for (const q of qs) items.push({ k: 'q', at: q.message.created_at, id: q.message.id, q, where: 'chat' });
     for (const m of F.rows) if (isCard(m) && wsOfItem(m) === w.id && tidOf(m) && cardOpen(m)) items.push({ k: 'v2', at: m.created_at, id: m.id, m });
     items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const now = R.wordsNow(F.words.get(w.id), items.map((x) => ({ id: x.id, reply_to: x.reply_to || (x.m && x.m.reply_to), helper: x.k === 'helper' || (x.k === 'v2' && !isDev(x.m.from)) })), Date.now());
+    if (now) items.push({ k: 'helper', at: new Date().toISOString(), text: now, writing: true });
     let h = '';
     if (!reachable(w)) h += `<div class="banner attn x-banner" role="status"><div class="grow"><strong>${esc(w.name)} is not reachable right now</strong><p>The computer it runs on may be asleep. Your messages wait here and go out when it is back.</p></div></div>`;
     h += olderRow();

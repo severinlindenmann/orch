@@ -197,6 +197,9 @@ async function onPush(data) {
     icon: '/app/icon-192.png',
     data: { open: target(p) },
   });
+  // ORCH-7021: the relay keeps how long the push took, nothing else; without an answer nothing is missing
+  const id = p.message_id || p.text_id;
+  if (typeof id === 'string') await fetch('/v1/phone/push-seen?id=' + encodeURIComponent(id), { headers: { 'X-Orch-App': '1' }, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000) }).catch(() => {});
 }
 self.addEventListener('push', (e) => { e.waitUntil(onPush(e.data)); });
 

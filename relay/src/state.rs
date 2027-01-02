@@ -196,6 +196,10 @@ pub struct App {
     pub subs: crate::subs::Live,
     /// device id -> open `/v1/feed/live` streams (feed.rs)
     pub feed_streams: Mutex<HashMap<String, u32>>,
+    /// What helpers write right now for a device that asked (livewords.rs), only here in memory.
+    pub live_words: crate::livewords::Live,
+    /// Pushes whose device has not said yet that it has them (pushtimes.rs).
+    pub pushes_waiting: crate::pushtimes::Waiting,
     /// Sign in with the relay (signin.rs): the outside providers' discovery cache.
     pub signin: crate::signin::Live,
     /// The MCP answers workspaces wait for (mcpreturn.rs), only here in memory.
@@ -320,6 +324,7 @@ impl App {
                 "could not bring the web devices' workspace lists in line at start: {e}"
             );
         }
+        crate::pushtimes::init(&conn).map_err(crate::store::start_error)?;
         crate::mcpcall::after_start(&conn).map_err(|e| e.to_string())?;
         crate::store::write_schema(&conn).map_err(crate::store::start_error)?;
         let limits = upload_limits_from_env();
@@ -372,6 +377,8 @@ impl App {
             inbox_store_max: INBOX_STORE_MAX.into(),
             subs: Default::default(),
             feed_streams: Mutex::new(HashMap::new()),
+            live_words: Default::default(),
+            pushes_waiting: Default::default(),
             signin: Default::default(),
             mcp_returns: Default::default(),
             mcp_shared: Default::default(),

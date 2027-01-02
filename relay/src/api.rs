@@ -81,6 +81,8 @@ pub fn router(app: AppState) -> Router {
         // Mobile mode is gone (message-standard.md §12.8, ORCH-2836): an old workspace's heartbeat hears so
         .route("/v1/heartbeat", post(workspace_mobile_gone))
         .route("/v1/messages", post(post_message))
+        .route("/v1/live-words", post(crate::livewords::post))
+        .route("/v1/push-times", get(crate::pushtimes::times))
         .route("/v1/inbox", get(inbox))
         .route("/v1/inbox/ack", post(ack))
         .route(
@@ -109,6 +111,7 @@ pub fn router(app: AppState) -> Router {
         .merge(
             crate::phone::router()
                 .merge(crate::feed::device_router())
+                .merge(crate::pushtimes::device_router())
                 .merge(crate::webapp::router())
                 .merge(crate::places::app_router())
                 .route_layer(axum::middleware::from_fn_with_state(
@@ -670,6 +673,9 @@ async fn post_message_v1(
         let checked = crate::signgate::check(&c, &me, &mut msg)?;
         rules::validate_schema(&msg).map_err(invalid)?;
         rules::check_update_title(&msg).map_err(invalid)?;
+        if !msg["body"]["live"].is_null() {
+            return Err(invalid("Live words are no message: POST /v1/live-words."));
+        }
         let id = msg["id"].as_str().unwrap_or("").to_string();
         let digest = sha256_hex(&serde_json::to_vec(&msg).unwrap());
         let old: Option<(String, String)> = c

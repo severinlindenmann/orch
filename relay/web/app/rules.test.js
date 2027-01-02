@@ -199,3 +199,24 @@ test('keepFiles: a result page keeps the files of the page the person opened', (
 test('mediaOf: what the browser plays itself', () => {
   assert.deepStrictEqual(['walk.MP4', 'memo.m4a', 'a.mp3', 'a.pdf', 'a.zip', ''].map((n) => (R.mediaOf(n) || [null])[0]), ['video', 'audio', 'audio', null, null, null]);
 });
+
+// ORCH-7021: the helper's words while it writes its answer
+test('live words: shown after the text they answer, until the answer stands there or nobody renews them', () => {
+  const words = new Map(), me = { id: 'm_1', helper: false }, older = { id: 'm_0', helper: true };
+  const put = (text, now, reply_to = 'm_1') => R.wordsPut(words, { workspace: 'ws_a', reply_to, text }, now);
+  const now = (rows, t) => R.wordsNow(words.get('ws_a'), rows, t);
+  assert.strictEqual(now([older, me], 0), null);
+  put('Two are open.', 0); put('Two are open.\nFlour first.', 400);
+  assert.strictEqual(now([older, me], 500), 'Two are open.\nFlour first.');
+  assert.strictEqual(now([older], 500), 'Two are open.\nFlour first.', 'the text itself is not drawn yet');
+  assert.strictEqual(now([older, me, { id: 'm_2', reply_to: 'm_1', helper: true }], 500), null, 'its answer');
+  assert.strictEqual(now([older, me, { id: 'm_2', helper: true }], 500), null, 'an answer that names no text');
+  assert.strictEqual(now([older, me, { id: 'm_2', helper: false }], 500), 'Two are open.\nFlour first.', 'my next text');
+  put('', 1000);
+  assert.ok(now([older, me], 1000 + R.WORDS_GAP - 1), 'no gap before the answer comes');
+  assert.strictEqual(now([older, me], 1000 + R.WORDS_GAP), null);
+  put('More.', 5000);
+  assert.strictEqual(now([older, me], 5000 + R.WORDS_KEPT), null, 'the workspace went away');
+  R.wordsPut(words, { workspace: 'ws_b', reply_to: 'm_9', text: '' }, 0);
+  assert.strictEqual(words.has('ws_b'), false);
+});

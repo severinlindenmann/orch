@@ -206,7 +206,7 @@ extension AppModel {
                 for try await item in stream {
                     failures = 0
                     guard generation == dataGeneration else { return }   // an item of the old pairing: never shown
-                    queueLive(item)
+                    if let words = item.words { takeWords(words) } else { queueLive(item) }
                     if Task.isCancelled { flushLive(); return }
                 }
                 liveUp = false

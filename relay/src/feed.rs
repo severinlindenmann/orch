@@ -1282,7 +1282,8 @@ fn old_format_news(c: &Connection, pid: &str, seen: &mut i64) -> rusqlite::Resul
 }
 
 /// `GET /v1/feed/live` (device auth): SSE, `id:` = the cursor, first everything after `Last-Event-ID` (or
-/// `?after=`), then live. `event: changed` (no id, empty data) = something came in the old format. Ends when the device is cut (signed out, removed, paired again).
+/// `?after=`), then live. `event: changed` (no id, empty data) = something came in the old format.
+/// `event: words` (no id) = what a helper writes right now as the answer to this device's text (livewords.rs). Ends when the device is cut (signed out, removed, paired again).
 async fn live(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1326,13 +1327,19 @@ async fn live(
     };
     let stopping = app.stopping();
     let body = futures_util::stream::unfold(
-        (start, seen, std::collections::VecDeque::<Value>::new()),
-        move |(mut cursor, mut seen, mut queue)| {
+        (
+            start,
+            seen,
+            std::collections::VecDeque::<Value>::new(),
+            0u64,
+            app.live_words.tick.subscribe(),
+        ),
+        move |(mut cursor, mut seen, mut queue, mut heard, mut tick)| {
             let (app, pid, tok) = (app.clone(), pid.clone(), tok.clone());
             async move {
                 loop {
                     if let Some(e) = queue.pop_front() {
-                        return Some((e, (cursor, seen, queue)));
+                        return Some((e, (cursor, seen, queue, heard, tick)));
                     }
                     let notified = app.notify.notified();
                     tokio::pin!(notified);
@@ -1362,6 +1369,13 @@ async fn live(
                                     cursor = n;
                                 }
                                 queue.extend(items);
+                                // after the items: the answer itself comes before "nothing more to show"
+                                for (n, ws, data) in app.live_words.after(&pid, heard) {
+                                    heard = n;
+                                    if store::phone_reaches(&c, &pid, &ws) {
+                                        queue.push_back(json!({ "words": data }));
+                                    }
+                                }
                                 more
                             }
                             Err(e) => {
@@ -1371,9 +1385,19 @@ async fn live(
                         }
                     };
                     if queue.is_empty() && !more {
-                        tokio::select! {
-                            _ = &mut notified => {}
-                            _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                        let pause = tokio::time::sleep(Duration::from_secs(30));
+                        tokio::pin!(pause);
+                        loop {
+                            tokio::select! {
+                                _ = &mut notified => break,
+                                _ = &mut pause => break,
+                                // somebody's live words: only this device's own are worth a look
+                                _ = tick.changed() => {
+                                    if !app.live_words.after(&pid, heard).is_empty() {
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1385,6 +1409,9 @@ async fn live(
         let _open = &slot;
         if item.is_null() {
             return Ok(Event::default().event("changed").data("{}"));
+        }
+        if let Some(w) = item.get("words") {
+            return Ok(Event::default().event("words").data(w.to_string()));
         }
         Ok::<_, Infallible>(
             Event::default()

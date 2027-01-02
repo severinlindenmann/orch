@@ -166,3 +166,15 @@ test('a push for a question still shows when the badge count cannot be saved (a 
     assert.deepStrictEqual(shown, [{ title: 'Alpha', body: 'New message from Alpha' }]);
   } finally { Object.assign(globalThis, saved); delete self.registration.showNotification; delete self.navigator.setAppBadge; }
 });
+
+test('ORCH-7021: after the notification is shown the worker tells the relay, which push it has; a failure changes nothing', async () => {
+  const saved = { indexedDB: globalThis.indexedDB, fetch: globalThis.fetch }, order = [];
+  globalThis.indexedDB = { open() { const r = {}; queueMicrotask(() => r.onerror()); return r; } };
+  self.registration.showNotification = async () => { order.push('shown'); };
+  globalThis.fetch = async (u, o) => { order.push([u, o.headers, o.credentials]); throw new TypeError('offline'); };
+  try {
+    await onPush({ json: () => ({ workspace: 'ws_a', title: 'Alpha', text_id: 'm_t 1' }) });
+    await onPush({ json: () => ({ type: 'idle_warning' }) });
+    assert.deepStrictEqual(order, ['shown', ['/v1/phone/push-seen?id=m_t%201', { 'X-Orch-App': '1' }, 'same-origin'], 'shown']);
+  } finally { Object.assign(globalThis, saved); delete self.registration.showNotification; }
+});
