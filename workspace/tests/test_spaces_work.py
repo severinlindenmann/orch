@@ -203,9 +203,9 @@ def test_stale_heartbeat_or_stopped_lead_is_freed_by_run_tend(proj, monkeypatch)
     spaces_work.hold(proj, sp["id"], [b["key"]], LEAD, "claude", claimant=gone)
     monkeypatch.setattr(runs, "_running", lambda pid, started: pid == os.getpid())
     now = time.time()
-    freed = {x["ticket"] for x in tend._free_stale_claims(proj, now)}
+    freed = {x["ticket"] for x in runs_live.free_leftovers(proj, now)}
     assert freed == {b["id"]}  # the stopped one at once; the fresh heartbeat stays
-    freed = {x["ticket"] for x in tend._free_stale_claims(proj, now + runs.lease_seconds() + 60)}
+    freed = {x["ticket"] for x in runs_live.free_leftovers(proj, now + runs.lease_seconds() + 60)}
     assert freed == {a["id"]}
     assert spaces_work.helpers(proj, sp["id"])["count"] == 0
 
