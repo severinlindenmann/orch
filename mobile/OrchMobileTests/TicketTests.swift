@@ -323,7 +323,7 @@ final class TicketModelTests: XCTestCase {
 
     private func ready() async -> AppModel {
         let model = AppModel(useMock: true, voiceMode: .scripted)
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         return model
     }
 

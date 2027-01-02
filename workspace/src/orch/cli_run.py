@@ -270,18 +270,11 @@ def _out(args, data, text: str) -> None:
 def _here_window(args, root: Path, tid: str) -> None:
     """`orch run here-window TICKET JOB` (ORCH-4307), only in the window a chat's Run here opened: shows the
     command, waits for Enter, runs it here and tells the chat and the helper how it ended."""
-    import select
-
     from orch import chatrun, runcard
 
     nonce = os.environ.pop(runcard.CARDRUN_ENV, None)  # the command it runs never sees it
 
-    def wait() -> None:  # the window stays until Enter (or 2 minutes), so the person reads how it went
-        print("\nPress Enter to close this window.", flush=True)
-        with contextlib.suppress(OSError, ValueError):
-            select.select([sys.stdin], [], [], 120)
-
-    args._exit = chatrun.window(root, tid, args.job, nonce, say=lambda s: print(s, flush=True), wait=wait)
+    args._exit = chatrun.window(root, tid, args.job, nonce, say=lambda s: print(s, flush=True))
 
 
 def _allowed(args, root: Path, tid: str, by: str) -> None:

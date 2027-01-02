@@ -25,8 +25,6 @@ final class R8V3ShotsUITests: XCTestCase {
         let app = launch([], paired: false)
         XCTAssertTrue(app.buttons.firstMatch.waitForExistence(timeout: 15))
         try shot(app, "welcome")
-        app.buttons["invite-paste"].tap()
-        if app.textFields["invite-field"].waitForExistence(timeout: 10) { try shot(app, "invite") }
     }
 
     func testSettings() throws {

@@ -14,7 +14,7 @@ enum NotificationAccess: Equatable {
 }
 
 enum SignOutWording {
-    static let base = "Disconnect this phone? You will need a new invitation to connect again."
+    static let base = "Disconnect this phone? To connect again, sign in with your relay account."
     /// Items not yet stored by the relay are lost on sign-out.
     static func text(for items: [OutboxItem]) -> String {
         let n = notSent(items)
@@ -94,7 +94,6 @@ struct SettingsView: View {
     @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var addWorkspace = false
     @State private var confirmSignOut = false
     @State private var signingOut = false
     /// TestFlight builds: the smoothness report file, made when Settings opens (ORCH-4234).
@@ -132,11 +131,6 @@ struct SettingsView: View {
                                     row("square.grid.2x2", SettingsRules.workspaces(all.count), SettingsRules.workspacesLine(all)) { ShellChevron() }
                                 }
                             }.buttonStyle(PressStyle()).accessibilityIdentifier("settings-workspaces")
-                            ShellDivider().padding(.leading, 16)
-                            Button { addWorkspace = true } label: {
-                                HStack { Text("Add workspace"); Spacer(); Image(systemName: "plus") }.themeFont(17)
-                                    .foregroundStyle(Theme.brand).padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
-                            }.buttonStyle(PressStyle()).accessibilityIdentifier("add-workspace")
                         }
                     }
                     section("This phone") {
@@ -219,7 +213,6 @@ struct SettingsView: View {
             }
         }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
-            .sheet(isPresented: $addWorkspace) { AddWorkspaceView().presentationDetents([.medium, .large]) }
     }
     private func icon(_ symbol: String) -> some View {
         Image(systemName: symbol).themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
@@ -252,7 +245,7 @@ enum SettingsRules {
     static func workspaces(_ count: Int) -> String { count == 0 ? "No workspaces" : count == 1 ? "1 workspace" : "\(count) workspaces" }
     /// "All online", "8 online · Home not reachable", "6 online · 3 not reachable"; without a connection the phone does not know.
     static func workspacesLine(_ all: [(name: String, status: WorkspaceStatus)]) -> String {
-        guard !all.isEmpty else { return "Add one with an invitation" }
+        guard !all.isEmpty else { return "Your relay admin adds them" }
         if all.contains(where: { $0.status == .offline }) { return WorkspaceStatus.offline.text() }
         let away = all.filter { !$0.status.isOnline }, online = all.count - away.count
         guard !away.isEmpty else { return all.count == 1 ? "Online" : "All online" }
@@ -369,7 +362,7 @@ struct WorkspaceSettingsView: View {
                     }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Its chats disappear from this phone. You can add it again with a new invitation.") }
+            } message: { Text("Its chats disappear from this phone. To get it back, sign out and sign in again on this phone.") }
     }
     /// ORCH-3434: the value changes on the tap; only a "no" from the server takes it back (with Try again).
     private func changeMute(_ mute: Mute) {

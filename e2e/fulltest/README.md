@@ -14,7 +14,7 @@ $K stop A01-b93f                         # at the end, also when you stop early
 $K join <results> --out <overview>       # checks all area files; writes index.html, proposals.html, summary.md
 ```
 
-The environment has sample data: Anna owns the workspace Studio, Lea may only write (address `lea:#home`); areas that need
+The environment has sample data: Anna owns the workspace Studio, Lea is not its owner (address `lea:#home`); areas that need
 it also have the workspace Printshop, a test relay and a test publish server. Never test in a real workspace or on
 relay.severin.io or publish.severin.io. No real helper runs there: the scripted one does the next open task.
 

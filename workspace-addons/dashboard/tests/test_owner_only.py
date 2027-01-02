@@ -102,7 +102,7 @@ def test_the_rule_covers_what_the_owner_named():
     assert named <= set(OWNERS)
     # nothing in the list that does not exist (a typo would silently be the owner's)
     assert actions.EVERYONE_OPS <= set(actions.OPS) | {
-        *("inbox.drop", "ticket.seen", "session.pin", "session.name", "person.set", "person.add"),
+        *("inbox.drop", "ticket.seen", "session.pin", "session.name", "person.set"),
     }
 
 
@@ -469,7 +469,7 @@ MANAGER_SETS = {
 @pytest.mark.parametrize("door,right", [("relay", "owner"), ("password", "owner"), ("relay", "member")])
 def test_the_owner_sets_the_manager_from_their_own_sign_in(live, monkeypatch, op, door, right):  # noqa: F811
     """The people list is on and the orch command really runs: its own check says who the owner is."""
-    from orch import addons, config, people, signin
+    from orch import addons, config, signin
 
     root, start, _calls = live
     path = os.pathsep.join(p for p in sys.path if p)
@@ -487,7 +487,6 @@ def test_the_owner_sets_the_manager_from_their_own_sign_in(live, monkeypatch, op
         return subprocess.run([sys.executable, "-c", core, *words], check=False, **k)
 
     monkeypatch.setattr(actions, "_run", real)
-    people.turn_on(root, "Severin", by="human:t")
     monkeypatch.setattr(signin, "person", lambda r, pid: {"name": "Sev", "owner": True})
     port = start()
     args, key = MANAGER_SETS[op]

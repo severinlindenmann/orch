@@ -116,8 +116,7 @@ final class AppModelMuteTests: XCTestCase {
         model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: directory,
                          speechCache: directory.appendingPathComponent("speech"),
                          systemAudioControls: false, defaults: defaults)
-        model.openSampleInvite()
-        await model.connect(phoneName: "Mute tests")
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Mute tests")
         await model.finishSetup(allowNotifications: false)
         XCTAssertEqual(model.phase, .ready)
         XCTAssertNotNil(model.workspace(MockRelay.reports))

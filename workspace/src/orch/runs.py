@@ -2086,6 +2086,26 @@ def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
     runhooks.fire("run_state", root=root, tid=tid, run=rec["run"], state="start_failed", reason=text)
 
 
+def say_chat_start_died(root: Path, tid: str, rec: dict) -> None:
+    """ORCH-7021: a Chat helper that ended with an error before it was ever up. It ended inside its own
+    terminal, so the start limit (check_start_timeout) never judged it and Chat stayed silent. Said once, not
+    again while it is still the newest line. Never raises."""
+    if (rec.get("live") or {}).get("state", "starting") != "starting" or rec.get("up"):
+        return
+    with contextlib.suppress(Exception):
+        if not tickets.is_general(root, tid):
+            return
+        from orch import chat, relay
+
+        reason = start_failure_reason(root, rec)
+        if reason == TIMED_OUT:  # nothing else was found: it did not run out of time, it ended
+            reason = "it stopped with an error"
+        text = f"Couldn't start the helper: {reason}"
+        newest = [m.get("text") for m in chat.status(root)["messages"]][-1:]
+        if newest != [text]:
+            chat.record(root, relay.new_id(), addons.workspace_id(root) or "workspace", "orch", text)
+
+
 # ---------------------------------------------------------------- the footer
 
 

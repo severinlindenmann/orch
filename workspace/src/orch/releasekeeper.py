@@ -2480,12 +2480,29 @@ def secret_lines(text: str, root: Path | None) -> list[dict]:
     return [{**f, "words": words.get(f["kind"], "a secret"), "shown": shown(f["line"])} for f in found]
 
 
-# What a server program is built from besides its own folder and workflow (ORCH-5166): files it holds
-# (include_str! in <part>/src) and the build's own steps. test_releasekeeper.py checks every held file
-# is here.
+# What a server program is built from besides its own folder and workflow (ORCH-5166): the very files it
+# holds (include_str!/include_bytes! in <part>/src) and the build's own steps. File by file, never a whole
+# folder: notes beside them must not ask for an install (ORCH-7026). Also those only a test module holds: one
+# card too many is better than a server left behind. test_releasekeeper.py checks the list against the code.
+_STATIC = "workspace/src/orch_ui/static/"
 BUILT_FROM = {
-    "relay": ("contracts/", "workspace/src/orch_ui/static/"),
-    "publish": ("contracts/", "workspace/src/orch_ui/static/tokens.css", "workspace/src/orch/templates/"),
+    "relay": (
+        "contracts/look.json",
+        "contracts/message-v2.schema.json",
+        "contracts/message.schema.json",
+        "contracts/phone-api.schema.json",
+        "contracts/vectors/msgsig-v1.json",
+        _STATIC + "components.css",
+        _STATIC + "icons.js",
+        _STATIC + "motion.css",
+        _STATIC + "tokens.css",
+        _STATIC + "widgets.css",
+    ),
+    "publish": (
+        "contracts/look.json",
+        "workspace/src/orch/templates/docker/Dockerfile",
+        _STATIC + "tokens.css",
+    ),
 }
 BUILD_STEPS = (".github/workflows/ci.yml", ".github/actions/")
 

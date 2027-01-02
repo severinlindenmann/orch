@@ -95,10 +95,13 @@ def _warm_copy(cache):
 def test_slow_tickets_do_not_hide_another_part_that_hangs(ws, hang, quick_limits, monkeypatch):
     """Group #7166 was red: with the tickets over their limit the build ended without a look at the parts beside
     them. The hanging one was not named, kept its working place and was started once more by every build."""
+    # Only the builds of this test, from the start: on a busy machine a part of the warm-up ends late and starts a
+    # background build. Running beside the test's build it started the hanging part once more, before that build had
+    # left it (ORCH-7024).
+    monkeypatch.setattr(state_cache.StateCache, "kick", lambda self, *a, **kw: None)
     cache = _cache(ws)
     try:
         _warm_copy(cache)
-        monkeypatch.setattr(cache.parts, "again", lambda: None)  # only the builds of this test
         hang.update({"tickets", "chat"})
         state, _age = _in_time(cache.fresh)
         assert {"tickets", "chat"} <= _late(state).keys()
@@ -182,6 +185,8 @@ def test_the_build_never_waits_for_the_connected_servers(ws, monkeypatch, quick_
         return got
 
     monkeypatch.setattr(data.look, "load_look", load_look)
+    # The first answer comes from its own thread: a busy runner takes more than quick_limits gives it (ORCH-7030).
+    monkeypatch.setattr(parts, "BESIDE_FIRST", 30.0)
     cache = _cache(ws)
     try:
         assert cache.get()[0]["look"] == {"icon": "a"}

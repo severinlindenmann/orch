@@ -61,6 +61,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
   tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
   updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
+- 2027-01-02 (ORCH-7022, owner): **a wait until a time hides no open question.** It shows and counts on Review (in Can
+  wait), Home, the digest and the phone; only Later on its card puts it off. Backlog and waits on a ticket or something
+  outside hide it as before. This changes ORCH-2431 for time waits alone.
 - 2026-12-23 (ORCH-5059, owner picked A): **Review is ordered by what really waits**, in three groups: Work waits,
   Look at the result, Can wait, with three numbers on top of a wide page (a phone keeps the one sentence). Work waits
   comes from facts, no AI: the asking ticket has an open task, another ticket waits on it, or orch holds a release.
@@ -780,3 +783,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   that waited while the workspace was linked again go out under the new link, sealed again only if our own key sealed them.
   A ticket that waits on a removed workspace asks its person at once. A new device reads the questions still open. An
   invited workspace sees its own group lines as "You".
+- **1 Jan 2027, ORCH-6954: a workspace has only its owner.** Owner's pick: extra people in a workspace are removed
+  completely (`orch people on/add/rename/rights/remove/tie`, password invites). People, their rights and their phones are
+  managed on the relay only; the workspace takes the person from the relay's answer. What stays local is cutting off a lost
+  phone and letting it in again. People of an old file keep their name in the history and get no access.
+- **1 Jan 2027, ORCH-6954: a phone is added only through sign-in.** Owner's pick: the QR code, the phone code and the
+  invitation link are removed from the relay, its admin page and the app. The old addresses answer `410` with what to do.
+  Phones that are connected stay connected. Another workspace on a phone: the admin gives the person a right on it.
+- 2027-01-02 (ORCH-7015, owner): **one terminal per command.** Run in terminal on a card, and Run here in a chat, open a
+  terminal of their own that closes when the command ends; the person's plain terminal is never used for them. A run card
+  may also be answered by the person's own word (I ran it, It worked anyway), saved as such; a helper never answers one.

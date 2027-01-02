@@ -1,72 +1,42 @@
-# People (`orch people`)
+# People and phones (`orch people`)
 
-For a workspace that several people share. The **people list** says who is who, which phone is whose, and what each
-person may do. Without the list, only you work here and nothing changes.
+A workspace has one person: its **owner**, you. There is nothing to turn on and nobody to add.
 
-The dashboard does the same under **Settings > People**.
+To work with others, connect the workspace to a [relay](relay.md). The relay's admin adds the people there, says which
+workspaces each one may open, and as what. Each person signs in with their relay name, in the browser and in the
+phone app.
 
-## Add a colleague and their phone
+| On the relay | In the workspace, they may |
+|---|---|
+| Owner | everything |
+| Member | write, answer questions, merge and start helpers; not allow another workspace |
+| no right here | nothing; their phone is refused |
 
-You become the owner of the list. Run these in your own terminal on the computer orch runs on.
+The relay says whose phone it is, so a text or an answer from a phone shows that person's name on the ticket. An older
+relay does not say it: then a paired phone counts as yours.
 
-```sh
-$ orch people on --name "Sam"  # skip
-$ orch people add "Lea" --rights write,decide  # skip
-$ orch people list
-```
+## A lost phone
 
-`list` shows each person, their rights, and the paired phones with their ids (`ph_...`). Phones are paired on the
-relay admin page. Then say whose phone it is:
-
-```sh
-$ orch people tie <phone id> Lea  # skip
-```
-
-Lea can now write from her phone and answer questions. She cannot start helpers.
-
-If Lea loses the phone, run `orch people cut <phone id>` and also remove it on the relay admin page.
-
-When you add the first other person, helpers here stop getting your personal skills. To get them back:
-`orch config set workspace.personal_skills on`.
-
-## Rights
-
-| Right | On screen | From a phone, it allows |
-|---|---|---|
-| `write` | Write | sending a text |
-| `decide` | Decide | answering questions |
-| `start` | Start work | starting helpers |
-
-Merging, and allowing something for a helper, need both Decide and Start work.
-
-- A new person has Write only.
-- A text from someone without Start work starts no helper. It is kept: a helper already on the ticket reads it,
-  else the next one someone with Start work starts. The phone only says "Got it".
-- The owner has every right and cannot be removed.
-- Once the list is on, a phone that is not tied to a person is refused. So is a cut phone, and the phone of a
-  removed person.
-- A browser signed in on the relay's own page is tied and cut like a phone.
-
-The list is not a sign-in. Adding a person here does not let them into the dashboard: that is
-[Settings > Sign-in](dashboard.md).
-
-## Commands
-
-Only the owner, at the computer orch runs on, can change the list. orch refuses a helper, a phone and a dashboard
-opened from elsewhere. `<who>` is a person's name or id.
+**Settings > People** lists the phones and browsers that reach this workspace. **Cut off** stops one at once. Also
+remove it on the relay admin page. **Let in again** undoes a cut; what the phone sent before the cut still starts
+nothing.
 
 | Command | What it does | Who |
 |---|---|---|
-| `orch people` or `orch people list` | show people, rights and phones | anyone, also a helper |
-| `orch people on [--name <name>]` | turn the list on, with you as owner. Without `--name`: your user name | owner |
-| `orch people add <name> [--rights write,decide,start]` | add a person | owner |
-| `orch people rename <who> <new name>` | change a name | owner |
-| `orch people rights <who> <rights>` | set the rights, comma separated; `none` takes all away | owner |
-| `orch people tie <phone id> <who>` | say whose phone it is | owner |
-| `orch people cut <phone id>` | block one phone; helpers that may no longer start are stopped | owner |
-| `orch people remove <who>` | remove a person and cut their phones; old history keeps the name | owner |
+| `orch people` or `orch people list` | show the owner and the phones | anyone, also a helper |
+| `orch people cut <phone id>` | block one phone; helpers it started are stopped | owner |
+| `orch people let-in <phone id>` | let a cut phone in again | owner |
 
-Names are 1 to 40 characters. A list holds at most 50 people. It stays on this computer and is not synced.
+Only the owner, at the computer orch runs on, can cut a phone. orch refuses a helper, a phone and a dashboard opened
+from elsewhere.
 
-If orch says the list is damaged, no phone is let in. In your workspace folder, rename the file `.orch/local/people.json`, then run `orch people on`
-and add the people again.
+## Workspaces that had more people
+
+Earlier versions let you add people in the workspace itself. They stay in the history with their name and "(removed)",
+and their tickets and answers stay. Their password sign-in and the phone tied to them no longer work here. To let them
+back in, the relay's admin adds them on the relay. What each one may do is set there too: a limit you once set in the
+workspace (only Write, for example) no longer counts. While the relay is an older one that does not say whose phone it
+is, such a workspace lets in only the phone that was tied to you.
+
+If orch says the list is damaged, no phone is let in. In your workspace folder, rename the file
+`.orch/local/people.json`. Phones you had cut off need to be cut off again.

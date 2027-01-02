@@ -71,7 +71,7 @@ def test_a_parked_ticket_is_not_in_the_needs_you_number():
     ts = [
         _t("t_backlg", "open", questions=q),
         _t("t_extern", on={"kind": "external", "ref": "x"}, questions=q),
-        _t("t_future", on={"kind": "time", "until": "2999-01-01T00:00:00Z"}, questions=q),
+        _t("t_future", on={"kind": "time", "until": "2999-01-01T00:00:00Z", "ref": "Not now"}, questions=q),
         _t("t_onotha", on={"kind": "ticket", "ref": "t_extern"}, questions=q),
         _t("t_asking", on={"kind": "question", "ref": "q1"}, questions=q),
         _t("t_pastaa", on={"kind": "time", "until": "2020-01-01T00:00:00Z"}, questions=q),
@@ -160,11 +160,13 @@ def test_parking_takes_the_question_off_and_bringing_back_returns_it(proj, run):
     assert _number(proj, run) == 1 and len(review.stack(proj)) == 1
     assert run("needs", "--parked")[1].startswith("Nothing is parked.")
 
-    # "until a date": off while the date is ahead, back once it has passed
+    # Later until a date: off while the date is ahead, back once it has passed
     assert run("ticket", "wait", tid, "--until", "2999-01-01T00:00:00Z")[0] == 0
-    assert _needs(run) == [] and _number(proj, run) == 0 and review.stack(proj) == []
     p = proj / ".orch" / "tickets" / f"{tid}.json"
     t = json.loads(p.read_text(encoding="utf-8"))
+    t["waiting_on"]["ref"] = "Not now"  # as Later on the card writes it
+    p.write_text(json.dumps(t), encoding="utf-8")
+    assert _needs(run) == [] and _number(proj, run) == 0 and review.stack(proj) == []
     t["waiting_on"]["until"] = "2020-01-01T00:00:00Z"
     p.write_text(json.dumps(t), encoding="utf-8")
     assert f"core:q:{tid}:q1" in [r["id"] for r in _needs(run)]
@@ -255,3 +257,43 @@ def test_a_wait_on_an_unfinished_ticket_still_gives_no_stuck_row(proj, run):
     assert stuck.rows(proj, [tickets.load(proj, tid)]) == []
     assert stuck.stuck_rows(proj, [tickets.load(proj, tid)]) == []
     assert _needs(run) == []
+
+
+@pytest.mark.parametrize("kind", ["relay:loop", "plain"])
+def test_a_wait_for_a_time_never_hides_an_open_question(proj, run, kind):
+    """ORCH-7022: a relay question stayed off Review for a day behind the helper's time wait. It shows, in Can
+    wait; only Later on the card puts it off."""
+    assert run("init")[0] == 0
+    tid = _new(run, "Try two spaces")
+    assert run("check", "add", tid, "Run the trial")[0] == 0
+    assert run("ask", tid, "Go on?", "--option", "Go on", "--option", "Stop here")[0] == 0
+    p = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["questions"][0]["kind"] = kind
+    t["status"], t["waiting_on"] = "waiting", {"kind": "time", "until": "2999-01-01T00:00:00Z"}
+    t.pop("waits", None)
+    p.write_text(json.dumps(t), encoding="utf-8")
+
+    assert [r["ticket"] for r in _needs(run)] == [tid]
+    assert _number(proj, run) == 1 and parked.ids(proj) == set() and parked.rows(proj) == []
+    (card,) = review.stack(proj)
+    assert (card["key"], card["waits"]["group"]) == ("q1", "can_wait")
+
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["waiting_on"]["ref"] = "Not now"
+    p.write_text(json.dumps(t), encoding="utf-8")
+    assert _needs(run) == [] and review.stack(proj) == [] and parked.ids(proj) == {tid}
+
+
+def test_which_questions_and_waits_a_time_wait_rule_covers():
+    time = {"kind": "time", "until": "2999-01-01T00:00:00Z"}
+    for q, shows in (
+        ({"id": "q1", "answer": None, "kind": "relay:loop"}, True),
+        ({"id": "q1", "answer": "Go on"}, False),
+        ({"id": "q1", "answer": None, "asked_of": {"workspace": "ws_x"}}, False),
+        ({"id": "q1", "answer": None, "left_from": "q0"}, False),
+    ):
+        assert (parked.why(_t("t_waitaa", on=time, questions=[q]), NOW) is None) is shows
+    open_q = [{"id": "q1", "answer": None}]
+    for other in ({"kind": "ticket", "ref": "X-9"}, {"kind": "external", "ref": "my own test"}):
+        assert parked.why(_t("t_waitaa", on=other, questions=open_q), NOW) is not None

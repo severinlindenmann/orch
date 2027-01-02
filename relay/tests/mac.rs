@@ -1541,7 +1541,7 @@ async fn a_signed_out_mac_counts_as_offline_in_the_phone_list() {
         .admin_json("GET", "/admin/api/phones?limit=10", None)
         .await;
     assert_eq!(
-        (&v["counts"]["waiting"], &v["counts"]["offline"]),
+        (&v["counts"]["online"], &v["counts"]["offline"]),
         (&json!(0), &json!(1)),
         "{v}"
     );

@@ -1,7 +1,7 @@
 // R18 browser half: the relay admin page done like a person, on the local relay's admin port.
 // usage: PW_DIR=<node_modules folder with playwright> node relay_admin.cjs <admin url> <token file> <workspace A> <workspace B> <group> <shots dir or ''>
 // Signs in with the token form, creates a group and puts A and B in it, allows A -> B under Who can do what and saves,
-// then makes a phone code that can reach A. Every page is also opened at 390 wide (no sideways scrolling).
+// then adds a person and sees their setup link. Every page is also opened at 390 wide (no sideways scrolling).
 // Prints one JSON line with what it saw; the checks against the relay's admin API are the Python half's.
 const { chromium } = require(require('path').join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
@@ -23,14 +23,6 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   // every running animation (a sheet sliding in, a row fading) has ended before a picture is taken
   const settled = () => p.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'), null, { timeout: 5000 }).catch(() => {});
   const shot = async n => { if (shots) { await settled(); await p.screenshot({ path: `${shots}/r18-${n}-1440.png`, fullPage: true }); } };
-  // ORCH-4159 (e2e r12 #13): the pairing QR sits inside its white box, the caption below it clear
-  const qrFits = () => p.evaluate(() => {
-    const box = document.querySelector('dialog.sheet .qr'), svg = box && box.querySelector('svg'), cap = box && box.parentElement.querySelector('h3');
-    if (!box || !svg) return false;
-    const o = box.getBoundingClientRect(), i = svg.getBoundingClientRect(), c = cap ? cap.getBoundingClientRect() : null;
-    return i.width > 0 && i.left >= o.left - 0.5 && i.right <= o.right + 0.5 && i.top >= o.top - 0.5 && i.bottom <= o.bottom + 0.5 && (!c || c.top >= o.bottom - 0.5);
-  });
-
   // sign in the way a person does: paste the admin token into the form
   await p.goto(admin + '/admin#overview');
   const field = p.locator('input[type=password]').first();
@@ -80,25 +72,18 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   out.ruleSaved = true;
   await shot('rules');
 
-  // Phones: a code for a person who has a right on A
+  // Phones and browsers: nothing is made here (ORCH-6954), its button adds a person, who gets a setup link and then
+  // signs in by themselves, in the app or in a browser
   await p.goto(admin + '/admin#phones');
-  // (ORCH-3440, ORCH-4140: New phone code in the top bar opens a panel. ORCH-4504: the phone belongs to a person,
-  // found by name, and reaches what that person may; the Python half made the person with a right on A)
-  await mainAction('New phone code').click();
-  const ph = p.locator('dialog.sheet[aria-label="New phone code"]');
-  await ph.getByLabel('Name', { exact: true }).fill('E2E phone');
-  await ph.getByRole('searchbox', { name: 'Belongs to' }).fill(person);
-  await ph.locator('.access-hit').filter({ hasText: person }).getByRole('button', { name: 'Choose' }).click();
-  await ph.getByText(`It reaches the workspaces ${person} has a right on`).waitFor({ timeout: 15000 });
-  await ph.getByRole('button', { name: 'Show code' }).click();
-  await ph.getByText('orch://pair').first().waitFor({ timeout: 15000 });
-  out.pairLink = ((await ph.innerText()).match(/orch:\/\/pair\S+/) || [''])[0];
-  out.qrFits = { 1440: await qrFits() };
+  await mainAction('Add person').click();
+  const np = p.locator('dialog.sheet[aria-label="Add person"]');
+  await np.locator('input[name=name]').fill(person);
+  await np.getByRole('button', { name: 'Add person', exact: true }).click();
+  await np.getByText('/signin/setup').first().waitFor({ timeout: 15000 });
+  out.setupLink = true;
+  await np.getByRole('button', { name: 'Close' }).first().click();
+  await p.goto(admin + '/admin#phones');
   await shot('phones');
-  await p.setViewportSize({ width: 390, height: 844 });
-  await settled();
-  out.qrFits[390] = await qrFits();
-  if (shots) await p.screenshot({ path: `${shots}/r18-phones-code-390.png` });
 
   // the same pages at phone width: no sideways scrolling
   await p.setViewportSize({ width: 390, height: 844 });

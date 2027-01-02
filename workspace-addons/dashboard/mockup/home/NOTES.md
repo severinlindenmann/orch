@@ -194,11 +194,6 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Both use the calm word of ORCH-3772 (small amber dot, longer words in the hover text), never a banner.
 - `home.html?slow`: Health says "Slow: Settings, 15 s" for 15 minutes when a part took more than 10 seconds.
 
-## 30 Dec 2026 (ORCH-6737, somebody the owner has not matched to a person)
-
-- `home.html?matched`: the first row of the notes card (the last one) names the browser or phone that wrote and is not matched to a person
-  yet, says that nothing from it is accepted, and Match opens Settings, People. It goes away once the owner matches it.
-
 ## Another workspace asks (31 Dec 2026, ORCH-6913)
 
 - Needs you: a question another workspace asks in a group is a row of its own ("Studio asks · Online booking page", button Answer). It opens the group's page (`../chat/chat-group-asked.html`) with one line to answer it. The product shows at most three rows; the mockup shows each kind once.

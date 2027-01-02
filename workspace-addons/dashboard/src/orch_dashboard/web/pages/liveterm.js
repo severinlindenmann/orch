@@ -85,7 +85,7 @@ function liveTermFor(id, label, plain, ticket) {
     onInput: async data => { const es = t.es; const r = await liveTermPost('/api/term/input', {ticket:id, data, page:t.page}); if (!r.ok) { liveTermSay(r); liveTermGone(t, r, es); } return r; },
     // ORCH-3959: the terminal could not keep its screen (the browser took its drawing back): the whole screen again now
     onStale: () => liveTermClose(t, 0),
-    onSize: size => liveTermPost('/api/term/size', {ticket:id, cols:size.cols, rows:size.rows, page:t.page}),
+    onSize: size => t.ended ? {ok:true} : liveTermPost('/api/term/size', {ticket:id, cols:size.cols, rows:size.rows, page:t.page}),
     onTyping: async (on, byOther) => {
       liveTermTold();
       if (!t.page || byOther) return;  // no stream yet, or another page took it (nothing to give back)
@@ -164,7 +164,7 @@ function liveTermOpen(id, t) {
   es.addEventListener('out', e => t.ui.write(e.data));
   es.addEventListener('size', e => t.ui.size(liveTermJSON(e.data)));
   es.addEventListener('end', e => {
-    t.ui.end((liveTermJSON(e.data) || {}).state || 'none'); t.ended = true; liveTermClose(t, LIVE_TERM_RETRY);
+    t.ended = true; t.ui.end((liveTermJSON(e.data) || {}).state || 'none'); liveTermClose(t, LIVE_TERM_RETRY);
     if (typeof liveLayerFill === 'function') liveLayerFill();  // the pane's line follows at once (ORCH-1695)
   });
   es.onerror = () => {

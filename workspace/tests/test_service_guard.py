@@ -307,7 +307,7 @@ OTHER = [
     lambda w: ["triage", "--start"],
     lambda w: ["checks", "init"],
     lambda w: ["checks", "run"],
-    lambda w: ["people", "on", "--name", "Ada"],
+    lambda w: ["people", "cut", "ph_x0000001"],
     lambda w: ["logins", "remove", "demo"],
     lambda w: ["tools", "update", "claude"],
     lambda w: ["doctor", "setup", "--off"],

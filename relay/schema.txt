@@ -281,10 +281,6 @@ msg_grants.id
 msg_grants.receiver
 msg_grants.sender
 msg_grants.taken_back
-pair_codes.expires_at
-pair_codes.hash
-pair_codes.phone_id
-pair_codes.used
 partner_invites.cancelled_at
 partner_invites.code_hash
 partner_invites.created_at

@@ -1413,7 +1413,7 @@ async fn phone_person(
         Value::Null => return Err(invalid("A phone always belongs to a person.")),
         Value::String(p) if now_person.as_deref().is_some_and(|n| n != p) => {
             return Err(invalid(
-                "This phone belongs to someone else. Remove it and make a new phone code for this person.",
+                "This phone belongs to someone else. Remove it; this person signs in on their phone themselves.",
             ))
         }
         Value::String(p) => {

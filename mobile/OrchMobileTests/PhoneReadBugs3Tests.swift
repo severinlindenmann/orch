@@ -18,7 +18,7 @@ final class PhoneReadBugs3Tests: XCTestCase {
         AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
     }
     @MainActor private func pair(_ m: AppModel) async {
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
     }
 
     // MARK: 1. The phone's own voice read links, view tokens and file keys aloud

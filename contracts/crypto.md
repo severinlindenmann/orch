@@ -166,12 +166,12 @@ Not end to end, on purpose: the admin must be able to read agent communication.
 | Token | Format | Made by | Stored on the server |
 |---|---|---|---|
 | publish workspace token | `orp_` + 32 random bytes base64url (43 chars) | publish admin | SHA-256 hash only |
-| relay workspace / phone token | `orn_` + 43 chars | relay admin / pairing | SHA-256 hash only |
+| relay workspace / phone token | `orn_` + 43 chars | relay admin / phone sign-in | SHA-256 hash only |
 | app view token | `apv_` + 22 chars (16 bytes) | publish, per private app | SHA-256 hash only |
 | webhook token | `whk_` + 22 chars | relay | SHA-256 hash only |
 | allow token | `ora_` + 22 chars | the receiving workspace | not on the server; in both workspaces' `.orch/secrets/allows.json` |
 | Mac token (ORCH-4450) | `mc_` + 43 chars (32 random bytes) | relay, at a Mac's sign-in | SHA-256 hash only |
-| phone pairing code | `pc_` + 22 chars, 24 h, one use | relay admin | SHA-256 hash only |
+| phone sign-in code (ORCH-6954) | `sc_` + 43 chars, 60 s, one use, only with its PKCE verifier | relay, after the person's password and code | SHA-256 hash only |
 | admin token | 43 chars | install script | file `/etc/orch-{publish,relay}/admin-token`, 0600 |
 
 - Tokens are compared in constant time. A token shown once is never shown again; lost → the admin makes a new one.

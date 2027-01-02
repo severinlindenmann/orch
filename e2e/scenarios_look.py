@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from lib import add_phone, check, http, scenario
+from lib import check, http, scenario, sign_in_phone
 from scenarios_pub import share, link_parts
 
 
@@ -35,14 +35,8 @@ def look3(e):
     bad = http("PATCH", e.rel.url + "/v1/me", ws_hdr(wid, tok), {"icon": "unicorn"})
     check(bad.status == 422, f"unknown icon {bad.status}")
     # phone list
-    pr = add_phone(e.rel.admin, "Look phone", [wid])
-    check(pr.status == 201, f"phone: {pr}")
-    code = pr.json()["link"].split("code=")[1]
-    pair = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": "Look phone"})
-    check(pair.status == 201, f"pair: {pair}")
-    pj = pair.json()
-    e.cleanup.append(lambda: e.rel.admin.call("DELETE", f"/admin/api/phones/{pj['phone_id']}"))
-    items = http("GET", e.rel.url + "/v1/phone/workspaces", {"X-Orch-Phone": pj["phone_id"], "Authorization": f"Bearer {pj['token']}"}).json()["items"]
+    ph = sign_in_phone(e, "Look phone", [wid])
+    items = http("GET", e.rel.url + "/v1/phone/workspaces", {"X-Orch-Phone": ph.id, "Authorization": f"Bearer {ph.token}"}).json()["items"]
     w = [i for i in items if i["id"] == wid][0]
     check(w["icon"] == "wallet" and w["color"] == "amber", f"phone item {w}")
     return "admin 200 before, 409 after; phone has icon/colour"

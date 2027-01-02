@@ -20,7 +20,9 @@ def deploy_card_args(role: str, dep: dict, facts: bool = True) -> list[str]:
     by = dep.get("by")
     yes = f"Ask {by} now" if by else "Deploy now"
     options = [yes, "Already deployed", "Later"]
-    lines = [prep_line(x, prep.get(x) or {}) for x in what.split(" and ")] if facts else []
+    # a server prepared before the "another workspace installs" setting: no server key here to speak of
+    other = {"ssh": False} if by else {}
+    lines = [prep_line(x, {**(prep.get(x) or {}), **other}) for x in what.split(" and ")] if facts else []
     q = f"Release {n} {rk.DEPLOY_ASK} {what} server. "
     q += f"Shall I ask the {by} workspace to install it?" if by else "Deploy it to production now?"
     args = [role, *rk.card_question(q, lines, options)]
@@ -128,6 +130,8 @@ def deploy_answered(w, st: dict, role: str, dep: dict) -> list[str]:
         st["deploy"] = None  # deployed by hand between the card and the answer: no second production deploy
         w.note(role, f"Release {dep['n']}: the {dep['what']} server already runs it; no deploy ticket.")
         return [f"deploy: {dep['what']} already runs release {dep['n']}"]
+    if not ans and dep.get("qid") and dep.get("sha") and all(w.running(x, dep["sha"]) for x in parts):
+        return withdraw_card(w, st, role, dep)  # ORCH-7026: installed another way while the card was open
     if ans == "Already deployed":
         if dep.get("sha"):
             w.record_deployed(parts, dep["sha"], "owner (Already deployed)")
@@ -154,6 +158,22 @@ def deploy_answered(w, st: dict, role: str, dep: dict) -> list[str]:
         st["deploy"] = None
         return [f"deploy: the owner said {ans}"]
     return []
+
+
+def withdraw_card(w, st: dict, role: str, dep: dict) -> list[str]:
+    """The servers run the release without an answer: the open card leaves the person's list."""
+    from orch import releasekeeper as rk
+
+    n, what = dep["n"], dep["what"]
+    why = f"The {what} server already runs release {n}."
+    r = w.act(f"take-back:{dep['qid']}", lambda: w.ask([role, "--take-back", dep["qid"], why]))
+    if w.dry:
+        return [f"deploy: would take back the card of release {n}: {what} already runs it"]
+    if r is not None and r.returncode != 0:  # kept: the next pass tries again
+        return [f"deploy: release {n} card not taken back: {rk.refusal(r) or 'no answer'}"]
+    st["deploy"] = None
+    w.note(role, f"Release {n}: the {what} server already runs it; the install question is taken back.")
+    return [f"deploy: {what} already runs release {n}; card taken back"]
 
 
 def hand_over(w, st: dict, role: str, dep: dict) -> list[str]:

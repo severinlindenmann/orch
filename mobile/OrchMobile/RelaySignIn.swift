@@ -41,6 +41,19 @@ enum RelaySignIn {
     }
 }
 
+/// Where the phone may send its token. ATS does not cover IP addresses or `.local` names, so the app checks itself:
+/// https only, plain http just for this device's own loopback (the Simulator e2e talks to a local relay).
+enum RelayURL {
+    static func isSafe(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        switch url.scheme?.lowercased() {
+        case "https": return true
+        case "http": return ["127.0.0.1", "localhost", "::1"].contains(host)
+        default: return false
+        }
+    }
+}
+
 /// The system's sign-in window. Ephemeral: it shares no cookies with Safari, so every sign-in asks again.
 @MainActor final class RelaySignInWindow: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?

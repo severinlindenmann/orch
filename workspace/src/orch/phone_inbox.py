@@ -355,7 +355,7 @@ def fit(view: dict) -> dict:
 
 
 def scope(root: Path, phone: str) -> set[str] | None:
-    """Whose drops this phone may see and act on: None = the whole Inbox (no people list, or the phone is the
+    """Whose drops this phone may see and act on: None = the whole Inbox (the phone is the
     owner's); else the phones of the same person (a person sees only their own drops, never mail, webhooks or
     another person's pictures and places)."""
     from orch import people
@@ -368,18 +368,7 @@ def scope(root: Path, phone: str) -> set[str] | None:
         return None
     if (theirs := people.relay_phones_of(root, doc, phone)) is not None:
         return set(theirs)  # the relay says this phone is a member's: only that person's own drops
-    if doc is None:
-        return {phone}  # not the owner's after all: fail closed
-    d = people._device(doc, phone)
-    pid = (d or {}).get("person")
-    owner = people.owner(doc)
-    if pid and owner and owner.get("id") == pid:
-        return None
-    mine = {phone}
-    for x in doc.get("devices") or []:
-        if pid and x.get("person") == pid and not x.get("cut_at") and isinstance(x.get("id"), str):
-            mine.add(x["id"])
-    return mine
+    return {phone}  # nobody says whose it is: fail closed
 
 
 def phones(root: Path) -> list[str]:
