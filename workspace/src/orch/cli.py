@@ -1186,6 +1186,10 @@ def _ticket_parsers(sub, common):
     )
     g.add_argument("--change", metavar="GUESS", help="a person: this guess is wrong; --to says what is right")
     g.add_argument("--fill", action="store_true", help=argparse.SUPPRESS)  # the New ticket page
+    g.add_argument("--hold", choices=("person", "edit", "off"), help=argparse.SUPPRESS)  # ORCH-7021: the same
+    x.add_argument(
+        "--start", action="store_true", help=argparse.SUPPRESS
+    )  # then start it when the page did not
     x.add_argument("--to", metavar="TEXT", help="with --change: what is right")
     x = t.add_parser(
         "tidy",

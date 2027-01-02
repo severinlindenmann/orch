@@ -597,3 +597,134 @@ def test_a_wrong_offer_is_refused(change):
     good = {"id": "a", "name": "A", "say": "b", "when": "c", "examples": ["d", "e"], "tell": "f"}
     assert offers.problem([good]) is None
     assert offers.problem([{**good, **change}])
+
+
+# ------------------------------------------------------------------ ORCH-7021: it starts with the page closed
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    from orch import runs
+
+    got = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: got.append((tid, by)) or {})
+    return got
+
+
+def test_a_new_ticket_starts_by_itself_when_its_page_is_gone(proj, quick, make, starts):
+    tid = make()
+    assert not choices.start_away(proj, tid, "human:tester", 0) and not starts  # still being set up
+    choices.fill(proj, tid)
+    assert choices.start_away(proj, tid, "human:tester", 0) and starts == [(tid, "human:tester")]
+
+
+def _clock(monkeypatch, each=lambda n: None):
+    """A made-up clock: every sleep moves it on, `each` is what happens meanwhile."""
+    now = {"t": 1000.0, "n": 0}
+
+    def sleep(s):
+        now["t"] += s
+        now["n"] += 1
+        each(now["n"])
+
+    monkeypatch.setattr(choices.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(choices.time, "sleep", sleep)
+    return now
+
+
+def test_a_change_begins_the_time_again_and_a_dead_page_holds_nothing(proj, quick, make, starts, monkeypatch):
+    tid = make()
+    choices.fill(proj, tid)
+
+    def each(n):
+        if n == 15:
+            choices.take_out(proj, tid, "way.table", "human:tester")
+        if n == 30:  # a list is opened, then the phone is locked: nobody says that it was closed
+            choices.pause(proj, tid, "edit", "human:tester")
+        if n == 60:
+            assert not starts
+            monkeypatch.setattr(choices, "_age", lambda at: choices.EDIT_SECONDS + 1)
+
+    now = _clock(monkeypatch, each)
+    assert choices.start_away(proj, tid, "human:tester", 20) and starts == [(tid, "human:tester")]
+    assert now["n"] >= 75  # 20 s again after the last change
+
+
+def test_a_page_that_starts_it_at_the_same_moment_makes_no_second_helper(proj, quick, make, monkeypatch):
+    from orch import runs
+
+    tid = make()
+    choices.fill(proj, tid)
+    runs.claim(proj, tid, "human:tester", "claude", "oneshot")
+    assert not choices.start_away(proj, tid, "human:tester", 0)  # seen
+    monkeypatch.setattr(choices, "_goes", lambda *a: True)  # not seen in time: the claim says no
+    monkeypatch.setattr(runs, "start", lambda root, t, by: runs.claim(root, t, by, "claude", "oneshot"))
+    before = runs.read(proj, tid)["run"]
+    assert choices.start_away(proj, tid, "human:tester", 0)
+    assert runs.read(proj, tid)["run"] == before and not runs.undelivered(proj, tid)
+
+
+def test_wait_holds_the_start(proj, quick, make, run, starts, how="person"):
+    tid = make()
+    lines = len(tickets.load(proj, tid)["history"])
+    assert run("ticket", "choices", tid, "--hold", how, "--by", "human:tester")[0] == 0
+    assert len(tickets.load(proj, tid)["history"]) == lines  # no line for it
+    assert choices.fill(proj, tid)["choices"]["wait"] == how  # pressed while it was set up: it stays
+    assert not choices.start_away(proj, tid, "human:tester", 0) and not starts
+    assert run("ticket", "choices", tid, "--hold", "off", "--by", "human:tester")[0] == 0
+    assert tickets.load(proj, tid)["choices"]["wait"] == how  # only Start now ends it
+
+
+def test_the_start_looks_again_until_the_last_moment(proj, quick, make, starts, monkeypatch):
+    for change in (
+        lambda tid: choices.pause(proj, tid, "person", "human:tester"),
+        lambda tid: tickets.set_status(proj, tid, "dropped", "human:tester"),
+        lambda tid: tickets.apply_op(
+            proj, tid, lambda t: t.__setitem__("started", tickets.now()), by=tickets.SYSTEM
+        ),
+    ):
+        tid = make()
+        choices.fill(proj, tid)
+        monkeypatch.setattr(choices.time, "sleep", lambda s, c=change, i=tid: c(i))
+        assert not choices.start_away(proj, tid, "human:tester", 5) and not starts
+
+
+def test_no_plan_or_an_unclear_wish_starts_nothing_by_itself(proj, quick, make, starts):
+    quick["answer"] = {**ANSWER, "clear": False}
+    tid = make()
+    assert choices.fill(proj, tid)["choices"]["unclear"] is True
+    assert not choices.start_away(proj, tid, "human:tester", 0)
+    quick["answer"] = "no idea"
+    tid = make()
+    assert choices.fill(proj, tid)["choices"]["state"] == "rules"
+    assert not choices.start_away(proj, tid, "human:tester", 0) and not starts
+
+
+def test_a_refused_start_is_said_on_the_ticket_and_a_place_in_line_counts(proj, quick, make, monkeypatch):
+    from orch import runs
+
+    def no(kind, *more):
+        def start(*a, **k):
+            raise kind("No helper started: you may not start work here.", *more)
+
+        return start
+
+    tid = make()
+    choices.fill(proj, tid)
+    monkeypatch.setattr(runs, "start", no(runs.Busy, {"pending": True}))
+    assert choices.start_away(proj, tid, "human:tester", 0)
+    monkeypatch.setattr(runs, "start", no(Refused))
+    assert not choices.start_away(proj, tid, "human:tester", 0)
+    assert "you may not start work here" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
+def test_a_helper_neither_holds_nor_starts_it_this_way(proj, quick, make, starts):
+    tid = make()
+    choices.fill(proj, tid)
+    for call in (
+        lambda: choices.pause(proj, tid, "person", "agent:x"),
+        lambda: choices.start_away(proj, tid, "agent:x", 0),
+    ):
+        with pytest.raises(Refused):
+            call()
+    assert not starts

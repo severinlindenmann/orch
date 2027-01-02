@@ -37,6 +37,10 @@ CAP_CALLS = 60  # quick calls in a day
 CAP_USD = 1.0
 RESERVE_USD = 0.02  # counted before the call, corrected by what it really cost
 TIMEOUT = 25  # seconds: then the ticket goes on without it
+AWAY_SECONDS = 20  # after the set-up; the page counts 10 and starts first while somebody looks at it
+WAITS = ("person", "edit")  # why it does not start by itself: Wait was pressed, or something is being changed
+EDIT_SECONDS = 90  # an open change holds it this long; its page says so again every 30 s while it lives
+AWAY_MAX = 1800  # longest time start_away() stays
 WRITING_MAX = 120  # seconds a ticket can be "still set up" before that holds nothing back any more
 TEXT_MAX = 4000
 ON_MAX, MAYBE_MAX, TASKS_MAX, ASSUMED_MAX, OPEN_MAX = 4, 2, 6, 4, 3
@@ -330,6 +334,8 @@ def _put(root: Path, tid: str, got: dict | None, state: str, why: str = "") -> d
         if not isinstance(cur, dict) or cur.get("state") != WRITING:
             return tickets.NO_WRITE
         rec: dict = {"state": state, "at": tickets.now(), "on": [], "maybe": [], "assumed": [], "open": []}
+        if cur.get("wait") in WAITS:  # pressed while it was set up
+            rec.update({k: cur[k] for k in ("wait", "wait_at") if k in cur})
         if why:
             rec["why"] = why[:200]
         if not _untouched(root, ticket):
@@ -449,6 +455,89 @@ def fill(root: Path, tid: str) -> dict:
                 RULES,
                 why[:1].upper() + why[1:] + ".",
             )
+
+
+# ------------------------------------------------------------------ it starts, also with the page closed
+
+
+def pause(root: Path, tid: str, how: str, by: str) -> dict:
+    """The page says that the ticket waits (WAITS) or goes on (`off`): start_away() reads it. No
+    history line."""
+    _person(by)
+
+    def op(ticket):
+        c = ticket.get(FIELD)
+        if not isinstance(c, dict) or (how != "edit" and c.get("wait") == (None if how == "off" else how)):
+            return tickets.NO_WRITE
+        if how != "person" and c.get("wait") == "person":
+            return tickets.NO_WRITE  # Wait stays until Start now, also over a late word of another tab
+        c.pop("wait", None)
+        c.pop("wait_at", None)
+        if how in WAITS:
+            c.update(wait=how, wait_at=tickets.now())
+        return True
+
+    return tickets.apply_op(root, tickets.resolve(root, tid), op, by=by)[0]
+
+
+def _edited(c: dict) -> bool:
+    """Something is being changed on its page now. A page that stopped (a locked phone) says nothing."""
+    return c.get("wait") == "edit" and _age(c.get("wait_at")) <= EDIT_SECONDS
+
+
+def _goes(root: Path, t: dict) -> bool:
+    """It may still start by itself: the same things the page looks at (ticketsetup.js, setupPhase)."""
+    from orch import runs
+
+    c, tid = of(t), t["id"]
+    return (
+        c.get("state") == SET
+        and not c.get("unclear")
+        and c.get("wait") != "person"
+        and t.get("status") == "open"
+        and not t.get("started")
+        and not t.get("sessions")
+        and not t.get("waiting_on")
+        and not tickets.open_questions(t)
+        and not runs.snapshot(root, tid).held
+    )
+
+
+def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> bool:
+    """ORCH-7021: start the new ticket in the name of the person who made it when its page did not. The
+    countdown lived only in the browser tab, and a phone stops a tab when it is locked or shows another app:
+    the request then lay there until somebody looked again. True: this started it, or put it in line."""
+    from orch import runs
+
+    _person(by)
+    tid = tickets.resolve(root, tid)
+    begun = end = time.monotonic()
+    seen = None
+    while True:
+        t = tickets.load(root, tid)
+        if not _goes(root, t) or time.monotonic() - begun > AWAY_MAX:
+            return False
+        edited = _edited(of(t))
+        now = [edited, t["title"], t.get("note"), t["checklist"], {**of(t), "wait": None, "wait_at": None}]
+        if now != seen:  # a change by the person: the time begins again
+            seen, end = now, time.monotonic() + seconds
+        left = end - time.monotonic()
+        if left <= 0 and not edited:
+            break
+        time.sleep(min(1.0, max(left, 0.2)))
+    if not _goes(root, tickets.load(root, tid)):
+        return False
+    try:
+        runs.start(
+            root, tid, by
+        )  # one claim per ticket: a start of the page at the same moment makes no second
+    except runs.Busy:
+        return True  # in line (it starts by itself), or the page was first
+    except Refused as e:
+        if _goes(root, tickets.load(root, tid)):  # the ticket says why nothing works on it
+            tickets.log(root, tid, f"Not started: {e}", "orch")
+        return False
+    return True
 
 
 # ------------------------------------------------------------------ the person takes out or adds

@@ -1,14 +1,15 @@
 'use strict';
 // ORCH-6421 (draft R of ORCH-6356): the ticket right after "Create ticket". orch writes title and tasks and chooses
 // what fits (orch ticket choices, in the background); this page shows it, counts 10 seconds and starts. The person
-// only takes out or adds. The countdown lives in the tab that made the ticket: a closed tab starts nothing, a
-// reloaded one waits. Later, and in every other tab, the ticket is the normal ticket page with the chosen lines on it.
+// only takes out or adds. The countdown on screen lives in the tab that made the ticket. ORCH-7021: with the tab closed
+// or the phone locked the computer starts it (choices.start_away); Wait and an open change are told to the computer
+// (setupTell), so it never starts over them. In every other tab it is the normal ticket page with the chosen lines on it.
 const SETUP_SECONDS = 10, SETUP_LATE = 40000, SETUP_STORE = 'orch-ticket-setup';
 const setups = new Map();  // ticket id -> {left (ms), waiting, why, starting, more, all, find, made, guess, big}
 function setupRemember() {
   try { sessionStorage.setItem(SETUP_STORE, JSON.stringify([...setups.keys()].slice(-5))); } catch (_) { /* no store: a reload shows the normal page */ }
 }
-try { for (const id of JSON.parse(sessionStorage.getItem(SETUP_STORE) || '[]')) setups.set(String(id), {left:SETUP_SECONDS * 1000, waiting:true, made:0}); } catch (_) { /* nothing kept */ }
+try { for (const id of JSON.parse(sessionStorage.getItem(SETUP_STORE) || '[]')) setups.set(String(id), {left:SETUP_SECONDS * 1000, made:Date.now()}); } catch (_) { /* nothing kept */ }
 function setupBegin(id) {
   setups.set(id, {left:SETUP_SECONDS * 1000, made:Date.now()});
   setupRemember();
@@ -41,7 +42,7 @@ function setupPhase(t, s) {
   if (late || c.state === 'rules') return {phase:'held', line:'No plan came back, so it has not started.', why:'Start now works from your text alone.'};
   if (c.state === 'off') return {phase:'held', line:'Not started', why:clean(c.why || '') || 'It starts when you press Start now.'};
   if (c.unclear) return {phase:'held', line:'Not started', why:'Say a bit more in your words, or press Start now.'};
-  if (s.waiting) return {phase:'waiting', line:'Waiting', why:'It starts when you press Start now.'};
+  if (s.waiting || c.wait === 'person') return {phase:'waiting', line:'Waiting', why:'It starts when you press Start now.'};
   if (setupResting(t, s)) return {phase:'resting', line:'Paused while you change it', why:'Starts ' + SETUP_SECONDS + ' seconds after you are done.'};
   const sec = Math.max(1, Math.ceil(s.left / 1000));
   return {phase:'counting', line:'All set. Starts in ' + sec + (sec === 1 ? ' second.' : ' seconds.'), why:setupWho(t, c)};
@@ -67,7 +68,20 @@ async function setupStart(t) {
 }
 function setupWait(t) {
   const s = setups.get(t.id);
-  if (s) { s.waiting = true; render(); }
+  if (s) { s.waiting = s.pressed = true; setupTell(t, s, 'person'); render(); }
+}
+// The computer hears that the ticket waits (person: Wait was pressed, edit: something is open; said again every 30 s,
+// for a page that stopped holds nothing) or goes on (off). Not heard: said, and told again after 3 s.
+async function setupTell(t, s, hold) {
+  const ago = Date.now() - (s.toldAt || 0);
+  if (s.telling || ago < (s.deaf ? 3000 : 0) || ((s.told || setupChoices(t)?.wait || 'off') === hold && !(hold === 'edit' && ago > 30000))) return;
+  s.telling = true; s.toldAt = Date.now();
+  const was = s.told; s.told = hold;
+  const r = await act('ticket.choices', {ticket:t.id, hold}, {quiet:true});
+  s.telling = false; s.deaf = !r.ok;
+  if (r.ok) return;
+  s.told = was;
+  if (hold === 'person' && !s.untold) { s.untold = true; window.orch.toast('Not saved yet: ' + changeError(r), 'error'); }
 }
 async function setupDelete(t) {
   const words = String(t.note || t.title || '');
@@ -256,6 +270,9 @@ function setupStep(now = Date.now()) {
   setupLast = now;
   if (!t || !setupShown(t)) { clearInterval(setupClock); setupClock = null; setupLast = 0; return; }
   const p = setupPhase(t, s), bar = host.querySelector('.setup-bar');
+  const resting = ['writing', 'counting', 'resting'].includes(p.phase) && setupResting(t, s);
+  if (s.pressed) setupTell(t, s, 'person');
+  else if (['writing', 'counting', 'resting'].includes(p.phase)) setupTell(t, s, resting ? 'edit' : 'off');
   if (p.phase !== 'counting') s.left = SETUP_SECONDS * 1000;
   else s.left -= gone;
   if (p.phase === 'counting' && s.left <= 0) { setupStart(t); return; }
