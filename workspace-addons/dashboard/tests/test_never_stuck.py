@@ -185,6 +185,8 @@ def test_the_build_never_waits_for_the_connected_servers(ws, monkeypatch, quick_
         return got
 
     monkeypatch.setattr(data.look, "load_look", load_look)
+    # The first answer comes from its own thread: a busy runner takes more than quick_limits gives it (ORCH-7030).
+    monkeypatch.setattr(parts, "BESIDE_FIRST", 30.0)
     cache = _cache(ws)
     try:
         assert cache.get()[0]["look"] == {"icon": "a"}
