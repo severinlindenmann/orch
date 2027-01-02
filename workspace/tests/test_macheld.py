@@ -272,6 +272,11 @@ def test_a_mac_file_piped_into_a_ticket_is_held(proj, run, new_ticket, monkeypat
     code, _out, err = go()
     assert code == 2 and "came from your Mac" in err, err
     assert _nothing_in_tickets(proj)
+    if cmd == "found":  # ORCH-7069: the same check for --file
+        (proj / "found.json").write_bytes(data)
+        code, _out, err = run(*args, "--file", str(proj / "found.json"))
+        assert code == 2 and "came from your Mac" in err, err
+        assert _nothing_in_tickets(proj)
     (proj / ".orch" / "local" / "mac-held.json").unlink()
     code, _out, err = go()
     assert code == 0, err
