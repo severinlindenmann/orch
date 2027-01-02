@@ -1,9 +1,9 @@
 // ORCH-1852 capture first, with the one button of ORCH-6421: on #new the text box has the focus; under the request sits
 // Create ticket with one line saying what happens next (what it costs stands beside Start now on the set-up view). Text left on the page comes back; a refused
 // save keeps it, and pressing Create ticket again makes exactly one ticket. No plan comes back here (the stand-in helper
-// gives none), so the ticket keeps the person's words and does not start by itself.
+// gives none), so the ticket keeps the person's words; Wait keeps it in Backlog (without a plan it starts all the same, new-ticket-setup.cjs).
 module.exports = {
-  name: 'New ticket: write one sentence, create it, without a plan nothing starts',
+  name: 'New ticket: write one sentence, create it, Wait keeps it in Backlog',
   covers: ['ticket.new', 'page:new'],
   async run({ page, open, reload, act, must, text, shot, seen }) {
     const wish = 'Spring campaign: one email to the newsletter list';
@@ -60,7 +60,9 @@ module.exports = {
     const made = (st.tickets || []).filter(t => t.title === wish);
     must(made.length === 1, `pressing it again made ${made.length} tickets, not one`);
     must(made[0].id === id && made[0].status === 'open' && !made[0].started, 'Create ticket started the helper or left Backlog');
+    await act('ticket.choices', () => page.locator('[data-key="setup-wait"]').click());
     await reload();
     must((await text()).includes(wish), 'the saved ticket is not shown after a reload');
+    must(await page.locator('.setup-bar[data-phase="waiting"]').count() === 1, 'the ticket does not wait after Wait and a reload');
   },
 };

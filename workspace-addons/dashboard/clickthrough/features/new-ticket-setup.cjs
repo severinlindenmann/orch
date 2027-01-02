@@ -4,7 +4,8 @@
 // Undo, add one under More options, change a guess with a click, open the example on the phone, the countdown rests
 // meanwhile, Wait, a reload keeps waiting, Start
 // now starts the helper. A second ticket is left alone: it counts to 0 and starts by itself. A third one starts with
-// its page gone, as on a locked phone (ORCH-7021). Without a plan nothing starts, and the page says so.
+// its page gone, as on a locked phone (ORCH-7021). Without a plan it starts all the
+// same, and the page says so.
 const PLAN = {
   title: 'Summer party: three places and a Friday', kind: 'other', clear: true,
   tasks: ['Find three places around Zurich for about 40 people', 'Compare cost, travel and what is included against CHF 3000', 'Set up a page to vote on Fridays', 'Collect the answers and recommend a date and place'],
@@ -52,18 +53,21 @@ module.exports = {
       .catch(async () => { throw new Error(`the bar never said ${want}: ` + await page.locator('.setup-bar').innerText().catch(() => 'no bar')); });
     const started = id => page.evaluate(async i => { const t = ((await (await fetch('/api/state', { cache: 'no-store' })).json()).tickets || []).find(x => x.id === i); return !!(t && (t.started || t.status !== 'open' || (t.sessions || []).length)); }, id);
 
-    // no plan came back: the ticket is there with the person's words, and nothing starts
-    const id = await create(WISH);
-    await phase('held', 45000);
-    must(/No plan came back/.test(await page.locator('.setup-bar').innerText()), 'the page does not say that no plan came back');
-    must((await page.locator('[data-setup]').innerText()).includes('budget 3000 francs'), 'the person\'s words are not on the page');
+    // no plan came back: the page says so, the person's words are there, and it starts all the same (ORCH-7021)
+    const bare = await create('Order new paper for the printer, budget 30 francs');
+    await phase('counting', 45000);
+    must(/No plan came back\. Starts in \d+ seconds?\./.test(await page.locator('.setup-line').innerText()), 'the page does not say that no plan came back');
+    must((await page.locator('[data-setup]').innerText()).includes('budget 30 francs'), 'the person\'s words are not on the page');
     await shot('no-plan');
+    await until(s => (s.tickets || []).some(t => t.id === bare && t.status !== 'open'), 'the ticket without a plan that starts by itself', 30);
+    const id = await create(WISH);
+    await phase('counting', 45000);
 
     // the plan arrives: title, tasks, what was chosen under its task, the example, and the countdown
     const got = JSON.parse(python(ANSWER, id, JSON.stringify(PLAN)));
     must(got.state === 'set', 'orch did not take the answer: ' + JSON.stringify(got));
     must(got.on.some(c => c.id === 'publish.answers' && c.yes), 'the poll is not chosen with its yes: ' + JSON.stringify(got.on));
-    await phase('counting');
+    await page.getByText(/All set\. Starts in/).first().waitFor({ timeout: 15000 });
     must(/All set\. Starts in \d+ seconds?\./.test(await page.locator('.setup-line').innerText()), 'no countdown');
     must(/Nothing goes out before your yes\./.test(await page.locator('.setup-bar').innerText()), 'the bar does not say that nothing goes out');
     await by('pick-way.table').waitFor();
@@ -183,7 +187,7 @@ module.exports = {
 
     // the next one is left alone: it starts by itself at 0
     const second = await create('Compare three printers for the office in a table');
-    await phase('held', 45000);
+    await phase('counting', 45000);
     python(ANSWER, second, JSON.stringify({ title: 'Compare three printers', tasks: ['Find three printers', 'Compare them in a table'], done_when: 'One is recommended', clear: true,
       use: [{ id: 'way.table', how: 'Compares the printers side by side', task: 2, own: false, why: 'in a table' }], assumed: ['A printer for ten people'] }));
     await phase('counting');
@@ -196,7 +200,7 @@ module.exports = {
 
     // ORCH-7021: the page is gone before the countdown ends (a locked phone): the computer starts the ticket
     const third = await create('List the birthdays of the team');
-    await phase('held', 45000);
+    await phase('counting', 45000);
     python(ANSWER, third, JSON.stringify({ title: 'Birthdays of the team', tasks: ['List them'], done_when: 'The list is there', clear: true }));
     await phase('counting');
     await page.goto('about:blank');

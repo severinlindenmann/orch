@@ -457,6 +457,8 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
   person's words; Escape or Cancel leaves it. Until the start only.
 - On the normal ticket page: what was chosen with Skip this, and what the text only speaks of ("no survey", a quoted
   mail) as a dashed row, "Your helper leaves this out until you add it.", with Add.
+- No plan came back: it starts all the same after the same 10 seconds, and the helper plans from the person's words
+  (ORCH-7021). An unclear wish still waits.
 - The countdown rests while something is open or typed, a reload waits, a closed tab starts nothing.
 
 ## Links: the site a link goes to (ORCH-6451, #6853)

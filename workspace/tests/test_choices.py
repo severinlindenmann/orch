@@ -690,7 +690,7 @@ def test_the_start_looks_again_until_the_last_moment(proj, quick, make, starts, 
         assert not choices.start_away(proj, tid, "human:tester", 5) and not starts
 
 
-def test_no_plan_or_an_unclear_wish_starts_nothing_by_itself(proj, quick, make, starts):
+def test_an_unclear_wish_waits_and_no_plan_starts_all_the_same(proj, quick, make, starts):
     quick["answer"] = {**ANSWER, "clear": False}
     tid = make()
     assert choices.fill(proj, tid)["choices"]["unclear"] is True
@@ -698,7 +698,12 @@ def test_no_plan_or_an_unclear_wish_starts_nothing_by_itself(proj, quick, make, 
     quick["answer"] = "no idea"
     tid = make()
     assert choices.fill(proj, tid)["choices"]["state"] == "rules"
-    assert not choices.start_away(proj, tid, "human:tester", 0) and not starts
+    assert not starts
+    assert choices.start_away(proj, tid, "human:tester", 0) and starts == [(tid, "human:tester")]
+    said = "\n".join(choices.helper_lines(proj, tickets.load(proj, tid)))
+    assert "Write its tasks from the person's words first" in said and "orch ask" in said
+    choices.pause(proj, tid, "person", "human:tester")  # Wait holds it here too
+    assert not choices.start_away(proj, tid, "human:tester", 0) and len(starts) == 1
 
 
 def test_a_refused_start_is_said_on_the_ticket_and_a_place_in_line_counts(proj, quick, make, monkeypatch):

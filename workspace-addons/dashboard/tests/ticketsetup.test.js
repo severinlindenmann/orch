@@ -79,15 +79,24 @@ test('a start that did not get through is no Wait: the computer still starts it 
   assert.equal(s.phase().phase, 'held'); assert.match(s.phase().why, /No connection/);
   assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
 });
-test('no plan, a plan by plain rules, an unclear wish or an edit by the person: it waits and says why', () => {
-  for (const [choices, line] of [[{state:'rules', why:'x'}, /No plan came back/], [{state:'off', why:'You changed it first.'}, /Not started/], [{unclear:true}, /Not started/]]) {
+test('an unclear wish or an edit by the person: it waits and says why', () => {
+  for (const [choices, line] of [[{state:'off', why:'You changed it first.'}, /Not started/], [{unclear:true}, /Not started/]]) {
     const s = setup({t:ticket(choices)}); s.begin();
     assert.equal(s.phase().phase, 'held'); assert.match(s.phase().line, line);
     run(s, 30000); assert.deepEqual(s.calls, []);
     assert.ok(buttons(s.page()).includes('Start now'), 'the person can start it all the same');
   }
 });
-test('orch still writing: no countdown; after 40 seconds it says that no plan came', () => {
+test('no plan came back: it says so, counts and starts all the same; Wait holds it (ORCH-7021)', async () => {
+  const s = setup({t:ticket({state:'rules', why:'x'})}); s.begin();
+  assert.equal(s.phase().line, 'No plan came back. Starts in 10 seconds.');
+  assert.match(s.phase().why, /plans it from your words/);
+  run(s, 11000); await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
+  const w = setup({t:ticket({state:'rules'})}); w.begin(); w.c.setupWait(w.t); run(w, 30000);
+  assert.ok(!w.calls.some(x => x.op === 'run.start'));
+});
+test('orch still writing: no countdown; after 40 seconds it says that no plan came, and counts', () => {
   const s = setup({t:ticket({state:'writing'})}), st = s.begin();
   assert.equal(s.phase().phase, 'writing');
   st.made = Date.now() - 41000;

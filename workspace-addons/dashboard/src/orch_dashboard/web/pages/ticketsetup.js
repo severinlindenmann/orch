@@ -5,6 +5,7 @@
 // or the phone locked the computer starts it (choices.start_away); Wait and an open change are told to the computer
 // (setupTell), so it never starts over them. In every other tab it is the normal ticket page with the chosen lines on it.
 const SETUP_SECONDS = 10, SETUP_LATE = 40000, SETUP_STORE = 'orch-ticket-setup';
+const SETUP_BARE = 'Your helper plans it from your words and asks when something is unclear.';
 const setups = new Map();  // ticket id -> {left (ms), waiting, why, starting, more, all, find, made, guess, big}
 function setupRemember() {
   try { sessionStorage.setItem(SETUP_STORE, JSON.stringify([...setups.keys()].slice(-5))); } catch (_) { /* no store: a reload shows the normal page */ }
@@ -39,13 +40,12 @@ function setupPhase(t, s) {
   if (ticketNoHelperTool()) return {phase:'held', line:'Not started', why:'No helper is set up yet.', stop:true};
   if (off) return {phase:'held', line:'Not started', why:off, stop:true};
   if (c.state === 'writing' && !late) return {phase:'writing', line:'Setting it up…', why:'orch writes the tasks and chooses what fits. You can wait or start now.'};
-  if (late || c.state === 'rules') return {phase:'held', line:'No plan came back, so it has not started.', why:'Start now works from your text alone.'};
   if (c.state === 'off') return {phase:'held', line:'Not started', why:clean(c.why || '') || 'It starts when you press Start now.'};
   if (c.unclear) return {phase:'held', line:'Not started', why:'Say a bit more in your words, or press Start now.'};
   if (s.waiting || c.wait === 'person') return {phase:'waiting', line:'Waiting', why:'It starts when you press Start now.'};
   if (setupResting(t, s)) return {phase:'resting', line:'Paused while you change it', why:'Starts ' + SETUP_SECONDS + ' seconds after you are done.'};
-  const sec = Math.max(1, Math.ceil(s.left / 1000));
-  return {phase:'counting', line:'All set. Starts in ' + sec + (sec === 1 ? ' second.' : ' seconds.'), why:setupWho(t, c)};
+  const sec = Math.max(1, Math.ceil(s.left / 1000)), bare = late || c.state === 'rules';  // ORCH-7021: no plan came back: it starts all the same
+  return {phase:'counting', line:(bare ? 'No plan came back. Starts in ' : 'All set. Starts in ') + sec + (sec === 1 ? ' second.' : ' seconds.'), why:bare ? SETUP_BARE : setupWho(t, c)};
 }
 // Who sees something, in one line.
 function setupWho(t, c) {
@@ -179,7 +179,7 @@ function setupBar(t, s) {
   return h('div', {className:'banner setup-bar', role:'group', 'aria-label':'Start', 'data-phase':p.phase, 'data-key':'setup-bar'},
     h('span', {className:'setup-mark'}, mark),
     h('div', {className:'setup-say'}, h('strong', {className:'setup-line', 'data-setup-line':''}, p.line), h('span', {className:'meta', 'data-key':'setup-why'}, p.why),
-      h('span', {className:'sr-only', role:'status', 'data-key':'setup-said'}, p.phase === 'counting' ? 'All set. It starts in ' + SETUP_SECONDS + ' seconds. Escape makes it wait.' : p.line + ' ' + p.why)),
+      h('span', {className:'sr-only', role:'status', 'data-key':'setup-said'}, p.phase === 'counting' ? (p.why === SETUP_BARE ? 'No plan came back. ' : 'All set. ') + 'It starts in ' + SETUP_SECONDS + ' seconds. Escape makes it wait.' : p.line + ' ' + p.why)),
     h('div', {className:'setup-acts'}, acts));
 }
 const setupPart = s => Math.round(100 - s.left / (SETUP_SECONDS * 10));

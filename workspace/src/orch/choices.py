@@ -10,7 +10,7 @@ The person only takes out or adds.
 - **The answer is a proposal the program checks:** only offers from the list, short plain lines, no secret. It
   is written only on a ticket nobody touched or started meanwhile; one edit by the person and it is dropped.
 - **Nothing holds the ticket up:** over the day's limit, no AI login, a slow or a broken answer: plain word
-  rules choose (rules), the ticket stays as written and does not start by itself.
+  rules choose (rules), the ticket stays as written and starts all the same (ORCH-7021): its helper plans it.
 - **After the yes:** an offer with `yes` (it leaves the workspace, goes to other people or costs extra) is
   only prepared. The commands it names (`holds`) are refused to a helper on this ticket until the person said
   yes to that offer's question (hold, ask_yes).
@@ -491,7 +491,7 @@ def _goes(root: Path, t: dict) -> bool:
 
     c, tid = of(t), t["id"]
     return (
-        c.get("state") == SET
+        c.get("state") in (SET, RULES)  # RULES: no plan came back; its helper plans from the person's words
         and not c.get("unclear")
         and c.get("wait") != "person"
         and t.get("status") == "open"
@@ -839,6 +839,11 @@ def helper_lines(root: Path, ticket: dict) -> list[str]:
         for m in c.get("held") or []
         if m["id"] not in on
     ]
+    if c.get("state") == RULES and not ticket.get("checklist"):
+        out.append(
+            "No plan came back for this ticket. Write its tasks from the person's words first. When something "
+            "you need is unclear, ask with orch ask and go on with the rest."
+        )
     if not out:
         return []
     out.append(
