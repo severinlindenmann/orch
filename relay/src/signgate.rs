@@ -231,6 +231,16 @@ pub enum Gate {
     Duplicate,
 }
 
+impl Gate {
+    /// The envelope to hand on with the message, when it came with one.
+    pub fn envelope(self) -> Option<Value> {
+        match self {
+            Gate::Signed { envelope, .. } => Some(envelope),
+            _ => None,
+        }
+    }
+}
+
 fn same(outer: &Value, signed: &Map<String, Value>, k: &str) -> bool {
     let o = outer.get(k).filter(|v| !v.is_null());
     let s = signed.get(k).filter(|v| !v.is_null());

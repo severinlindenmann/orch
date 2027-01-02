@@ -733,7 +733,9 @@ struct ConversationView: View {
         }
         return all
     }
-    private func messages(_ items: [ConvItem]) -> some View {
+    private func messages(_ kept: [ConvItem]) -> some View {
+        // only drawn: what counts as read, unread or answered goes by the chat's own messages
+        let items = isGeneral && historyDay == nil ? LiveWords.showing(model.liveWords[resolved.workspace], in: kept) : kept
         let language = LanguageLabel.conversationLanguage(items)
         let rows = rows(items), files = ticket?.view?.tappable ?? []   // once, not per row
         let waiting = Dictionary(model.outbox.items.compactMap { o in QueuedNote.text(for: o).map { (o.clientId, $0) } }, uniquingKeysWith: { a, _ in a })
@@ -936,7 +938,7 @@ struct ConversationView: View {
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in quotes[key] },
-                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: files, onReply: canReply ? replyHere : nil, waitNote: wait,
+                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: files, onReply: canReply && !item.writing ? replyHere : nil, waitNote: wait,
                                   hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
                                   day: Calendar.current.startOfDay(for: Date()))
                         .steady()

@@ -1603,8 +1603,35 @@ opens the chat the item is in.
 |---|---|---|---|
 | PUT | `/v1/chats/<chat>` (workspace auth) **new in §12** | `{ticket: "t_…", members: [ws…]}` | `200 {chat, host, members}`. Only the host: `<chat>` must be `c_` + the first 16 hex characters of SHA-256(`"<caller>/<ticket>"`), else `403 not_host`; the caller is a member, 2 to 8 members, no repeats (`422`); every member connected with the host by `talk` both ways, else `403 not_allowed`. The same call again replaces the list (members that left stop getting the chat's items at once) |
 | GET | `/v1/feed?after=&limit=` (device auth: `X-Orch-Phone` + `Authorization: Bearer`, origin rule) **new in §12** | – | `{items: [{cursor, workspace_name, from_name?, message}], next, more}`: the device's rows oldest first in store order (§12.2): items to `person` of a workspace on its list, items of its workspaces' group chats, command cards and device writes to its workspaces, and the state of all of them. `message` is the stored `orch.msg/2` with the relay's `via` and, on state it settled, `relay`. `workspace_name` names the workspace the item belongs to (a command card's target); `from_name` (additive, ORCH-2854) names the sending workspace, so a card says who asks even when that workspace is not on the device's list; left out for a device's own write or a workspace the relay does not know. Filtered by the device's list at read time; only rows since the device was paired. `limit` 1 to 200 (default 100); `next` = the cursor to send as `after` (`null` = nothing new); `more` = call again now. A bad `after` → `422`. **Newest ticket snapshot only** (additive, ORCH-3535): of the quiet ticket snapshots (`state` `ticket` from the ticket's own workspace, with `state.rev`) the feed keeps only the newest per (workspace, ticket), ordered by `state.rev` (the workspace counts it up per ticket), never by arrival: an older revision that comes late is left out itself. A full snapshot covers every older one; a light one (`ticket_view.light`) covers only older light ones (it overlays the last full page). The row, its signed bytes and every other reader stay; questions, results, failures and other messages are never left out or changed. A snapshot without `state.rev` stays |
-| GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `event: changed`, `data: {}`, no `id` (additive, ORCH-4939): a workspace on the device's list sent something in the old format (`orch.msg/1`, not a feed item) since the stream opened; read `/v1/phone/*` again. A client that does not know the event ignores it. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
+| GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `event: changed`, `data: {}`, no `id` (additive, ORCH-4939): a workspace on the device's list sent something in the old format (`orch.msg/1`, not a feed item) since the stream opened; read `/v1/phone/*` again. A client that does not know the event ignores it. `event: words`, no `id` (additive, ORCH-7021): see Live words below. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
 | POST | `/v1/feed/messages` (device auth) **new in §12** | one `orch.msg/2` from the device to one workspace on its list, with the msgsig.md `envelope` (purpose `msg`, the device's key) | an answer or decision: `201 {id, settled: {value, rev, where, at}}` (settled at once, §12.3); `409 already_answered` / `409 already_decided` `{settled: {value, where, at}}`; same `client_id` and content → `200 {…, duplicate: true}`, other content → `409`. A read mark: `201 {id, read_up_to}` or `200 {kept: true}`. A device without a key → `403 no_key`; wrong key or signature → `422 bad_signature`; not on its list → `403 not_allowed`; beyond the chat's last `seq` → `422`; a chat the relay does not know → `404` |
+
+**Live words (ORCH-7021).** What a helper writes right now as the answer to a device's General text, until the answer
+itself comes as a message. Nothing is stored, pushed or written to a log; a relay without the route answers `404` and
+the workspace then sends the answer alone.
+
+- `POST /v1/live-words` (workspace auth): an ordinary signed `orch.msg/1` text to one `ph_…` with `body: {text,
+  general: true, live: {n, end?}}` and `reply_to` = a text this very device wrote to this workspace in the last hour
+  (else `403`). `text` = the whole text so far, not a piece. `n` = a rising number (milliseconds): an older one than
+  the relay has is dropped. `live.end: true` = nothing more to show (the `text` is not read then). Same signature,
+  schema and reach rules as `POST /v1/messages`, which refuses a body with `live`. `200 {}`. At most 400 a minute per
+  workspace (`429`).
+- The relay keeps the newest words per device and workspace in memory for 90 s, so the workspace sends words that
+  still stand again every 30 s. The device's open `GET /v1/feed/live` gets `event: words`, `data: {workspace,
+  reply_to, text, at, message}`, no `id`; an empty `text` is the end. Only that device gets them. `message` = the text as
+  the workspace sent it, with its `envelope`: the app checks it like every message (msgsig.md), reads the words, `n` and
+  `end` from the signed bytes only, and shows nothing from a workspace it has not accepted or with an `n` it had.
+- The device shows them as the last line of that workspace's General chat with "Writing…" in place of the time, in
+  memory only, never read aloud and with no notification. They go when a helper's message with that `reply_to`, or any
+  newer one of the helper, stands in the chat; 3 s after the end; 90 s after the last event.
+
+**Push times (ORCH-7021).** How long a push takes to reach the device; only the milliseconds are kept, for 30 days.
+
+- `GET /v1/phone/push-seen?id=<message_id or text_id of the push>&at=<ms>` (device auth): `200 {}`, always. The browser's
+  worker calls it while it shows the notification (no `at`: the relay's clock counts); the app sends the time iOS
+  delivered it, when it is open. Each push counts once, and only within a day.
+- `GET /v1/push-times` (workspace auth): `200 {days: 30, web: {count, median_ms, p90_ms, max_ms}, app: {…}}`, `{count: 0}`
+  when nothing is measured. Shown by `orch relay push-times`.
 
 **As built (ORCH-2829, ORCH-2830).** Details the table leaves open:
 

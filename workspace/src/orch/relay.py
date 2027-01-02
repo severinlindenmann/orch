@@ -1967,6 +1967,29 @@ from orch.relay_files import (  # noqa: E402, F401
     safe_name,
     transcribe,
 )
+
+
+def push_times(root: Path) -> dict:
+    """How long this workspace's pushes took to reach the browser page and the app (ORCH-7021)."""
+    got = _api(root, "GET", "/v1/push-times")
+    return got if isinstance(got, dict) else {}
+
+
+def push_times_text(got: dict) -> str:
+    lines = []
+    for kind, name in (("web", "Browser page"), ("app", "Phone app")):
+        t = got.get(kind) or {}
+        if not t.get("count"):
+            lines.append(f"{name}: not measured yet.")
+            continue
+        half, most, longest = (f"{t[k] / 1000:.1f} s" for k in ("median_ms", "p90_ms", "max_ms"))
+        n = t["count"]
+        count = "1 notification" if n == 1 else f"{n} notifications"
+        took = f"half within {half}, 9 of 10 within {most}, longest {longest}"
+        lines.append(f"{name}: {count}, {took}.")
+    return f"Until a notification reached the phone, last {got.get('days', 30)} days:\n" + "\n".join(lines)
+
+
 from orch.relay_inbox import (  # noqa: E402, F401
     _ALWAYS_CHATS,
     _ALWAYS_PREFIX,

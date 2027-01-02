@@ -388,6 +388,7 @@ THROUGH_THE_BUDGET = {
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
     ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
+    ("wordsend.py", "start"): [],  # a module of its own, no orch command (ORCH-7021)
 }
 OWN_RULE = {
     (
@@ -469,7 +470,17 @@ def _spawners(ws, monkeypatch):
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
         ("mcpweb.py", "start"): lambda: _mcp_signin_start(ws, monkeypatch),
+        ("wordsend.py", "start"): lambda: _wordsend_start(ws, monkeypatch),
     }
+
+
+def _wordsend_start(ws, monkeypatch):
+    from orch import addons, wordsend
+
+    with monkeypatch.context() as m:
+        m.setattr(addons, "active", lambda root: {"relay": {}})
+        m.setattr(wordsend, "phone_of", lambda root, mid: "ph_aaaaaaaaaa")  # a phone wrote the message
+        return wordsend.start(ws, "t_abc123", "m_aaaaaaaaaaaaaaaa")
 
 
 def _doctorpass_soon(ws):
@@ -519,8 +530,8 @@ def test_each_budgeted_start_really_starts_its_command_with_the_depth_marker(ws,
         assert len(f.started) == before + 1, f"{site} did not start"
         argv, env = f.started[-1], f.envs[-1]
         want = THROUGH_THE_BUDGET[site]
-        at = argv.index("orch") + 1
-        assert argv[:at] == procs.orch_python_argv() and argv[at : at + len(want)] == want
+        at = next(i for i, a in enumerate(argv) if re.fullmatch(r"orch(\.\w+)?", a)) + 1
+        assert argv[: at - 1] == procs.orch_python_argv()[:-1] and argv[at : at + len(want)] == want
         assert env[procs.BG_DEPTH] == "1" and env["ORCH_ROOT"] == str(ws)
 
 

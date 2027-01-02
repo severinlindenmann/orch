@@ -50,7 +50,7 @@ struct RootView: View {
             if phase == .active {
                 model.reloadCredentialsIfNeeded(); Task { await model.finishPendingSignOut() }
                 // fresh within a moment of coming back (ORCH-4237), unless the watch loop's first pass just ran
-                if model.phase == .ready { Task { await model.refreshIfStale() } }
+                if model.phase == .ready { Task { await model.refreshIfStale() }; Task { await model.tellDelivered() } }
             }
             else if model.phase == .ready { model.sendChosenAnswersNow(); model.persistForBackground() }
         }

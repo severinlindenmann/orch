@@ -3,9 +3,9 @@ seconds and not the whole answer at its end.
 
 The helper's tool calls a hook for every finished line of its message (adapter `words_hooks`). The hook keeps
 the line in one small file of this computer (.orch/run/words-<chat ticket>.jsonl), the Chat page reads it from
-there. Nothing is sent, and the file holds one turn only. What counts stays the message in the Chat: a plain
-answer is saved when the turn ends (ended), one with cards by `orch chat reply --said`. Either way the helper
-writes its answer once.
+there, and a person who asked from a phone reads it there too (wordsend). The file holds one turn only. What
+counts stays the message in the Chat: a plain answer is saved when the turn ends (ended), one with cards by
+`orch chat reply --said`. Either way the helper writes its answer once.
 
 Lines of the file: {"to": [message ids], "who": {id: writer}, "run", "at"} begins a turn,
 {"also": [ids], "who"} are messages it took before its end, {"m", "i", "d", "f"} is one piece of message m
@@ -66,13 +66,15 @@ def begin(root: Path, tid: str, run: str, items: list[dict]) -> None:
     old = read(root, tid)
     if old and old["run"] == run and not old["ended"]:
         if _age(stopstep.stopped_at(root, tid)) > time.time() - old["at"]:
-            return _add(path(root, tid), {"also": to, "who": who, "other": other})
+            _add(path(root, tid), {"also": to, "who": who, "other": other})
+            return _phone(root, tid, to)
     row = {"to": to, "who": who, "run": run, "at": time.time(), "other": other}
     if old and old["p"]:
         row["old"] = {"p": old["p"], "to": old["to"], "other": old["other"]}
     elif old and old["run"] == run and not old["ended"]:  # stopped before a line of it came: one may come yet
         row["old"] = {"p": "", "to": old["people"], "other": old["other"]}
     runs._atomic(path(root, tid), json.dumps(row) + "\n", 0o600)  # noqa: SLF001
+    _phone(root, tid, to)
 
 
 def _asked(root: Path, tid: str, items: list[dict]) -> tuple[list[dict], bool]:
@@ -97,6 +99,13 @@ def _asked(root: Path, tid: str, items: list[dict]) -> tuple[list[dict], bool]:
     return asked, other
 
 
+def _phone(root: Path, tid: str, to: list[str]) -> None:
+    from orch import wordsend
+
+    if to:
+        wordsend.start(root, tid, to[-1])
+
+
 def _writer(root: Path, item: dict) -> str:
     return f"{item.get('by')} {_phones(root, 'm_' + str(item['id'])[2:])}"
 
@@ -108,7 +117,7 @@ def _phones(root: Path, mid: str) -> tuple[str, ...]:
     return tuple(chat._writer_phones(root, mid)[0])  # noqa: SLF001
 
 
-def _one(root: Path, now: dict) -> bool:
+def alone(root: Path, now: dict) -> bool:
     """These words (read) are for people in the Chat with the same phones, and for nobody else."""
     return not now["other"] and len({_phones(root, x) for x in now["people"]}) == 1
 
@@ -121,12 +130,12 @@ def _age(at: str | None) -> float:
 
 
 def read(root: Path, tid: str) -> dict | None:
-    """{to, people, other, run, at, open, text, done, saved, over, ended, p} of the turn, or None.
+    """{to, people, other, run, at, open, text, sure, done, saved, over, ended, p} of the turn, or None.
 
-    to: every message of the turn; people: the messages whose writers its words may be for; other: they may be
-    for somebody else too; open: the messages that wait for an answer. text: the words that are not in the
-    Chat yet; done: no piece of them is missing. over: all is answered, what comes now (the closing word) is
-    no answer."""
+    to: every message of the turn; people: the messages whose writers its words may be for; other: they
+    may be for somebody else too; open: the messages that wait for an answer. text: the words that are not
+    in the Chat yet; sure: of these only what no missing line stands before; done: no piece of them is
+    missing. over: all is answered, what comes now (the closing word) is no answer."""
     try:
         raw = path(root, tid).read_bytes()[:FILE_MAX].decode("utf-8", "replace")
     except OSError:
@@ -185,6 +194,13 @@ def read(root: Path, tid: str) -> dict | None:
         return None
     texts = ["".join(p[i] for i in sorted(p)).strip() for p in parts.values()]
     texts = [t for t in texts if t and not (saved and t.rstrip(".!") == CLOSING)]
+    sure: list[str] = []
+    for m, p in parts.items():
+        n = next(i for i in range(len(p) + 1) if i not in p)  # the first line that is not here yet
+        sure.append("".join(p[i] for i in range(n)).strip())
+        if m not in last or n <= last[m]:
+            break
+    sure = [t for t in sure if t and not (saved and t.rstrip(".!") == CLOSING)]
     return {
         "to": turn["to"],
         "people": [*people, *turn["to"]],
@@ -193,6 +209,7 @@ def read(root: Path, tid: str) -> dict | None:
         "at": float(turn.get("at") or 0),
         "open": wait,
         "text": "" if over else "\n\n".join(texts)[:TEXT_MAX],
+        "sure": "" if over else "\n\n".join(sure)[:TEXT_MAX],
         "done": all(m in last and len(p) == last[m] + 1 for m, p in parts.items()),
         "saved": saved,
         "over": over,
@@ -257,7 +274,7 @@ def _save(root: Path, tid: str, now: dict, text: str) -> str:
         short = " ".join(text.split("\n", 1)[0].split())[: msgsummary.MAX - 1].rstrip()
         if not msgsummary.is_own_summary(short):
             short = "The whole answer is under Details."
-    if _one(root, now):
+    if alone(root, now):
         with contextlib.suppress(Refused):  # not sent: nobody is there to read why, so it stays in the Chat
             return chat.reply(root, text, tid, now["to"][-1], summary=short)["id"]
     return chat.reply(root, text, tid, None, summary=short, send=False)["id"]
@@ -271,7 +288,7 @@ def take(root: Path, tid: str, run: str | None, to: str | None) -> tuple[str, st
     text, now = said(root, tid, run), read(root, tid)
     if not text or not now or (to and to not in now["to"]):
         return "", to
-    if not _one(root, now):
+    if not alone(root, now):
         raise Refused(
             "Several people wait, or somebody outside the Chat asked too: orch cannot know whose words "
             "these are. "

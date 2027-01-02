@@ -169,6 +169,7 @@ index partners_live_key
 index people_name
 index person_devices_person
 index person_rights_ws
+index push_times_ws
 index reach_log_ws
 index signin_failures_k
 index signin_flows_ws
@@ -405,6 +406,10 @@ problems.size
 problems.status
 problems.taken_by
 problems.taken_by_name
+push_times.at
+push_times.kind
+push_times.ms
+push_times.ws
 question_taken_back.msg_id
 question_taken_back.question_id
 reach_codes.computer

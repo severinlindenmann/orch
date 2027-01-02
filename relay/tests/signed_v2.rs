@@ -207,3 +207,18 @@ async fn a_workspace_without_a_key_cannot_send_signed_or_unsigned_with_signed_on
     let (s, v) = post(&t, &b, &sealed(&k, &read_mark(&b, 1))).await;
     assert_eq!((s, code(&v)), (422, "unknown_key"), "{v}");
 }
+
+/// ORCH-7021: live words go through the same check as a message.
+#[tokio::test]
+async fn live_words_without_an_envelope_are_refused_too() {
+    let (t, a, _k, p) = setup(true).await;
+    let m = json!({"schema": "orch.msg/1", "id": mid(), "from": a.id, "to": p.0, "type": "text",
+        "reply_to": mid(), "created_at": AT,
+        "body": {"text": "Two are open.", "general": true, "live": {"n": 1}}});
+    let (s, v) = t.call(&a, "POST", "/v1/live-words", Some(m)).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("missing_signature")),
+        "{v}"
+    );
+}

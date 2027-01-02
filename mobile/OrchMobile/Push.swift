@@ -63,9 +63,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
-        let workspace = notification.request.content.userInfo["workspace"] as? String
+        let info = notification.request.content.userInfo, workspace = info["workspace"] as? String
+        let push = PushPayload.messageId(info) ?? PushPayload.textId(info), at = notification.date
         DispatchQueue.main.async {
             if let model = AppDelegate.model { Task { await model.refresh() } }
+            if let model = AppDelegate.model, let push { Task { await model.tellDelivered(push, at: at) } }
             // hidden on this phone, and the relay did not hear of it yet (ORCH-6215)
             if let workspace, AppDelegate.model?.isHiddenHere(workspace) == true { return completionHandler([]) }
             completionHandler([.banner, .sound])

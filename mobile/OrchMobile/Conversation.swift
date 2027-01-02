@@ -122,6 +122,8 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     var queuedFiles: [PendingFile] = []
     /// A voice memo of this phone whose words are still being written down (ORCH-3434): the bubble says so.
     var writingDown = false
+    /// The helper still writes this answer (ORCH-7021): "Writing…" stands where the time will.
+    var writing = false
     /// What a RESULT update delivered (page, picture, file, pull request): tappable cards in the bubble.
     var artifacts: [TicketSnapshot.Attachment] = []
     /// This phone's General text: where it went and why (ORCH-3430, the workspace's newest `sorted` line about it).

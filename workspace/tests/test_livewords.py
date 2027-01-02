@@ -414,7 +414,7 @@ def test_a_start_answers_the_messages_it_took_over_not_itself(proj, monkeypatch)
     gid = tickets.ensure_general(proj, ME)
     mids = _start(proj, gid, monkeypatch, ("human:lea", "relay"))
     now = livewords.read(proj, gid)
-    assert now["to"] == mids and livewords._one(proj, now)
+    assert now["to"] == mids and livewords.alone(proj, now)
     assert livewords._phones(proj, now["to"][-1]) == ("ph_lea",)
 
 
@@ -429,11 +429,11 @@ def test_a_start_answers_the_messages_it_took_over_not_itself(proj, monkeypatch)
 def test_a_start_for_several_or_nobody_known_sends_nothing_by_itself(proj, monkeypatch, texts):
     gid = tickets.ensure_general(proj, ME)
     _start(proj, gid, monkeypatch, *texts)
-    assert not livewords._one(proj, livewords.read(proj, gid))
+    assert not livewords.alone(proj, livewords.read(proj, gid))
 
 
 def test_a_start_whose_message_is_gone_sends_nothing_by_itself(proj, monkeypatch):
     gid = tickets.ensure_general(proj, ME)
     start = {"id": "p_ssssssssssssssss", "by": ME, "via": "start", "carries": ["p_gonegonegonegone"]}
     livewords.begin(proj, gid, RUN, [start])
-    assert not livewords._one(proj, livewords.read(proj, gid))
+    assert not livewords.alone(proj, livewords.read(proj, gid))

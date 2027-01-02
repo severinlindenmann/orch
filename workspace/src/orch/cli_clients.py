@@ -434,6 +434,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--dry-run", action="store_true", help="only say what would happen; change nothing")
     x.add_argument("id", help="the message that asks for the update")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
+    rel.add_parser("push-times", parents=[common], help="how long notifications took to reach the phone")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
     x.add_argument("id")
     _add_group(rel, common)
@@ -1651,6 +1652,9 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "refresh":
         line = relay.refresh(root)
         out(args, {"ok": True, "result": line}, line)
+    elif sub == "push-times":
+        got = relay.push_times(root)
+        out(args, got, relay.push_times_text(got))
     elif sub == "download":
         p = relay.download(root, args.id)
         out(args, {"path": str(p)}, f"Saved {p}")
