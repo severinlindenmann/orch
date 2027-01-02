@@ -754,12 +754,14 @@ def reply(
     refs: list[dict] | None = None,
     summary: str | None = None,
     follow: list[str] | None = None,
+    send: bool = True,
 ) -> dict:
     """The helper answers in Chat (`orch chat reply`). follow (ORCH-4585): up to 3 short follow-up questions
     the page shows under the newest answer. It is kept in the Chat history first; when a relay is
     connected the paired phones get it too. No relay (or the add-on off) is not an error: the dashboard shows it.
     ORCH-2551: with several people, an answer to one person's phone text (--reply-to) goes to that person's
-    phones only (_writer_phones); before, everybody's phone listed it, without the question."""
+    phones only (_writer_phones); before, everybody's phone listed it, without the question.
+    send=False: it stays in the Chat of this computer (ORCH-7021: nobody knows whose answer it is)."""
     from orch import addons
 
     text = (text or "").strip()
@@ -778,7 +780,7 @@ def reply(
     if not gid or tickets.resolve(root, ticket) != gid:
         raise Refused("A Chat answer belongs to the Chat ticket.")
     relay.check_reply_to(reply_to)
-    if "relay" in addons.active(root):
+    if send and "relay" in addons.active(root):
         try:
             to, asked = _writer_phones(root, reply_to)
             first, wire = relay.chat_wire(root, to[0], text)
@@ -788,7 +790,7 @@ def reply(
                     _set_summary(root, msg["id"], short, follow)
             if len(to) > 1 and msg.get("type") == "text":
                 _copy_to_phones(root, to[1:], text, asked, msg, reply_to)
-            livewords.saved(root, gid, msg["id"])
+            livewords.saved(root, gid, msg["id"], reply_to)
             _note_use(root, msg["id"])
             return {"id": msg["id"], "sent": bool(msg.get("sent", True))}
         except Refused as e:
@@ -800,7 +802,7 @@ def reply(
         root, gid, lambda t: tickets.add_history(t, who, text, chat=True, mid=mid, summary=short), by=who
     )
     record(root, mid, "helper", "helper", text, reply_to=reply_to, refs=refs, summary=short, follow=follow)
-    livewords.saved(root, gid, mid)
+    livewords.saved(root, gid, mid, reply_to)
     _note_use(root, mid)
     return {"id": mid, "sent": False}
 

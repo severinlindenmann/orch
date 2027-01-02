@@ -382,9 +382,11 @@ def dispatch(args, root: Path) -> bool:
         if args.said and gid and tickets.resolve(root, args.ticket or gid) == gid:
             from orch import livewords
 
-            args.text = livewords.take(root, gid, os.environ.get("ORCH_RUN"))
+            args.text, args.reply_to = livewords.take(root, gid, os.environ.get("ORCH_RUN"), args.reply_to)
         if not args.text:
-            raise Refused('orch has no new words of yours. Give them: orch chat reply "<answer>"')
+            raise Refused(
+                'orch has no new words of yours for that message. Give them: orch chat reply "<answer>"'
+            )
         if args.ticket and tickets.resolve(root, args.ticket) != gid:
             if args.reply_to or refs:
                 raise Refused("A ticket chat answer is plain text: no --reply-to or --ref.")
