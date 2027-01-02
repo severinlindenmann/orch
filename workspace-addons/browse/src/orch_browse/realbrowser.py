@@ -32,6 +32,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import paths
 
@@ -252,7 +253,7 @@ def _windows_processes() -> list[tuple[int, bytes]]:
     except (OSError, subprocess.TimeoutExpired):
         return []  # a browser left from an earlier run then keeps its profile, and the start says it did not start
     out = []
-    for row in r.stdout.decode("utf-8", "replace").splitlines():
+    for row in r.stdout.decode("utf-8-sig", "replace").splitlines():
         pid, _, line = row.partition("\t")
         if pid.isdigit():
             out.append((int(pid), line.replace('"', "").strip().encode("utf-8")))
@@ -376,10 +377,12 @@ def _ask_close(url: str, port: int = 0) -> None:
     from websockets.sync.client import connect
 
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, WebSocketException):
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, WebSocketException):
         if not url:
             with direct.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
-                url = json.load(r)["webSocketDebuggerUrl"]
+                said = urlsplit(json.load(r)["webSocketDebuggerUrl"])
+            # only ever this computer at the port asked, whatever answers there names
+            url = f"ws://127.0.0.1:{port}{said.path}"
         with connect(url, proxy=None, open_timeout=3, close_timeout=1) as ws:
             ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
             ws.recv(timeout=3)
@@ -420,6 +423,9 @@ class Browser:
         main = _procs_with(profile_arg, skip=" --type=")
         if windows() and main:
             self._close_left(main)
+            main = _procs_with(
+                profile_arg, skip=" --type="
+            )  # looked up again: Windows gives a number out anew soon
         _end(main, CLOSE_SECONDS)
         _end(_procs_with(profile_arg), 2)
         if not own_window():

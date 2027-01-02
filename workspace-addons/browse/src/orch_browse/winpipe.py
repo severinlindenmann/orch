@@ -1,10 +1,11 @@
 """The live view's way in on Windows, where Python has no Unix sockets (ORCH-7006): a named pipe, as channel.py uses
 for the walled browser.
 
-Any program on the computer can see a pipe's name, and Windows' default rights let another user open it to read. So a
-new random key per run lies in the browser's private folder, and each side proves that it has it before one byte of the
-view passes: a stranger hears nothing, and no look-alike pipe gets what a person types. Each end then pumps its pipe
-into one end of a local socket pair, so screen.py and the dashboard read and wait as on the other systems.
+Any program on the computer can see a pipe's name. So the pipe opens for the person's own account only and never over
+the network (Windows' default rights would let any other user open it to read), and a new random key per run lies in the
+browser's private folder: each side proves that it has it before one byte of the view passes, so no look-alike pipe gets
+what a person types. Each end then pumps its pipe into one end of a local socket pair, so screen.py and the dashboard
+read and wait as on the other systems.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import socket
 import threading
 from collections.abc import Callable
 from multiprocessing import AuthenticationError
-from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
+from multiprocessing.connection import Client, answer_challenge, deliver_challenge
 from pathlib import Path
 
 from . import paths
@@ -74,8 +75,91 @@ def _pump(conn, sock: socket.socket) -> None:
                 end.close()
 
 
+def _own_account() -> str:
+    """The SID of the account this process runs as."""
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    adv.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    adv.GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    adv.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    token = wintypes.HANDLE()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        buf, used = ctypes.create_string_buffer(512), wintypes.DWORD()
+        if not adv.GetTokenInformation(token, 1, buf, len(buf), ctypes.byref(used)):  # TokenUser
+            raise ctypes.WinError(ctypes.get_last_error())
+        sid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]  # TOKEN_USER starts with the SID's address
+        text = wintypes.LPWSTR()
+        if not adv.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        out = text.value
+        k32.LocalFree(text)
+        return out
+    finally:
+        k32.CloseHandle(token)
+
+
+def _listener(address: str):
+    """multiprocessing's pipe listener with rights of its own: it has no way to say them."""
+    import ctypes
+    from ctypes import wintypes
+    from multiprocessing.connection import PipeListener
+
+    class Attributes(ctypes.Structure):
+        _fields_ = (("length", wintypes.DWORD), ("descriptor", ctypes.c_void_p), ("inherit", wintypes.BOOL))
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_void_p,
+    )
+    k32.CreateNamedPipeW.restype = wintypes.HANDLE
+    k32.CreateNamedPipeW.argtypes = (wintypes.LPCWSTR, *[wintypes.DWORD] * 6, ctypes.POINTER(Attributes))
+    descriptor = (
+        ctypes.c_void_p()
+    )  # this account and Windows itself, nobody else; kept as long as the process
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        f"D:P(A;;GA;;;{_own_account()})(A;;GA;;;SY)", 1, ctypes.byref(descriptor), None
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    attributes = Attributes(ctypes.sizeof(Attributes), descriptor, False)
+
+    class Own(PipeListener):
+        def _new_handle(self, first=False):
+            # duplex and overlapped (first: no pipe of this name may exist); messages, no caller over the network
+            mode = 0x00000003 | 0x40000000 | (0x00080000 if first else 0)
+            handle = k32.CreateNamedPipeW(
+                self._address, mode, 0x4 | 0x2 | 0x8, 255, 65536, 65536, 0, ctypes.byref(attributes)
+            )
+            if handle == wintypes.HANDLE(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return handle
+
+    return Own(address)
+
+
 def _pair(conn) -> socket.socket:
-    mine, theirs = socket.socketpair()
+    try:  # Python checks that no other program got between the two ends, and raises when one did
+        mine, theirs = socket.socketpair()
+    except OSError:
+        conn.close()
+        raise
     threading.Thread(target=_pump, args=(conn, mine), daemon=True).start()
     return theirs
 
@@ -89,8 +173,8 @@ class Listening:
         self.key = secrets.token_bytes(32)
         self.room = threading.BoundedSemaphore(AT_ONCE)
         self.info = folder / INFO
-        # no authkey here: accept() would wait for one caller's answer while everybody else stands in line
-        self.listener = Listener(self.address, family="AF_PIPE")
+        # no key asked here: accept() would wait for one caller's answer while everybody else stands in line
+        self.listener = _listener(self.address)
         paths._replace_text(self.info, json.dumps({"address": self.address, "key": self.key.hex()}))
         self.thread = threading.Thread(target=self._accept, daemon=True)
         self.thread.start()
@@ -116,7 +200,8 @@ class Listening:
             return
         finally:
             self.room.release()
-        self.give(_pair(conn))
+        with contextlib.suppress(OSError):
+            self.give(_pair(conn))
 
     def close(self) -> None:
         self.closed = True

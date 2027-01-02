@@ -3,6 +3,7 @@ live view's way in is a named pipe that answers only who has its key. The pipe i
 
 import contextlib
 import json
+import subprocess
 import sys
 import threading
 
@@ -46,7 +47,7 @@ def test_a_left_browser_is_asked_at_its_own_port_before_it_is_ended(windows, mon
     monkeypatch.setattr(rb, "_end", lambda pids, _wait: did.append(("end", tuple(pids))))
     monkeypatch.setattr(rb.Browser, "_profile_free", lambda _self: False)
     b.clear_leftovers()
-    assert did == ["ask", 4321, ("end", (10,)), ("end", ())]
+    assert did == ["ask", 4321, ("end", ()), ("end", ())]  # it went when asked: nothing is ended by number
 
 
 def test_a_profile_no_browser_holds_is_not_looked_for(windows, monkeypatch, tmp_path):
@@ -99,6 +100,24 @@ def test_the_pipe_passes_bytes_both_ways_and_ends(tmp_path):
     assert not (tmp_path / winpipe.INFO).exists()
     with pytest.raises(OSError):
         winpipe.connect(tmp_path)
+
+
+@only_windows
+def test_the_pipe_is_this_accounts_alone(tmp_path):
+    from orch_browse import winpipe
+
+    server = winpipe.Listening(tmp_path, lambda s: s.close())
+    try:
+        command = f"([System.IO.Directory]::GetAccessControl('{server.address}')).Sddl"
+        sid = winpipe._own_account()
+        assert sid.startswith("S-1-5-")
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=60
+        )
+        if r.returncode == 0 and r.stdout.strip():  # not every Windows lets a pipe be read this way
+            assert "WD" not in r.stdout and "AN" not in r.stdout
+    finally:
+        server.close()
 
 
 @only_windows
