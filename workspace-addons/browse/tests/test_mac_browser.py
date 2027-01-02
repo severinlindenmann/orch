@@ -16,6 +16,7 @@ from orch_browse import realbrowser, screen, shared
 @pytest.fixture
 def mac(monkeypatch):
     monkeypatch.setattr(realbrowser, "mac", lambda: True)
+    monkeypatch.setattr(realbrowser, "windows", lambda: False)
 
 
 def test_it_starts_with_no_window_and_is_never_headless(mac, tmp_path, monkeypatch):
