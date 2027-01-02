@@ -1,0 +1,143 @@
+"""ORCH-7021: the Chat helper's words while it writes them (livewords.py) and `orch chat reply --said`."""
+
+import io
+import json
+import sys
+
+import pytest
+
+from orch import adapters, chat, livewords, runs, runs_live, tickets
+from orch.errors import Refused
+
+ME = "human:tester"
+RUN = "r_abcd1234"
+
+
+@pytest.fixture
+def talk(proj, monkeypatch):
+    """The Chat with one question of a person, taken by the live helper of this run."""
+    gid = tickets.ensure_general(proj, ME)
+    mid = chat.say(proj, "What is open?")["id"]
+    livewords.begin(proj, gid, RUN, [{"id": "p_" + mid[2:], "by": ME}])
+    for k, v in {"ORCH_ROOT": str(proj), "ORCH_TICKET": gid, "ORCH_RUN": RUN, "ORCH_AGENT": "claude"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(livewords, "LAST_WAIT", 0.2)
+    return gid, mid
+
+
+def _hook(monkeypatch, **payload):
+    stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hook_event_name": "MessageDisplay", **payload}).encode()))
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert livewords.main() == 0
+
+
+def _line(monkeypatch, i, text, final=False, m="a"):
+    _hook(monkeypatch, message_id=m, index=i, delta=text, final=final)
+
+
+def _answers(proj):
+    return [m for m in chat.read_day(proj, chat.day_key(proj))["messages"] if m["by"] != "you"]
+
+
+def test_the_page_reads_each_line_while_the_helper_writes(proj, talk, monkeypatch):
+    gid, mid = talk
+    assert livewords.read(proj, gid)["text"] == ""
+    _line(monkeypatch, 0, "Two tickets are open.\n")
+    now = livewords.read(proj, gid)
+    assert now["text"] == "Two tickets are open." and now["to"] == [mid] and not now["done"]
+    _line(monkeypatch, 2, "Third.", True)  # its hook was faster than the one before
+    _line(monkeypatch, 1, "Second.\n")
+    now = livewords.read(proj, gid)
+    assert now["text"] == "Two tickets are open.\nSecond.\nThird." and now["done"]
+
+
+def test_said_saves_the_words_once(proj, talk, monkeypatch, run):
+    gid, mid = talk
+    _line(monkeypatch, 0, "Two tickets are open.", True)
+    code, out, err = run("chat", "reply", "--said", "--ticket", gid, "--reply-to", mid, "--json")
+    assert code == 0, err
+    assert [m["text"] for m in _answers(proj)] == ["Two tickets are open."]
+    assert livewords.read(proj, gid)["saved"] == json.loads(out)["id"]
+    _line(monkeypatch, 0, "Answered.", True, m="b")  # a last word after the reply is no second answer
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert len(_answers(proj)) == 1
+    code, out, err = run("chat", "reply", "--said", "--ticket", gid)
+    assert code != 0 and "no new words of yours" in err
+
+
+def test_the_reply_waits_for_the_last_line(proj, talk, monkeypatch):
+    """The hook of a line is its own process: it may begin only after the helper runs its next command."""
+    gid, mid = talk
+    monkeypatch.setattr(livewords, "LAST_WAIT", 5.0)
+    naps = []
+
+    def nap(s):
+        naps.append(s)
+        if len(naps) == 3:
+            _line(monkeypatch, 0, "Late, but there.", True)
+
+    monkeypatch.setattr(livewords.time, "sleep", nap)
+    assert livewords.said(proj, gid, RUN) == ("Late, but there.", [mid])
+
+
+def test_a_turn_without_a_reply_is_saved_as_the_answer(proj, talk, monkeypatch):
+    gid, mid = talk
+    _line(monkeypatch, 0, "First line.\n")
+    _line(monkeypatch, 1, "word " * 100, True)
+    _hook(monkeypatch, hook_event_name="Stop")
+    got = _answers(proj)
+    assert len(got) == 1 and got[0]["text"].startswith("First line.") and got[0]["summary"] == "First line."
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert len(_answers(proj)) == 1
+
+
+def test_only_the_run_that_took_the_message_writes(proj, talk, monkeypatch):
+    gid, _ = talk
+    monkeypatch.setenv("ORCH_RUN", "r_other123")
+    _line(monkeypatch, 0, "Not mine.", True)
+    assert livewords.read(proj, gid)["text"] == "" and livewords.said(proj, gid, "r_other123") == ("", [])
+    monkeypatch.setenv("ORCH_RUN", RUN)
+    monkeypatch.setenv("ORCH_TICKET", "../../x")
+    _line(monkeypatch, 0, "No.", True)
+    assert livewords.read(proj, gid)["text"] == ""
+
+
+def test_text_or_said_never_both_or_none(proj, talk, run):
+    for more in (["Hello", "--said"], []):
+        code, _, err = run("chat", "reply", *more, "--ticket", talk[0])
+        assert code != 0 and "--said" in err
+
+
+def test_the_hook_runs_for_the_chat_only(proj, monkeypatch):
+    from orch import reminder_settings
+
+    monkeypatch.setattr(reminder_settings, "can_import_cached", lambda: True)
+
+    def groups(**kw):
+        doc = adapters.hooks_doc("claude", "r_1", proj, **kw)["hooks"]
+        return [h["command"] for g in doc.get("MessageDisplay", []) + doc["Stop"] for h in g["hooks"]]
+
+    assert not any("livewords" in c for c in groups())
+    mine = [c for c in groups(words=True) if c.endswith("-m orch.livewords")]
+    assert len(mine) == 2 and all(" -I -P " in c for c in mine)
+    assert not adapters.live_words("codex", proj)
+
+
+def test_the_helper_is_told_to_write_once_only_when_its_tool_can(proj):
+    gid = tickets.ensure_general(proj, ME)
+    t = tickets.load(proj, gid)
+    with_words, without = (chat.helper_prompt(proj, t, [], "", words=w) for w in (True, False))
+    assert "orch chat reply --said" in with_words and "before any command" in with_words
+    assert "--said" not in without and 'Answer with: orch chat reply "<answer>"' in without
+    assert len(with_words) <= 12000
+
+
+def test_a_taken_message_begins_the_turn(proj, monkeypatch):
+    gid = tickets.ensure_general(proj, ME)
+    mid = chat.say(proj, "Hello")["id"]
+    run = runs.claim(proj, gid, ME, "claude", "live")["run"]
+    runs_live.read_input(proj, gid, run, True)
+    now = livewords.read(proj, gid)
+    assert now["to"] == [mid] and now["run"] == run
+    with pytest.raises(Refused):
+        runs_live.read_input(proj, gid, "r_other123", True)

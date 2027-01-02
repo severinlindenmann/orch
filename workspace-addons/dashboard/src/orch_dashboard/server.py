@@ -1937,6 +1937,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         if path == "/api/events":
             return self._events()
+        if path == "/api/chat/words":  # the Chat helper's words while it writes them (ORCH-7021)
+            return self._chat_words()
         if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
             return self._activity(query)
         if path == "/api/ref-file":
@@ -2622,6 +2624,34 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             pass
         finally:
             revisions.leave()
+
+    def _chat_words(self):
+        """GET /api/chat/words: server-sent events for a Chat page that waits for an answer (chatwords.stream)."""
+        from . import chatwords
+
+        if self._frame:  # an add-on page never reads the person's Chat as it is written
+            return self._send(403, b"forbidden", "text/plain")
+        if not chatwords.join():
+            return self._send(503, b"Too many open pages.", "text/plain")
+        signed_out = self._sign_in_watch()
+
+        def write(b: bytes) -> None:
+            self.wfile.write(b)
+            self.wfile.flush()
+
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            chatwords.stream(
+                self.root, write, lambda: _client_gone(getattr(self, "connection", None)) or signed_out()
+            )
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            chatwords.leave()
 
     def _activity_viewer(self) -> tuple[bool, str | None]:
         """(the owner reads, the sign-in person id or None) for /api/activity: the sign-in link's session and its

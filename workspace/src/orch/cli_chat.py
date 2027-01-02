@@ -6,6 +6,7 @@ Contracts: chat-groups.md section 1; local-files.md "Sorted" for sorted, sort, g
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -64,7 +65,10 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--model", help="a new chat answers on: auto, fast, best, haiku, sonnet or opus")
     x.add_argument("--fresh", metavar="CHAT", help="with --new: a fresh chat started from this chat")
     x = s.add_parser("reply", parents=[common], help="the helper answers in Chat (with or without a phone)")
-    x.add_argument("text")
+    x.add_argument("text", nargs="?")
+    x.add_argument(
+        "--said", action="store_true", help="the answer is what you just wrote as your message (Chat helper)"
+    )
     x.add_argument("--ticket", help="the Chat ticket, or a ticket whose chat you answer")
     x.add_argument("--reply-to")
     x.add_argument("--ref", action="append", default=[], metavar="KIND:VALUE")
@@ -371,6 +375,14 @@ def dispatch(args, root: Path) -> bool:
                 raise Refused("--about, --done-when and --step go with --ref proposal:<title>.")
             props[0].update({k: v for k, v in card.items() if v})
         gid = tickets.general_id(root)
+        if args.said == (args.text is not None):
+            raise Refused('Give the answer, or --said for the words you just wrote: orch chat reply "<answer>"')
+        if args.said and gid and tickets.resolve(root, args.ticket or gid) == gid:
+            from orch import livewords
+
+            args.text = livewords.said(root, gid, os.environ.get("ORCH_RUN"))[0]
+        if not args.text:
+            raise Refused('orch has no new words of yours. Give them: orch chat reply "<answer>"')
         if args.ticket and tickets.resolve(root, args.ticket) != gid:
             if args.reply_to or refs:
                 raise Refused("A ticket chat answer is plain text: no --reply-to or --ref.")

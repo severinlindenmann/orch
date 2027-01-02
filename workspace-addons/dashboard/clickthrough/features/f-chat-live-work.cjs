@@ -7,7 +7,7 @@
 module.exports = {
   name: 'Chat: live steps fold to Worked for, live line with Stop, run a command in the chat, terminal beside it',
   covers: ['run.interrupt'],
-  async run({ page, open, reload, act, must, orch, until, shot }) {
+  async run({ page, open, reload, act, must, orch, python, until, shot }) {
     const words = 'Is the sign-up form ready for Thursday?';
     await open('#chat');
     await page.locator('.chat-page [data-hc="new"]').first().click();
@@ -69,6 +69,16 @@ module.exports = {
     await shot('stop-nothing-runs', null, [[1280, 800], [390, 844]]);
     must(await toast.count() === 1, 'Stop does not say in whole words that nothing runs: ' + (await page.locator('.ui-toast').allInnerTexts()).join(' | '));
 
+    // ORCH-7021: the answer shows line by line while the helper writes it, and the saved message takes its place
+    const write = code => python('import sys\nfrom pathlib import Path\nfrom orch import livewords\nroot, tid, mid = Path.cwd(), sys.argv[1], sys.argv[2]\n' + code, tid, said.id);
+    const live = page.locator('.chat-page [data-message-id="live-words"]');
+    write('livewords.begin(root, tid, "r_standin1", [{"id": "p_" + mid[2:], "by": "human:me"}])\nlivewords.piece(root, tid, "r_standin1", {"message_id": "a", "index": 0, "delta": "Yes, it is ready.\\n", "final": False})');
+    await live.filter({ hasText: 'Yes, it is ready.' }).waitFor({ timeout: 15000 });
+    write('livewords.piece(root, tid, "r_standin1", {"message_id": "a", "index": 1, "delta": "Both tests pass.", "final": True})');
+    await live.filter({ hasText: 'Both tests pass.' }).waitFor({ timeout: 15000 });
+    must(!/writing…/.test(await page.locator('.chat-page .chat-log').innerText()), 'the chat still says that the helper is writing');
+    await shot('words-live', live);
+
     // the answer comes: the steps fold to one line, a click opens them again
     answered = true;
     orch('chat', 'reply', 'Yes, it is ready. Both tests pass.');
@@ -77,6 +87,8 @@ module.exports = {
     must(/Worked for \d+ s · 3 steps/.test(await done.innerText()), 'the steps did not fold to "Worked for N s · 3 steps"');
     must(!(await done.locator('.work-step').count()), 'the folded work still shows its steps');
     must(!(await line.count()), 'the live line stays after the answer');
+    must(!(await live.count()), 'the live words stay beside the saved answer');
+    must((await page.locator('.chat-page .chat-log').innerText()).split('Both tests pass.').length === 2, 'the answer stands twice');
     await shot('work-done', done);
     await done.locator('[data-clw="fold"]').click();
     must((await done.locator('.work-step').count()) === 3, 'a click does not open the folded steps');
