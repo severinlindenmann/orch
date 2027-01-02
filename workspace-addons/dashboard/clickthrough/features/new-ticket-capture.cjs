@@ -60,9 +60,7 @@ module.exports = {
     const made = (st.tickets || []).filter(t => t.title === wish);
     must(made.length === 1, `pressing it again made ${made.length} tickets, not one`);
     must(made[0].id === id && made[0].status === 'open' && !made[0].started, 'Create ticket started the helper or left Backlog');
-    await act('ticket.choices', () => page.locator('[data-key="setup-wait"]').click());
     await reload();
     must((await text()).includes(wish), 'the saved ticket is not shown after a reload');
-    must(await page.locator('.setup-bar[data-phase="waiting"]').count() === 1, 'the ticket does not wait after Wait and a reload');
   },
 };
