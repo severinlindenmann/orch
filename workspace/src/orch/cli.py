@@ -2060,6 +2060,7 @@ def _run_check_done(args: argparse.Namespace, root: Path, by) -> None:
                 root, args.id, f, args.title, args.role, args.summary if i == 0 else None, by=by()
             )
             shorthand.append(json.dumps(attached))
+    before = tickets.load(root, args.id)
     t, c = tickets.check_done(
         root, args.id, args.check, args.evidence + shorthand, by(), args.proves, args.summary
     )
@@ -2070,7 +2071,8 @@ def _run_check_done(args: argparse.Namespace, root: Path, by) -> None:
         args,
         history.shown_item(root, t, "checklist", c),
         f"Done: {c['text']} (evidence: {', '.join(e['ref'] for e in shown)})"
-        + "".join(f"\nEvidence copied: {e['ref']} ({e['text']})" for e in copied),
+        + "".join(f"\nEvidence copied: {e['ref']} ({e['text']})" for e in copied)
+        + cli_takeback.gone_with_step(before, t),
     )
 
 
@@ -2250,6 +2252,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
         f"Asked {q['id']}"
         + (f" on {', '.join(tickets.checks_of(q))}" if q.get("check") else "")
         + f", waiting. {t['title']} is now waiting for an answer."
+        + cli_takeback.goes_with_step(q)
         + _changed_hint(root, t, q, by())
         + ("\n" + relay.NO_PHONE.format("question") if lone else "")
         + "".join("\nWarning: " + w for w in pic_warn[:20])
@@ -2556,9 +2559,11 @@ def run(args: argparse.Namespace) -> None:
         _out(args, c, f"Added to the checklist: {c['text']}  [{c['id']}]")
     elif cmd == "check" and sub == "wont-do":
         who = tickets.acting_by(args)
+        before = tickets.load(root, args.id)
         t, c = tickets.check_wont_do(root, args.id, args.check, who, args.reason)
         c = history.shown_item(root, t, "checklist", c)
-        _out(args, c, f"{c['id']}: Won't do. Open it again: orch check reopen {args.id} {c['id']}")
+        said = f"{c['id']}: Won't do. Open it again: orch check reopen {args.id} {c['id']}"
+        _out(args, c, said + cli_takeback.gone_with_step(before, t))
     elif cmd == "check" and sub == "record":
         t, c = tickets.check_record(root, args.id, args.check, args.ran, args.exit_code, args.output, by())
         c = history.shown_item(root, t, "checklist", c)
