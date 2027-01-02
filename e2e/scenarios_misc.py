@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from lib import Fail, Skip, add_phone, check, http, scenario
+from lib import Fail, Skip, check, http, scenario, sign_in_phone
 from scenarios_ws import EVID, tload
 from scenarios_pub import link_parts, open_blob
 
@@ -18,19 +18,8 @@ def pair(e, names: list[str], label="Test iPhone"):
 def pair_person(e, names: list[str], label="Test iPhone"):
     """pair(), and also the id of the person the phone belongs to (ORCH-4504)."""
     ids = e.relay_all() if "Fresh" not in names else {**e.relay_all(), "Fresh": e.connect_relay("Fresh")[0]}
-    r = add_phone(e.rel.admin, label, [ids[n] for n in names])
-    check(r.status == 201, f"add phone: {r}")
-    e.cleanup.append(lambda i=r.person: e.rel.admin.call("DELETE", f"/admin/api/people/{i}"))
-    j = r.json()
-    check("orch://pair" in j["link"] and "code=pc_" in j["link"], f"pair link {j['link']}")
-    code = j["link"].split("code=")[1]
-    p = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": label})
-    check(p.status == 201, f"pair: {p}")
-    pj = p.json()
-    e.cleanup.append(lambda i=pj["phone_id"]: e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
-    again = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": label})
-    check(again.status in (401, 403, 404, 409, 410), f"pair code is reusable: {again.status}")
-    return ids, (pj["phone_id"], pj["token"]), r.person
+    ph = sign_in_phone(e, label, [ids[n] for n in names])
+    return ids, (ph.id, ph.token), ph.person
 
 
 def phone(e, ph, method, path, body=None):

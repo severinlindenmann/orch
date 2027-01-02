@@ -49,9 +49,10 @@ def test_an_answer_reaches_only_the_person_who_wrote(proj, run, rel, team, monke
 
 
 def test_the_writers_other_phone_gets_the_answer_with_the_question(proj, run, rel, team, monkeypatch):  # noqa: F811
-    rel.snapshot["workspaces"]["phones"].append({"id": LEA2, "name": "Lea tablet", "online": True})
+    phones = rel.snapshot["workspaces"]["phones"]
+    lea = next(p for p in phones if p["id"] == LEA)
+    phones.append({**lea, "id": LEA2, "name": "Lea tablet"})
     assert run("relay", "refresh")[0] == 0
-    people.tie(proj, LEA2, "Lea")
     gid = _ask(proj, run, rel)
     _helper(monkeypatch, gid)
     n = len(rel.sent)

@@ -5,23 +5,14 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 
-async fn add_device(t: &T, ws: &Ws, body: Value) -> (u16, Value) {
-    t.phone_code(&[&ws.id], body).await
-}
-
-fn code_of(link: &str) -> String {
-    link.rsplit("code=").next().unwrap().to_string()
-}
-
-async fn pair_with(t: &T, code: &str, origin: Option<&str>) -> reqwest::Response {
-    let mut r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "Firefox"}));
-    if let Some(o) = origin {
-        r = r.header("Origin", o);
-    }
-    r.send().await.unwrap()
+async fn sign_in_from(t: &T, code: &str, origin: &str) -> reqwest::Response {
+    t.http
+        .post(format!("{}/v1/phone/signin/token", t.base))
+        .json(&json!({"code": code, "code_verifier": VERIFIER}))
+        .header("Origin", origin)
+        .send()
+        .await
+        .unwrap()
 }
 
 /// An old browser link as the relay has it from before ORCH-4140, with the Web app on for its workspace.
@@ -91,18 +82,13 @@ async fn browser_uses_the_device_api_and_its_text_comes_from_its_own_id() {
 async fn requests_from_another_web_origin_are_refused() {
     let t = start().await;
     let a = t.add_ws("A").await;
-    let (_, v) = add_device(&t, &a, json!({"name": "Max phone"})).await;
-    let code = code_of(v["link"].as_str().unwrap());
-    // A page on another site cannot use up or redeem the invitation...
-    assert_eq!(
-        pair_with(&t, &code, Some("https://evil.example"))
-            .await
-            .status(),
-        403
-    );
-    assert_eq!(pair_with(&t, &code, Some("null")).await.status(), 403);
-    // ...so it still works from the relay's own page.
-    let r = pair_with(&t, &code, Some("https://relay.test")).await;
+    let code = t.phone_code(&[&a.id], "Max phone").await;
+    // A page on another site cannot use up a sign-in code...
+    for other in ["https://evil.example", "null"] {
+        assert_eq!(sign_in_from(&t, &code, other).await.status(), 403);
+    }
+    // ...so it still works from the relay's own address.
+    let r = sign_in_from(&t, &code, "https://relay.test").await;
     assert_eq!(r.status(), 201);
     let pv: Value = r.json().await.unwrap();
     let (id, tok) = (

@@ -1,12 +1,14 @@
 """ORCH-3035 (Login 2): sign in on a network address with name, password and authenticator code. Checked from
 browsers on another address behind an https proxy name (no same-computer limit, R4.1a): setup link, both steps,
-a recovery code and a new authenticator, 30 days signed in, invite, reset, step-up, https only, limits."""
+a recovery code and a new authenticator, 30 days signed in, step-up, https only, limits."""
 
 import base64
 import http.client
+import importlib.util
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -228,132 +230,48 @@ def test_changes_need_a_fresh_sign_in_or_a_code(live, monkeypatch):
     root, port = live
     b, key, _ = set_up(port, signin.setup_link(root))
     monkeypatch.setattr(signin, "FRESH", 0)
-    st, out = b.json("POST", "/signin/invite", {"name": "Ben"})
+    st, out = b.json("POST", "/signin/recovery-codes", {})
     assert st == 401 and "code" in out
-    st, out = b.json("POST", "/signin/invite", {"name": "Ben", "code": code(key, 1)})
-    assert st == 200 and out["fragment"].startswith("#setup=")
+    st, out = b.json("POST", "/signin/recovery-codes", {"code": code(key, 1)})
+    assert st == 200 and len(out["recovery"]) == 10
 
 
-def test_invite_and_reset_by_a_person_who_manages_people(live):
+def other_person(root, port):
+    """Ben, signed in on his own browser but not as the owner (a session from before Login 4: it needs no relay)."""
+    spec = importlib.util.spec_from_file_location(
+        "_token_login", Path(__file__).with_name("test_token_login.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    legacy = mod.legacy
+
+    s, b = legacy(root, "Ben"), Browser(port)
+    b.cookie, b.page = s["cookie"], s["page"]
+    return b
+
+
+def test_nobody_else_is_invited(live):
+    """ORCH-6954: other people sign in through the relay; the routes that invited them are gone."""
     root, port = live
     owner, _, _ = set_up(port, signin.setup_link(root))
-    st, inv = owner.json("POST", "/signin/invite", {"name": "Ben", "admin": False})
-    assert st == 200
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
-    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
-    st, ppl = owner.json("GET", "/signin/people")
-    assert [p["name"] for p in ppl["people"]] == ["Anna", "Ben"] and "log" in ppl
-    st, ppl_ben = ben.json("GET", "/signin/people")
-    assert "log" not in ppl_ben and not ppl_ben["me"]["admin"]
-    assert ben.json("POST", "/signin/invite", {"name": "Cleo"})[0] == 403
-    ben_id = next(p["id"] for p in ppl["people"] if p["name"] == "Ben")
-    st, rs = owner.json("POST", "/signin/reset", {"id": ben_id})
-    assert st == 200 and rs["fragment"].startswith("#setup=")
-    assert ben.req("GET", "/session/me")[0] == 401  # signed out everywhere
+    for path in ("/signin/invite", "/signin/reset", "/signin/remove"):
+        assert owner.req("POST", path, {"name": "Ben", "id": "p_bbbbbbbbbbbb"})[0] in (400, 403, 404, 405), (
+            path
+        )
+    _, ppl = owner.json("GET", "/signin/people")
+    assert [p["name"] for p in ppl["people"]] == ["Anna"] and "log" in ppl
 
 
-def test_invited_person_acts_only_under_the_invited_name(live):
-    """Security review of #4157, M1: a changed name in the setup form is ignored; the invite fixes it."""
+def test_core_never_changes_who_a_session_is(live):
+    """ORCH-3246, H1: a session cannot take another person's id, and the core has no way to change it."""
     root, port = live
-    owner, _, _ = set_up(port, signin.setup_link(root))
-    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Anna2", pw="green door by the old mill")
-    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
-
-
-@pytest.mark.parametrize("how", ["remove", "reset"])
-def test_removing_or_resetting_a_person_ends_the_ticket_page_keys_they_were_given(live, how):
-    """ORCH-4976: the address of a ticket page's own files stops with the person it was given to."""
-    root, port = live
-    d = root / ".orch" / "tickets" / "t_abcdef" / "artifacts"
-    d.mkdir(parents=True)
-    (d / "page.html").write_text('<link rel="stylesheet" href="style.css">')
-    (d / "style.css").write_text("body{color:red}")
-    owner, _, _ = set_up(port, signin.setup_link(root))
-    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
-
-    def style_address(b):
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        c.request("GET", "/view/t_abcdef/artifacts/page.html", headers={"Host": HOST, "Cookie": b.cookie})
-        r = c.getresponse()
-        r.read()
-        assert r.status == 302
-        return r.getheader("Location").rsplit("/", 1)[0] + "/style.css"
-
-    bens, owners = style_address(ben), style_address(owner)
-    nobody = Browser(port)  # a sandboxed page's own files come without a cookie
-    assert nobody.req("GET", bens)[0] == nobody.req("GET", owners)[0] == 200
-    ids = {p["name"]: p["id"] for p in signin.people(root)}
-    getattr(signin, how)(root, ids["Anna"], ids["Ben"])
-    assert nobody.req("GET", bens)[0] == 401
-    assert nobody.req("GET", owners) == (200, b"body{color:red}")
-
-
-def test_a_manager_cannot_reset_the_owner(live):
-    """Security review of #4157, M2: no reset link for the owner (or another manager) to a manager."""
-    root, port = live
-    owner, _, _ = set_up(port, signin.setup_link(root))
-    inv = owner.json("POST", "/signin/invite", {"name": "Mia", "admin": True})[1]
-    mia, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Mia", pw="green door by the old mill")
+    set_up(port, signin.setup_link(root))
     owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
-    st, out = mia.json("POST", "/signin/reset", {"id": owner_id})
-    assert st == 403 and "Only the owner" in out and "#setup=" not in out
-    assert owner.json("GET", "/session/me")[1]["person"] == "Anna"  # still signed in
-
-
-def test_a_password_session_cannot_take_another_persons_id(live):
-    """Security review ORCH-3246, H1: a person who signed in with a password posts the owner's id (read from
-    /signin/people) to /session/profile. Refused (the route is retired, ORCH-3034: 410); the session stays theirs
-    and gets no owner rights."""
-    root, port = live
-    owner, _, _ = set_up(port, signin.setup_link(root))
-    inv = owner.json("POST", "/signin/invite", {"name": "Ben", "admin": False})[1]
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
-    st, ppl = ben.json("GET", "/signin/people")
-    me_before = ppl["me"]
-    owner_id = next(p["id"] for p in ppl["people"] if p["name"] == "Anna")
+    ben = other_person(root, port)
     for body in ({"name": owner_id, "add": True}, {"name": owner_id}, {"name": "Anna", "add": True}):
-        st, out = ben.json("POST", "/session/profile", body)
-        assert st in (403, 410), (body, out)
-    st, ppl = ben.json("GET", "/signin/people")
-    assert ppl["me"] == me_before and not ppl["me"]["admin"] and "log" not in ppl
-    assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
-    assert ben.json("POST", "/signin/invite", {"name": "Cleo", "admin": True})[0] == 403
-    assert ben.json("POST", "/signin/reset", {"id": owner_id})[0] == 403
-    rows = [r for r in dashlogin.list_sessions(root) if r["door"] == "password"]
-    assert sorted(r["person"] for r in rows) == sorted([owner_id, me_before["id"]])
-    # the profile list was not touched either
-    from orch_dashboard import people
-
-    assert owner_id not in people.load(root)["people"]
-
-
-def test_core_never_changes_who_a_password_session_is(live):
-    """ORCH-3246, H1 (second layer): the core has no way left to change who a session is (ORCH-3034 removed
-    dashlogin.set_person with the profile picker)."""
-    root, port = live
-    owner, _, _ = set_up(port, signin.setup_link(root))
-    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
-    owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
-    ben_sid = ben.json("GET", "/session/me")[1]["sid"]
+        assert ben.json("POST", "/session/profile", body)[0] in (403, 410), body
     assert not hasattr(dashlogin, "set_person")
-    assert dashlogin.alive(root, ben_sid)["person"] != owner_id
     assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
-
-
-def test_a_self_reset_link_works(live):
-    """Security review ORCH-3246, L1: a person who manages people resets their own sign-in; the link it gives
-    is not dead (it used to need the maker's authenticator, which the reset itself removed)."""
-    root, port = live
-    owner, _, _ = set_up(port, signin.setup_link(root))
-    owner_id = next(p["id"] for p in signin.people(root) if p["owner"])
-    st, rs = owner.json("POST", "/signin/reset", {"id": owner_id})
-    assert st == 200, rs
-    link = rs["fragment"][len("#setup=") :]
-    again, _, _ = set_up(port, link, pw="a brand new password here")
-    assert again.json("GET", "/session/me")[1]["person"] == "Anna"
 
 
 def test_new_authenticator_from_an_older_session(live, monkeypatch):
@@ -434,8 +352,7 @@ def test_a_sign_out_ends_only_the_open_streams_of_that_sign_in(live, monkeypatch
     root, port = live
     phone, key, _ = set_up(port, signin.setup_link(root))
     laptop, _ = sign_in(port, key=key)
-    inv = phone.json("POST", "/signin/invite", {"name": "Ben"})[1]
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+    ben = other_person(root, port)
 
     open_now, conns = {}, []
 
@@ -618,8 +535,7 @@ def test_another_person_neither_watches_nor_controls_the_shared_browser(live, sh
     """It shows the owner's signed-in sites: not for Ben, also with a pass or a view of the owner's."""
     root, port = live
     anna, _, _ = set_up(port, signin.setup_link(root))
-    inv = anna.json("POST", "/signin/invite", {"name": "Ben"})[1]
-    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+    ben = other_person(root, port)
     mine = ScreenView(port, anna)
     try:
         stream = mine.until("hello")["stream"]

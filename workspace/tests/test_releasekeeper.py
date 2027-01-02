@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from orch import brake, secreview, tickets
+from orch import releasedeploy as rd
 from orch import releasekeeper as rk
 from orch.errors import Refused
 
@@ -1305,7 +1306,12 @@ def test_production_runs_the_release_only_when_every_file_the_program_holds_is_t
 @pytest.mark.parametrize(
     "changed, card",
     [
-        ("contracts/message.schema.json", "deploy-card:publish and relay"),
+        ("contracts/look.json", "deploy-card:publish and relay"),
+        ("contracts/message.schema.json", "deploy-card:relay"),
+        ("contracts/local-files.md", None),
+        ("contracts/addons/files/README.md", None),
+        ("workspace/src/orch_ui/static/screenview.js", None),
+        ("workspace/src/orch_ui/static/DESIGN.md", None),
         ("workspace/src/orch_ui/static/widgets.css", "deploy-card:relay"),
         (".github/workflows/ci.yml", None),
         ("docs/x.md", None),
@@ -1324,7 +1330,7 @@ def test_a_changed_file_the_server_holds_asks_for_a_deploy(tmp_path, capsys, cha
 
 
 def test_every_file_a_server_program_holds_is_compared():
-    """include_str!/include_bytes! of a file outside the server's folder: it must be in built_from."""
+    """include_str!/include_bytes! of a file outside the server's folder: exactly those are in BUILT_FROM."""
     repo = Path(__file__).resolve().parents[2]
     for part in ("relay", "publish"):
         src = repo / part / "src"
@@ -1337,12 +1343,9 @@ def test_every_file_a_server_program_holds_is_compared():
             ):
                 held.add((f.parent / m[1]).resolve().relative_to(repo).as_posix())
         outside = {h for h in held if not h.startswith(f"{part}/")}
-        assert outside, part
-        paths = rk.built_from(part)
-        missing = [
-            h for h in outside if not any(h == x or (x.endswith("/") and h.startswith(x)) for x in paths)
-        ]
-        assert not missing, f"{part} holds {missing}: add them to releasekeeper.BUILT_FROM"
+        listed = set(rk.BUILT_FROM[part])
+        assert outside - listed == set(), f"{part}: add these to releasekeeper.BUILT_FROM"
+        assert listed - outside == set(), f"{part}: the program holds these no longer, or they are folders"
 
 
 def test_deploy_card_says_when_production_could_not_be_read(tmp_path, capsys):
@@ -4310,3 +4313,29 @@ def test_the_health_page_is_read_and_only_a_known_commit_counts(tmp_path, monkey
 def test_the_handover_settings_refuse_what_they_cannot_use(proj, key, value):
     with pytest.raises(rk.Refused):
         rk.set_setting(proj, key, value)
+
+
+def open_card(tmp_path, **sim):
+    q = {"id": "q7", "text": "Release 31 changed the relay server. Deploy it to production now?"}
+    return go(
+        tmp_path,
+        state={"deploy": {"n": 31, "what": "relay", "sha": DEV, "qid": "q7"}},
+        heads={"develop": MAIN, "main": MAIN, "unreleased": []},
+        ticket={"ORCH-79": {"questions": [q]}},
+        **sim,
+    )
+
+
+def test_an_open_card_is_taken_back_once_the_server_runs_the_release(tmp_path):
+    out = open_card(tmp_path, deployed={"relay": {"sha": "5" * 40}}, same_tree={"relay": ["5" * 40]})
+    assert "take-back:q7" in out["did"] and out["state"]["deploy"] is None
+
+
+def test_an_open_card_stays_while_the_server_runs_an_older_program(tmp_path):
+    out = open_card(tmp_path, deployed={"relay": {"sha": "4" * 40}}, same_tree={"relay": []})
+    assert "take-back:q7" not in out["did"] and out["state"]["deploy"]["qid"] == "q7"
+
+
+def test_a_card_for_another_installer_says_nothing_about_the_server_key():
+    dep = {"n": 31, "what": "relay", "by": "Management", "prep": {"relay": {"ready": True, "prod": None}}}
+    assert "ssh" not in " ".join(rd.deploy_card_args("ORCH-79", dep))

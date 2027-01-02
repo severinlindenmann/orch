@@ -83,25 +83,22 @@ function people(answer) {
     submit: typed => root.on.submit({preventDefault() {}, target:{typed}})};
 }
 
-test('a refused Add person keeps the name that was typed', async () => {
+test('a refused name stays in the field', async () => {
   const c = people({ok:false, text:'Anna is already here.'});
   c.state({me:'Anna', people:['Anna']});
   c.click('[data-person-add]');
   const field = () => c.find(c.root, n => n.tag === 'input')[0];
   assert.ok(field(), 'the name field shows');
-  assert.ok(!field().value, 'empty at first');
-  c.submit('Anna');
-  assert.equal(field().value, 'Anna', 'while it is saved');
+  assert.equal(field().value, 'Anna', 'your name now');
+  c.submit('Anna;');
+  assert.equal(field().value, 'Anna;', 'while it is saved');
   await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(c.said, ['Anna is already here.']);
-  assert.equal(field().value, 'Anna', 'after the refusal: the person corrects the name, not types it again');
-  // Add person again after a saved name starts empty
+  assert.equal(field().value, 'Anna;', 'after the refusal: the person corrects the name, not types it again');
   const ok = people({ok:true});
   ok.state({me:'Anna', people:['Anna']});
   ok.click('[data-person-add]');
   ok.submit('Ben');
   await new Promise(r => setTimeout(r, 10));
   assert.equal(ok.find(ok.root, n => n.tag === 'input').length, 0, 'saved: the field is gone');
-  ok.click('[data-person-add]');
-  assert.ok(!ok.find(ok.root, n => n.tag === 'input')[0].value);
 });

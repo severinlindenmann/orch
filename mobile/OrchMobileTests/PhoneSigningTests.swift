@@ -387,8 +387,7 @@ final class PhonePairingKeyTests: XCTestCase {
 
     func testPairingRegistersThisPhonesKeyAndSignOutDeletesIt() async throws {
         let model = AppModel(useMock: true)
-        model.openSampleInvite()
-        await model.connect(phoneName: "Test phone")
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone")
         let sent = await model.mock?.pairedPublicKey
         let key = try XCTUnwrap(PhoneKey.current(), "the key is in the keychain after pairing")
         XCTAssertEqual(sent, PhoneKey.publicKeyText(key))

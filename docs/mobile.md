@@ -23,7 +23,7 @@ mobile/
 ## Screens and endpoints
 | Screen | Endpoint (`contracts/relay-api.md`) |
 |---|---|
-| Pairing (open `orch://pair?…` or scan QR) → workspaces → allow notifications | `POST /v1/phone/pair`, `POST /v1/phone/push` |
+| Sign in (the relay's address, then name, password and a code on the relay's own page) → workspaces → allow notifications | `POST /v1/phone/signin`, `POST /v1/phone/signin/token`, `POST /v1/phone/push` |
 | Chats: every workspace, its tickets and group chats as conversations (messages, files, voice notes, open questions); a ticket's chat opens the ticket's page, loaded from its workspace; people and other workspaces can be in a chat; the search also asks the computers that are on for older tickets and names one that is off | `GET /v1/phone/workspaces`, `GET /v1/feed`, `GET /v1/feed/live`, `POST /v1/feed/messages`, `POST /v1/phone/blobs` |
 | Media, links and files of a ticket (ORCH-5924, ORCH-5925): every file of the ticket. One that is only on the computer is fetched when its name is tapped (here or in a message) and opens: pictures, PDF, text, video and sound in the app, an Office file or a zip goes on to another app. One that may hold a password stays on the computer and says so. An older relay or an older orch on the computer cannot send single files yet; the viewer says which of the two needs the update (`AppModel+File.swift`) | `POST /v1/phone/send` with `load` and `load_file`, `GET /v1/phone/blobs/<id>` |
 | Web links (ORCH-5926): an address in a chat, a question, a ticket or its links opens as a page over the chat; Done returns to the same line, Safari is one tap away (`InAppLink.swift`) | – |
@@ -42,7 +42,7 @@ mobile/
 | A ticket's step and a computer that is not reachable (ORCH-6362): "Working · step 2 of 4: Read the export file" in the list, or "Computer not reachable"; in the ticket also since when. Not reachable = the workspace's last call was more than 5 minutes before the server's last answer, and the phone itself has a connection (`TicketStepWords`) | none: `last_seen` and the ticket's page |
 | Files and links of a ticket (ORCH-6362): the button beside the steps counts and opens everything shared in it, each thing once, newest first (`SharedFiles`) | none |
 | Settings: relay, workspaces (one line, the list behind it), Security (accepted workspaces only, fingerprint), sign out (deletes the token) | – |
-| Add workspace (paired phone: Settings, or an `orch://pair?…` link opened from outside → the same "Add this workspace?" confirmation; nothing is sent before Add, closing keeps the pairing; an invitation for another server (scheme, host, port) is shown, never sent) | `POST /v1/phone/invitations/redeem` |
+| A new workspace: the relay admin gives the person a right on it, it shows up by itself | `GET /v1/phone/workspaces` |
 
 | Stop a working helper (ORCH-5928): **Working ›** at the top of the ticket opens a sheet with what the helper does and **Stop**; then "Stopping…", "Stopped at 14:03" and **Continue** (it sends the text "Continue"). Computer off: "Will stop when the computer is back."; it stops only that run, never later work. Only who may start a ticket from the phone sees it; an older relay or workspace shows no pill | `GET /v1/feed`, `POST /v1/feed/messages` (`stop_ticket`) |
 

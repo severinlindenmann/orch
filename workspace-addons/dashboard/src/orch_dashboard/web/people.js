@@ -1,11 +1,11 @@
 'use strict';
 // The person block (look A, ORCH-1880): one row with the avatar (a green dot = signed in), the name, then Phone and Settings
-// as icons. Pick who is using this dashboard, or add a person (a name only, no password, no rights).
-// The chosen person is who tickets and history lines say did it. Data: state.people ({me, people}); null = nothing shown.
+// as icons. The owner's own name (a name only, no password), which they can change here (ORCH-6954: no other people).
+// It is who tickets and history lines say did it. Data: state.people ({me}); null = nothing shown.
 (() => {
   const root = document.getElementById('side-person');
   if (!root) return;
-  let ppl, sess = null, adding = false, busy = false, closeNext = false, typed = '';  // typed: the name in the Add person field
+  let ppl, sess = null, adding = false, busy = false, closeNext = false, typed = '';  // typed: what is in the name field
   const node = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -44,28 +44,26 @@
     root.replaceChildren();
     if (!ppl) { root.hidden = true; return; }
     root.hidden = false;
-    const me = ppl.me, list = ppl.people || [];
-    const items = list.map(n => node('button', {type: 'button', className: 'menu-item', 'data-person': n, 'data-testid': 'person-' + n, disabled: busy},
-      avatar(n), node('span', {className: 'truncate'}, n), n === me ? node('span', {className: 'grow'}) : null, n === me ? node('span', {className: 'ck', 'aria-label': 'You'}, '✓') : null));
-    const add = adding
+    const me = ppl.me;
+    const name = adding
       ? node('form', {className: 'person-add', 'data-person-form': ''},
-        node('input', {className: 'input', name: 'name', maxlength: '40', placeholder: 'Name', 'aria-label': 'Name of the new person', autocomplete: 'off', 'data-testid': 'person-name'}),
-        node('button', {type: 'submit', className: 'btn primary sm', 'data-testid': 'person-add-save', disabled: busy}, 'Add'))
-      : node('button', {type: 'button', className: 'menu-item', 'data-person-add': '', 'data-testid': 'person-add'}, 'Add person');
+        node('input', {className: 'input', name: 'name', maxlength: '40', placeholder: 'Your name', 'aria-label': 'Your name', autocomplete: 'off', 'data-testid': 'person-name'}),
+        node('button', {type: 'submit', className: 'btn primary sm', 'data-testid': 'person-add-save', disabled: busy}, 'Save'))
+      : node('button', {type: 'button', className: 'menu-item', 'data-person-add': '', 'data-testid': 'person-add'}, me ? 'Change your name' : 'Type your name');
     const label = SESSION_LABEL[sess];
     // ORCH-3780: no name picked yet: a person icon, never a lone "Y" (from "You")
     const face = me ? avatar(me) : node('span', {className: 'avatar sm', 'aria-hidden': 'true', 'data-testid': 'person-face-none'});
     if (!me) face.innerHTML = typeof window.icon === 'function' ? window.icon('user', 14) : '';
     if (label) face.append(node('span', {className: 'dot' + (sess === 'signed-in' ? ' ok' : ''), 'aria-hidden': 'true'}));
     const d = node('details', {className: 'menu person-menu', open: open || adding},
-      node('summary', {className: 'nav-item', 'aria-label': (me ? 'You: ' + me : 'Pick your name') + (label ? ', ' + label[0].toLowerCase() : '') + '. Switch person', title: [me, label ? (sess === 'signed-in' ? label[0] : label[0] + ': ' + label[1]) : null].filter(Boolean).join(' · ') || null, 'data-testid': 'person-switch'},
+      node('summary', {className: 'nav-item', 'aria-label': (me ? 'You: ' + me : 'Pick your name') + (label ? ', ' + label[0].toLowerCase() : '') + '. Your menu', title: [me, label ? (sess === 'signed-in' ? label[0] : label[0] + ': ' + label[1]) : null].filter(Boolean).join(' · ') || null, 'data-testid': 'person-switch'},
         face, (me ? node('span', {className: 'nav-label'}, me) : node('span', {className: 'nav-label pick', 'data-testid': 'person-pick'}, node('strong', {}, 'Pick your name'))), node('span', {className: 'grow'}), node('span', {className: 'chev', 'aria-hidden': 'true'})),
-      node('div', {className: 'menu-pop', role: 'menu'}, items.length ? node('p', {className: 'eyebrow'}, 'You are') : null, ...items, add,
+      node('div', {className: 'menu-pop', role: 'menu'}, name,
         window.orchLogin?.token() ? node('button', {type: 'button', className: 'menu-item', 'data-logout': '', 'data-testid': 'logout'}, 'Log out') : null));
     root.append(d);
     // the dot's words for a screen reader: "Signed in", "View only", or why a helper's page is view only
     if (label) root.append(node('span', {className: 'sr-only session-state', role: 'status', 'data-testid': 'session-state', 'data-state': sess}, sess === 'helper' ? label[1] : label[0]));
-    if (adding) { const field = add.children?.[0] || d.querySelector('input'); if (field) { field.value = typed; field.focus(); } }
+    if (adding) { const field = name.children?.[0] || d.querySelector('input'); if (field) { field.value = typed; field.focus(); } }
   }
 
   async function call(op, name) {
@@ -76,21 +74,19 @@
     const r = await window.orchAct(op, {name});
     busy = false;
     if (!r.ok) window.orch?.toast(r.text || 'That did not work. Try again.', 'error');
-    else { adding = false; typed = ''; closeNext = true; }  // picked: the menu closes
+    else { adding = false; typed = ''; closeNext = true; }  // saved: the menu closes
     paint();
   }
 
   root.addEventListener('click', event => {
-    const pick = event.target.closest('[data-person]');
-    if (pick) { call('person.set', pick.dataset.person); return; }
-    if (event.target.closest('[data-person-add]')) { adding = true; typed = ''; paint(); }
+    if (event.target.closest('[data-person-add]')) { adding = true; typed = ppl?.me || ''; paint(); }
     if (event.target.closest('[data-logout]')) window.orchLogin?.logout();
   });
   root.addEventListener('submit', event => {
     event.preventDefault();
     const name = new FormData(event.target).get('name');
     typed = String(name || '');
-    if (typed.trim()) call('person.add', typed);
+    if (typed.trim()) call('person.set', typed);
   });
   window.addEventListener('orch:person', () => paint());
   window.addEventListener('orch:state', event => {

@@ -823,8 +823,9 @@ def _answered_row(q: dict) -> dict:
         if isinstance(ran, dict):
             exit_ = ran.get("exit")
             row["decision"] = {
-                "ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True}
-            }
+                "ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True,
+                        **({"said": True} if ran.get("said") is True else {})}
+            }  # fmt: skip
     return row
 
 
@@ -916,6 +917,7 @@ def _shape_ticket(
     _mark_missing_proofs(root, t, evidence_tail)
     mobile.mark_chat_history(t)
     _mark_repeat(t)
+    _mark_permanent(t)
     _mark_wait_workspace(root, t)
     _mark_wait_unreceived(root, t)
     _mark_unmerged(t)
@@ -1002,6 +1004,19 @@ def _mark_wait_unreceived(root: Path, t: dict) -> None:
         if at:
             t["wait_unreceived"] = at
     except Exception:  # noqa: BLE001 - an older orch core or an unreadable file: only "Waits: <name>"
+        return
+
+
+def _mark_permanent(t: dict) -> None:
+    """ORCH-7035: `permanent` on a ticket that is never closed as finished work (kept open, or its
+    repeat runs a script or makes sub-tickets)."""
+    t.pop("permanent", None)  # never a stored one
+    try:
+        from orch import tickets as core
+
+        if core.permanent(t):
+            t["permanent"] = True
+    except Exception:  # noqa: BLE001 - an older orch core: the page offers Close it as before
         return
 
 
@@ -1737,13 +1752,15 @@ def load_sessions(root: Path) -> list[dict]:
                 "kind": kind,
                 "number": num,
                 "title": SESSION_TITLES[kind] + (f" {num}" if num > 1 else ""),
-                "closed": bool(t.get("closed_at")),
+                "closed": _terminal_closed(root, t),
             }
+            if t.get("one_command") and not row["closed"]:  # a card's or chat's own terminal (ORCH-7015)
+                row.update(title="Command", command=True)
             if kind == "empty":
                 row["model"] = _next_model(t)
             if kind == "terminal" and not t.get("closed_at") and _signin_shown(root, t["id"]):
                 row.update(title="Sign-in", signin=True)  # a sign-in card's window in front (ORCH-865)
-            if isinstance(t.get("bound_to"), str) and (b := _bound(root, t["id"])):
+            if isinstance(t.get("bound_to"), str) and not row["closed"] and (b := _bound(root, t["id"])):
                 row["bound"] = b
             if kind != "terminal" and (qs := _open_questions(root, t)):
                 row["questions"] = qs
@@ -1772,6 +1789,17 @@ def _bound(root: Path, tid: str) -> dict | None:
         return core_sessions.bound(root, tid)
     except Exception:  # noqa: BLE001 - an older core: no binding
         return None
+
+
+def _terminal_closed(root: Path, t: dict) -> bool:
+    """The plain terminal of this ticket is closed (core sessions.closed: one of a single command is open only while
+    it is there)."""
+    if t.get("one_command") and not t.get("closed_at"):
+        with contextlib.suppress(Exception):
+            from orch import sessions as core_sessions
+
+            return core_sessions.closed(root, t)
+    return bool(t.get("closed_at"))
 
 
 def _signin_shown(root: Path, tid: str) -> bool:
@@ -1849,6 +1877,7 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
                 "title": s["title"],
                 "open": not s["closed"] if s["kind"] == "terminal" else on,
                 **({"signin": True} if s.get("signin") else {}),
+                **({"command": True} if s.get("command") else {}),
                 **({"bound": s["bound"]} if s.get("bound") else {}),
                 **({"model": s["model"]} if s.get("model") else {}),
                 **({"questions": s["questions"]} if on and s.get("questions") else {}),
@@ -2537,24 +2566,12 @@ def _ws_tags(root: Path) -> list[str]:
 
 
 def person_list(root: Path) -> dict:
-    """The workspace's person list for Settings, People (core orch.people); an older core has none: off."""
+    """The workspace's owner and phones for Settings, People (core orch.people); an older core has none: off."""
     try:
         from orch import people as orch_people
     except ImportError:
-        return {"state": "off", "revision": None, "people": []}
+        return {"state": "off", "revision": None, "people": [], "phones": []}
     return orch_people.view(root)
-
-
-def people_waiting(root: Path) -> list[dict]:
-    """Home (ORCH-6737): the paired phones and browsers that wrote and were not accepted because the owner has
-    not said whose they are: [{id, name, kind}]."""
-    view = person_list(root)
-    wrote = {r.get("device") for r in view.get("refused") or []}
-    return [
-        {"id": p["id"], "name": p["name"], "kind": p["kind"]}
-        for p in view.get("phones") or []
-        if p["paired"] and not p["person"] and not p["cut"] and p["id"] in wrote
-    ]
 
 
 def person_names(root: Path) -> dict:
@@ -3833,7 +3850,6 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # Home: the computer's record of the add-ons that are on is damaged (ORCH-5696); live page only
         "addon_record": addon_record(root) if with_settings else None,
         # Home: who wrote and waits for the owner to match them to a person (ORCH-6737); live page only
-        "people_waiting": people_waiting(root) if with_settings else None,
     }
     if with_settings:
         state["late"] = parts.late()  # ORCH-6428: the parts that still load; the page shows their last value

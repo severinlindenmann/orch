@@ -1391,17 +1391,25 @@ def _checks_chips(ticket: dict) -> list[dict]:
     return out + ([{"text": f"{bad} check{'s' if bad != 1 else ''} failed", "tone": "bad"}] if bad else [])
 
 
+PERMANENT_BLOCKED = (
+    "This ticket stays open for good, so it is not closed as finished work. "
+    "Press Later, or move it back to To do on its page."
+)
+
+
 def accept_blocked(ticket: dict) -> str:
     """Why Close it is off on this Test results, with what to press (ORCH-548); "" when nothing stops it.
-    Only an open question stops it: since ORCH-2593 (owner picked draft C, 30 Nov) an open step no longer
-    does; the card says what is left and Close it says "Closes with 1 step not done"."""
+    An open question stops it; a permanent ticket has it off for good (ORCH-7035). Since ORCH-2593 (owner
+    picked draft C, 30 Nov) an open step no longer does: the card says what is left and Close it says
+    "Closes with 1 step not done"."""
     asks = sum(
         1
         for q in ticket.get("questions") or []
         if isinstance(q, dict) and q.get("answer") is None and tickets.taken_back_text(q) is None
     )
     if not asks:
-        return ""
+        # ORCH-7035: Close it would end a role meant to run for good
+        return PERMANENT_BLOCKED if tickets.permanent(ticket) else ""
     return (
         "A question on this ticket still waits for your answer. Answer it first, then press Close it."
         if asks == 1
@@ -1796,6 +1804,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     if blocked:  # the page turns Close it off and shows this line instead of what it does
         card["blocked"] = blocked
         card["need"] = blocked.split(". ")[0]  # "A question on this ticket still waits for your answer"
+        if blocked == PERMANENT_BLOCKED:
+            card["suggest"] = "no"  # never suggest the button that is off
+            card["need"] = "Not finished work"  # the strip below says the rest, never twice
     if open_parts:  # R6 A (owner, 25 Nov): "You asked for / You got" for each part still open, on top
         card["open_parts"] = open_parts[:5]
     parts = check_parts(ticket)
@@ -1950,7 +1961,7 @@ def decide(
         if verdict == "ok":
             raise Refused(runcard.OK_REFUSAL)
         if runcard.running(root, tid, key):
-            raise Refused("It is running now. Wait for it to finish.")
+            raise Refused("It is running now. Wait for it to finish, or stop it first.")
     d = _decision(q, card, verdict, picked, note)
     if digest is not None and tickets.question_digest(q) != digest:  # before a merge, not only at the write
         raise Refused(f"{key} changed after it was shown. Look at the question again, then answer.")
@@ -2522,15 +2533,21 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
     out: dict = {"phone_run": runcard.phone_ok(q)}
     if (card.get("run") or {}).get("class") in ("login", "copy"):  # copy: Run in terminal (ORCH-3600)
         out["run_terminal"] = runcard.terminal_ok(root, q)
-        now = runcard.login_now(t, q["id"])
+        out["run_here"] = runcard.run_here(root, q)  # ORCH-7015: Run in terminal has a terminal of its own
+        now, cut = runcard.live_now(root, t, q["id"])
         if now:
             out["run_login"] = now
+        elif cut == "interrupted":  # ORCH-7015: its terminal is gone and nobody knows how it ended
+            last = {**last, "ok": False, "exit": None, "output": "", "reason": cut}
+        elif cut == "left" or last and last.get("reason") == "left":
+            out["run_left"] = {"at": last.get("at")}  # the terminal closed before Enter: nothing ran
     if last and last.get("ok") is False:
         out["run_last"] = {
             "at": last.get("at"),
             "exit": last.get("exit") if isinstance(last.get("exit"), int) else None,
             "output": str(last.get("output") or "")[-4000:],
             "error": runcard.error_words(last.get("reason"), last.get("exit"), card.get("run")),
+            **({"why": last["reason"]} if last.get("reason") in ("stopped", "interrupted", "said") else {}),
         }
     return out
 

@@ -329,7 +329,7 @@ fn reach_raw(c: &Connection, pid: &str) -> rusqlite::Result<Option<Vec<String>>>
 }
 
 /// ORCH-4504 (owner 18 Dec: no old path): a phone paired before phones belonged to a person is removed once at
-/// relay start; it is paired again with a new phone code for its person. Its workspaces get the hint.
+/// relay start; its person signs in on it. Its workspaces get the hint.
 pub fn drop_phones_without_person(
     c: &Connection,
     key: &crate::crypto::Key,
@@ -346,9 +346,7 @@ pub fn drop_phones_without_person(
             c,
             "phone_removed",
             &name,
-            &format!(
-                "{name} removed: it belonged to no person. Make a new phone code for its person."
-            ),
+            &format!("{name} removed: it belonged to no person. Its person signs in on it again."),
         );
     }
     touched.sort();

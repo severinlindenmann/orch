@@ -47,7 +47,7 @@ function livePinDone(q, me = '') {
   const ran = q.decision && typeof q.decision === 'object' && q.decision.ran && typeof q.decision.ran === 'object' ? q.decision.ran : null;
   const run = !!(q.card && q.card.kind === 'run');
   let said;
-  if (ran) said = (ran.once ? 'ran it once' : 'ran it') + (Number.isInteger(ran.exit) ? ' · exit ' + ran.exit : '');
+  if (ran) said = ran.said === true ? 'said it ran' : (ran.once ? 'ran it once' : 'ran it') + (Number.isInteger(ran.exit) ? ' · exit ' + ran.exit : '');
   else if (run) said = 'answered: ' + livePinCut(q.answer, 40);
   else said = 'answered: ' + livePinCut(q.answer, 60);
   const lead = !person ? 'Answered for you: ' + livePinCut(q.answer, 60) : (name || 'You') + ' ' + said;

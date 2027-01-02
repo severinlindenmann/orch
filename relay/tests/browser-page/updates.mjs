@@ -8,7 +8,7 @@ const require = createRequire(process.env.PW_DIR + '/');
 const { chromium } = require('playwright');
 import headless from '../../../e2e/headless.cjs'; // the keychain options (ORCH-615)
 import crypto from 'crypto';
-import { makePerson, webSignIn, browserOf } from './signin.mjs';
+import { makePerson, phoneSignIn, webSignIn, browserOf } from './signin.mjs';
 
 const PUB = process.env.PUB, ADM = process.env.ADM, TOK = process.env.ADMIN_TOKEN, OUT = process.env.OUT;
 // every check runs, so one run names all that is wrong; a step that cannot go on is one failure
@@ -51,12 +51,7 @@ async function workspace(name, on = true) {
   if (on) await webApp(ws, true);
   return ws;
 }
-async function pairPhone(person, name) {
-  const d = await admin('POST', '/admin/api/phones', { name, kind: 'phone', person: person.id });
-  const r = await fetch(PUB + '/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: /code=([^&]+)/.exec(d.link)[1], name }) });
-  const j = await r.json();
-  return { id: j.phone_id, token: j.token };
-}
+const pairPhone = phoneSignIn;
 async function devNote(dev, ws, summary) {
   const m = { schema: 'orch.msg/2', id: rid('m_'), from: dev.id, to: ws.id, chat: 'c_' + sha(ws.id + '/general').slice(0, 16), created_at: nowZ(), kind: 'message', subtype: 'note', summary };
   const r = await fetch(PUB + '/v1/phone/messages', { method: 'POST', headers: { 'X-Orch-Phone': dev.id, Authorization: 'Bearer ' + dev.token, 'Content-Type': 'application/json' }, body: JSON.stringify(m) });

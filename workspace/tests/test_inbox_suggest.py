@@ -204,10 +204,10 @@ def test_other_senders_get_no_guess(proj, two, monkeypatch):
     assert inbox_suggest.reachable(proj, item) is None
     from orch import people
 
-    doc = {"people": [{"id": "pr_b", "name": "Bo"}], "devices": [{"id": PHONE, "person": "pr_b"}]}
-    monkeypatch.setattr(people, "load", lambda root: doc)
+    bo = {"id": "rp_bo00000000000", "name": "Bo", "right": "member"}
+    monkeypatch.setattr(people, "_relay_phones", lambda root: [{"id": PHONE, "person": bo}])
     assert inbox_suggest.reachable(proj, _row(proj, "m_sugg000000000032") | {"source": "phone"}) is None
-    doc["people"][0]["owner"] = True
+    bo["right"] = "owner"
     assert inbox_suggest._owner_phone(proj, PHONE)
 
 

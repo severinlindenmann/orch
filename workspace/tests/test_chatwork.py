@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import addons, chat, chatlist, chatmeter, chatpick, people, runs, runs_switch, spaces, tickets
+from orch import chat, chatlist, chatmeter, chatpick, runs, runs_switch, spaces, tickets
 from orch.errors import Refused
 
 ME = "human:marco"
@@ -71,11 +71,9 @@ def test_someone_elses_ticket_says_whose(proj):
     assert rows["My price list"]["owner"] == ""  # mine: no ask
 
 
-def test_a_person_without_a_phone_is_not_promised_a_tell():
-    anna = {"kind": "person", "label": "Anna", "can_tell": False}
-    assert chatpick.does({**anna, "relay": True}) == "Anna has no phone to tell"
-    assert chatpick.does({**anna, "relay": False}) == "Anna is not told"  # ORCH-4849: no word about phones
-    assert chatpick.does({"kind": "person", "label": "Anna", "can_tell": True}) == "Anna gets told"
+def test_people_are_no_mention_a_workspace_has_its_owner():
+    """ORCH-6954: nobody else is in a workspace to mention."""
+    assert "person" not in chatpick.KINDS
     assert chatpick.does({"kind": "helper", "label": "Empty helper 2"}) == "Empty helper 2 is asked too"
 
 
@@ -132,23 +130,6 @@ def test_a_mentioned_helper_gets_the_words(proj, run, monkeypatch):
     assert got.endswith("Can you both check this?") and "mentioned you in Chat" in got
     msg = next(m for m in chat.status(proj)["messages"] if m["id"] == r["id"])
     assert msg["mentions"][0]["result"] == "asked"
-
-
-@pytest.mark.parametrize(
-    ("on", "does", "result"),
-    [
-        ({"relay": {}}, "Anna has no phone to tell", "no_phone"),
-        ({}, "Anna is not told", "no_relay"),  # ORCH-4849: no relay, no word of phones
-    ],
-)
-def test_a_person_without_phone_is_not_told(proj, run, monkeypatch, on, does, result):
-    monkeypatch.setattr(addons, "active", lambda root: on)
-    monkeypatch.setattr(people, "load", lambda root: {"people": [{"id": "pr_anna000001", "name": "Anna"}]})
-    groups = chatpick.candidates(proj, "anna", by=ME)["groups"]
-    assert [i["does"] for g in groups for i in g["items"] if g["kind"] == "person"] == [does]
-    r = _say(run, "Tell @Anna", "--new", "--mention", "person:pr_anna000001")
-    msg = next(m for m in chat.status(proj)["messages"] if m["id"] == r["id"])
-    assert msg["mentions"][0]["result"] == result
 
 
 # ---------------------------------------------------------------- a chat works on a ticket

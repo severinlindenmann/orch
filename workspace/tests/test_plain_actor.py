@@ -116,7 +116,7 @@ def test_unattended_done_leaves_human_review_pending(proj, run, new_ticket, monk
     [
         (("ticket", "edit", "{tid}", "--human-review", "no"), "Only a person"),
         (("config", "set", "workflow.reviewer_answers", "on"), "Only the owner"),
-        (("people", "on"), "Only the owner"),
+        (("people", "cut", "ph_x0000001"), "Only the owner"),
         (("github", "release-exception", "unit", "--ticket", "off"), "Only a person"),
         (("run", "take-back", "{tid}", "p_nothere01"), "Only a person"),
         (("chat", "say", "Hello"), "Only a person"),

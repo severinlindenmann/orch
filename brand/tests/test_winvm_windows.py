@@ -457,13 +457,14 @@ def test_the_short_set_names_tests_that_exist():
     assert len(names) == 7 and all((ROOT / "workspace" / "tests" / n).is_file() for n in names)
 
 
-def test_the_short_set_gives_a_starved_clone_room():
+def test_a_slow_clone_is_given_room_in_both_sets():
     # ORCH-6728: two workers on a 2 CPU, 4 GB clone of a busy host ran into the 300 s hang guard, which on Windows
-    # kills the worker ("node down"), and develop went red with no product change.
+    # kills the worker ("node down"), and develop went red with no product change. ORCH-7034: the full set too
+    # (a12a5478, setups of 283 s and 325 s on the full-size clone).
     ps = (ROOT / "e2e" / "winvm" / "tests.ps1").read_text(encoding="utf-8")
     short = ps.split('if ($Set -eq "short") {', 1)[1].split("\n}", 1)[0]
-    assert "$Workers = 1" in short and "$Limit = 900" in short
-    assert "--timeout $Limit" in ps and "--budget $Limit" in ps and "$Limit = 300" in ps
+    assert "$Workers = 1" in short and "$Limit" not in short  # one limit, set before, for both sets
+    assert "--timeout $Limit" in ps and "--budget $Limit" in ps and re.findall(r"\$Limit = (\d+)", ps) == ["900"]
     run_sh = (ROOT / "e2e" / "winvm" / "run.sh").read_text(encoding="utf-8")
     assert 'SET=short; max="${WINVM_TEST_MAX:-3600}"' in run_sh
 

@@ -27,7 +27,7 @@ final class NoticeAnswerTests: XCTestCase {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
         m.heldDelay = hold
         m.noticeSaid = { [weak self] _, _, n in self?.said.append(n) }
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         XCTAssertTrue(m.trust.accept(ws, key: MockRelay.pilatusKey.publicKey, name: "Pilatus"))
         let mock = try XCTUnwrap(m.mock)
         await mock.seedV2([MockV2.dayPush]); await mock.setFeedOn(true)

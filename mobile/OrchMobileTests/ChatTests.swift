@@ -17,7 +17,7 @@ final class ChatTests: XCTestCase {
         defer { cleanup() }
         Keychain.delete(); UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "mockFail")
         let model = AppModel(useMock: true)
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         let closed = Question(message: QuestionMessage(schema: "orch.msg/1", id: "m_closed00000001", from: "ws_a", to: "phones", type: "question",
                                                        createdAt: "2026-11-05T10:00:00Z", ticket: "t_weeks",
                                                        body: QuestionBody(questionId: "q_closed", title: nil, text: "Which week?",
@@ -159,7 +159,7 @@ final class ChatTests: XCTestCase {
         Keychain.delete(); UserDefaults.standard.removeObject(forKey: "chatOutbox")
         UserDefaults.standard.set(true, forKey: "mockFail")
         let model = AppModel(useMock: true)
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         return model
     }
     private func cleanup() { UserDefaults.standard.removeObject(forKey: "mockFail"); UserDefaults.standard.removeObject(forKey: "chatRead"); Keychain.delete() }

@@ -89,7 +89,10 @@ otherwise one line waits for the helper's next run. The ticket can move on. A he
 A step only a person can do (a sign-in, a command with your rights) is asked as a run card:
 `orch ask <id> "<text>" --run "<command>" --then "<what happens next>"`. The card shows the command; when it ran, the
 card answers itself and keeps the output on the ticket. An `orch` command on a run card (one that orch refuses to a
-helper) never runs by a click alone: **Run in terminal** types it into the terminal on the card and you press Enter.
+helper) never runs by a click alone: **Run in terminal** opens a terminal with it on the card and you press Enter.
+Every card has a terminal of its own, shared with no other card; it closes when the command ends. The card says how it
+went and stays until you press **Next card**. When orch cannot see the result you say it: **I ran it** or
+**It did not work**.
 One-time sign-in links are left out of the kept output.
 
 `orch needs` is one list of everything that waits for a person: open questions first, then failed runs and add-on
@@ -98,10 +101,11 @@ rows (for example "automation is not running"). The same list is on the dashboar
 To park a ticket: `orch ticket wait <id> --until 2026-12-01T08:00:00+01:00` (until a time), `--on ticket:<key>`
 (until another ticket is finished) or `--on external:"<what>"` (until you bring it back). A parked ticket, and every
 ticket in Backlog, asks nothing: no row in `orch needs`, on Home or Review, and it is not in the Needs you number.
-Its questions are kept and show again when the time has come, the other ticket is finished, you bring it back
-(`orch ticket wait <id> --clear`) or it moves to To do. `orch needs --parked` lists what is parked, with the reason;
-on the dashboard a question has "Not now" and Home lists the parked tickets with "Bring back". One ticket gives at
-most one row: its own question, else its first row of work that stopped, else a wait that is past its time.
+A wait until a time does not park a ticket with an open question: the question stays on Review (in Can wait), Home and
+the phone, unless the wait is the one **Later** on its card made. Parked questions are kept and show again when the time has come, the other ticket is finished, you bring it back
+(`orch ticket wait <id> --clear`) or it moves to To do. `orch needs --parked` lists what is parked, with the reason,
+and Home lists it with "Bring back". One ticket gives at most one row: its own question, else its first row of work
+that stopped, else a wait that is past its time.
 
 When the agent asks: only when a step cannot be undone, costs money, touches production, deletes real data or is
 visible to people outside this workspace and its connected workspaces; everything else it just does. To change that

@@ -101,17 +101,15 @@ def _write(root: Path, doc: dict) -> None:
 
 
 def choose(root: Path, name, add: bool = False) -> dict:
-    """Make `name` the person using this dashboard. `add`: a new name is allowed (Add person); otherwise the
-    name must already be in the list."""
+    """Make `name` the name of the person using this dashboard. `add`: a new name is allowed; otherwise it
+    must already be in the list."""
     name = clean_name(name)
     cur = load(root)
     if name not in cur["people"]:
         if not add:
             raise BadName("That person is not in the list.")
-        if len(cur["people"]) >= MAX_PEOPLE:
-            raise BadName("That is enough people for one workspace.")
         cur["people"].append(name)
-    _write(root, {"people": cur["people"]})
+    _write(root, {"people": cur["people"][-MAX_PEOPLE:]})  # earlier names stay known: nobody else gets one
     _choose(root, name)
     return load(root)
 

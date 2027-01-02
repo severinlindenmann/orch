@@ -47,6 +47,29 @@ export function nextCode(p) {
   return p.recovery.shift();
 }
 
+/// A phone signs in as the app does (ORCH-6954): the relay's own pages, back with a one-time code, the token.
+/// Each from an address of its own: the relay takes 10 sign-in starts an hour from one.
+let phones = 0;
+export async function phoneSignIn(p, name, publicKey) {
+  const b64u = (b) => Buffer.from(b).toString('base64url'), from = { 'X-Forwarded-For': '198.51.100.' + (++phones) };
+  const verifier = b64u(crypto.randomBytes(32)), state = b64u(crypto.randomBytes(16));
+  const post = (path, type, body, h = {}) => fetch(PUB + path, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': type, ...from, ...h }, body });
+  const json = (path, body) => post(path, 'application/json', JSON.stringify(body));
+  const form = (path, f, h) => post(path, 'application/x-www-form-urlencoded', new URLSearchParams(f).toString(), { Origin: PUB, ...h });
+  const st = await json('/v1/phone/signin', { code_challenge: b64u(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state, name });
+  if (st.status !== 201) throw new Error('phone sign-in ' + st.status + ' ' + (await st.text()));
+  const page = new URL((await st.json()).url).pathname;
+  const pw = await form(page + '/password', { name: p.name, password: PASSWORD });
+  const cookie = pw.headers.getSetCookie().find((c) => c.startsWith('orch_signin_f')).split(';')[0];
+  const done = await form(page + '/code', { code: nextCode(p) }, { Cookie: cookie });
+  const back = new URL(done.headers.get('location') || 'orch://none');
+  if (back.searchParams.get('state') !== state) throw new Error('phone code page ' + done.status);
+  const r = await json('/v1/phone/signin/token', { code: back.searchParams.get('code'), code_verifier: verifier, ...(publicKey ? { public_key: publicKey } : {}) });
+  if (r.status !== 201) throw new Error('phone token ' + r.status + ' ' + (await r.text()));
+  const j = await r.json();
+  return { id: j.phone_id, token: j.token };
+}
+
 /// The browser signs in at /app with the person's account (name, password, code) and lands in the app (land: false
 /// returns once the relay sent it back to /app, before the list is there).
 export async function webSignIn(page, p, { shared = false, land = true } = {}) {

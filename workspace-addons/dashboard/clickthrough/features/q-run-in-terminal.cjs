@@ -33,21 +33,21 @@ module.exports = {
       await card.waitFor();
       const before = await card.innerText();
       must(!(await card.getByRole('button', { name: /Run it now/ }).count()), 'a command orch did not check has Run it now');
-      must(/Terminal on this page/.test(before), 'the card has no terminal box');
+      must(/Own terminal/.test(before), 'the card has no terminal box');
       must(/Changes[\s\S]*Sends the days once/.test(before) && /Undo[\s\S]*Nothing to undo/.test(before), 'the card does not show Changes and Undo');
       must(/orch did not check this command/.test(before), 'the card does not say orch did not check it');
       await act('card.term', () => card.getByRole('button', { name: 'Run in terminal' }).click());
       await page.locator('.run-card[data-state="live"], .run-card .run-error').first().waitFor({ timeout: 30000 });
       const said = await page.locator('.run-card .run-error').first().textContent({ timeout: 500 }).catch(() => '');
       must(!said, 'Run in terminal did not open the terminal: ' + said);
-      must(/Typed into the terminal on this page/.test(await page.locator('.run-card[data-state="live"]').first().innerText()), 'the card does not say where the command is');
+      must(/Press Enter in the terminal to run it/.test(await page.locator('.run-card[data-state="live"]').first().innerText()), 'the card does not say where the command is');
       const on = JSON.parse(orchAsPerson('config', 'get', 'focus.terminal_typing', '--json'));
       const v = typeof on === 'object' && on !== null ? on['focus.terminal_typing'] : on;
       must(v === true || v === 'on', 'typing into the plain terminal is not on after the click');
       // the card's window waits with the command shown, not run
       const rows = JSON.parse(orchAsPerson('session', 'list', '--json')).sessions || [];
-      const term = rows.find(x => x && x.kind === 'terminal' && x.open && x.tmux);
-      must(term, 'the plain terminal is not open');
+      const term = rows.find(x => x && x.kind === 'terminal' && x.command && x.open && x.tmux);
+      must(term, 'the card has no terminal of its own');
       const target = '=' + term.tmux.session + ':card-run';
       let screen = '';
       for (let i = 0; i < 30 && !screen.includes('$ ' + CMD); i++) {
@@ -62,9 +62,9 @@ module.exports = {
       const files = JSON.parse(orchAsPerson('ticket', 'artifacts', tid, '--json'));
       const list = Array.isArray(files) ? files : (files.files || files.artifacts || []);
       must(list.some(f => /card-run-q\d+\.txt/.test(f.name || '')), 'what it printed is not kept on the ticket');
+      must(!(JSON.parse(orchAsPerson('session', 'list', '--json')).sessions || []).some(x => x && x.command && x.open), 'the card\'s terminal stayed open after its command ended');
     } finally {
       // leave the workspace as it was: the terminal closed, typing off
-      try { orchAsPerson('session', 'end', 'terminal'); } catch (e) { /* not open */ }
       try { orchAsPerson('config', 'set', 'focus.terminal_typing', 'off'); } catch (e) { /* never turned on */ }
     }
   },

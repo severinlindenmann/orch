@@ -12,7 +12,6 @@ from test_ticket_view import APP_TOKEN, PHONE, PUB, _shared
 from orch import (
     chat,
     chatlist,
-    chatpick,
     keystore,
     net,
     onesend,
@@ -184,16 +183,6 @@ def test_a_plain_question_goes_to_the_phone_as_before(proj, run, new_ticket, con
     msg = next(m for m in conn.sent if m["type"] == "question")
     assert msg["to"] == "phones" and msg["body"]["options"] == ["a", "b"]
     assert "options" not in net.read_json(relay._asked_path(proj), {})[msg["id"]]
-
-
-def test_a_mention_is_hidden_before_it_is_cut(proj, run, conn, monkeypatch):
-    """A key across the 2000 character cut never leaves as its first half."""
-    monkeypatch.setattr(chatpick, "_phones_of", lambda doc, pid: [PHONE])
-    head = "Ann mentioned you in Chat: "
-    text = "a " * ((1990 - len(head)) // 2) + TOKEN
-    assert chatpick._tell(proj, "p1", "Ann", text, "m_1")
-    sent = conn.sent[-1]["body"]["text"]
-    assert len(sent) <= 2000 and TOKEN[:8] not in sent
 
 
 def test_a_ticket_title_is_checked_before_it_is_cut(proj, run):

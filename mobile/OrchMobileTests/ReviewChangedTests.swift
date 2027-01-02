@@ -9,7 +9,7 @@ final class ReviewChangedTests: XCTestCase {
         d.set(true, forKey: "mockReviewStack"); d.set("changed", forKey: "mockReviewResult")
         defer { d.removeObject(forKey: "mockReviewStack"); d.removeObject(forKey: "mockReviewResult") }
         let model = AppModel(useMock: true, voiceMode: .scripted)
-        model.openSampleInvite(); await model.connect(phoneName: "T"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "T"); await model.finishSetup(allowNotifications: false)
         let q = MockReviewStack.questions[0]
         let item = try XCTUnwrap(ReviewStackRules.item(for: q))
         let v = try XCTUnwrap(ReviewStackRules.verdict(item, .ok))

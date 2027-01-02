@@ -361,10 +361,10 @@ def test_every_act_answer_has_its_status_in_the_log(live):
     st, ck, body = post(port, "/session", {"token": tok})
     cookie = ck.split(";")[0]
     SECRETS[cookie] = json.loads(body)["secret"]
-    ok = post(port, "/api/act", {"op": "person.add", "args": {"name": "Mia"}}, {"Cookie": cookie})
+    ok = post(port, "/api/act", {"op": "person.set", "args": {"name": "Mia"}}, {"Cookie": cookie})
     assert ok[0] == 200, ok  # a person-only click while signed in
     assert post(port, "/session", {"token": tok})[0] != 200  # the same link a second time ends the session
-    refused = post(port, "/api/act", {"op": "person.add", "args": {"name": "Mia"}}, {"Cookie": cookie})
+    refused = post(port, "/api/act", {"op": "person.set", "args": {"name": "Mia"}}, {"Cookie": cookie})
     assert refused[0] == 403
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     c.request("POST", "/api/act", "x", {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}"})

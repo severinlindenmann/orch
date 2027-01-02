@@ -92,58 +92,13 @@ final class M1ShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["voice-replies-menu"].exists)
     }
 
-    /// Add workspace sheet: a bad link is explained inline and the typed text stays.
-    func testAddWorkspaceRejectsABadLink() {
-        let app = paired()
-        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
-        app.buttons["settings-button"].tap()
-        XCTAssertTrue(app.buttons["add-workspace"].waitToTap(timeout: 5))
-        app.buttons["add-workspace"].tap()
-        XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 5))
-        app.buttons["invite-paste"].tap()
-        let field = app.textFields["invite-field"]
-        XCTAssertTrue(field.waitToTap(timeout: 5))
-        field.tap(); field.typeText("https://example.com/nope")
-        app.buttons["invite-continue"].tap()
-        XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.textFields["invite-field"].value as? String, "https://example.com/nope")
-    }
-
-    /// Add workspace from Settings: a used invitation is explained, the next good one clears that message and "Open" lands on the new workspace.
-    func testAddWorkspaceFromSettingsThenOpenIt() {
-        let app = paired()
-        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
-        app.buttons["settings-button"].tap()
-        XCTAssertTrue(app.buttons["add-workspace"].waitToTap(timeout: 10))
-        app.buttons["add-workspace"].tap()
-        func enter(_ link: String) {
-            XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 5))
-            app.buttons["invite-paste"].tap()
-            let field = app.textFields["invite-field"]
-            XCTAssertTrue(field.waitToTap(timeout: 5))
-            field.tap(); field.typeText(link)
-            app.buttons["invite-continue"].tap()
-        }
-        enter("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_expiredAAAAAAAAAAAAAA")
-        XCTAssertTrue(app.buttons["invite-add"].waitToTap(timeout: 5)); app.buttons["invite-add"].tap()
-        XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 10), "the used invitation is explained")
-        app.buttons["invite-new"].tap()
-        enter("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V")
-        XCTAssertTrue(app.buttons["invite-add"].waitToTap(timeout: 5)); app.buttons["invite-add"].tap()
-        let open = app.buttons["Open Home"]
-        XCTAssertTrue(open.waitForExistence(timeout: 10), "added")
-        XCTAssertFalse(app.staticTexts["invite-error"].exists, "the old error is gone")
-        open.tap()
-        XCTAssertTrue(app.buttons["general-ws_home000001"].waitForExistence(timeout: 10), "the new workspace opens")
-    }
-
     /// Screenshots for the PR (default and XXL text) when the shots folder exists.
     func testShots() throws {
         let home = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"] ?? NSHomeDirectory()
         let out = URL(fileURLWithPath: home).appendingPathComponent("orch-dev/state/mobile-v3-messenger/build/shots/m1")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: out.path), "no shots folder")
         for (suffix, size) in [("", nil), ("-xxl", "UICTContentSizeCategoryXXL")] as [(String, String?)] {
-            var extra: [String] = size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []
+            let extra: [String] = size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []
             func snap(_ app: XCUIApplication, _ name: String) throws {
                 sleep(2); try app.screenshot().pngRepresentation.write(to: out.appendingPathComponent("app-\(name)\(suffix).png"))
             }
@@ -157,10 +112,6 @@ final class M1ShellUITests: XCTestCase {
             app.terminate()
             app = paired(extra)
             app.buttons["new-chat"].tap(); XCTAssertTrue(app.buttons["nt-type"].waitForExistence(timeout: 5)); try snap(app, "7-new-topic-home"); app.buttons["nt-type"].tap(); XCTAssertTrue(app.buttons["workspace-picker"].waitForExistence(timeout: 5)); try snap(app, "7-new-topic")
-            app.terminate(); extra = extra + []
-            app = paired(extra)
-            app.buttons["settings-button"].tap(); app.buttons["add-workspace"].tap()
-            XCTAssertTrue(app.buttons["invite-paste"].waitForExistence(timeout: 5)); try snap(app, "8-add-workspace")
             app.terminate()
         }
     }

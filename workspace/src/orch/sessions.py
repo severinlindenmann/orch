@@ -119,9 +119,9 @@ def _is_open(root: Path, kind: str, tid: str) -> bool:
     return (not _closed(root, tid)) if kind == "terminal" else runs.snapshot(root, tid).held
 
 
-def free_number(root: Path, kind: str) -> int:
-    """The lowest number of this kind whose session is not open and not being opened (another New, ORCH-3976).
-    Refused when all are taken."""
+def free_number(root: Path, kind: str, first: int = 1) -> int:
+    """The lowest number of this kind (from `first`) whose session is not open and not being opened (another
+    New, ORCH-3976). Refused when all are taken."""
     taken: set[int] = set()
     at = time.time()
     for t in tickets.sessions_of(root, kind):
@@ -129,7 +129,7 @@ def free_number(root: Path, kind: str) -> int:
         opening = runs._ts(t.get("opening_at"))
         if _is_open(root, kind, t["id"]) or (opening is not None and at - opening < OPENING_SECONDS):
             taken.add(n)
-    for n in range(1, tickets.SESSION_MAX + 1):
+    for n in range(first, tickets.SESSION_MAX + 1):
         if n not in taken:
             return n
     raise Refused(
@@ -140,9 +140,20 @@ def free_number(root: Path, kind: str) -> int:
 
 def _closed(root: Path, tid: str) -> bool:
     try:
-        return bool(tickets.load(root, tid).get("closed_at"))
+        t = tickets.load(root, tid)
     except Exception:  # noqa: BLE001 - a broken ticket shows as closed
         return True
+    return closed(root, t)
+
+
+def closed(root: Path, t: dict) -> bool:
+    """This plain terminal's ticket says it is closed. One that runs a single command (ORCH-7015) is open only
+    while that command's terminal is there, so one that died with this computer frees its number by itself."""
+    if t.get("closed_at"):
+        return True
+    at = runs._ts(t.get("opening_at"))
+    opening = at is not None and time.time() - at < OPENING_SECONDS
+    return bool(t.get("one_command")) and not opening and not shell_on(root, t["id"])
 
 
 def _login_shell() -> str:
@@ -204,6 +215,78 @@ def start_shell(root: Path, tid: str) -> bool:
 SIGNIN_WINDOW = "sign-in"  # the window name runcard gives a sign-in card's window
 CARDRUN_WINDOW = "card-run"  # the window of a card's command run in the terminal (ORCH-3600)
 SIGNIN_TITLE = "Sign-in"
+COMMAND_TITLE = "Command"
+
+
+# ORCH-7015 (owner, 1 Jan 2027): a command a person runs from a card or a chat gets a terminal of its own,
+# never a window of the plain terminal: with a shared one every page jumped to the newest window, and Enter
+# under one card ran another card's command. It is a numbered plain terminal (never number 1, the person's
+# own) whose only program is that command's window, so it ends with it.
+
+
+def reserve_command(root: Path, by: str, ticket: str, use: str) -> str:
+    """Hold a terminal for one command of this ticket: its id. use names this command: a number is used again,
+    and what belongs to the command before (its runner, a Stop) must never touch the next one."""
+    with tickets.locked(root, "pick-terminal"):
+        try:
+            n = free_number(root, "terminal", first=2)
+        except Refused:
+            raise Refused("Too many commands wait in a terminal. Finish or cancel one first.") from None
+        tid = tickets.ensure_session(root, "terminal", by, n)
+        stop_shell(root, tid)  # one that was closed but never ended
+
+        def op(t):
+            _reopen(t)
+            t.update(one_command=True, opening_at=tickets.now(), bound_to=ticket, command_use=use)
+
+        tickets.apply_op(root, tid, op, by=by)
+    return tid
+
+
+def start_command(root: Path, tid: str, window: str, cwd: str, env: list[str], argv: list[str]) -> str | None:
+    """Open the held terminal with argv as its only program (no shell). Its window's id ("" when the terminal
+    does not say it), None when it did not start."""
+    r = runs_live.tmux(
+        root, "new-session", "-d", "-P", "-F", "#{window_id}", "-x", "200", "-y", "50", "-s", tid,
+        "-n", window, "-c", cwd, *env, "--", *argv, server=termserver.ready(root),
+    )  # fmt: skip
+    if r.returncode != 0:
+        return None
+    tickets.apply_op(root, tid, lambda t: t.pop("opening_at", None), by="orch")
+    return str(getattr(r, "stdout", "") or "").strip()
+
+
+def end_command(root: Path, tid: str | None, use: str, *, kill: bool = False) -> bool:
+    """The command of this terminal is over: its number is free. kill: also end the terminal when it still
+    runs (its program is told and stops the command). Only ever the terminal of this use."""
+    try:
+        t = tickets.load(root, tid)
+    except Exception:  # noqa: BLE001 - no such terminal
+        return False
+    if not t.get("one_command") or tickets.hidden_kind(t) != "terminal" or t.get("command_use") != use:
+        return False
+    if kill:
+        stop_shell(root, t["id"])
+    if not t.get("closed_at"):
+
+        def op(x):
+            if x.get("command_use") != use:
+                return
+            x["closed_at"] = tickets.now()
+            x.pop("bound_to", None)
+            x.pop("opening_at", None)
+
+        tickets.apply_op(root, t["id"], op, by="orch")
+    return True
+
+
+def command_terminal(root: Path, tid, use) -> bool:
+    """tid is the open terminal of this use (reserve_command)."""
+    try:
+        t = tickets.load(root, tid)
+    except Exception:  # noqa: BLE001 - no such terminal
+        return False
+    return bool(use and t.get("one_command")) and t.get("command_use") == use and not closed(root, t)
 
 
 def _signin_shown(root: Path, tid: str) -> bool:
@@ -251,6 +334,8 @@ def one(root: Path, kind: str, number: int = 1) -> dict | None:
         out["shell"] = sh
         if sh:
             out["tmux"] = {"socket": termserver.where(root, tid), "session": tid}
+            if tickets.load(root, tid).get("one_command"):  # ORCH-7015: a card's or chat's own terminal
+                out["title"], out["command"] = COMMAND_TITLE, True
             if _signin_shown(root, tid):  # a sign-in card's window is in front (ORCH-865)
                 out["title"], out["signin"] = SIGNIN_TITLE, True
     if kind != "terminal":  # the model it starts on (or runs on): the New menu's Runs on row (ORCH-1660)
@@ -387,6 +472,7 @@ def _reopen(t: dict) -> None:
     t.pop("closed_at", None)
     t.pop("opening_at", None)
     t.pop("bound_to", None)  # a terminal opened again starts without a ticket
+    t.pop("one_command", None)
 
 
 def _opened(root: Path, tid: str, by: str) -> None:

@@ -23,7 +23,7 @@ import XCTest
     private func model(hold: Double = 0.3) async throws -> (AppModel, MockRelay) {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
         m.acceptHold = hold
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         await m.refresh()
         return (m, try XCTUnwrap(m.mock))
     }

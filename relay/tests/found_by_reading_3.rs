@@ -142,11 +142,11 @@ async fn the_refusal_for_a_phone_that_does_not_reach_the_sender_names_a_step_tha
         "{words}"
     );
     assert!(
-        words.contains("Beta was taken off") && words.contains("pair it again"),
+        words.contains("Beta was taken off") && words.contains("let its person sign in again"),
         "{words}"
     );
 
-    // a browser signed in to the web app (kind "web") has no code to pair with: its person signs in again
+    // a browser signed in to the web app (kind "web") reads the same way
     t.app
         .db
         .lock()
@@ -160,7 +160,6 @@ async fn the_refusal_for_a_phone_that_does_not_reach_the_sender_names_a_step_tha
         words.contains("The browser") && words.contains("sign in again"),
         "{words}"
     );
-    assert!(!words.contains("pair it again"), "{words}");
 }
 
 /// A removed phone or browser goes "with everything that is only its own" (idle.rs `remove_phone`). What it told

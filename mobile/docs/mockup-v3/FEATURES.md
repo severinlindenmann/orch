@@ -1,14 +1,9 @@
 # orch iPhone app: feature inventory (develop @812c1b7, 6 Nov 2026)
 
 ## 1. Screens today (exact visible labels)
-**Onboarding**: orch logo. "Let's get connected." / "Bring your workspaces along with an invitation."
-- Buttons "Scan QR code" (primary, camera sheet), "Paste link" (uses clipboard if it holds orch://, else sheet).
-  Hint "Ask the person who set up orch for you to send an invitation." + disclosure "If you are the admin" (3 steps: relay admin page, Add phone, scan or send the link). The same help sits in Add workspace. DEBUG builds only: "Try a demo".
-- Paste sheet: "Paste link", field "Invitation link" placeholder "orch://pair?…", "Continue", "Close". Errors:
-  "Paste the link you were sent first. It starts with orch://." / "That link does not look right. Check you copied the whole link, or ask the person who invited you for a new one."
-- QR sheet: camera viewfinder; problems: "orch can't use the camera. Allow it in Settings, or paste the link instead." (+ "Open Settings") / "The camera is blocked on this phone. Paste the link instead." / "This device has no camera. Paste the link instead." / "The camera didn't start. Close and try again, or paste the link instead."; "Paste link", "Close".
-- Found: card "Your invitation is ready" / "You were invited to connect this phone." / disclosure "Connection details". Buttons "Connect this phone" → "Connecting this phone…", "Use a different link".
-- Errors: "This invitation has expired or was already used. Ask the person who invited you for a new one." (button "Use a new invitation"; Add workspace shows the same text, and "This invitation is not valid. Ask the person who invited you for a new one." for an unknown code) / "Can't reach the server. Check your connection, then tap Connect this phone again."
+**Onboarding** (ORCH-6954): orch logo. "Let's get connected." / "Sign in with your relay account."
+- Field "Relay address" (placeholder "relay.example.com"), button "Sign in", then the relay's own page in the system's sign-in window (name, password, code). Hint "No account yet? Ask your relay admin to add you." DEBUG builds on the mock relay only: "Try a demo".
+- Errors: "That address does not look right. It looks like relay.example.com." / "Can't reach the server. Check the address and your connection."
 
 **Notify step**: "You're connected." / "N workspaces are ready." Card "Know when you're needed." / "Get notified when your work needs an answer." + workspace names. "Allow notifications" / "Not now".
 
@@ -36,7 +31,7 @@ No workspaces: "No chats yet" / "Pair a workspace to bring your work here." / "P
 Shared error line "⚠︎ message" + "Try again". Signed out on 401: "This phone was signed out. Open the invitation you were sent to connect again."
 
 ## 2. Flows
-- Pairing: `orch://pair?relay=<url>&code=pc_<22>`; no manual code entry. Add another workspace: NOT in the app (admin assigns on the relay) → v3 adds it (an invitation link/QR per workspace).
+- Sign in with the relay account (`/v1/phone/signin`); a code or link does not exist. Another workspace: the relay admin gives the person a right on it, it shows up by itself.
 - Push: question (opens workspace chat at the question, pulsing border); text; relay pushes result/question/failure/stopped (title "KEY · title: first line"); never ack/working/note. A question with two or three short options carries them as buttons, after Face ID; a tap on "Answered: …" takes it back for 8 s (ORCH-5927).
 - Answers: options only; free-text answers (empty options) exist in contract but not in UI.
 - Stop a working helper: "Working ›" top right in the chat, a sheet with Stop, then Continue; "Will stop when the computer is back." (ORCH-5928).
@@ -44,7 +39,7 @@ Shared error line "⚠︎ message" + "Try again". Signed out on 401: "This phone
 - Theme dark only; Dynamic Type; 44 pt.
 
 ## 3. Backend (phone routes)
-pair, push, workspaces, questions, messages?after, updates?workspace&ticket, blobs/<id> (GET), answer (409 already_answered), send {to,text,ticket?}, transcribe (10 MB / 2 min), signout.
+signin, signin/token, push, workspaces, questions, messages?after, updates?workspace&ticket, blobs/<id> (GET), answer (409 already_answered), send {to,text,ticket?}, transcribe (10 MB / 2 min), signout.
 ticket_view: title, status open|active|waiting|done|dropped, agent, summary, running, checklist, history_tail, attachments {kind image|link|file, title, url, blob_id, name, size}.
 Question: title, text, options[], recommended; empty options = free answer; kind plain or `<add-on>:<name>`; allow = Once/Always/No.
 Receipts today: relay stored (201) and the agent's `ack` update (ticket taken) + `running`. No workspace-delivered or per-message started receipt.

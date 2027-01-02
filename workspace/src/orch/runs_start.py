@@ -2007,6 +2007,8 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
             said = f"The live session ended with an error (exit code {rc})."
         with contextlib.suppress(Exception):
             tickets.log(root, tid, said, f"agent:{name}")
+        if failed:
+            runs.say_chat_start_died(root, tid, now)
         with contextlib.suppress(Exception):  # ORCH-4721: two crashes in a row stop the automatic starts
             from orch import tend
 

@@ -450,7 +450,39 @@ async function runCardTypeIn(cmd) {
 // for typing in it. Typing into the plain terminal is the owner's setting: this click turns it on first, as Run in
 // terminal did before (ORCH-3197); a person who may not gets the server's one sentence. Only where the page has the
 // live view and the core says this computer can (run_terminal).
-const runCardTermOk = q => !snapshot && q?.run_terminal === true && q?.card?.run?.class === 'copy' && !!window.LiveTerm?.mount;
+const runCardTermOk = q => !snapshot && q?.run_here === true && !!window.LiveTerm?.mount;
+// ORCH-7015: Stop (Cancel before Enter) on the card, and how a command went in the person's own words. Each {ok, error?}.
+async function runCardStop({ticket, key}) {
+  const r = await act('card.stop', {ticket, key}, {quiet:true});
+  return r.ok ? {ok:true} : {ok:false, error:String(r.text || 'It did not stop. Press Ctrl+C in the terminal.').slice(0, 300)};
+}
+async function runCardSaid({ticket, key, digest, worked}) {
+  const r = await act('card.said', {ticket, key, digest, worked:worked === true}, {quiet:true});
+  return r.ok ? {ok:true} : {ok:false, error:String(r.text || 'Could not save your answer. Try again.').slice(0, 300)};
+}
+// How an answered run card ran: {at, exit, output, said?}, or null when it was answered another way. A read that failed throws
+// (asked again at the next poll).
+async function runCardRan(ticket, key) {
+  const r = await fetch('/api/ticket/' + encodeURIComponent(ticket), {cache:'no-store'});
+  if (!r.ok) throw new Error('not read');
+  const body = await r.json(), q = array((body?.ticket || body)?.questions).find(x => x?.id === key);
+  if (!q) return null;
+  if (q.answer == null) throw new Error('not answered yet');
+  const ran = q.decision?.ran;
+  return ran && typeof ran === 'object' ? ran : null;
+}
+// Home, the ticket page and the live layer drop an answered card: a command that ran there says so once.
+const runCardsGoing = new Map();  // 'ticket key' -> {ticket, key} of a card seen with its command in a terminal
+window.addEventListener?.('orch:state', () => {
+  for (const [k, x] of runCardsGoing) {
+    const t = ticketOf(x.ticket), q = array(t?.questions).find(y => y?.id === x.key);
+    if (!t) continue;
+    if (q && q.answer == null) continue;
+    runCardsGoing.delete(k);
+    const ran = q?.decision?.ran;
+    if (ran && !ran.said && !document.querySelector('.swipe-run')) window.orch?.toast?.('It worked. The card is answered.', 'ok');
+  }
+});
 async function runCardTermRun({ticket, key, digest}) {
   if (state?.settings?.terminal_typing_on !== true) {
     const t = await act('terminal-typing.set', {on:true}, {quiet:true});
@@ -477,8 +509,8 @@ function runCardMount(host, id) {
   if (ok) runCardWantTypingIn(id);
   return ok;
 }
-// The plain terminal's session id (a sign-in card's terminal), from the page's sessions.
-const runCardTermId = q => (q?.run_login?.terminal) || array(state?.sessions).find(x => x?.kind === 'terminal')?.id || '';
+// The card's own terminal while its command is in one (ORCH-7015).
+const runCardTermId = q => q?.run_login?.terminal || '';
 // "Turn on typing to sign in here" on a sign-in card (ORCH-865): the person's own click turns on typing in the plain
 // terminal (the setting first when it is off, then typing in its pane); nothing turns it on by itself.
 function runCardTyping(q, card) {
@@ -546,10 +578,14 @@ function runCardNode(ticketId, q, o = {}) {
   const card = q.card, key = String(q.id || ''), held = {node:null}, typedKey = ticketId + ' ' + key;
   const onceAt = runCardOnce.get(typedKey) || 0, started = !!o.started || Date.now() - onceAt < 4000;
   const linkOnly = !snapshot && runCardLinkOnly(), typeOk = runCardTypeInOk() && runCardTypeAllowed();
+  if (q.run_login) runCardsGoing.set(typedKey, {ticket:ticketId, key});
   held.node = window.UI.runCard(card, {
     typing: q.run_terminal === true ? runCardTyping(q, held) : undefined,
     primary: false, last: q.run_last && typeof q.run_last === 'object' ? q.run_last : undefined,
     terminal: q.run_terminal === true, underway: q.run_login && typeof q.run_login === 'object' ? q.run_login : undefined,
+    left: q.run_left && typeof q.run_left === 'object' ? q.run_left : undefined,
+    stop: snapshot || linkOnly ? undefined : () => runCardStop({ticket:ticketId, key}),
+    said: snapshot || linkOnly ? undefined : ({worked}) => runCardSaid({ticket:ticketId, key, digest:q.digest, worked}),
     show: runCardTerminal,
     typeIn: typeOk ? async cmd => {
       const r = await runCardTypeIn(cmd);
@@ -578,6 +614,8 @@ function runCardNode(ticketId, q, o = {}) {
       return {ok:false, error:String(r.text || 'Could not save your answer.').slice(0, 300)};
     }
   });
+  // the same card in a redraw keeps its node (app.js sync), another card or another kind of card never takes it over
+  if (held.node?.dataset) held.node.dataset.key = ['run-card', ticketId, key, String(q.digest || '').slice(0, 12), held.node.runKind || ''].join('-');
   return held.node;
 }
 // One answer to a Review card (op review.answer, a stuck card's own button, a Factory draft's words): the deck's answer and
@@ -655,6 +693,10 @@ async function reviewTermRun({id, digest}) {
   if (!m || !m[1]) return {ok:false, error:'That card is not here any more.'};
   return runCardTermRun({ticket:m[1], key:m[2], digest});
 }
+const reviewRunOp = fn => async ({id, ...rest}) => {
+  const m = REVIEW_ID.exec(String(id || ''));
+  return m && m[2] ? fn({...rest, ticket:m[1], key:m[2]}) : {ok:false, error:'That card is not here any more.'};
+};
 // What the page's api needs, from the dashboard: state in, one signed click out, files through /api/file.
 function reviewApi() {
   return {
@@ -698,6 +740,9 @@ function reviewApi() {
     // Run in terminal (ORCH-3600): the card's own window, the command waiting for Enter; the card mounts the terminal
     // ORCH-3863: decided when the deck asks (the sign-in answer can come after the page mounted)
     get termRun() { return snapshot || runCardLinkOnly() ? undefined : reviewTermRun; },
+    get runStop() { return snapshot || runCardLinkOnly() ? undefined : reviewRunOp(runCardStop); },
+    get runSaid() { return snapshot || runCardLinkOnly() ? undefined : reviewRunOp(runCardSaid); },
+    ranOf: async ({id}) => { const m = REVIEW_ID.exec(String(id || '')); return m && m[2] ? runCardRan(m[1], m[2]) : null; },
     mountTerminal: snapshot ? undefined : (host, id) => runCardMount(host, id),
     get typeIn() { return runCardTypeInOk() && runCardTypeAllowed() ? cmd => runCardTypeIn(cmd) : undefined; },
     typing: row => runCardTyping(row, {node:null}),

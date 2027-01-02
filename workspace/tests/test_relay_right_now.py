@@ -2,6 +2,7 @@
 the relay at the moment it takes effect, not the one they had when they queued it."""
 
 import pytest
+from test_phone_relay_person import _old_file
 from test_relay_client import connect
 
 from orch import net, people, signin_relay
@@ -26,7 +27,7 @@ def _later():
 @pytest.mark.parametrize("list_on", [False, True])
 def test_a_removed_persons_queued_start_and_rule_no_longer_pass(proj, two, new_ticket, list_on):
     if list_on:
-        people.turn_on(proj, "Sev")
+        _old_file(proj, {})  # a people list from before ORCH-6954
     tid = new_ticket()
     assert people.person_may(proj, MEMBER, "start")
     assert people.start_allowed(proj, tid, MEMBER) == (True, None)
