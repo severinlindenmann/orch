@@ -56,6 +56,12 @@ impl Default for Live {
 }
 
 impl Live {
+    /// Forget what nobody renewed (with the relay's hourly tidying too, when no new words come).
+    pub fn purge(&self) {
+        let mut w = self.words.lock().unwrap_or_else(|e| e.into_inner());
+        w.retain(|_, x| x.at.elapsed() < KEPT);
+    }
+
     fn put(&self, device: &str, ws: &str, n: i64, data: Value) {
         let mut w = self.words.lock().unwrap_or_else(|e| e.into_inner());
         w.retain(|_, x| x.at.elapsed() < KEPT);

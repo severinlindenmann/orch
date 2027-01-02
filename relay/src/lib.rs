@@ -116,6 +116,7 @@ pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
     let _ = hold(&|c| feed::purge(c));
     let _ = hold(&|c| news::purge(c));
     let _ = hold(&|c| pushtimes::purge(c));
+    app.live_words.purge();
     let _ = hold(&|c| {
         signin::purge(c, at);
         places::purge(c, at);

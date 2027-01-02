@@ -10,7 +10,7 @@ struct LiveWords: Sendable, Equatable {
     /// Empty: nothing more to show.
     let text: String
     /// Rises with every send: older words that come again are dropped.
-    let n: Int
+    var n: Int
     var at: String = ""
     /// Until when they are shown. Set by this phone: the relay sends words that still stand again every 30 seconds.
     var until = Date.distantPast
@@ -43,6 +43,7 @@ struct LiveWords: Sendable, Equatable {
         if new.text.isEmpty {
             guard var old = all[new.workspace] else { return }
             old.until = min(old.until, now.addingTimeInterval(gap))
+            old.n = new.n
             all[new.workspace] = old
         } else {
             var words = new
@@ -78,9 +79,10 @@ extension AppModel {
     func takeWords(_ new: LiveWords, now: Date = Date()) {
         LiveWords.take(new, into: &liveWords, now: now)
         guard let until = liveWords[new.workspace]?.until else { return }
-        Task { [weak self] in
+        wordsGo[new.workspace]?.cancel()
+        wordsGo[new.workspace] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSince(now)) + 0.05))
-            guard let self, self.liveWords[new.workspace]?.until == until else { return }
+            guard !Task.isCancelled, let self, self.liveWords[new.workspace]?.until == until else { return }
             self.liveWords[new.workspace] = nil
         }
     }
@@ -101,6 +103,8 @@ extension AppModel {
 
     func tellDelivered(_ id: String, at: Date) async {
         guard toldDelivered.insert(id).inserted else { return }
-        try? await relayClient.pushSeen(id: id, at: Int(at.timeIntervalSince1970 * 1000))
+        do { try await relayClient.pushSeen(id: id, at: Int(at.timeIntervalSince1970 * 1000)) }
+        catch RelayError.api(let status, _, _) where status == 404 {}   // an older relay: not asked again
+        catch { toldDelivered.remove(id) }   // no connection: with the next opening
     }
 }

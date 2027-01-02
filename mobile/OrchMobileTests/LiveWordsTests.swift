@@ -77,6 +77,8 @@ import XCTest
         LiveWords.take(words("", n: 2), into: &all, now: now)
         XCTAssertEqual(all["ws_a"]?.text, "Two")
         XCTAssertEqual(all["ws_a"]?.until, now.addingTimeInterval(LiveWords.gap))
+        LiveWords.take(words("older", n: 2), into: &all, now: now)
+        XCTAssertEqual(all["ws_a"]?.text, "Two", "nothing older after the end")
     }
 
     func testTheModelDropsThemByItself() async throws {
