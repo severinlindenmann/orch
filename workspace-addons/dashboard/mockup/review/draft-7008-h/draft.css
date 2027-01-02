@@ -147,6 +147,8 @@ body.d7008h .p-tm{fill:var(--text-muted)}
 body.d7008h .d-part-new{display:flex;align-items:baseline;gap:var(--s2)}
 body.d7008h .d-bigopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(calc(var(--s9) * 4),1fr));gap:var(--s5)}
 body.d7008h .d-got li{display:flex;align-items:baseline}
+body.d7008h .d-got li{justify-content:space-between;gap:var(--s3);padding:0 var(--s1);margin:0 calc(var(--s1) * -1)}
+body.d7008h .d-ideas li{display:block}
 body.d7008h .d-bigopt{display:grid;gap:var(--s2);align-content:start;min-width:0}
 body.d7008h .d-bigopt figcaption{display:grid}
 
@@ -259,7 +261,10 @@ body.d7008h .d-bigopt .d-spotwrap{margin-bottom:0;border:1px solid var(--border)
 body.d7008h .d-bigopt .btn{justify-self:start}
 body.d7008h .d-layout,body.d7008h .d-map,body.d7008h .d-tagpic,body.d7008h .d-poster{border-radius:0}
 /* before and after: one picture over the other, cut exactly at the line */
+body.d7008h .d-ba{position:relative;--at:50%;border-radius:var(--r1);overflow:hidden}
 body.d7008h .d-ba-before{clip-path:inset(0 calc(100% - var(--at)) 0 0)}
+body.d7008h .d-ba-after{position:absolute;inset:0;clip-path:inset(0 0 0 var(--at))}
+body.d7008h .d-ba-line{position:absolute;top:0;bottom:0;left:var(--at);width:2px;margin-left:-1px;background:var(--text);pointer-events:none}
 body.d7008h .d-ba-w{position:absolute;top:var(--s2);padding:var(--space-0) var(--s2);border-radius:var(--r1);background:var(--bg);font-size:var(--fs-meta);line-height:var(--s4);color:var(--text);pointer-events:none}
 body.d7008h .d-ba-w--b{left:var(--s2)}
 body.d7008h .d-ba-w--a{right:var(--s2)}
@@ -316,6 +321,11 @@ body.d7008h .d-side-t .d-topline{white-space:nowrap;overflow:hidden;text-overflo
 body.d7008h .d-side-t h2{font-size:var(--fs-body);line-height:var(--s5);font-weight:600;outline-offset:2px}
 body.d7008h .d-side-h .btn{flex:none}
 body.d7008h .d-side-b{flex:1;min-height:0;overflow-y:auto;padding:var(--s5);container-type:inline-size}
+body.d7008h .d-respage{display:grid;gap:var(--s4)}
+@container (min-width:720px){
+  body.d7008h .d-respage{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  body.d7008h .d-respage .d-spotwrap{margin:0;max-width:none}
+}
 @container (max-width:560px){
   body.d7008h .d-tr{grid-template-columns:calc(var(--s9) + var(--s2)) minmax(0,1fr) calc(var(--s9) + var(--s2))}
   body.d7008h .d-tr .d-wide{display:none}

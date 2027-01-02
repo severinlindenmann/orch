@@ -22,13 +22,16 @@ One clickable draft for the owner. Nothing here is product code. Start at `index
   Answered, it folds to one line with Change or Open again. A card the work has passed says "a newer one is below".
 - **Four families** (`draft.js`: `KIND`, `K`): Decide (the answers are the card), Look (Done and Later quiet, writing goes on),
   Only you (own surface, one step, Take it back says what it does), Needs you (no card: the helper talks, or a list you tick).
-- **Three sizes**: in the chat; Beside, with a line you can pull by mouse or arrow keys (one width is kept); Whole screen, which
-  keeps the answers, the box and the helper's last line (a click unfolds the chat). Esc steps down one size and the focus goes
+- **Three sizes**: in the chat; Beside, with a line you can pull by mouse or arrow keys (one width is kept; the big side keeps
+  at least 360 px, the chat 480); Whole screen, where the question is in the head and one row at the bottom holds the helper's
+  last line (a click unfolds the chat), the answers and a one-line box that grows when you write. Put it live, Run it,
+  Blocked, Try it yourself and Question are short: Beside only, and on a phone they open in place. Esc steps down one size and the focus goes
   back to where it came from. The thing grows from its place and back (240 ms, master tokens; none with reduced motion).
   A phone has the chat and Whole screen only. When Beside does not fit beside a 480 px chat, the list narrows first; when that
   is not enough, Bigger opens Whole screen.
 - **Point at it**: in both big sizes a click on a part (a spot in a picture, a passage, a row, a tile) puts "About: <part>" in
-  the box. Several can be collected and sent as one message. The part then shows what is new.
+  the box. Several can be collected and sent as one message. The part is then drawn again, marked "Changed", in the big view
+  and in the small card. No rings: an outline on hover and focus, and one quiet line "Click a part to write about it".
 - **One filled button**: the suggested answer of an open question. While you write, Send is the filled one.
 - **One sign**: an amber dot means your turn, a ring means a helper works, nothing means quiet. Checks are grey.
 - **Your helper holds what is not one card**: one question from 4 tickets (one answer, or one by one), 6 small finished things
@@ -42,16 +45,33 @@ One clickable draft for the owner. Nothing here is product code. Start at `index
 ## A state by address (for pictures)
 `h.html?s=<kind>`, `<kind>-beside`, `<kind>-whole`, `<kind>-done`, with kind one of
 `question choice ideas beforeafter pictures document result words numbers tests live run try blocked`; and
-`volume long helper batch set end epic space point changed`, plus `two` (two open cards, an out-of-date card, the Reviewer's
-line) and `timed` (a card with a time). `?v=41` is the long list. On a phone `-beside` is Whole screen.
+`volume long helper batch set end epic space point changed added`, plus `two` (two open cards, an out-of-date card, the
+Reviewer's line), `timed` (an Only you card with a time) and the line under your message:
+`sent line working needsyou stuck stopped`. `?v=41` is the long list. On a phone `-beside` is Whole screen.
 
 ## What is pretend
-- No helper runs. How it takes your words is a handful of word rules: a question (ends with "?" or starts with why, what,
-  how…), an answer by name or place ("the first one", "B, but…"), "done", a real act named in words, "keep 1, 3 and 5",
-  "only Zurich", "fix the one that failed". Anything else on a finished thing is a change: two steps, then a new card.
-- A change you point at only marks the part with your words; the thing itself is not redrawn. A question about a part gets the
-  same answer as a question about the whole card.
-- Pictures, the map, the photos and the posters are drawings. The 30 photos and the 400 bookings are generated.
+- No helper runs. How it takes your words is one small rule set for all kinds, in `words.js` (no page needed; the table of
+  139 sentences is `round3/scripts/words.test.cjs`). An answer needs a clear whole-word match and no "not", "don't", "wait"
+  or "later": otherwise the card stays open and the helper asks back with the buttons. Small talk ("thanks", "no", "never
+  mind") starts nothing. Words never press a real act and never record an outcome: they come back as one button to confirm.
+- The changes this draft really draws, per kind: Result (day or night ferry, a hotel with breakfast or a cheaper one, the
+  flight on Friday or cheaper, add a hotel, add a <thing>), Document (take out, shorter, warmer, words in quotes), Choice (B
+  with the picture on top, two columns, bigger or no picture), Numbers (only one city, all cities, by month, by quarter, take
+  out a booking), Pictures (brighter, black and white, closer, as it was), Changed words (keep the old, shorter, words in
+  quotes), Before and after (price bigger or smaller, old price out, name shorter), Put it live (the Home page line, where the
+  page stands, the booking form), a failed check (fix it). Any other change runs the same two steps and ends with an honest
+  line: "This draft does not draw that change."
+- A question about a part is answered about that part, from one sentence kept with each part.
+- The line under your message: its words are one table, `MSG` in `draft.js` (the final words of part D, not picked by the
+  person yet). The seconds count up from when you sent and are not read aloud. "Start one more now" and "Restart helper"
+  simply send the message again. Two changes written quickly become one result; the second says "Read". Done is hidden while
+  a change runs.
+- An Only you act takes two steps: the real step appears above the first button, which keeps its place, and takes no click
+  for the first 600 ms.
+- Browser Back closes one size; it never leaves the ticket while something is bigger.
+- Pictures, the map, the price tag, the layouts and the posters are drawings (svg, with the master's tokens). The 30 photos
+  are 8 drawn photos (`pics/p1.svg` to `p8.svg`, with their own colours inside the files) at three times of day and closer.
+  The 400 bookings are generated.
 - In the 7 view the other nine kinds are already answered (their chats are under Quiet; Change or Open again opens them).
   The 41 view adds 23 simple tickets so the list is long.
 - The menu of a chat's head (Tasks, Files, History, Earlier results) opens, but its entries do nothing.
@@ -75,11 +95,17 @@ line) and `timed` (a card with a time). `?v=41` is the long list. On a phone `-b
 9. **In Whole screen the chat, unfolded, leaves out the card that is shown large**, so its answers stand once.
 
 ## Not done here
+- Second pass: "Start one more now" and "Restart helper" have no own behaviour; the stuck and waiting-in-line states are
+  reached by address only. Pointing at the new price tag works on the part the slider shows. A change the draft does not know
+  is not drawn (it says so). The second helper's `break-big.cjs` stops at the old "Back to the chat" button, which is an icon
+  button now; `fixes.cjs` checks the same findings.
 - Find in a chat, keys for next and previous, two chats side by side (cut by the challenge).
 - Light colours (the master is dark only today). Files and voice in the box.
 - When the owner picks: the looks move into the master (`widgets.css` and the gallery) and this folder is deleted.
 
 ## Files
+- `words.js`: how words are read, for all kinds, in one place; loaded before `draft.js`, and by node for the fast test.
+- `pics/`: the eight drawn photos.
 - `draft.js`: the demo data, the pretend helper, the card frame and the fourteen kinds, the three sizes, and the sheet.
 - `draft.css`: the draft's own looks, every rule under `body.d7008h`, tokens only.
 - `h.html`, `cards.html`: the page with an empty body; `draft.js` fills it.

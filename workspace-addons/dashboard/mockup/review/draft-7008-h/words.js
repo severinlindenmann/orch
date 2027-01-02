@@ -65,6 +65,7 @@
     if (q) return { do: 'ask' };
     if (ctx.about) { if (small) return { do: 'small', how: small }; if ((neg || wait) && !chg) return { do: 'unsure' }; return { do: 'change', text: text.trim() }; }
     if (fam === 'none') return small ? { do: 'small', how: small } : { do: 'note' };
+    if (open && !ctx.changed && BACK.test(low) && words(bare).length <= 3) return { do: 'small', how: 'nothing' }; // nothing is done here yet, so there is nothing to take back
 
     if (fam === 'decide' || ctx.kind === 'blocked') {
       if (!open) { if (small || ACCEPT.test(core) || DONE.test(core)) return { do: 'small', how: small || 'thanks' }; const o = neg || wait ? null : pickOpt(sp ? sp[0] : core, ctx.opts); return o ? { do: 'offer', run: { t: 'repick', opt: o.id }, label: 'Change to ' + o.name } : { do: 'closed' }; }

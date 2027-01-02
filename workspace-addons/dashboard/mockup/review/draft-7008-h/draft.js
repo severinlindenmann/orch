@@ -72,7 +72,7 @@
       '<path class="p-route" d="M198 52C168 84 140 108 124 147"/><circle class="p-dot" cx="198" cy="52" r="4.5"/><circle class="p-dot" cx="124" cy="147" r="4.5"/>' +
       tx(210, 48, 10, 'Naples') + tx(70, 140, 10, 'Palermo') + r(96, 88, 78, 16, 'p-tag', 8) + tx(135, 99.5, 8, ferry || 'night ferry', 'p-t', ' text-anchor="middle"') + (extra || ''), 'd-map', label);
   }
-  const MAPSPOT = [{ x: 186, y: 30, w: 76, h: 44 }, { x: 90, y: 74, w: 90, h: 44 }, { x: 62, y: 120, w: 78, h: 46 }];
+  const MAPSPOT = [{ x: 182, y: 24, w: 84, h: 49 }, { x: 88, y: 73, w: 94, h: 48 }, { x: 58, y: 121, w: 86, h: 49 }];
   /* a price tag as it hangs in the window */
   function tagPic(after, label, extra, t) {
     t = t || {}; const name = t.name || 'A week in Sicily'; const big = t.big == null ? 1 : t.big;
@@ -423,7 +423,7 @@
   K.result = {
     small: (c) => '<div class="d-res"><button type="button" class="d-res-pic"' + act('big', c.id) + ' aria-label="Bigger: ' + esc(T[c.chat].title) + '">' + mapPic('', c.ferry) + '</button><div class="d-res-t"><ul class="d-got">' + c.parts.map((p) => '<li' + mk(c, p.n) + '><span>' + esc(p.a) + '</span><span class="d-got-p">' + (p.chf ? money(p.chf) : '') + '</span></li>').join('') + '</ul>' +
       '<p class="meta">' + totalLine(c) + '</p></div></div>',
-    big: (c) => '<div class="d-spotwrap">' + mapPic('Map: Naples to Palermo by ' + c.ferry, c.ferry, mapSpots(c).map((s) => spot(c, s)).join('')) + '</div>' + rowsOf(c) + '<p class="d-total"><span>Together</span><strong>' + money(sumOf(c)) + '</strong></p>',
+    big: (c) => '<div class="d-respage"><div class="d-spotwrap">' + mapPic('Map: Naples to Palermo by ' + c.ferry, c.ferry, mapSpots(c).map((s) => spot(c, s)).join('')) + '</div><div>' + rowsOf(c) + '<p class="d-total"><span>Together</span><strong>' + money(sumOf(c)) + '</strong></p></div></div>',
     alter: (c, n, low) => { const out = []; const P = (id) => c.parts.find((p) => p.id === id); const on = (id) => P(id) && (!n || P(id).n === n); const set = (id, o, say) => { const p = P(id); delete c.chg[p.n]; Object.assign(p, o); touch(c, p.n); out.push(say); };
       if (on('ferry') && c.ferry !== 'day ferry' && (n ? /\bday\b|cheap/ : /\bday ferry\b|ferry (?:by|in the) day/).test(low)) { c.ferry = 'day ferry'; set('ferry', { n: 'the day ferry', a: 'Day ferry Naples to Palermo', b: 'Sun 09:00, arrives 19:30 · seats for two', chf: 96, why: 'It is CHF 52 less than the night ferry, but the Sunday is spent on the boat.' }, 'the ferry is the day ferry now, Sunday 09:00, CHF 96'); }
       else if (on('ferry') && c.ferry === 'day ferry' && /\bnight\b/.test(low)) { c.ferry = 'night ferry'; set('ferry', { n: 'the night ferry', a: 'Night ferry Naples to Palermo', b: 'Sat 20:15, arrives Sun 06:30 · cabin for two', chf: 148 }, 'the ferry is the night ferry again, CHF 148'); }
@@ -738,7 +738,7 @@
     if (c.job) { if (r.do === 'change' || r.do === 'fix') return startWork(c, r.text || text, about, me); if (r.do !== 'ask' && r.do !== 'small') return reply(id, 'It is still changing. One moment.'); }
     switch (r.do) {
       case 'ask': return reply(id, about.length ? about.map((n) => tell(c, n)).join(' ') + ' Nothing is changed.' : c.talk || (f === 'decide' ? 'Either works. It stays open until you choose.' : 'It is as the card shows. Say what to change, and I do it.'));
-      case 'small': return reply(id, r.how === 'no' ? 'All right. Nothing is changed.' : 'You are welcome.' + (c.st === 'open' && f !== 'look' ? ' It stays open.' : ''));
+      case 'small': return reply(id, r.how === 'nothing' ? 'Nothing is done here yet, so there is nothing to take back.' : r.how === 'no' ? 'All right. Nothing is changed.' : 'You are welcome.' + (c.st === 'open' && f !== 'look' ? ' It stays open.' : ''));
       case 'back': later(() => { me.st = 'needs'; }, 700); return reply(id, 'I am not sure which one you mean, so it stays open. Which is it?', { btns: c.id });
       case 'pick': return pick(c, r.opt, r.more);
       case 'sort': c.ideas.forEach((x, i) => { c.sort[i] = r.nums.includes(i + 1) ? 'keep' : 'later'; }); c.sorted = true; return reply(id, 'Sorted: ' + ideaN(c, 'keep') + ' kept, the rest for later. Press Save when it is right.');
@@ -1083,7 +1083,7 @@
     added: () => { ui.sel = 'result'; send('result', 'Add a hotel near the port'); },
   };
 
-  function msgDemo(st) { ui.sel = 'result'; const me = { k: 'me', text: st === 'needs' ? 'The other one' : 'Take the day ferry', t: NOW, about: [], st, sent: Date.now() - 8000 }; if (st === 'needs') { ui.sel = 'choice'; T.choice.lines.push(me); say('choice', 'I am not sure which one you mean, so it stays open. Which is it?', { btns: 'choice' }); return; } T.result.lines.push(me); if (st === 'work') { C.result.job = { items: [{ text: me.text, about: [] }], mode: 'new', at: 1, me }; T.result.state = 'work'; } }
+  function msgDemo(st) { ui.sel = 'result'; const me = { k: 'me', text: st === 'needs' ? 'The other one' : 'Take the day ferry', t: NOW, about: [], st, sent: Date.now() - 8000 }; if (st === 'needs') { ui.sel = 'choice'; T.choice.lines.push(me); say('choice', 'I am not sure which one you mean, so it stays open. Which is it?', { btns: 'choice' }); ui.bottom.choice = true; return; } T.result.lines.push(me); ui.bottom.result = true; if (st === 'work') { C.result.job = { items: [{ text: me.text, about: [] }], mode: 'new', at: 1, me }; T.result.state = 'work'; } }
 
   /* ================= start ================= */
   const pre = (c) => { const f = fam(c); c.st = 'done'; c.ans = 'pre'; c.did = f === 'look' ? 'Done' : c.kind === 'ideas' ? 'You keep 3 of 12 ideas' : f === 'only' ? 'Left off' : c.kind === 'try' ? 'It works' : K[c.kind].did ? K[c.kind].did(c, c.opts[0]) : 'You chose ' + (c.opts.find((o) => o.sug) || c.opts[0]).name; };
