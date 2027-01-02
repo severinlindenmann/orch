@@ -62,7 +62,7 @@ module.exports = {
       const [chipEnd, rowEnd] = await row.evaluate(e => [e.querySelector('.decision-verdict'), e].map(x => x.getBoundingClientRect().right));
       must(chipEnd <= rowEnd, `the answer chip ends at ${Math.round(chipEnd)} px, its card at ${Math.round(rowEnd)} px`);
       must(await fits(), 'the page scrolls sideways on Answered with a long answer');
-      const short = page.locator('#answered .decision-verdict').filter({ hasText: /^Use B$|^Looks good$|^Close it$/ }).first();
+      const short = page.locator('#answered .decision-verdict').filter({ hasText: /^Use B$|^Looks good$|^Done$/ }).first();
       if (await short.count()) must((await short.boundingBox()).height <= 26, 'a short answer chip takes more than one line');
     } finally { await page.setViewportSize(was); }
   },

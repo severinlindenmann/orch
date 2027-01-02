@@ -272,14 +272,14 @@ def test_card_says_how_many_kids_are_open_and_has_no_plain_close(proj, in_review
     card = review.check_card(tickets.load(proj, eid), proj)
     assert card["left"]["title"] == "1 of 2 sub-tickets still open" == card["need"]
     assert "Second server" in card["left"]["text"] and card["left"]["tone"] == "warn"
-    assert card["ok_label"] == "Close, leave 1 open" and card["suggest"] == "no"
+    assert card["ok_label"] == "Done, leave 1 open" and card["suggest"] == "no"
     assert card["then"] == "The ticket is done. Its open sub-ticket stays open."
     assert "done and tested" not in card.get("why", "")
     wire = review.wire_card(card, {})  # the phone's card
     assert wire["ok_label"] == card["ok_label"] and "1 of 2 sub-tickets still open" in wire["then"]
     tickets.set_status(proj, kids[1], "done", ME)
     card = review.check_card(tickets.load(proj, eid), proj)
-    assert card["ok_label"] == "Close it" and "sub-ticket" not in str(card["left"])
+    assert card["ok_label"] == "Done" and "sub-ticket" not in str(card["left"])
 
 
 def test_card_names_an_open_step_beside_the_open_kids(proj, in_review, run):

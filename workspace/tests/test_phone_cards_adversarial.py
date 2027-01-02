@@ -316,7 +316,7 @@ def test_check_card_shows_each_steps_evidence_and_no_empty_preview():
         "Done when: Tests pass; the phone shows it",
         "No task covers: “the phone shows it”",
         "What to do: press Keep working and say which part is missing,"
-        " or Close it if that part does not matter.",
+        " or Done if that part does not matter.",
     ]
     assert card["open"] == "https://github.com/o/r/pull/12" and card["need"]
     review.check_wire_card(review.wire_card(card, {}), 0)  # still a valid phone card

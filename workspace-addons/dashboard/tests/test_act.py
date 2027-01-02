@@ -2299,6 +2299,9 @@ def test_review_answer_argv_and_via(act_server, act_orch):
     assert note["words"] == {"text": "darker"} and "text" not in note and note["pins"][0]["n"] == 1
     assert a[a.index("--digest") + 1] == D64 and a[a.index("--via") + 1] == "dashboard"
     assert a[a.index("--by") + 1].startswith("human:") and "--proof-stdin" not in a
+    assert "--change" not in a  # a second answer by accident is refused by the core
+    assert post(act_server, {"op": "review.answer", "args": {**args, "change": True}})[0] == 200
+    assert "--change" in acts(act_orch)[-1]  # ORCH-7038: Change on the answered line
 
 
 @pytest.mark.parametrize(
@@ -2326,6 +2329,8 @@ def test_review_answer_takes_any_text_option(act_server, act_orch, label):
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": "text"},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": {"text": "x" * 9000}},
         {"ticket": "../x", "key": "q1", "verdict": "ok", "digest": D64},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "change": "yes"},
+        {"ticket": "t_abcdef", "key": "review", "verdict": "ok", "digest": D64, "change": True},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "by": "human:x"},
     ],
 )

@@ -163,7 +163,7 @@ def test_result_card_keeps_the_plain_line_when_a_check_failed_or_a_step_has_no_e
 
 def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():
     """ORCH-2593: a ticket with an open step and a Done-when part no task covers names both in what is left,
-    writes both into the Keep working box, and Close it says both are dropped."""
+    writes both into the Keep working box, and Done says both are dropped."""
     t = _ticket()
     t["checklist"][1]["evidence"] = [{"type": "note", "ref": "only two widths"}]
     t["done_when"] = "It ships and the poster hangs at the door."

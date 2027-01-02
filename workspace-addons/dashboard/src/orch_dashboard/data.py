@@ -1016,7 +1016,7 @@ def _mark_permanent(t: dict) -> None:
 
         if core.permanent(t):
             t["permanent"] = True
-    except Exception:  # noqa: BLE001 - an older orch core: the page offers Close it as before
+    except Exception:  # noqa: BLE001 - an older orch core: the page offers Done as before
         return
 
 

@@ -1,4 +1,4 @@
-// Review page: a ticket in Check is answered "Close it" (it becomes Done). Then the open question on a ticket
+// Review page: a ticket in Check is answered "Done" (it becomes Done). Then the open question on a ticket
 // ("Which restaurant?") is answered on the ticket page. Both survive a reload.
 // Last, long options are picked on Review (ORCH-4882).
 module.exports = {
@@ -28,12 +28,12 @@ module.exports = {
     const tid = (/^#ticket\/([^/?]+)/.exec(hash) || [])[1];
     await open('#review?card=' + encodeURIComponent('core:review:' + tid));
     await page.getByText('Review walk: choose the song').first().waitFor();
-    await page.getByRole('button', { name: 'Close it' }).waitFor();
+    await page.getByRole('button', { name: 'Done', exact: true }).waitFor();
     // ORCH-4241: no generic "ready for your check" line any more; the parts (or "Everything you asked for ...") say it
     must(!(await page.getByText('The helper says this is ready for your check.').count()), 'the card still shows the generic line');
-    await act('review.answer', () => page.getByRole('button', { name: 'Close it' }).click());
+    await act('review.answer', () => page.getByRole('button', { name: 'Done', exact: true }).click());
     await open(hash);
-    must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after "Close it" and a reload');
+    must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after "Done" and a reload');
     await reload();
     must(/Done/.test(await page.locator('main').innerText()), 'the ticket is not Done after a reload');
 

@@ -282,7 +282,7 @@ def _review_answer(a):
     The core re-checks the digest and the size of the note; this only keeps the argv plain.
     picked is one of the question's own options, a plain option by its whole text (ORCH-4882): only the core says
     which options there are (review._decision), so there is no second rule on its length or first character here."""
-    _only(a, ("ticket", "key", "verdict", "picked", "note", "digest"))
+    _only(a, ("ticket", "key", "verdict", "picked", "note", "digest", "change"))
     key = a.get("key")
     if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)):
         raise BadRequest("That is not a card.")
@@ -290,6 +290,10 @@ def _review_answer(a):
     if verdict not in REVIEW_VERDICTS:
         raise BadRequest("The answer must be ok, no or talk.")
     flags = ["--verdict", verdict]
+    if "change" in a:  # ORCH-7038: Change on an answered card, never a second answer by accident
+        if a["change"] is not True or key == "review":
+            raise BadRequest("Only an answered question can be changed.")
+        flags.append("--change")
     picked = a.get("picked")
     if picked is not None:
         if not (isinstance(picked, str) and picked):

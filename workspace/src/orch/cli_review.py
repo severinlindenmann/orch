@@ -100,6 +100,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--picked", metavar="ID")
     x.add_argument("--note", metavar="JSON", help="changes, words, pins (JSON, at most 8 KB)")
     x.add_argument("--digest", metavar="D", help="the card as it was shown")
+    x.add_argument("--change", action="store_true", help="answer a question again that has an answer")
     x.add_argument("--via", default="cli", metavar="WORD")
 
     x = s.add_parser("run", parents=[common], help="run a run card's command (the signed-in person's click)")
@@ -878,6 +879,17 @@ def _answered(root: Path, limit: int | None = None, only: str | None = None) -> 
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
                     "decision": q["decision"],
+                    # ORCH-7038: what the chat needs to open an answered question again (Change): the card as
+                    # it was asked and its digest; only when review.change would take a new answer
+                    **({"change": True} if review.can_change(q) else {}),
+                    **{k: q[k] for k in ("options", "recommended", "idea_words") if q.get(k)},
+                    "digest": tickets.question_digest(q),
+                    "card_kind": cardkinds.look(
+                        review._card_of(q),
+                        question_kind=q.get("kind") if isinstance(q.get("kind"), str) else None,
+                        merge=isinstance(q.get("action"), dict) and "merge" in q["action"],
+                        ideas=isinstance(q.get("ideas"), list),
+                    ),
                     **({"ideas": q["ideas"]} if isinstance(q.get("ideas"), list) else {}),
                 }
             )
@@ -1074,10 +1086,13 @@ def _answer(args, root: Path) -> None:
     who = tickets.acting_by(args)
     if not who.startswith("human:"):
         raise ReviewError("needs_person", review_server.AGENT_REFUSED)
-    if q is not None and q.get("answer") is not None and given is not None:
+    if args.change and (q is None or q.get("answer") is None):
+        raise ReviewError("changed", f"{key} has no answer to change. Look at it again, then answer.")
+    if q is not None and q.get("answer") is not None and given is not None and not args.change:
         # ORCH-921: a card the page showed open, answered meanwhile in the terminal, on the phone or in
         # another tab. Its digest still matches (it is what was shown, not whether it was answered): say
-        # who answered and when, and change nothing. Changing an answer on purpose works without --digest.
+        # who answered and when, and change nothing. Changing an answer on purpose works without --digest, or
+        # with --change (ORCH-7038: Change on the answered line in the chat).
         raise ReviewError("decided", review.answered_elsewhere(root, t, q, who))
     digest = given or current
     # ORCH-582: a draft, or the Check of a ticket that carries one, needs the signed-in dashboard's one-time
