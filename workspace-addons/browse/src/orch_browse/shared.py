@@ -400,17 +400,17 @@ class Server:
         self.views = screen.Views(
             folder,
             self.shown,
+            functools.partial(screencast.show, self.door),
             hold=self.hold,
             stop=self._stopped_by_person,
             signins=self.about_signins,
-            film=functools.partial(screencast.show, self.door) if realbrowser.mac() else None,
         )
         self.said: tuple = ()
 
     # -- what the live view asks
 
-    def shown(self) -> tuple[str, Path]:
-        """The screen to show, or why there is none."""
+    def shown(self) -> None:
+        """Why there is no live view now (screen.NoView), else nothing."""
         if self.stopping.is_set() or not self.browser.running() or not self.gone or self.gone.done():
             raise screen.NoView("No browser is open.")
         if not realbrowser.mac() and not self.browser.display:
@@ -420,14 +420,13 @@ class Server:
                 "This Chromium does not keep its file and settings pages closed, so the live view stays off. "
                 "Update Chromium, then try again."
             )
-        return self.browser.display, self.browser.xauth
 
     def _view(self) -> bool:
         try:
             self.shown()
         except screen.NoView:
             return False
-        return realbrowser.mac() or bool(self.views.program())
+        return True
 
     # -- what the door asks
 

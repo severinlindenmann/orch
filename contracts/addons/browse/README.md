@@ -315,15 +315,28 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   reads as its guide (`CLAUDE.md`, `AGENTS.md`) gets `received-` in front.
 - **ask-person**: `asks/<ticket>.json` while the command runs; the dashboard shows the usual "needs you" line
   (`screen.asking`), and control opens at that helper's page. It returns after Give back.
-- **The live view of its screen** (`screen.py`, ORCH-4536): `b.sock` (0600 in the 0700 folder, the caller's user is checked).
-  The caller sends one line, `{"mode": "watch"}` or `{"mode": "control", "page", "ticket", "who", "move"}`, hears `{"ok": true}` or
-  `{"ok": false, "why"}` and then speaks VNC (RFB 3.8, no password). One x11vnc per viewer on stdin/stdout: it never listens
-  (`-unixsock` with `-rfbport 0` still opened a port on every IPv6 address), and it uses no shared memory (`-noshm`: its end is a kill, which
-  left 42 pieces a view behind until the computer had none for another view). A watcher's keys, mouse and clipboard are dropped
-  twice, by `-viewonly` and by orch, which passes on whole messages that ask for pictures only; a controller's keys and mouse
-  pass, its clipboard does not. A letter the screen's keyboard does not have (an umlaut) is named to x11vnc 0.15 s
-  before it is first pressed: the browser lost it otherwise. At most 4 watchers; one that does not read for 20 s is ended; watching is not use. Needs
-  x11vnc from the system's packages (`view` in `state.json` says whether there is a view).
+- **The live view** (`screen.py`, ORCH-4536): `b.sock` (0600 in the 0700 folder, the caller's user is checked).
+  The caller sends one line, `{"mode": "watch", "ticket"}` or `{"mode": "control", "page", "ticket", "who", "move"}`, hears
+  `{"ok": true}` or `{"ok": false, "why"}` and then gets the pictures. At most 4 watchers; watching is not use.
+- **The pictures and the input** (`screencast.py`; watching ORCH-7003, control ORCH-7004, Linux too since ORCH-7005, the
+  same on both): no screen program. The browser films one tab itself (`Page.startScreencast` on the door's private
+  connection, with focus emulation and an active lifecycle state, or a minimised window sends nothing) and sends each
+  picture as four bytes length and a JPEG (length 0: no page). One that does not read for 20 s is ended.
+  - **Watching**: the ticket's tab used last, or, on the Browser page (`"ticket": ""`), any ticket's. Never a tab no
+    ticket owns. A watcher that sends anything is ended.
+  - **In control**: the view shows only the pages orch opened for the person and the ones those opened; a new one is
+    shown at once. A part with the top bit of the length set is JSON: `{tabs: [{id, site, title}], front}` (the site from
+    the page's address) and `{pick: {id, options, selected}}`, `{shown: id}` before the first picture of a page (the view
+    types into a page only once that is drawn, and a page that came up by itself takes nothing for 700 ms) and
+    `{closed: "dialog"}` (a site's alert or confirm is closed, a question with Cancel: it is not in the picture). A page
+    without a web address is named as such, without its title. The viewer sends lines of JSON: `{at, w, h, events}`
+    (`takeover.check_batch`, picture pixels; dropped when `at` is not the page shown), or one `{t: "tab", id}` or
+    `{t: "pick", id, index}`. Every call is checked against the hold right before it goes, and what is held down is let
+    go when the view ends. A click on a drop-down list (`select`, not a list box) never reaches it: the browser's own list
+    is not in the picture, so the view draws the options and the value is set on the page with `input` and `change` events.
+  - Not in the view yet: a file chooser, a passkey prompt and a drop-down list inside a frame of another site (on a Mac the
+    browser's window on that computer has them). On a Mac a site that opens a window of its own can bring it to the front
+    there.
 - **Control** (`hold.py`): one person, on one page, with the lock of the ticket browser's take over (`takeover.Control`): `helper ->
   finishing -> person`, `paused` when the page goes away or says nothing for its lease. `{"do": "state"|"renew"|"give"|"stop",
   "page", "epoch"}` on the same socket; an old epoch changes nothing. Taking it gives a helper's command under way 10 s, then
@@ -334,39 +347,19 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **Who controlled when**: one line on the ticket the view was opened from and on every ticket whose helper waited, "<who>
   controlled the browser from 10:02 to 10:09."; control moved to another page of the person writes one line each. Never what
   was typed, nor where.
-- **On a Mac** (`screencast.py`; watching ORCH-7003, control ORCH-7004) there is no screen program. The browser films one
-  tab itself (`Page.startScreencast` on the door's private connection, with focus emulation and an active lifecycle state,
-  or a minimised window sends nothing) and sends each picture as four bytes length and a JPEG (length 0: no page).
-  - **Watching** (`{"mode": "watch", "ticket"}`): the ticket's tab used last, or, on the Browser page, any ticket's. Never
-    a tab no ticket owns. A watcher that sends anything is ended.
-  - **In control** (the same hold as on Linux): the person's window opens minimised, and the view shows only the pages
-    orch opened for the person and the ones those opened; a new one is shown at once. A part with the top bit of the
-    length set is JSON: `{tabs: [{id, site, title}], front}` (the site from the page's address) and `{pick: {id, options,
-    selected}}`, `{shown: id}` before the first picture of a page (the view types into a page only once that is drawn,
-    and a page that came up by itself takes nothing for 700 ms) and `{closed: "dialog"}` (a site's alert or confirm is
-    closed, a question with Cancel: it is not in the picture). A page without a web address is named as such, without its
-    title. The viewer sends lines of JSON: `{at, w, h, events}` (`takeover.check_batch`, picture pixels; dropped
-    when `at` is not the page shown), or one `{t: "tab", id}` or `{t: "pick", id, index}`. Every call is checked against
-    the hold right before it goes, and what is held down is let go when the view ends. A click on a drop-down list
-    (`select`, not a list box) never reaches it: the browser's own list is not in the picture, so the view draws the
-    options and the value is set on the page with `input` and `change` events.
-  - Not on a Mac yet: a file chooser, a passkey prompt and a drop-down list inside a
-    frame of another site do not show in the view (the browser's window on that computer has them). A site that opens a
-    window of its own can bring it to the front there.
 - **Through the dashboard** (`screenview.py`; Linux and Mac, the owner only, no add-on page): `POST /api/browse/screen/pass {mode, ticket,
   move}` gives a pass for one view: 30 s, once, for this sign-in, and the mode is kept by the server. `GET
-  /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (0 VNC, 2 one JPEG on a Mac, 3 the Mac's JSON about the pages, 1 JSON: `hello
-  {stream, mode}`, `control`, `beat`, `end {why}`), four bytes length, the part. `POST .../input {stream, n, data}` carries the viewer's bytes
+  /api/browse/screen/stream` spends it (header `X-Orch-Pass`, never in an address) and sends parts: one byte kind (2 one JPEG, 3 the JSON about the pages, 1 JSON: `hello
+  {stream, mode}`, `control`, `beat`, `end {why}`), four bytes length, the part. `POST .../input {stream, n, data}` carries what the view in control sends,
   in order (a gap ends the view), `POST .../act {stream, action: give|stop, epoch}` the buttons. A sign-out ends that
   sign-in's views within seconds, also while control is still on its way; other devices keep theirs. Every 5 s the owner's right is read again. `GET /api/browse/list` has `screen: {tickets, control}` for the owner.
-- **Limits, said plainly**: in control a person can reach every page of the browser, a helper's tab too (tab search); a letter made of two
-  key presses (^ then e) may not arrive, paste it instead; a program of the same user can read the profile, and any program on this computer,
+- **Limits, said plainly**: the view shows the web page without the browser's frame (no address bar); a program of the same user can read the profile, and any program on this computer,
   another account's too, can search for the private port and drive the browser: use it on a computer you do not share. Tickets share
   logins, so one logging out logs out all; a page's own script, or a cookie set as already expired, can still remove a login. A popup's first moments are not seen by its helper. A computer that reaches the web only through a company proxy is not supported yet.
-- **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_screen.py` (the live view and the closed
-  pages, also with real keys on the real screen), `test_hold.py` (control), the dashboard's `test_screenview.py` and click-through
+- **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_screen.py` (the socket and the closed
+  pages, also against the real browser), `test_hold.py` (control), the dashboard's `test_screenview.py` and click-through
   `n-browser-screen`, `test_real_browser.py` (two
   Playwright clients at once, logins over a close, a crash and a killed process, idle close, nothing left running;
-  skipped without Linux, Xvfb, a full Chromium and its sandbox; `test_screencast.py` the Mac's view, the workspace's
+  skipped without Linux, Xvfb, a full Chromium and its sandbox; `test_screencast.py` the pictures and the input, the workspace's
   `test_sandbox_macos.py` that a limited helper cannot reach the socket; `test_mac_browser.py` covers the Mac
   rules without a browser).

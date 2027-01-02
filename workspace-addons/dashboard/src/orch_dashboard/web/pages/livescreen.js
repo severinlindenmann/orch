@@ -1,14 +1,12 @@
 'use strict';
 // The workspace's one browser in the dashboard, Watch or Control (ORCH-4536): the kit's UI.screenView on the server's
 // view (screenview.py). A view: POST /api/browse/screen/pass {mode, ticket, move} gives a one-time pass, GET
-// /api/browse/screen/stream spends it (header X-Orch-Pass, never in an address) and sends parts down: one byte kind (0
-// picture bytes, 1 JSON), four bytes length, the part. What the viewer says goes up in order, one POST
+// /api/browse/screen/stream spends it (header X-Orch-Pass, never in an address) and sends parts down: one byte kind (1
+// JSON, 2 one picture, 3 JSON about the pages), four bytes length, the part. What the view in control does goes up in order, one POST
 // /api/browse/screen/input {stream, n, data} at a time; Give back and Stop are POST /api/browse/screen/act. In control an
 // empty input every 20 s says this page is still here.
 // Places: the ticket whose helper has a page there, above its steps, and the Browser page. GET /api/browse/list says so
 // (`screen` {tickets, control}); only the owner gets it. One view per page: there is one browser.
-// A Mac (`screen.pictures`, ORCH-7003): each picture is a part of its own (kind 2), and in control what goes with it
-// (the person's pages, a drop-down list) is kind 3.
 const SCREEN_RENEW_EVERY = 20000;
 const liveScreen = {ui:null, ticket:'', hidden:new Set()};
 
@@ -54,7 +52,6 @@ function screenConnect(ticket, mode, move, on) {
   }
   const read = screenParts((kind, bytes) => {
     if (over) return;
-    if (kind === 0) { on.data(bytes); return; }
     if (kind === 2) { on.picture(bytes); return; }
     const d = liveBrowseJSON(new TextDecoder().decode(bytes)) || {};
     if (kind === 3) { on.page(d); return; }
@@ -107,7 +104,7 @@ function mountLiveScreen() {
   const ticket = host.dataset.liveScreen;
   if (!s.ui) {
     s.ticket = ticket;
-    s.ui = window.UI.screenView({label:'The shared browser', pictures:!!screenOn()?.pictures, onHide:ticket ? () => screenHide(ticket, true) : null, load:() => import(new URL('kit/novnc.js', document.baseURI).href),
+    s.ui = window.UI.screenView({label:'The shared browser', onHide:ticket ? () => screenHide(ticket, true) : null,
       connect:(mode, move, on) => screenConnect(ticket, mode, move, on)});
   }
   if (s.ui.el.parentNode !== host) host.replaceChildren(s.ui.el);

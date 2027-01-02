@@ -48,14 +48,14 @@ test('parts are whole however the bytes are cut', () => {
 
 test('a view: the pass in a header, input in order, the lease, give back', async () => {
   const p = page(), said = [];
-  const link = ls.screenConnect('t_abc123', 'control', true, {data: b => said.push(Buffer.from(b).toString()), control: c => said.push(c.state), end: d => said.push(d)});
+  const link = ls.screenConnect('t_abc123', 'control', true, {picture: b => said.push(Buffer.from(b).toString()), control: c => said.push(c.state), end: d => said.push(d)});
   link.send(new Uint8Array([1]));
   await tick(); await tick();
   assert.deepEqual(JSON.parse(p.calls[0][1].body), {mode: 'control', ticket: 't_abc123', move: true});
   assert.equal(p.calls[1][0], '/api/browse/screen/stream');
   assert.equal(p.calls[1][1].headers['X-Orch-Pass'], 'one-time');
   assert.equal(p.inputs().length, 0, 'nothing goes up before the view has its name');
-  p.down(Buffer.concat([part(1, '{"type":"hello","stream":"s1","mode":"control"}'), part(1, '{"type":"control","state":"person","epoch":4}'), part(0, 'pic')]));
+  p.down(Buffer.concat([part(1, '{"type":"hello","stream":"s1","mode":"control"}'), part(1, '{"type":"control","state":"person","epoch":4}'), part(2, 'pic')]));
   await tick(); await tick();
   assert.deepEqual(said, ['person', 'pic']);
   link.send(new Uint8Array([2])); link.send(new Uint8Array([3]));
@@ -75,7 +75,7 @@ test('a view: the pass in a header, input in order, the lease, give back', async
 
 test('a view that closes takes its last request with it: no refusal in the browser’s log', async () => {
   const p = page();
-  const link = ls.screenConnect('t_abc123', 'watch', false, {data() {}, control() {}, end() {}});
+  const link = ls.screenConnect('t_abc123', 'watch', false, {picture() {}, control() {}, end() {}});
   await tick(); await tick();
   p.down(part(1, '{"type":"hello","stream":"s2","mode":"watch"}'));
   await tick();
@@ -86,23 +86,24 @@ test('a view that closes takes its last request with it: no refusal in the brows
   assert.equal(signal.aborted, true);
 });
 
-test('a Mac’s pictures come one to a part, apart from the VNC bytes', async () => {
+test('pictures come one to a part, apart from what goes with them', async () => {
   const p = page();
   const got = [];
-  const link = ls.screenConnect('t_abc123', 'watch', false, {data: () => got.push('vnc'), picture: b => got.push(new TextDecoder().decode(b)), control() {}, end() {}});
+  const link = ls.screenConnect('t_abc123', 'watch', false, {page: d => got.push(d.front), picture: b => got.push(new TextDecoder().decode(b)), control() {}, end() {}});
   await tick(); await tick();
   p.down(part(1, '{"type":"hello","stream":"s3","mode":"watch"}'));
   p.down(part(2, 'one'));
   p.down(part(2, ''));
+  p.down(part(3, '{"front":"A"}'));
   await tick();
-  assert.deepEqual(got, ['one', '']);
+  assert.deepEqual(got, ['one', '', 'A']);
   link.close();
 });
 
 test('a refusal comes back in its own words', async () => {
   page({refuse: '/api/browse/screen/pass'});
   let why = '';
-  ls.screenConnect('t_abc123', 'watch', false, {data() {}, control() {}, end: d => { why = d.why; }});
+  ls.screenConnect('t_abc123', 'watch', false, {picture() {}, control() {}, end: d => { why = d.why; }});
   await tick(); await tick();
   assert.equal(why, 'Only the owner can.');
 });
@@ -119,7 +120,7 @@ test('it shows on the ticket whose helper has a page there; Hide leaves one butt
   assert.equal(painted, 2);
 });
 
-test('the page loads the kit part first and noVNC only with a view', () => {
+test('the page loads the kit part first and no viewer library', () => {
   const html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   assert.ok(html.indexOf('kit/screenview.js') < html.indexOf('pages/livescreen.js'));
   assert.ok(!html.includes('novnc'));
