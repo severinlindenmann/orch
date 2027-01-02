@@ -477,9 +477,9 @@ def depends_of(rec: dict) -> list[str]:
 
 
 def affected_text(depends: list[str]) -> str:
-    """One sentence: the affected work, or that it is not known."""
+    """One sentence naming the affected work; "" when none is listed."""
     if not depends:
-        return "What it affects is not known."
+        return ""
     t = ", ".join(depends)
     return f"Affected: {t if len(t) <= AFFECTED_CHARS else t[: AFFECTED_CHARS - 1] + '…'}."
 
@@ -619,9 +619,10 @@ def question_text(
         held = f" {taken_text(taken)}, so Restart cannot help."
         if share:
             held += " Sharing the folder again moves it to a free port (orch services share)."
+    affected = affected_text(depends or [])
     return (
-        f"{_title(name)}: it failed {_times(n)} in the last 10 minutes.{held} {affected_text(depends or [])}"
-        " Restart, Stop or Look into it?"
+        f"{_title(name)}: it failed {_times(n)} in the last 10 minutes.{held}"
+        f"{f' {affected}' if affected else ''} Restart, Stop or Look into it?"
     )
 
 
@@ -700,17 +701,26 @@ def _ticket_for(root: Path, rec: dict) -> str:
     return _own_ticket(root, rec["name"])
 
 
+def _stored_ticket(root: Path, ref: str) -> dict:
+    """The ticket as stored, read in this process: every check looks at each open question, and a program start
+    for that every minute is too much (ORCH-7069)."""
+    from orch import errors, tickets
+
+    try:
+        return tickets.load(root, tickets.resolve(root, ref))  # a ticket is kept by id or short key
+    except errors.Refused as e:  # the core's own class: this add-on's handlers catch theirs
+        raise Refused(str(e)) from None
+    except (OSError, ValueError):
+        raise Refused("orch could not read the ticket. Try again in a moment.") from None
+
+
 def _question(root: Path, ticket: str, qid: str) -> tuple[dict | None, bool]:
     """(the question, whether its ticket is closed)."""
-    t = orch(root, "ticket", "show", ticket)
-    t = t.get("ticket", t) if isinstance(t, dict) else {}
+    t = _stored_ticket(root, ticket)
     closed = t.get("status") in CLOSED
-    try:
-        from orch import history
+    from orch import history
 
-        noted = history.acted_json(root, t)
-    except ImportError:  # no orch in this Python (the add-on's own test env)
-        noted = t
+    noted = history.acted_json(root, t)
     if noted is not t:  # ORCH-6679: an answer a limited helper wrote restarts nothing: as if still open
         real = [
             q if n is q else {**q, "answer": None}

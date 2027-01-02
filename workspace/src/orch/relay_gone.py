@@ -86,9 +86,8 @@ def question(e: dict) -> tuple[str, list[str], str]:
     """(text, options, recommended) of the question about message `e` to a workspace that is gone."""
     from orch import relay
 
-    who, said = _name(e), relay._line(e.get("preview") or "", 120)
+    who = _name(e)
     text = f"{who} is no longer linked with this workspace, so no answer will come."
-    if said and said != "-":
-        text += f' You wrote: "{said}".'
+    text += relay.quoted_text(e)
     go_on = f"Go on without {who}"
     return text + " What now?", [go_on, KEEP_WAITING], go_on

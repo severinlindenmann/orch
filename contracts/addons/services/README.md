@@ -153,8 +153,8 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   count). 3 failures within 10 minutes = `failing` (row `state: "failing"`).
 - Failing raises ONE question with `orch ask --by agent:services` on `made_by.ticket`, else on the add-on's own
   ticket titled `Services: <name> keeps stopping` (found by title, else `orch ticket new`): text `<name> keeps
-  stopping: it failed N times in the last 10 minutes. Affected: <depends>. Restart, Stop or Look into it?` (`What it
-  affects is not known.` without `depends`; never guessed from names), options Restart / Stop / Look into it,
+  stopping: it failed N times in the last 10 minutes. Affected: <depends>. Restart, Stop or Look into it?` (no `Affected`
+  sentence without `depends`; never guessed from names), options Restart / Stop / Look into it,
   recommended Restart, or Look into it from 5 failures on (kept as `suggested`, the page's filled button).
   While another program holds its port, the text adds `<who> holds its port N, so Restart cannot help.` (for a
   share also `Sharing the folder again moves it to a free port (orch services share).`) and Look into it is
@@ -162,7 +162,7 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
   When another service has the same name, `<name>` in the question is `<name> (<id>)`, so each service gets its own
   question (ORCH-1683). Before asking, the pass looks on the ticket for an open, unanswered `services:health`
   question that starts with `<name> keeps stopping: ` and takes it over (a pass that ended between asking and saving, #1401).
-- Answers (no new act verbs): the next pass reads the question with `orch ticket show` and acts once (the state is
+- Answers (no new act verbs): the next pass reads the ticket in its own process (no program start) and acts once (the state is
   written before acting): Restart = `restart`, Stop = `stop`, Look into it (or any other text) = nothing, one
   `orch log` line on the ticket. A question taken back by someone ends it too.
 - Windows, the person not signed in at the computer (a sign-in over SSH is none): a service that should run is not

@@ -377,3 +377,20 @@ def test_prepares_found_json_is_not_a_file_of_the_ticket_once_saved(proj):
     assert "found.json" in names()
     (d / "found.json").write_text("not json", encoding="utf-8")
     assert "found.json" in names()
+
+
+def test_what_i_found_is_read_from_a_file(proj, run, new_ticket, tmp_path, monkeypatch):
+    """ORCH-7069: `orch ticket found` read standard input only."""
+    tid = new_ticket()
+    doc = tmp_path / "found.json"
+    doc.write_text(json.dumps(FOUND), encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+    code, out, err = run("ticket", "found", tid, "--file", str(doc), "--by", "agent:claude")
+    assert code == 0, err
+    assert "2 sources read, 1 could not be opened" in out
+    assert len(tickets.load(proj, tid)["found"]["sources"]) == 3
+    code, _out, err = run("ticket", "found", tid, "--file", str(tmp_path / "no.json"), "--by", "agent:claude")
+    assert code == 2 and "No file" in err
+    doc.write_text("not json", encoding="utf-8")
+    code, _out, err = run("ticket", "found", tid, "--file", str(doc), "--by", "agent:claude")
+    assert code == 2 and "not valid JSON" in err
