@@ -19,7 +19,7 @@ function uiIcon(k){const span=document.createElement('span');span.innerHTML=wind
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
 let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], toastTimer;
 try{token=sessionStorage.getItem('orch_admin')||''}catch{}
-// All API text goes through text nodes. SVG pairing codes use a restricted SVG parser below.
+// All API text goes through text nodes.
 function el(tag,attrs={},...children){
  const n=document.createElement(tag);
  for(const [k,v] of Object.entries(attrs)){if(k.startsWith('on'))n.addEventListener(k.slice(2),v);else if(k==='class')n.className=v;else if(k in n)n[k]=v;else n.setAttribute(k,v)}
@@ -241,13 +241,13 @@ async function overview(v){
  if(!reviewSheet)reviewNotes={};
  // ORCH-3747: every number here opens the tab filter that shows the same count (same rule: WS_STATE, phoneKey).
  const num=n=>Number(n).toLocaleString(),on=workspaces.filter(WS_STATE.online).length,never=workspaces.filter(WS_STATE.never).length;
- const pOn=phoneList.filter(p=>phoneKey(p)==='online').length,pNew=phoneList.filter(p=>phoneKey(p)==='waiting').length,waitWs=workspaces.filter(WS_STATE.waiting),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
+ const pOn=phoneList.filter(p=>phoneKey(p)==='online').length,waitWs=workspaces.filter(WS_STATE.waiting),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
  // A tile with one number is one link; a tile whose note has numbers of its own links each number to its filter.
  const tile=(label,value,href,...notes)=>{const parts=notes.filter(Boolean);
   if(parts.every(x=>typeof x==='string'))return el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},parts.join(' · ')));
   return el('div',{class:'stat-tile'},el('span',{class:'stat-label'},label),el('a',{class:'stat-value',href,'aria-label':label+': '+value},value),el('span',{class:'stat-delta'},...parts.flatMap((x,i)=>[i?' · ':null,typeof x==='string'?x:link(x[0],x[1])]).filter(Boolean)))};
  const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),'#workspaces',[num(on)+' online','#workspaces?f=online'],never?[num(never)+' not set up yet','#workspaces?f=never']:null),
-  tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up yet','#phones?f=waiting']:null),
+  tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online']),
   ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
   tile('Messages waiting',num(waiting),waitWs.length?'#workspaces?f=waiting':'#workspaces',waitWs.length?'for '+num(waitWs.length)+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits'));
  const busiest=panel('Busiest links',...(top.failed?[empty('Busiest links could not be loaded',plainError(top.failed),button('Try again',()=>route()))]:(top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
@@ -1120,50 +1120,36 @@ async function subscriberActivity(s,host){
  [false,true].forEach(failed=>filters.append(el('button',{type:'button',class:'chip','aria-pressed':String(!failed),onclick:()=>load(failed)},failed?'Failed':'All')));await load(false);
 }
 
-// Only static SVG geometry and paint are admitted; scripts, events, links and foreign content are discarded.
-function qr(svg){
- const doc=new DOMParser().parseFromString(svg,'image/svg+xml');if(doc.querySelector('parsererror')||doc.documentElement.localName!=='svg')throw Error('The code could not be shown. Use the link instead.');
- const tags=new Set(['svg','g','path','rect','circle','ellipse','polygon','polyline','line','title','desc']),attrs=new Set(['xmlns','viewBox','width','height','x','y','x1','x2','y1','y2','cx','cy','r','rx','ry','d','points','fill','stroke','stroke-width','fill-rule','transform','shape-rendering']);
- function clean(src){const n=document.createElementNS('http://www.w3.org/2000/svg',src.localName);for(const a of src.attributes)if(attrs.has(a.name)&&!/(url\s*\(|javascript:|data:)/i.test(a.value))n.setAttribute(a.name,a.value);for(const c of src.children)if(tags.has(c.localName))n.append(clean(c));return n}
- const n=clean(doc.documentElement);n.setAttribute('role','img');n.setAttribute('aria-label','Phone pairing QR code');return el('div',{class:'qr'},n);
-}
-// PCX-02: 'set up' is not 'online'. Before pairing: waiting; paired: Online, or Set up · Not online (Last seen only with a time).
+// PCX-02: 'set up' is not 'online'. Without a token: signed out; else Online, or Set up · Not online (Last seen only with a time).
 // ORCH-2820: the orch version a workspace or the phone app last said it runs; a browser sign-in sends none
 function versionLine(x){return isBrowser(x)?null:sub('Version: '+(x.orch_version||'not known yet'))}
 // ORCH-3183: the workspace still sends the person's phones on the old path, so their chats with it stay old
 function outdatedLine(x){return x.phone_outdated?el('div',{class:'sub'},el('span',{class:'chip warning'},'Needs an update'),' Its chats on the phones are not up to date. Run orch update in this workspace.'):null}
 function isBrowser(p){return p.kind==='browser'||p.kind==='web'}
 function kindWord(p){return p.kind==='web'?'Browser':p.kind==='browser'?'Old browser link':p.kind==='computer'?'Mac':'Phone'}
-function phoneState(p){if(p.paired===false&&p.kind==='computer')return 'Signed out';if(p.paired===false)return p.kind==='browser'?'Not set up yet · waits for its first sign-in':'Not set up yet · waits for its first scan';if(p.online)return 'Online';return 'Set up · Not online'+(p.last_seen?' · Last seen '+ago(p.last_seen):'')}
+function phoneState(p){if(p.paired===false)return 'Signed out';if(p.online)return 'Online';return 'Set up · Not online'+(p.last_seen?' · Last seen '+ago(p.last_seen):'')}
 // ORCH-2798: last contact and days left before the relay removes a silent phone or unlinks a silent workspace.
 function daysWord(n){return n===1?'1 day':n+' days'}
 function idleLine(x,gone){if(x.unlinked_at)return el('div',{class:'sub'},el('span',{class:'chip warning'},'Unlinked'),' No contact for a long time. Replace its access key to link it again.');if(x.days_left==null)return null;const t='Last contact '+(x.last_contact?ago(x.last_contact):'never')+' · '+gone+' in '+daysWord(x.days_left)+' without contact';return x.idle_warning?el('div',{class:'sub'},el('span',{class:'chip warning'},gone+' soon'),' '+t):sub(t)}
 // ORCH-3440 (phones A): a table the relay fills a page at a time, with filters, kind, search and pages; a row opens
-// the phone's panel. New phone code is the top button (browsers sign in with an account, ORCH-4140).
-// ORCH-3747: Online, Offline and Not set up hold every phone once; Seen long ago is the part of Offline the relay
+// the phone's panel. Nothing is added here: the person signs in on the phone or in the browser (ORCH-6954, ORCH-4140).
+// ORCH-3747: Online and Offline hold every phone once; Seen long ago is the part of Offline the relay
 // removes first. The relay counts the same way (state in admin.rs list_phones).
-const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['waiting','Not set up yet'],['away','Seen long ago']];
-// ORCH-4851: a Mac is listed only after its first sign-in, so one without a token is signed out, never 'not set up yet'.
+const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['away','Seen long ago']];
+// ORCH-4851, ORCH-6954: listed only after its first sign-in, so one without a token is signed out.
 function macOut(p){return p.kind==='computer'&&p.paired===false}
-function phoneKey(p){return macOut(p)?'offline':p.paired===false?'waiting':p.online?'online':'offline'}
-function phoneStatus(p){if(macOut(p))return 'Signed out';if(p.paired===false)return 'Not set up yet';if(p.online)return 'Online';return p.last_seen?'Last seen '+ago(p.last_seen):'Not online'}
+function phoneKey(p){return p.paired!==false&&p.online?'online':'offline'}
+function phoneStatus(p){if(p.paired===false)return 'Signed out';if(p.online)return 'Online';return p.last_seen?'Last seen '+ago(p.last_seen):'Not online'}
 function reachText(ids){const k=(ids||[]).filter(id=>workspaces.some(w=>w.id===id));return k.length===1?wsName(k[0]):k.length?k.length+' workspaces':'No workspace'}
-function newPhoneSheet(){const result=el('div',{class:'stack'}),who=el('div',{class:'stack person-pick'});let d,person=null;
- // ORCH-4504: a phone belongs to a person and reaches what the person may; access is given on People
- const chosen=()=>{who.replaceChildren(el('div',{class:'row'},el('span',{class:'meta muted'},'Belongs to'),el('strong',{class:'grow'},person.name),button('Change',()=>{person=null;personFinder(who,x=>{person=x;chosen()})},'outline')),sub(person.devices===false?'Phones and browsers are off for '+person.name+': this phone reaches no workspace until you turn them on in People.':'It reaches the workspaces '+person.name+' has a right on: '+canOpenText(person)+'.'))};
- personFinder(who,x=>{person=x;chosen()});
- const f=form(async f=>{const nm=f.elements.name.value.trim();if(!nm)throw new FieldError('Give it a name.','name');if(!person)throw new Error('Pick the person this phone belongs to.');const r=await api('/phones','POST',{name:nm,person:person.id,kind:'phone'});f.hidden=true;result.replaceChildren(el('h3',{},'Scan with your phone'),sub('Open the orch app and scan this code. It works once, for 24 hours.'),el('pre',{class:'copy-box'},r.link),el('div',{class:'actions'},button('Copy link',()=>copy(r.link),'primary'),doneMaking(result)));try{result.prepend(qr(r.qr_svg))}catch(e){showError(null,e)}},
-  sub('A phone belongs to a person. Give access on People. A browser needs no code: the person signs in with their relay account.'),field('Name',chk(input('name','',{maxLength:100,placeholder:'e.g. Anna phone',autocomplete:'off'}),needs('Give it a name.'))),who,submit('Show code'));
- d=sheet('New phone code',f,result);f.elements.name.focus()}
 async function phones(v){
  const kind=el('select',{'aria-label':'Kind'},el('option',{value:''},'Phones and browsers'),el('option',{value:'phone'},'Phones'),el('option',{value:'browser'},'Browsers'));
  const lv=listView({label:'Phones and browsers',search:'phoneSearch',find:'Find by name or person',server:true,filters:PHONE_FILTERS,extras:[{param:'kind',node:kind}],noun:['phone or browser','phones and browsers'],
   cols:[['Name','title-cell'],['Belongs to'],['Can reach'],['Status']],id:p=>p.id,
   load:async(s,offset,limit)=>{const q=new URLSearchParams({limit,offset});if(s.q)q.set('q',s.q);if(s.f)q.set('state',s.f);if(s.kind)q.set('kind',s.kind);const r=await api('/phones?'+q);return {items:r.items||[],total:Number(r.total)||0,counts:{...(r.counts||{}),'':r.counts?.all}}},
   cells:p=>[el('span',{class:'row'},el('span',{class:'dot '+(p.paired===false?'idle':p.online?'live':'needs'),'aria-hidden':'true'}),el('strong',{},p.name),el('span',{class:'meta muted'},kindWord(p))),p.person_name||'Nobody yet',reachText(p.workspaces),p.idle_warning?el('span',{class:'chip warning'},'Removed soon'):phoneStatus(p)],
-  none:()=>empty('No phones or browsers yet','Connect a phone: it scans its code with the orch app. A browser signs in with the person’s relay account.',button('New phone code',()=>newPhoneSheet(),'primary'))});
+  none:()=>empty('No phones or browsers yet','Each person signs in themselves, in the orch app or in a browser, with their relay name.',button('Add person',()=>addPersonSheet(),'primary'))});
  const [,lim]=await Promise.all([lv.draw(),api('/idle-limits').catch(()=>null)]);if(v!==epoch)return;
- const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save','outline'))))):null; // B2: the page's main action stays the one filled button
+ const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and its person signs in again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save','outline'))))):null; // B2: the page's main action stays the one filled button
  const on=phoneList.filter(p=>p.online).length;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Phones and browsers'),el('p',{class:'meta muted'},phoneList.length.toLocaleString()+' · '+on+' online')),lv.node,limCard);
  const sync=openSync(v,id=>lv.find(id)||phoneList.find(p=>p.id===id),p=>phoneSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
@@ -1279,13 +1265,7 @@ function doneMaking(box){const d=box.closest('dialog');d.onclosed=()=>route();re
 const SETUP_LINE=n=>'Send it to '+n+'. They open it, choose a password and set up their authenticator app. It works once, for 24 hours, and is shown only now.';
 async function resetPerson(p){if(!await confirmDialog('Make a new setup link for '+p.name+'?','Their password, authenticator app and recovery codes stop working. They set up again with the new link.','Make new link'))return;const r=await api('/people/'+enc(p.id)+'/reset','POST');const box=el('div',{class:'stack'});sheet('Setup link for '+p.name,box);setupLink(box,r,SETUP_LINE(p.name))}
 async function removePerson(p){const n=(p.phones||[]).length;if(!await confirmDialog('Remove '+p.name+'?','They can no longer sign in to any workspace with this relay'+(n?', and their '+(n===1?'phone is':n+' phones are')+' removed':'')+((p.browsers||[]).length?', and their browsers are signed out':'')+'. This cannot be undone.','Remove person'))return;await api('/people/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
-// Belongs to: the person is found by typing (thousands of people never go into one list).
-function personFinder(box,onPick,cancel){const q=input('','',{type:'search',placeholder:'Type a name or e-mail',autocomplete:'off'}),hits=el('div',{class:'access-matches'});let t,rev=0;
- q.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{const r=++rev,word=q.value.trim();if(!word){hits.replaceChildren();return}let res;try{res=await api('/people?limit=6&q='+enc(word))}catch(e){showError(null,e);return}if(r!==rev||!box.isConnected)return;
-  hits.replaceChildren(...[...(res.items||[]).map(x=>el('div',{class:'card-row access-hit'},el('span',{class:'grow'},x.name,x.email?el('span',{class:'meta muted'},' · '+x.email):null),button('Choose',()=>onPick(x),'ghost'))),res.total>(res.items||[]).length?el('p',{class:'meta muted card-row'},(res.total-res.items.length).toLocaleString()+' more match. Type more of the name.'):null,(res.items||[]).length?null:el('p',{class:'meta muted card-row'},'Nobody matches “'+word+'”.')].filter(Boolean))},250)};
- q.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
- box.replaceChildren(...[field('Belongs to',q),hits,cancel?el('div',{class:'actions'},button('Cancel',cancel,'ghost')):null].filter(Boolean));q.focus()}
-// ORCH-4504: a phone belongs to one person for good (another person: remove it and make a new phone code).
+// ORCH-4504: a phone belongs to one person for good (another person: remove it, they sign in on it).
 function personField(p){return el('div',{class:'row person-pick'},el('span',{class:'meta muted'},'Belongs to'),el('strong',{class:'grow'},p.person_name||'A person'))}
 // ORCH-4461: one address per line (a second door, another port); the first is the one lists and phones show
 function dashboardForm(w){const all=w=>(w.dashboard_urls||(w.dashboard_url?[w.dashboard_url]:[])).join('\n'),f=form(async f=>{const urls=f.elements.dashboard.value.split(/\s+/).filter(Boolean);const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{urls});w.dashboard_url=r.dashboard_url;w.dashboard_urls=r.dashboard_urls;f.elements.dashboard.value=all(r);toast('Saved')},field('Dashboard addresses',el('textarea',{name:'dashboard',value:all(w),rows:2,placeholder:'https://…',autocomplete:'off',spellcheck:false}),'Where people go back to after they sign in with this relay. One per line, the main one first. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save addresses')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
@@ -1480,7 +1460,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVis
 setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 // The one main action of a page sits in the top bar (ORCH-3440): a link, or a panel that opens on the page.
-const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add message feed',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New phone code',()=>newPhoneSheet()],rules:['Add link',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add message feed',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['Add person',()=>addPersonSheet()],rules:['Add link',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
 // B2 (ORCH-3776): one filled button per screen. When the page itself shows a filled button (an empty state's own
 // Add workspace / Add person / Add partner, or a form's main button), the top bar's copy steps aside. It waits for the
 // page to load, so it does not flash on and off.

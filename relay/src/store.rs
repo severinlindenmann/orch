@@ -19,7 +19,6 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             pending_description TEXT, pending_tags TEXT, pending_at INTEGER, pending_rev TEXT);
         CREATE TABLE IF NOT EXISTS phones(id TEXT PRIMARY KEY, name TEXT NOT NULL, workspaces TEXT NOT NULL,
             token_hash TEXT, apns_token TEXT, sandbox INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, last_seen INTEGER);
-        CREATE TABLE IF NOT EXISTS pair_codes(hash TEXT PRIMARY KEY, phone_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS rules(from_id TEXT NOT NULL, to_id TEXT NOT NULL, text INTEGER NOT NULL, files INTEGER NOT NULL,
             delegate INTEGER NOT NULL, start INTEGER NOT NULL, PRIMARY KEY(from_id,to_id));
         CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, from_addr TEXT NOT NULL,
@@ -1200,7 +1199,6 @@ pub fn purge_each(
     }
     hold(&|c| {
         c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
-        c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
         c.execute("DELETE FROM connect_codes WHERE expires_at<?1", [at])
     })?;
     Ok((m, b))

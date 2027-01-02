@@ -75,10 +75,10 @@ test('Sign-in: reads that fail are asked once a minute, not without a pause', as
   }
 });
 
-test('Sign-in: only the people did not load: their part says so with its own Try again', async () => {
+test('Sign-in: only the password sign-in did not load: its part says so with its own Try again', async () => {
   const p = page('signinPanel()', async url => url === '/session/list' ? json({sessions: []}) : refuse());
   await p.render();
-  assert.match(p.text(), /people who sign in with a password could not be loaded/);
+  assert.match(p.text(), /password sign-in could not be loaded/);
   assert.equal(p.retries().length, 1);
   p.answer = async () => json({people: []});
   p.retries()[0].click();

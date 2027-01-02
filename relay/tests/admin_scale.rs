@@ -67,7 +67,7 @@ async fn seed() -> Seeded {
                 .collect();
             let (token, last) = match k % 3 {
                 0 => (Some("h"), Some(now)),
-                1 => (None, None),
+                1 => (None, Some(now)), // signed out today
                 _ => (Some("h"), Some(now - 10 * 86400)),
             };
             let person = (k % 5 != 0).then(|| format!("rp_{:016x}", k * 31 % PEOPLE));
@@ -340,8 +340,8 @@ async fn phones_come_a_page_at_a_time_with_filters_and_search() {
     let third = PHONES / 3;
     assert_eq!(v["counts"]["all"], PHONES);
     assert_eq!(v["counts"]["online"], third);
-    assert_eq!(v["counts"]["waiting"], third);
-    assert_eq!(v["counts"]["away"], third);
+    assert!(v["counts"].get("waiting").is_none(), "{v}"); // ORCH-6954: a phone is there only once it signed in
+    assert_eq!(v["counts"]["offline"], PHONES - third);
     assert_eq!(v["items"][0]["name"], "Device 000");
     // the person's name rides along (Belongs to) and the idle fields stay
     let p1 = v["items"]
@@ -361,7 +361,7 @@ async fn phones_come_a_page_at_a_time_with_filters_and_search() {
         .unwrap();
     assert!(p0["person"].is_null() && p0["person_name"].is_null());
 
-    for (state, want) in [("online", 0), ("waiting", 1), ("away", 2)] {
+    for (state, want) in [("online", 0), ("away", 2)] {
         let mut offset = 0;
         let mut n = 0;
         loop {
@@ -513,11 +513,11 @@ async fn busiest_connections_of_the_week() {
     assert!(items.iter().all(|x| x["from"] != "ph_x"), "{v}");
 }
 
-/// ORCH-3747: Online, Offline and Not set up hold every phone once, so the Overview's numbers each have a tab with the
+/// ORCH-3747: Online and Offline (a signed out one too) hold every phone once, so the Overview's numbers each have a tab with the
 /// same count. A phone seen yesterday is Offline but not Seen long ago (before, such phones fit no tab: 50 of 300 in
 /// the map harness).
 #[tokio::test]
-async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
+async fn every_phone_is_in_exactly_one_of_online_or_offline() {
     let Seeded { t, .. } = seed().await;
     let third = PHONES / 3;
     // ten phones that were "seen long ago" were seen yesterday instead
@@ -532,18 +532,18 @@ async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
     let v = get(&t, "/admin/api/phones?limit=15").await;
     let c = &v["counts"];
     let n = |k: &str| c[k].as_u64().unwrap() as usize;
-    assert_eq!(n("online") + n("offline") + n("waiting"), n("all"), "{c}");
-    assert_eq!(n("offline"), third, "{c}");
+    assert_eq!(n("online") + n("offline"), n("all"), "{c}");
+    assert_eq!(n("offline"), PHONES - third, "{c}");
     assert_eq!(n("away"), third - 10, "seen yesterday is not long ago: {c}");
-    // the filter lists exactly as many as its count says, and each one is set up and not online
+    // the filter lists exactly as many as its count says, and none is online
     let f = get(&t, "/admin/api/phones?limit=100&state=offline").await;
     let items = f["items"].as_array().unwrap();
-    assert_eq!(f["total"], third);
-    assert_eq!(items.len(), third.min(100));
+    assert_eq!(f["total"], PHONES - third);
+    assert_eq!(items.len(), (PHONES - third).min(100));
     assert!(
         items
             .iter()
-            .all(|p| p["paired"] == true && p["online"] == false),
+            .all(|p| p["online"] == false || p["paired"] == false),
         "{f}"
     );
     // the plain list the Overview counts from agrees with the relay's counts
@@ -552,9 +552,5 @@ async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
     assert_eq!(
         list.iter().filter(|p| p["online"] == true).count(),
         n("online")
-    );
-    assert_eq!(
-        list.iter().filter(|p| p["paired"] == false).count(),
-        n("waiting")
     );
 }

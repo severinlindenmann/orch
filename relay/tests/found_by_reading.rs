@@ -186,15 +186,7 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
     let a = t.add_ws("Alpha").await;
     let first = t.pair_phone(&[&a]).await;
     // a second phone that will pair while the workspace waits
-    let (s, v) = t.phone_code(&[&a.id], json!({})).await;
-    assert_eq!(s, 201, "{v}");
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
+    let code = t.phone_code(&[&a.id], "Test iPhone").await;
     let second: std::sync::Mutex<Option<P>> = std::sync::Mutex::new(None);
     let steps = [
         "pairs",
@@ -214,15 +206,7 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
         tokio::time::sleep(Duration::from_millis(400)).await;
         let status = match step {
             "pairs" => {
-                let r = t
-                    .http
-                    .post(format!("{}/v1/phone/pair", t.base))
-                    .json(&json!({"code": code, "name": "Second"}))
-                    .send()
-                    .await
-                    .unwrap();
-                let s = r.status().as_u16();
-                let v: Value = r.json().await.unwrap();
+                let (s, v) = t.phone_signin(&code, json!({})).await;
                 *second.lock().unwrap() = Some((
                     v["phone_id"].as_str().unwrap().into(),
                     v["token"].as_str().unwrap().into(),
@@ -275,27 +259,10 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
 /// A phone for `person` (who has a right on the workspace already), paired.
 async fn pair_for(t: &T, person: &str) -> P {
     let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "Test iPhone", "person": person})),
-        )
+        .phone_signin(&t.code_for(person, "Test iPhone"), json!({}))
         .await;
     assert_eq!(s, 201, "{v}");
-    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "Test iPhone"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let v: Value = r.json().await.unwrap();
-    (
-        v["phone_id"].as_str().unwrap().into(),
-        v["token"].as_str().unwrap().into(),
-    )
+    phone_of(&v)
 }
 
 async fn used_this_month(t: &T, p: &P) -> f64 {

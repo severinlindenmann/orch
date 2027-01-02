@@ -213,7 +213,7 @@ pub fn router(app: AppState) -> Router {
             "/admin/api/signing-keys/:id/block",
             post(crate::signgate::admin_block),
         )
-        .route("/admin/api/phones", get(list_phones).post(add_phone))
+        .route("/admin/api/phones", get(list_phones))
         .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
         .route("/admin/api/version", get(get_version))
         .route(
@@ -1651,9 +1651,9 @@ async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res
 
 /// Phones and browsers. Without `limit` every one (the old answer). With `limit` one page, searched and filtered
 /// by the relay (ORCH-3440): `q` (its name or its person's name), `kind` (`phone` | `browser`), `state` (`online` |
-/// `offline` = set up, not online | `waiting` = not set up | `away` = set up, last seen more than 7 days ago, a part
-/// of `offline`), `offset`; the answer adds `total`, `offset`, `limit` and `counts` =
-/// `{all, online, offline, waiting, away}` under the same `q` and `kind`. ORCH-3747: online + offline + waiting = all.
+/// `offline` = not online or signed out | `away` = last seen more than 7 days ago, a part of `offline`), `offset`; the
+/// answer adds `total`, `offset`, `limit` and `counts` = `{all, online, offline, away}` under the same `q` and `kind`.
+/// ORCH-3747: online + offline = all.
 async fn list_phones(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1665,9 +1665,10 @@ async fn list_phones(
         .prepare("SELECT p.id,p.name,p.workspaces,p.token_hash IS NOT NULL,p.last_seen,p.kind,p.orch_version,pe.name FROM phones p LEFT JOIN people pe ON pe.id=p.person_id ORDER BY p.created_at, p.id")?
         .query_map([], |r| {
             let last: Option<i64> = r.get(4)?;
+            let paired: bool = r.get(3)?; // signed out a moment ago is not online
             Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(5)?,
-                "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": r.get::<_, bool>(3)?,
-                "online": store::online(last), "last_seen": last.map(fmt_time),
+                "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": paired,
+                "online": paired && store::online(last), "last_seen": last.map(fmt_time),
                 "orch_version": r.get::<_, Option<String>>(6)?, "person_name": r.get::<_, Option<String>>(7)?,
                 "_last": last}))
         })?
@@ -1693,11 +1694,8 @@ async fn list_phones(
         });
         let long_ago = now() - 7 * 86400;
         let state_of = |p: &Value| {
-            // a Mac is only listed after its first sign-in: without a token it is signed out, not waiting (ORCH-4851)
-            let signed_out = p["paired"] != true && p["kind"] == "computer";
-            if p["paired"] != true && !signed_out {
-                "waiting"
-            } else if p["online"] == true && !signed_out {
+            // listed only after its first sign-in: without a token it is signed out (ORCH-4851, ORCH-6954)
+            if p["online"] == true {
                 "online"
             } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
                 "away"
@@ -1711,11 +1709,10 @@ async fn list_phones(
             k == s || (s == "offline" && matches!(k, "away" | ""))
         };
         let n = |s: &str| items.iter().filter(|p| is(p, s)).count();
-        let counts = json!({"all": items.len(), "online": n("online"), "offline": n("offline"),
-            "waiting": n("waiting"), "away": n("away")});
+        let counts = json!({"all": items.len(), "online": n("online"), "offline": n("offline"), "away": n("away")});
         if let Some(s) = q
             .get("state")
-            .filter(|s| matches!(s.as_str(), "online" | "offline" | "waiting" | "away"))
+            .filter(|s| matches!(s.as_str(), "online" | "offline" | "away"))
         {
             items.retain(|p| is(p, s));
         }
@@ -1770,81 +1767,6 @@ async fn busiest(
 /// ORCH-4504: the refusal when a phone's own workspace list is given.
 const PHONE_FOLLOWS_PERSON: &str =
     "A phone reaches what its person may. Give the person access to workspaces on People.";
-
-async fn add_phone(
-    State(app): State<AppState>,
-    h: HeaderMap,
-    body: Bytes,
-) -> Res<(StatusCode, Json<Value>)> {
-    guard(&app, &h)?;
-    let v = parse_body(&body)?;
-    let name = v["name"].as_str().unwrap_or("").trim();
-    if name.is_empty() {
-        return Err(invalid("Give the phone a name."));
-    }
-    // A browser signs in on the relay's own page (ORCH-1197); everything after pairing is the same as a phone.
-    let kind = match v.get("kind").map(|k| k.as_str()) {
-        None | Some(Some("phone")) => "phone",
-        // ORCH-4140: a browser signs in with the person's relay account (People, and Web app on the workspace)
-        Some(Some("browser")) => {
-            return Err(invalid(
-                "Browsers no longer get a link: add the person on People and turn on Web app for the workspace.",
-            ))
-        }
-        _ => return Err(invalid("`kind` is phone.")),
-    };
-    let c = app.db.lock().unwrap();
-    // ORCH-4504: a phone always belongs to a person and reaches what the person may; it has no list of its own
-    if !v["workspaces"].is_null() {
-        return Err(invalid(PHONE_FOLLOWS_PERSON));
-    }
-    let person = match v["person"].as_str() {
-        Some(p) if !p.is_empty() => p.to_string(),
-        _ => return Err(invalid("Pick the person this phone belongs to.")),
-    };
-    let known: bool = c.query_row(
-        "SELECT COUNT(*)>0 FROM people WHERE id=?1",
-        [&person],
-        |r| r.get(0),
-    )?;
-    if !known {
-        return Err(invalid("No such person."));
-    }
-    let ws = crate::webapp::phone_reach(&c, &person)?;
-    let pid = rand_id("ph_", 10);
-    let code = rand_token("pc_", 16);
-    c.execute(
-        "INSERT INTO phones(id,name,workspaces,created_at,kind,person_id) VALUES(?1,?2,?3,?4,?5,?6)",
-        params![pid, name, serde_json::to_string(&ws).unwrap(), now(), kind, person],
-    )?;
-    c.execute(
-        "INSERT INTO pair_codes(hash,phone_id,expires_at) VALUES(?1,?2,?3)",
-        params![token_hash(&code), pid, now() + 24 * 3600],
-    )?;
-    let enc = percent_encoding::utf8_percent_encode(
-        &app.cfg.public_url,
-        percent_encoding::NON_ALPHANUMERIC,
-    );
-    // The browser link keeps the code after `#`: a browser never sends that part to a server, so the code stays
-    // out of request logs, and the page uses it only when the person presses Sign in (a POST).
-    let link = if kind == "browser" {
-        format!(
-            "{}/app#code={code}",
-            app.cfg.public_url.trim_end_matches('/')
-        )
-    } else {
-        format!("orch://pair?relay={enc}&code={code}")
-    };
-    let qr = qrcode::QrCode::new(link.as_bytes())
-        .map_err(internal)?
-        .render::<qrcode::render::svg::Color>()
-        .min_dimensions(200, 200)
-        .build();
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({"phone_id": pid, "kind": kind, "link": link, "qr_svg": qr})),
-    ))
-}
 
 async fn edit_phone(
     State(app): State<AppState>,

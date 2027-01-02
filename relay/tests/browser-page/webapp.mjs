@@ -211,9 +211,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await ap.getByText('Chrome on Windows').first().waitFor({ timeout: 15000 });
   must(true, 'her browser is listed on Phones and browsers');
   await ap.goto(ADM + '/admin#phones');
-  await ap.locator('#top-add').click();
-  await ap.getByText('A browser needs no code').waitFor();
-  must((await ap.getByText('A browser (link)').count()) === 0, 'New phone code (was New code or link) has no browser link any more');
+  must((await ap.locator('#top-add').textContent()).trim() === 'Add person', 'Phones and browsers makes no code or link: its button adds a person (ORCH-6954)');
 
   // the admin signs her browser out on People: the app says so at its next call
   await ap.goto(ADM + '/admin#people');

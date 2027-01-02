@@ -74,19 +74,9 @@ async fn a_request_under_way_is_answered_and_new_ones_are_not_taken() {
 async fn an_open_stream_and_a_long_wait_end_at_once() {
     let t = start().await;
     let a = t.add_ws("Orch Dev").await;
-    let (code, v) = t.phone_code(&[&a.id], json!({"kind": "phone"})).await;
-    assert_eq!(code, 201, "{v}");
-    let pairing = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let paired: serde_json::Value = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": pairing, "name": "dev"}))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let code = t.phone_code(&[&a.id], "dev").await;
+    let (s, paired) = t.phone_signin(&code, json!({})).await;
+    assert_eq!(s, 201, "{paired}");
     let r = run(&t).await;
     let mut stream = t
         .http

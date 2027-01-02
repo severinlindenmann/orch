@@ -1,4 +1,5 @@
-//! A phone signs in with the person's relay account (ORCH-6954), instead of scanning an admin's code.
+//! A phone signs in with the person's relay account (ORCH-6954): the only way to add one (the admin's phone code and
+//! the invitation link are gone).
 //! The same public-client flow as a Mac's (`mac.rs`): `/v1/phone/signin` makes a sign-in page (password, then an
 //! authenticator code typed in this sign-in), which goes back to the app only (`orch://signin/back`);
 //! `/v1/phone/signin/token` takes the one-time code with its PKCE verifier and answers the phone's token.
@@ -38,6 +39,18 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // set for a phone that signed in with the account (the person's generation then): a Reset removes it
     store::add_column(c, "phones", "signed_in_gen INTEGER")?;
+    Ok(())
+}
+
+/// Phone codes are gone (ORCH-6954): their table, and the phones and old browser links a code was made for and never
+/// used. They were never signed in, so nothing is theirs. Once at relay start.
+pub fn drop_phone_codes(c: &Connection) -> rusqlite::Result<()> {
+    c.execute(
+        "DELETE FROM phones WHERE kind IN ('phone','browser') AND token_hash IS NULL AND last_seen IS NULL
+         AND paired_at IS NULL",
+        [],
+    )?;
+    c.execute("DROP TABLE IF EXISTS pair_codes", [])?;
     Ok(())
 }
 

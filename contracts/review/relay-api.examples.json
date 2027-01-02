@@ -500,14 +500,42 @@
     }
   },
   {
-    "_note": "Phone: pair with the one-time code from the QR / orch://pair link.",
+    "_note": "Phone: start a sign-in; the app opens the page (PKCE, ORCH-6954).",
     "request": {
       "method": "POST",
-      "path": "/v1/phone/pair",
+      "path": "/v1/phone/signin",
       "headers": {},
       "body": {
-        "code": "pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+        "state": "Zk3vQ8sT1wYb6uJn4rLx0cPdF5hGm2aE",
         "name": "Severin's iPhone"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "url": "https://relay.severin.io/signin/sf_Hd7Kq2Wn9Lp4Rt6Yu1Io3A",
+        "expires": "2026-11-04T10:10:00Z"
+      }
+    }
+  },
+  {
+    "_note": "Phone: the code of the way back (orch://signin/back?code=…&state=…) for the phone's token; works once, for 60 s.",
+    "request": {
+      "method": "POST",
+      "path": "/v1/phone/signin/token",
+      "headers": {},
+      "body": {
+        "code": "sc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "msg": {
+          "versions": [
+            1,
+            2
+          ],
+          "actions": []
+        }
       }
     },
     "response": {
@@ -524,7 +552,19 @@
             "id": "ws_home000001",
             "name": "Home"
           }
-        ]
+        ],
+        "name": "Severin's iPhone",
+        "msg": {
+          "versions": [
+            1,
+            2
+          ],
+          "actions": []
+        },
+        "person": {
+          "id": "rp_severin0000001",
+          "name": "Severin"
+        }
       }
     }
   },
@@ -1419,28 +1459,6 @@
           }
         ],
         "next": null
-      }
-    }
-  },
-  {
-    "_note": "Admin: add a phone → link + QR (24 h, one use).",
-    "request": {
-      "method": "POST",
-      "path": "/admin/api/phones",
-      "headers": {
-        "X-Orch-Admin": "adm_7Hq2Lx9Pw4Rt6Yu1Io3Pa5Sd8Fg0Hj2Kl4Zx6Cv9Bn"
-      },
-      "body": {
-        "name": "Severin's iPhone",
-        "person": "rp_severin0000001"
-      }
-    },
-    "response": {
-      "status": 201,
-      "body": {
-        "phone_id": "ph_iphone0001",
-        "link": "orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V",
-        "qr_svg": "<svg …>"
       }
     }
   },
@@ -2430,52 +2448,6 @@
         "text": "Mach die Grafik bitte etwas grösser.",
         "language": "de-CH",
         "duration": 3.1
-      }
-    }
-  },
-  {
-    "_note": "Phone v3: add the workspaces of an invitation (orch://pair?relay=…&code=…) to this already paired phone.",
-    "request": {
-      "method": "POST",
-      "path": "/v1/phone/invitations/redeem",
-      "headers": {
-        "X-Orch-Phone": "ph_iphone0001",
-        "Authorization": "Bearer orn_ph9Lq2Wm4Er7Ty1Ui3Op5As8Df0Gh6Jk2Lz4Xc7Vb9"
-      },
-      "body": {
-        "code": "pc_Rd3Em9Kx2Lp4Qw6Er8Ty1U"
-      }
-    },
-    "response": {
-      "status": 200,
-      "body": {
-        "workspaces": [
-          {
-            "id": "ws_reports001",
-            "name": "Reports"
-          }
-        ]
-      }
-    }
-  },
-  {
-    "_note": "Phone v3: an invitation that was used already or expired.",
-    "request": {
-      "method": "POST",
-      "path": "/v1/phone/invitations/redeem",
-      "headers": {
-        "X-Orch-Phone": "ph_iphone0001",
-        "Authorization": "Bearer orn_ph9Lq2Wm4Er7Ty1Ui3Op5As8Df0Gh6Jk2Lz4Xc7Vb9"
-      },
-      "body": {
-        "code": "pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V"
-      }
-    },
-    "response": {
-      "status": 410,
-      "body": {
-        "error": "gone",
-        "message": "This invitation has expired or was already used. Ask the person who invited you for a new one."
       }
     }
   },

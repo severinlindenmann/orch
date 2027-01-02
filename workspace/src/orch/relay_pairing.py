@@ -328,7 +328,7 @@ def _drop_for_gone_phones(root: Path, snap: dict, before: dict) -> str:
             n = len(mids)
             lines.append(
                 f"{n} saved message{'s' if n != 1 else ''} for the phone {who} removed: it is no longer "
-                "paired with this workspace. Pair it again to reach it."
+                "paired with this workspace. To reach it, its person signs in on it again."
             )
         return "\n".join(lines)
     except Exception:  # noqa: BLE001 - a damaged outbox entry never breaks a refresh

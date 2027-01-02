@@ -1,5 +1,5 @@
 //! Phone signing keys (ORCH-1204, relay-api.md "Signing key of a phone"): the phone sends its public key when it
-//! redeems the pairing code; a bad key refuses the pairing and leaves the code unused; there is no route that sets
+//! exchanges its sign-in code; a bad key refuses the sign-in and leaves the code unused; there is no route that sets
 //! a key with the phone token alone; its workspaces see the key in the directory.
 mod common;
 use common::*;
@@ -18,31 +18,12 @@ fn keys() -> (String, String, String) {
 }
 
 async fn new_code(t: &T, ws: &Ws) -> String {
-    let (s, v) = t.phone_code(&[&ws.id], json!({"name": "P"})).await;
-    assert!(s == 200 || s == 201, "{v}");
-    v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string()
+    t.phone_code(&[&ws.id], "My iPhone").await
 }
 
 async fn redeem(t: &T, code: &str, pk: Option<&str>) -> (u16, Value) {
-    let mut body = json!({"code": code, "name": "My iPhone"});
-    if let Some(pk) = pk {
-        body["public_key"] = pk.into();
-    }
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&body)
-        .send()
+    t.phone_signin(code, pk.map_or(json!({}), |k| json!({"public_key": k})))
         .await
-        .unwrap();
-    let s = r.status().as_u16();
-    (s, r.json().await.unwrap_or(Value::Null))
 }
 
 async fn phone_key_in_directory(t: &T, ws: &Ws) -> Value {
@@ -57,7 +38,7 @@ async fn pairing_stores_the_key_and_the_workspace_sees_it() {
     let a = t.add_ws("A").await;
     let (k1, k2, bad) = keys();
 
-    // A bad key refuses the pairing; the code stays usable.
+    // A bad key refuses the sign-in; the code stays usable.
     let code = new_code(&t, &a).await;
     let (s, v) = redeem(&t, &code, Some(&bad)).await;
     assert_eq!(s, 422, "{v}");
@@ -93,7 +74,7 @@ async fn pairing_stores_the_key_and_the_workspace_sees_it() {
 }
 
 #[tokio::test]
-async fn a_pairing_without_a_key_has_none() {
+async fn a_sign_in_without_a_key_has_none() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let code = new_code(&t, &a).await;

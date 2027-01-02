@@ -1,7 +1,6 @@
 """ORCH-3035 (Login 2): two-step sign-in on a network address: setup link for the first person, name +
 password
-then the authenticator code (TOTP), one-time recovery codes, invites and resets by a person who manages
-people,
+then the authenticator code (TOTP), one-time recovery codes,
 limits on wrong tries, and nothing secret on disk in the clear or in the log."""
 
 import json
@@ -97,7 +96,7 @@ def test_setup_link_only_before_the_first_person_and_once(tws):
     with pytest.raises(Refused):
         signin.setup_begin(tws, link, "Anna", PW)
     _set_up(tws, link=second)
-    with pytest.raises(Refused, match="invite"):
+    with pytest.raises(Refused, match="set up already"):
         signin.setup_link(tws)
     with pytest.raises(Refused):
         signin.setup_begin(tws, second, "Ben", PW)  # spent
@@ -314,42 +313,45 @@ def test_nothing_secret_on_disk_or_in_the_log(tws):
     assert PW not in log and key not in log
 
 
-def test_invite_reset_and_remove(tws):
-    owner, okey, _ = _set_up(tws)
-    link = signin.invite(tws, owner["id"], "Ben", admin=False)
-    assert signin.link_info(tws, link) == {
-        "kind": "invite",
-        "name": "Ben",
-        "expires": pytest.approx(int(time.time()) + signin.INVITE_LIFE, abs=5),
-    }
-    ben, bkey, _ = _set_up(tws, name="Ben", pw="green door by the old mill", link=link)
-    assert not ben["admin"] and not ben["owner"]
-    with pytest.raises(Refused, match="manages people"):
-        signin.invite(tws, ben["id"], "Cleo")
-    s = dashlogin.open_password_session(tws, ben["id"])
-    assert dashlogin.alive(tws, s["sid"])
-    # reset: Ben's sessions end, his old authenticator no longer signs in, the reset link sets a new one
-    rlink = signin.reset(tws, owner["id"], ben["id"])
-    assert dashlogin.alive(tws, s["sid"]) is None
-    with pytest.raises(Refused):
-        _sign_in(tws, name="Ben", pw="green door by the old mill", key=bkey, offset=1)
-    signin.reset_memory()
-    got = signin.setup_begin(tws, rlink, "ignored", "a brand new set of words")
-    assert got["name"] == "Ben"
-    signin.setup_finish(tws, rlink, _code(got["key"]))
-    assert (
-        _sign_in(tws, name="Ben", pw="a brand new set of words", key=got["key"], offset=1)["person"]["id"]
-        == ben["id"]
+def _old_file_with_ben(tws):
+    """A sign-in file from before ORCH-6954: Anna owns it, Ben was invited and signed in, one invite is
+    open."""
+    owner, _, _ = _set_up(tws)
+    f = home_mod.key_dir(tws) / signin.FILE
+    data = json.loads(f.read_text())
+    ben = {**data["people"][0], "id": "p_bbbbbbbbbbbb", "name": "Ben", "owner": False, "admin": True}
+    data["people"].insert(0, {**ben, "created": 1})
+    token = "i" * 43
+    data["links"].append(
+        {"sha256": signin._sha(token), "kind": "invite", "expires": int(time.time()) + 900, "by": owner["id"]}
     )
-    seen = [e["what"] for e in signin.log(tws)]
-    assert seen[0] == "signed_in" and seen.index("reset_done") < seen.index("reset")
-    # remove: never the owner; Ben's sessions end
-    s2 = dashlogin.open_password_session(tws, ben["id"])
-    with pytest.raises(Refused):
-        signin.remove(tws, owner["id"], owner["id"])
-    signin.remove(tws, owner["id"], ben["id"])
-    assert dashlogin.alive(tws, s2["sid"]) is None
+    f.write_text(json.dumps(data))
+    return owner, ben, token
+
+
+def test_only_the_owner_signs_in_invited_people_of_an_old_file_are_out(tws):
+    for gone in ("invite", "reset", "remove"):
+        assert not hasattr(signin, gone)
+    owner, ben, token = _old_file_with_ben(tws)
     assert [p["name"] for p in signin.people(tws)] == ["Anna"]
+    assert signin.person(tws, ben["id"]) is None and signin.link_info(tws, token) is None
+    with pytest.raises(Refused, match="do not match"):
+        signin.password_step(tws, "Ben", PW)
+    d = home_mod.key_dir(tws)
+    assert dashlogin._person_ok(d, owner["id"], owner["gen"])
+    assert not dashlogin._person_ok(d, ben["id"], owner["gen"])  # an open session of Ben's is over
+    assert signin.password_step(tws, "Anna", PW)
+    assert "Ben" not in (d / signin.FILE).read_text()  # the next write dropped him
+
+
+def test_an_old_file_that_marks_no_owner_keeps_the_first_person(tws):
+    _old_file_with_ben(tws)
+    f = home_mod.key_dir(tws) / signin.FILE
+    data = json.loads(f.read_text())
+    for p in data["people"]:
+        p.pop("owner")
+    f.write_text(json.dumps(data))
+    assert [p["name"] for p in signin.people(tws)] == ["Ben"]  # set up first
 
 
 def test_unreadable_people_file_lets_nobody_in(tws):
@@ -368,16 +370,6 @@ def test_unknown_name_locks_out_like_a_known_one(tws):
             signin.password_step(tws, "Nobody", "wrong password here", addr=f"g{i}")
     with pytest.raises(signin.TooMany):
         signin.password_step(tws, "nobody", "wrong password here", addr="h")
-
-
-def test_invite_link_dies_with_its_maker(tws):
-    owner, _, _ = _set_up(tws)
-    link = signin.invite(tws, owner["id"], "Ben", admin=True)
-    ben, _, _ = _set_up(tws, name="Ben", pw="green door by the old mill", link=link)
-    from_ben = signin.invite(tws, ben["id"], "Cleo")
-    assert signin.link_info(tws, from_ben)
-    signin.remove(tws, owner["id"], ben["id"])
-    assert signin.link_info(tws, from_ben) is None
 
 
 def test_old_sessions_die_by_generation_even_if_not_dropped(tws, monkeypatch):
@@ -404,63 +396,8 @@ def test_orch_login_setup_prints_a_link_once(tws, monkeypatch, capsys):
     assert "orch login --setup" in lines[1]
     _set_up(tws, link=link)
     assert "password and authenticator code" in cli_status.login_lines(tws)[1]
-    with pytest.raises(Refused, match="invite"):
+    with pytest.raises(Refused, match="set up already"):
         cli_status._login(Namespace(status=False, setup=True, json=False), tws)
-
-
-def test_invited_person_cannot_pick_another_name(tws):
-    """Security review of #4157, M1: the invite fixes the name; the invited person signs in under it only."""
-    owner, _, _ = _set_up(tws)
-    link = signin.invite(tws, owner["id"], "Ben")
-    got = signin.setup_begin(tws, link, "severin", "green door by the old mill")
-    assert got["name"] == "Ben"
-    done = signin.setup_finish(tws, link, _code(got["key"]))
-    assert done["person"]["name"] == "Ben"
-    assert sorted(p["name"] for p in signin.people(tws)) == ["Anna", "Ben"]
-    with pytest.raises(Refused):
-        signin.password_step(tws, "severin", "green door by the old mill", addr="x")
-
-
-def test_invite_refuses_the_owners_names(tws, monkeypatch):
-    """Security review of #4157, M1: never the owner's name at this computer; other profile names only by the
-    owner."""
-    from orch import whoami
-
-    owner, _, _ = _set_up(tws)
-    whoami.choose(tws, "Severin", add=True)
-    whoami.add(tws, "Lea")
-    monkeypatch.setattr(signin.getpass, "getuser", lambda: "slin")
-    for name in ("severin", "SLIN"):
-        with pytest.raises(Refused, match="already used"):
-            signin.invite(tws, owner["id"], name)
-    mgr_link = signin.invite(tws, owner["id"], "Mia", admin=True)
-    mia, _, _ = _set_up(tws, name="Mia", pw="green door by the old mill", link=mgr_link)
-    with pytest.raises(Refused, match="already used"):
-        signin.invite(tws, mia["id"], "lea")  # a manager cannot hand out another profile's name
-    assert signin.invite(tws, owner["id"], "Lea")  # the owner gives Lea's profile a sign-in
-
-
-def test_only_the_owner_resets_the_owner_or_a_manager(tws):
-    """Security review of #4157, M2: a manager never gets a reset link for the owner or another manager."""
-    owner, _, _ = _set_up(tws)
-    mlink = signin.invite(tws, owner["id"], "Mia", admin=True)
-    mia, _, _ = _set_up(tws, name="Mia", pw="green door by the old mill", link=mlink)
-    ole, _, _ = _set_up(
-        tws, name="Ole", pw="red boat in a calm bay", link=signin.invite(tws, owner["id"], "Ole", admin=True)
-    )
-    ben, _, _ = _set_up(
-        tws, name="Ben", pw="a small cat on the stairs", link=signin.invite(tws, owner["id"], "Ben")
-    )
-    s = dashlogin.open_password_session(tws, owner["id"])
-    for target in (owner["id"], ole["id"]):
-        with pytest.raises(Refused, match="Only the owner"):
-            signin.reset(tws, mia["id"], target)
-    assert dashlogin.alive(tws, s["sid"])  # the owner's session was not ended
-    assert signin.person(tws, owner["id"])["ready"]  # the owner's authenticator still works
-    assert not [e for e in signin.log(tws) if e["what"] == "reset"]
-    assert signin.reset(tws, mia["id"], ben["id"])  # a manager resets a person who does not manage people
-    assert signin.reset(tws, owner["id"], ole["id"])  # the owner resets a manager
-    assert signin.reset(tws, mia["id"], mia["id"])  # and anyone resets themselves
 
 
 # ---- ORCH-3980: the step-up check and a new authenticator, their refusals -----------------------------

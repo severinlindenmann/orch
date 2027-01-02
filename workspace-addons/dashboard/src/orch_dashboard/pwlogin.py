@@ -5,9 +5,8 @@ and password, then the 6-digit code of their authenticator app (or one recovery 
 session record (orch.dashlogin, door "password": 30 days from its last use, at most 180). They act as
 themselves (`--by human:<name>`), like a token login with a picked profile.
 
-Before anyone is set up, the person who runs the workspace makes a setup link (`orch login --setup`); after
-that a person who manages people invites others and resets a lost sign-in (Settings > Sign-in). A change to
-sign-in (a new authenticator, new recovery codes, an invite, a reset, a removal) needs a sign-in from the last
+Only the owner signs in this way (ORCH-6954): they make a setup link (`orch login --setup`). Other people sign in
+through the relay. A change to sign-in (a new authenticator, new recovery codes) needs a sign-in from the last
 10 minutes or a fresh code (step-up).
 
 Transport: the password and the codes are only taken over https (the page's Origin is https, checked to equal
@@ -19,8 +18,7 @@ Routes (all POST, the fence ran; the first four need no sign-in, like the sign-i
   /signin/link {link} -> {kind, name}                     /signin/setup {link, name, password} -> {otpauth, key}
   /signin/setup/finish {link, code} -> session + {recovery}
   /signin/authenticator {code?} -> {otpauth, key}         /signin/authenticator/finish {code} -> {recovery}
-  /signin/recovery-codes {code?} -> {recovery}            /signin/invite {name, admin, code?} -> {fragment}
-  /signin/reset {id, code?} -> {fragment}                 /signin/remove {id, code?}
+  /signin/recovery-codes {code?} -> {recovery}
   GET /signin/people -> {people, me, log}
 """
 
@@ -37,9 +35,6 @@ SIGNED_IN = (
     "/signin/authenticator",
     "/signin/authenticator/finish",
     "/signin/recovery-codes",
-    "/signin/invite",
-    "/signin/reset",
-    "/signin/remove",
 )
 ROUTES = OPEN + SIGNED_IN
 NEEDS_CODE = "Type the code from your authenticator app to make this change."
@@ -225,15 +220,6 @@ def _route(h, path: str, body: dict, signin, dl):
         return _json(h, 200, {"recovery": codes})
     if path == "/signin/recovery-codes":
         return _json(h, 200, {"recovery": signin.new_recovery_codes(root, pid)})
-    if path == "/signin/invite":
-        link = signin.invite(root, pid, body.get("name"), admin=body.get("admin") is True)
-        return _json(h, 200, {"fragment": "#setup=" + link, "valid_seconds": signin.INVITE_LIFE})
-    if path == "/signin/reset":
-        link = signin.reset(root, pid, body.get("id"))
-        return _json(h, 200, {"fragment": "#setup=" + link, "valid_seconds": signin.SETUP_LIFE})
-    if path == "/signin/remove":
-        signin.remove(root, pid, body.get("id"))
-        return _json(h, 200, {"removed": True})
     return _text(h, 404, "not found")
 
 

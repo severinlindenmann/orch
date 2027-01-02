@@ -591,37 +591,39 @@ def test_a_refusal_that_is_not_409_still_backs_off(proj, run, conn, monkeypatch)
     assert json.loads(commands._path(proj).read_text()).get("quiet_until")
 
 
-def test_people_refusal_reaches_the_devices(proj, run, conn):
+def test_people_refusal_reaches_the_devices(proj, run, conn, monkeypatch):
     from orch import people
 
     cmd = command("m_cmdrefused000001")
     _pull(proj, conn, cmd)
-    people.turn_on(proj, "Owner")  # the phone has not been tied to anyone
+    nobody = {"label": "relay.rp_lea0000000001", "name": "Lea", "right": None}
+    monkeypatch.setattr(people, "relay_person", lambda root, phone: nobody)
     _pull(proj, conn, decision("m_decrefused000001", cmd, "allow_once"))
     rec = _rec(proj, cmd)
     assert rec["state"] == "refused" and commands.allowed(proj, cmd) is None
-    assert "not tied" in rec["reason"]
+    assert "has no access" in rec["reason"]
     commands.sync(proj)
-    assert "not tied" in _states(conn)[-1]["state"]["reason"]
+    assert "has no access" in _states(conn)[-1]["state"]["reason"]
     assert people.view(proj)["refused"][-1]["device"] == PHONE
 
 
-def test_people_refusal_of_a_browsers_decision_says_this_browser(proj, run, conn):
+def test_people_refusal_of_a_browsers_decision_says_this_browser(proj, run, conn, monkeypatch):
     """ORCH-5599: the relay marks a web app browser's write with via.by "browser"; the reason it then shows
-    said "this phone is not tied to a person yet"."""
+    said "this phone ..."."""
     from orch import people
 
     cmd = command("m_cmdrefused000002")
     _pull(proj, conn, cmd)
-    people.turn_on(proj, "Owner")  # the browser has not been tied to anyone
+    nobody = {"label": "relay.rp_lea0000000001", "name": "Lea", "right": None}
+    monkeypatch.setattr(people, "relay_person", lambda root, phone: nobody)
     dec = decision("m_decrefused000002", cmd, "allow_once")
     dec["via"] = {**dec["via"], "by": "browser"}
     _pull(proj, conn, dec)
     rec = _rec(proj, cmd)
     assert rec["state"] == "refused"
     said = (
-        "The workspace did not accept it: this browser is not tied to a person yet; the owner ties it in "
-        "Settings, People."
+        "The workspace did not accept it: the person of this browser has no access to this workspace; "
+        "the relay's admin can change that."
     )
     assert rec["reason"] == said
     commands.sync(proj)

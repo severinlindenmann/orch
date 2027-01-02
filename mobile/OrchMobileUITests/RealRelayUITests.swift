@@ -1,7 +1,7 @@
 import XCTest
 
 /// Real-relay check in the Simulator (not in CI): runs only with `TEST_RUNNER_ORCH_REAL=1` plus the values below, one test
-/// per xcodebuild call, with workspace steps on the host in between (pair link, workspace id, ticket id, shots folder).
+/// per xcodebuild call, with workspace steps on the host in between (the person's relay account as JSON in ORCH_SIGNIN, workspace id, ticket id, shots folder).
 final class RealRelayUITests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
     override func setUpWithError() throws {
@@ -26,18 +26,10 @@ final class RealRelayUITests: XCTestCase {
         app.textViews[id].exists ? app.textViews[id] : app.textFields[id]
     }
 
-    /// Pair with the invitation link, see the workspace chat, start a new chat with a text.
-    func test1PairAndNewChat() {
+    /// Sign in with the relay account, see the workspace chat, start a new chat with a text.
+    func test1SignInAndNewChat() {
         let app = launch(reset: true)
-        XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 15))
-        app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        XCTAssertTrue(f.waitToTap(timeout: 5))
-        f.tap(); f.typeText(env["ORCH_PAIR_LINK"] ?? "")
-        app.buttons["invite-continue"].tap()
-        XCTAssertTrue(app.buttons["Connect this phone"].waitForExistence(timeout: 5))
-        shot("02-invite-found")
-        app.buttons["Connect this phone"].tap()
+        signInOnRelay(app, hostObject(env["ORCH_SIGNIN"] ?? ""), codeAt: 0)
         XCTAssertTrue(app.buttons["Not now"].waitToTap(timeout: 20))
         app.buttons["Not now"].tap()
         let ws = env["ORCH_WS"] ?? ""
@@ -150,13 +142,7 @@ final class RealRelayUITests: XCTestCase {
     /// Tickets made on the host (never texted from the phone) show nested under the workspace; each opens its ticket chat.
     func test6ThreeTicketsNested() {
         let app = launch(reset: true)
-        XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 15))
-        app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        XCTAssertTrue(f.waitToTap(timeout: 5))
-        f.tap(); f.typeText(env["ORCH_PAIR_LINK"] ?? "")
-        app.buttons["invite-continue"].tap()
-        app.buttons["Connect this phone"].tap()
+        signInOnRelay(app, hostObject(env["ORCH_SIGNIN"] ?? ""), codeAt: 1)
         XCTAssertTrue(app.buttons["Not now"].waitToTap(timeout: 20)); app.buttons["Not now"].tap()
         let ws = env["ORCH_WS"] ?? ""
         XCTAssertTrue(app.buttons["room-\(ws)"].waitForExistence(timeout: 20))

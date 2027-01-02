@@ -2,7 +2,7 @@
 //! person's "Phones and browsers" switch is on (on by default).
 mod common;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::json;
 
 async fn reach(t: &T, p: &(String, String)) -> Vec<String> {
     let (s, l) = t.phone(p, "GET", "/v1/phone/workspaces", None).await;
@@ -21,68 +21,6 @@ fn ids(ws: &[&Ws]) -> Vec<String> {
     let mut v: Vec<String> = ws.iter().map(|w| w.id.clone()).collect();
     v.sort();
     v
-}
-
-/// Pair the phone of an admin reply (link with code).
-async fn pair_code(t: &T, v: &Value) -> (u16, Value) {
-    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "Phone"}))
-        .send()
-        .await
-        .unwrap();
-    let s = r.status().as_u16();
-    (s, r.json().await.unwrap_or(Value::Null))
-}
-
-#[tokio::test]
-async fn a_phone_code_needs_a_person_and_no_list() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [a.id]})),
-        )
-        .await;
-    assert_eq!(s, 422, "{v}");
-    assert!(v["message"].as_str().unwrap().contains("its person"));
-    let (s, _) = t
-        .admin_json("POST", "/admin/api/phones", Some(json!({"name": "P"})))
-        .await;
-    assert_eq!(s, 422);
-    let (s, _) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "person": "rp_nobody"})),
-        )
-        .await;
-    assert_eq!(s, 422);
-    let person = t.add_person_on(&[&a.id]).await;
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "person": person, "workspaces": [a.id]})),
-        )
-        .await;
-    assert_eq!(
-        s, 422,
-        "a list of its own is refused also next to a person: {v}"
-    );
-    let (s, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "person": person})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    assert_eq!(t.person_of(v["phone_id"].as_str().unwrap()), person);
 }
 
 #[tokio::test]
@@ -285,71 +223,6 @@ async fn a_phone_without_a_person_is_removed_at_start() {
         )
         .await;
     assert_eq!(s, 422);
-}
-
-#[tokio::test]
-async fn a_code_from_before_does_not_pair() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (s, v) = t.phone_code(&[&a.id], json!({})).await;
-    assert_eq!(s, 201);
-    {
-        let db = t.app.db.lock().unwrap();
-        db.execute(
-            "UPDATE phones SET person_id=NULL WHERE id=?1",
-            [v["phone_id"].as_str().unwrap()],
-        )
-        .unwrap();
-    }
-    let (s, r) = pair_code(&t, &v).await;
-    assert_eq!(s, 410, "{r}");
-}
-
-#[tokio::test]
-async fn a_second_code_on_a_paired_phone() {
-    let t = start().await;
-    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
-    let p = t.pair_phone(&[&a]).await;
-    let person = t.person_of(&p.0);
-    let redeem = |v: Value| {
-        let p = p.clone();
-        let t = &t;
-        async move {
-            let code = v["link"]
-                .as_str()
-                .unwrap()
-                .split("code=")
-                .nth(1)
-                .unwrap()
-                .to_string();
-            t.phone(
-                &p,
-                "POST",
-                "/v1/phone/invitations/redeem",
-                Some(json!({ "code": code })),
-            )
-            .await
-        }
-    };
-    // another person's code: refused, the phone keeps its reach
-    let (_, other) = t.phone_code(&[&b.id], json!({})).await;
-    let (s, v) = redeem(other).await;
-    assert_eq!(s, 403, "{v}");
-    assert_eq!(reach(&t, &p).await, ids(&[&a]));
-    // a code for the same person adds nothing and is spent
-    let (s, own) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "again", "person": person})),
-        )
-        .await;
-    assert_eq!(s, 201);
-    let (s, v) = redeem(own.clone()).await;
-    assert_eq!(s, 200, "{v}");
-    assert_eq!(reach(&t, &p).await, ids(&[&a]));
-    let (s, _) = redeem(own).await;
-    assert_eq!(s, 410);
 }
 
 #[tokio::test]

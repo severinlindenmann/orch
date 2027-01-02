@@ -19,7 +19,6 @@ const cwSaveAsked = () => { try { cwStore?.setItem('orch.chat.asked', JSON.strin
 // ---------------------------------------------------------------- plain data (tested in tests/chatwork.test.js)
 // What a pick does, before sending.
 function cwDoes(it) {
-  if (it.kind === 'person') return it.label + (it.can_tell ? ' gets told' : it.relay ? ' has no phone to tell' : ' is not told');  // no relay here: no word about phones
   if (it.kind === 'helper') return it.label + ' is asked too';
   return 'The helper gets the context of ' + it.label;
 }

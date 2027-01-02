@@ -881,3 +881,23 @@ def person_grant(monkeypatch):
         monkeypatch.setenv(renew.GRANT_ENV, renew.grant(Path(root)))
 
     return _grant
+
+
+def old_people_file(root) -> str:
+    """A people list from before ORCH-6954 with one person besides the owner (every right); their id."""
+    anna = "pr_annaaaaaaa"
+    row = {"rights": ["write", "decide", "start"], "added_at": "2026-12-01T00:00:00Z", "removed_at": None}
+    doc = {
+        "schema": "orch.people/1",
+        "revision": 2,
+        "people": [
+            {"id": "pr_ownerrrrrr", "name": "Severin", "owner": True, **row},
+            {"id": anna, "name": "Anna", "owner": False, **row},
+        ],
+        "devices": [],
+        "log": [],
+    }
+    p = Path(root) / ".orch" / "local" / "people.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    return anna

@@ -97,7 +97,7 @@ final class StartTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("start-hide-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         let ws = MockRelay.reports
         XCTAssertEqual(model.workspace(ws)?.hidden, false)
         await model.setMute(ws, .forever)

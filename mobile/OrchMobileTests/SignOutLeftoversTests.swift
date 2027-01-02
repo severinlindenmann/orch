@@ -25,7 +25,7 @@ final class SignOutLeftoversTests: XCTestCase {
     private var outbox: URL { dir.appendingPathComponent("outbox") }
     private func paired() async -> AppModel {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: outbox, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         return m
     }
     private func excluded(_ url: URL) throws -> Bool? {

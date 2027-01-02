@@ -186,7 +186,7 @@ def _count_call(root: Path, spent: dict, frm: str, cost: float | None, failed_id
 
 
 def _owner_phone(root: Path, phone: str) -> bool:
-    """The owner's own phone: no people list (one person), or the list ties it to the owner."""
+    """The owner's own phone: the relay says so, or does not say (an older one)."""
     from orch import people
 
     try:

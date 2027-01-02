@@ -54,23 +54,14 @@ async fn setup() -> Setup {
         .await;
     assert_eq!(s, 201, "{v}");
     let pk = sk(42);
-    let (_, v) = t.phone_code(&[&ws.id], json!({"name": "P"})).await;
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "Test iPhone", "public_key": b64(pk.verifying_key().as_bytes())}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let v: Value = r.json().await.unwrap();
+    let code = t.phone_code(&[&ws.id], "Test iPhone").await;
+    let (s, v) = t
+        .phone_signin(
+            &code,
+            json!({"public_key": b64(pk.verifying_key().as_bytes())}),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
     let phone = (
         v["phone_id"].as_str().unwrap().to_string(),
         v["token"].as_str().unwrap().to_string(),

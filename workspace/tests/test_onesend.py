@@ -399,13 +399,14 @@ def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket
     assert _qstate(proj, tid).get("answer") is None
 
 
-def test_an_answer_the_people_list_refuses_says_why_and_what_to_do(proj, run, conn, new_ticket):  # noqa: F811
-    """ORCH-3014 (release 61 smoke): a browser not tied to a person answered and saw only "The workspace did
-    not accept it". The reason now names why and where the owner changes it (R8.4)."""
+def test_an_answer_that_is_refused_says_why_and_who_can_change_it(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    """ORCH-3014 (release 61 smoke): a browser whose person has no access answered and saw only "The workspace
+    did not accept it". The reason names why and who can change it (R8.4, ORCH-6954: the relay's admin)."""
     _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
-    people.turn_on(proj, "Sev")  # the people list is on; this device is tied to nobody
+    nobody = {"label": "relay.rp_lea0000000001", "name": "Lea", "right": None}
+    monkeypatch.setattr(people, "relay_person", lambda root, phone: nobody)
     signed = _sign(key, _answer(req))
     signed["via"] = {**signed["via"], "by": "browser"}
     note = chatstate.apply(proj, signed)
@@ -413,17 +414,20 @@ def test_an_answer_the_people_list_refuses_says_why_and_what_to_do(proj, run, co
     st = next(m["state"] for m in reversed(conn.sent) if (m.get("state") or {}).get("of") == req["id"])
     assert st["value"] == "expired" and st["where"] == "orch"
     assert st["reason"] == (
-        "The workspace did not accept it: this browser is not tied to a person yet; the owner ties it in "
-        "Settings, People."
+        "The workspace did not accept it: the person of this browser has no access to this workspace; "
+        "the relay's admin can change that."
     )
 
 
 def test_not_accepted_names_the_people_lists_reason_in_the_devices_word():
     assert onesend.not_accepted("an answer to a question that is gone") == onesend.NOT_ACCEPTED
     tail = "; the owner can change that in Settings, People."
-    assert onesend.not_accepted("refused: Lea may not decide here") == (
-        "The workspace did not accept it: Lea may not decide here" + tail
+    assert onesend.not_accepted("refused: only an owner of this workspace may allow that") == (
+        "The workspace did not accept it: only an owner of this workspace may allow that; "
+        "the relay's admin can change that."
     )
+    silent = onesend.not_accepted("refused: the relay does not say yet whose phone this is")
+    assert silent == "The workspace did not accept it: the relay does not say yet whose phone this is."
     assert onesend.not_accepted("refused: this phone was cut off", "browser") == (
         "The workspace did not accept it: this browser was cut off" + tail
     )
