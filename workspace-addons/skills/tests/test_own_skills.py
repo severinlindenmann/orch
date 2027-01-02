@@ -101,6 +101,7 @@ def _plugin(home, key, skill):
     (base / "skills" / skill / "SKILL.md").write_text(f"---\nname: {skill}\ndescription: x\n---\n")
     doc = {"version": 2, "plugins": {key: [{"scope": "user", "installPath": str(base)}]}}
     (home / "plugins" / "installed_plugins.json").write_text(json.dumps(doc))
+    (home / "settings.json").write_text(json.dumps({"enabledPlugins": {key: True}}))
 
 
 def test_a_plugins_skills_are_one_row_with_one_switch(ws, monkeypatch):

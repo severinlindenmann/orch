@@ -70,8 +70,8 @@ workspace also has stays on: the tools switch by name only. A tool without the `
 Off covers the skill folder of this computer, the account's skills and the installed plugins that bring skills or
 commands (ORCH-7070). The tool turns only a whole plugin off. A plugin without skills or commands stays, and so does one
 the workspace's `.claude/settings.json` turns on. A run never had a plugin's connected services while
-`workspace.tool_mcp` is off; with it on, orch hands those of a plugin that is off to the run by themselves, under their
-own names (`<server>`, not the plugin's `plugin:<plugin>:<server>`). A service that needs the plugin's own stored
+`workspace.tool_mcp` is off; with it on, orch hands those of a plugin that is off to the run by themselves, as
+`plugin_<plugin>_<server>`, so their tools keep the names they have inside the plugin. A service that needs the plugin's own stored
 settings (`${user_config.…}`) does not work that way: turn that plugin on.
 
 ## What Codex supports (Codex 0.170, checked 19 Nov 2026)

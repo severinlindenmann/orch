@@ -168,7 +168,9 @@
                 "data": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "folder_word": { "type": "string", "minLength": 1, "maxLength": 64 },
                 "data_word": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "settings": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "team_settings": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "local_settings": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "manifests": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
                 "servers_file": { "type": "string", "minLength": 1, "maxLength": 64 }
               }

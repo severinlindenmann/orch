@@ -50,6 +50,9 @@ def plugged(mine, monkeypatch):
     _plugin(home, "web@market", servers={"web": {"command": "web"}})  # no skill: it stays
     # another subscription of the tool has its own install list
     _plugin(home, "extra@market", skills=["e"], where=".claude-swap-backup/sessions/2-x")
+    (home / ".claude" / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"powers@market": True, "web@market": True}})
+    )
     return mine
 
 
@@ -78,12 +81,39 @@ def test_the_services_of_a_plugin_turned_off_go_to_a_run_that_may_have_them(plug
             return {}
         return json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]
 
-    assert "powers-web" not in handed()  # workspace.tool_mcp off: the run never had it
+    assert "plugin_powers_powers-web" not in handed()  # workspace.tool_mcp off: the run never had it
     mcplist.set_tool_mcp(plugged, "on")
     got = handed()
-    assert list(got) == ["powers-web"]  # "web" stays with its plugin, which is on
-    assert got["powers-web"]["args"][0].endswith("powers-market/s.js")
-    assert "${" not in got["powers-web"]["args"][0]
+    assert list(got) == ["plugin_powers_powers-web"]  # "web" stays with its plugin, which is on
+    assert got["plugin_powers_powers-web"]["args"][0].endswith("powers-market/s.js")
+    assert "${" not in got["plugin_powers_powers-web"]["args"][0]
+
+
+def test_a_plugin_off_in_the_tool_or_of_another_folder_starts_nothing(plugged):
+    ownskills.set_value(plugged, "off")
+    home = addons.real_home() / ".claude"
+    (home / "settings.json").write_text(json.dumps({"enabledPlugins": {"powers@market": False}}))
+    assert ownskills.plugin_servers(adapters.load("claude", plugged), plugged) == {}
+    (home / "settings.json").write_text(json.dumps({"enabledPlugins": {"powers@market": True}}))
+    assert ownskills.plugin_servers(adapters.load("claude", plugged), plugged)
+    (plugged / ".claude").mkdir(exist_ok=True)
+    local = plugged / ".claude" / "settings.local.json"
+    local.write_text(json.dumps({"enabledPlugins": {"powers@market": False}}))
+    assert ownskills.plugin_servers(adapters.load("claude", plugged), plugged) == {}
+    local.unlink()
+    f = home / "plugins" / "installed_plugins.json"
+    doc = json.loads(f.read_text())
+    doc["plugins"]["powers@market"][0].update(scope="project", projectPath="/elsewhere")
+    f.write_text(json.dumps(doc))
+    assert "powers@market" not in _start(plugged)["enabledPlugins"]
+
+
+def test_a_manifest_never_leads_out_of_the_plugin_folder(plugged):
+    home = addons.real_home()
+    (home / "outside.md").write_text("x")
+    base = _plugin(home, "sly@market")
+    (base / ".claude-plugin" / "plugin.json").write_text(json.dumps({"commands": "../../../../.."}))
+    assert "sly@market" not in [p["id"] for p in ownskills.plugins(adapters.load("claude", plugged), plugged)]
 
 
 def _start(root):

@@ -370,7 +370,7 @@ def _plugin_skills(root: Path, tl: dict, own_tools: set[str]) -> list[dict]:
     out = []
     for n in sorted(own_tools):
         label = tl[n]["label"]
-        for p in ownskills.plugins(tl[n], root):
+        for p in (p for p in ownskills.plugins(tl[n], root) if p["enabled"]):  # what a run can get
             off = ownskills.value(root) == "off"
             on = ownskills.is_on(root, p["id"])
             names = ", ".join(p["skills"])

@@ -171,13 +171,16 @@ def _skill_names(base: Path, manifests: list[str]) -> list[str]:
         if manifest:
             break
 
+    def inside(p: Path) -> bool:
+        return p.resolve().is_relative_to(base.resolve())
+
     def places(key: str) -> list[Path]:
         v = manifest.get(key)
         more = [v] if isinstance(v, str) else v if isinstance(v, list) else []
         named = [base / x for x in more if isinstance(x, str)]
         if isinstance(v, dict):  # commands given as {name: ...}
             named += [base / "commands" / f"{n}.md" for n in v]
-        return [base / key, *named]
+        return [base / key, *(x for x in named if inside(x))]
 
     found: set[str] = set()
     try:
@@ -202,19 +205,29 @@ def _skill_names(base: Path, manifests: list[str]) -> list[str]:
 
 def plugins(adapter: dict, root: Path) -> list[dict]:
     """The plugins with skills or commands the person installed in the tool: [{"id", "name", "folder", "data",
-    "skills"}]. A plugin the workspace's team settings turn on is the workspace's own and is not one of them."""
+    "skills", "enabled"}]. A plugin the workspace's team settings turn on is the workspace's own and is not one
+    of them, nor is one installed for another folder only. enabled: the tool's settings have it on."""
     spec = (adapter.get("personal_skills") or {}).get("plugins")
     if not isinstance(spec, dict):
         return []
     team = _table(_json(Path(root) / spec["team_settings"]), spec["key"]) if spec.get("team_settings") else {}
     out: dict[str, dict] = {}
-    for home in _tool_homes(spec):
+    homes = _tool_homes(spec)
+    files = [h / spec.get("settings", "") for h in homes]
+    files += [Path(root) / spec[k] for k in ("team_settings", "local_settings") if spec.get(k)]
+    said: dict = {}  # on or off in the tool's settings: one "off" anywhere counts as off
+    for f in files:
+        for key, on in _table(_json(f), spec["key"]).items():
+            said[key] = on is True and said.get(key, True)
+    for home in homes:
         for key, installs in _table(_json(home / spec["installed"]), "plugins").items():
             if key in out or team.get(key) is True or not isinstance(installs, list):
                 continue
             for inst in installs:
                 path = inst.get("installPath") if isinstance(inst, dict) else None
                 if not isinstance(path, str):
+                    continue
+                if inst.get("scope") not in (None, "user") and inst.get("projectPath") != str(Path(root).resolve()):
                     continue
                 names = _skill_names(Path(path), spec.get("manifests") or [])
                 if names:
@@ -225,6 +238,7 @@ def plugins(adapter: dict, root: Path) -> list[dict]:
                         "folder": Path(path),
                         "data": data,
                         "skills": names,
+                        "enabled": said.get(key) is True,
                     }
                     break
     return [out[k] for k in sorted(out)]
@@ -239,7 +253,8 @@ def _plugins_off(spec: dict, root: Path, st: dict) -> list[dict]:
 def plugin_servers(adapter: dict, root: Path | None) -> dict[str, dict]:
     """The connected services of the plugins `off_settings` turns off, with the plugin's own folders filled in:
     the tool would start them with the plugin, so a run that may use the tool's own services gets them by
-    themselves."""
+    themselves. Named "plugin_<plugin>_<server>": their tools keep the names they have inside the plugin, so a
+    rule written for them still holds and no server of the same name is replaced."""
     from orch import inventory
 
     spec = adapter.get("personal_skills")
@@ -247,7 +262,7 @@ def plugin_servers(adapter: dict, root: Path | None) -> dict[str, dict]:
     if not isinstance(spec, dict) or st is None:
         return {}
     out: dict[str, dict] = {}
-    for p in _plugins_off(spec, root, st):
+    for p in (p for p in _plugins_off(spec, root, st) if p["enabled"]):  # off in the tool: never started
         named = (("folder_word", p["folder"]), ("data_word", p["data"]))
         words = {spec["plugins"][k]: str(v) for k, v in named if spec["plugins"].get(k)}
 
@@ -262,5 +277,6 @@ def plugin_servers(adapter: dict, root: Path | None) -> dict[str, dict]:
 
         for name, server in inventory._plugin_folder_servers(p["folder"], spec["plugins"]).items():
             if isinstance(server, dict):
-                out.setdefault(name, fill(server))
+                own = re.sub(r"[^A-Za-z0-9_-]", "_", f"plugin_{p['name']}_{name}")  # the tool's own spelling
+                out.setdefault(own, fill(server))
     return out
