@@ -119,7 +119,7 @@ pub async fn post(
     if msg["from"].as_str() != Some(&me) {
         return Err(forbidden("`from` must be the authenticated workspace."));
     }
-    let gate = crate::signgate::check(&c, &me, &mut msg)?;
+    let checked = crate::signgate::check(&c, &me, &mut msg)?;
     rules::validate_schema(&msg).map_err(invalid)?;
     let to = msg["to"].as_str().unwrap_or("").to_string();
     let only = |k: &String| matches!(k.as_str(), "text" | "general" | "live");
@@ -137,7 +137,7 @@ pub async fn post(
         ));
     };
     let mut msg = rules::authorize(&c, &app.key, &me, msg)?;
-    if let crate::signgate::Gate::Signed { envelope, .. } = gate {
+    if let Some(envelope) = checked.envelope() {
         msg["envelope"] = envelope; // the phone checks it as on every message
     }
     let asked = msg["reply_to"].as_str().unwrap_or("").to_string();
