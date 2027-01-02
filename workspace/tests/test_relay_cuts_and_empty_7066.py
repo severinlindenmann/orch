@@ -6,6 +6,7 @@ An empty phone message reopened a Done ticket and started a helper. Long words f
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -14,6 +15,7 @@ from test_phone_proposal import conn  # noqa: F401  (the fixture)
 from test_relay_client import PEER, connect, msg
 
 from orch import relay, runs, tickets
+from orch.errors import LockBusy
 
 END = "point 5: keep the old shop open until March"
 LONG = "point 1: the records. " + "More words about it. " * 130 + "\n" + END
@@ -155,3 +157,26 @@ def test_a_key_in_a_long_answer_is_still_kept_and_leaves_the_saved_message(proj,
     saved = (proj / ".orch" / "inbox" / f"{mid}.json").read_text(encoding="utf-8")
     assert key not in saved + out
     assert key not in "".join(p.read_text() for p in tickets.artifacts_dir(proj, tid).glob("message-*"))
+
+
+def test_taking_the_key_out_of_the_saved_message_writes_and_locks_nothing(
+    proj, run, rel, new_ticket, monkeypatch
+):
+    key = "sk-ant-" + "oat01-hXcAF5KQxgYUNzxtdje0KeKAF" + "BMYuQ7gJ79yy99aPv3GpIK"  # built at run time
+    tid = new_ticket("Key")
+    connect(run, rel)
+    assert run("ask", tid, "Which?", "--option", "A", "--option", "B", "--phone")[0] == 0
+    (q,) = [m for m in rel.sent if m["type"] == "question"]
+    body = {"question_id": "q1", "answer": f"Use {key} for it. " + LONG, "answered_by": "human:severin"}
+    m = msg("m_cut0000000000006", "answer", body, frm="ph_iphone0001", ticket=tid, reply_to=q["id"])
+    rel.inbox.append(m)
+    assert run("relay", "inbox")[0] == 0
+    saved = proj / ".orch" / "inbox" / f"{m['id']}.json"
+    saved.write_text(json.dumps(m), encoding="utf-8")  # as it came, before the key was taken out
+
+    def busy(*a, **k):
+        raise LockBusy("busy")
+
+    monkeypatch.setattr(tickets, "attach", busy)
+    relay._drop_pasted_key(proj, json.loads(saved.read_text(encoding="utf-8")))
+    assert key not in saved.read_text(encoding="utf-8")

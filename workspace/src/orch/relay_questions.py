@@ -906,8 +906,13 @@ def _answer_text(root: Path, tid: str, mid: str, value) -> str:
     if len(whole_answer) <= 2000:
         return whole_answer
     _, path = relay.short_words(root, tid, mid, value, 1900, lines=True)  # saves the file
-    # the start as written, not [hidden]: a key pasted there is still kept (keepkey) and taken out
-    return f"{at_word(whole_answer, 1900)} ({relay.shortened(path)})"
+    return _short_answer(whole_answer, f" ({relay.shortened(path)})")
+
+
+def _short_answer(whole: str, mark: str) -> str:
+    """The start of a long answer and its mark. The start is as written, as a short answer is, not [hidden]:
+    a key pasted there is still kept (keepkey) and taken out."""
+    return at_word(whole, 1900) + mark
 
 
 def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False) -> tuple[str, str | None]:
@@ -1419,11 +1424,15 @@ def _drop_pasted_key(root: Path, m: dict) -> None:
         asked = net.read_json(_asked_path(root), {}).get(str(m.get("reply_to"))) or {}
         t = tickets.load(root, str(asked.get("ticket")))
         q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
-        clean = keepkey.without_answer_key(
-            m,
-            str(q.get("answer") or ""),
-            lambda s: tickets.drop_link_keys(_answer_text(root, t["id"], str(m.get("id")), s).strip()),
-        )
+        kept = str(q.get("answer") or "")
+
+        def as_saved(s: str) -> str:  # no write, no lock: a busy ticket must never leave the key in the file
+            whole = clean_untrusted(s, tickets.LONG_TEXT_MAX).strip()
+            if len(whole) > 2000:
+                whole = _short_answer(whole, kept[kept.rfind(" (shortened, ") :])
+            return tickets.drop_link_keys(whole)
+
+        clean = keepkey.without_answer_key(m, kept, as_saved)
         if clean is not None:
             m.clear()
             m.update(clean)
