@@ -12,7 +12,7 @@ const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 
 module.exports = {
   name: 'Focus pane: the waiting question shows once, answered there',
-  covers: ['answer'],
+  covers: ['review.answer'],
   async run({ page, open, reload, act, must, shot, orch }) {
     let waiting = true;
     await page.route(/\/api\/state(\?.*)?$/, async route => {
@@ -41,7 +41,7 @@ module.exports = {
     await page.locator('#live-bar [data-lbar-list="helpers"]').click();  // its row in the Helpers menu (ORCH-2198)
     await page.locator(`#live-bar [data-lbar-open="${own}"]`).first().click();
     const pane = page.locator(`#live-dock [data-live-body="${own}"]`);
-    const ask = pane.locator('[data-live-ask] .live-ask-q');
+    const ask = pane.locator('.asked-card .chat-result-title');
     await ask.waitFor({ timeout: 20000 });
     must((await ask.innerText()).trim() === QUESTION, 'the question box does not show the waiting question');
     // the sessions answer shows the card at once; its options come with the ticket, which a busy run loads a moment later
@@ -53,14 +53,14 @@ module.exports = {
     await shot('ask-once', pane);
 
     waiting = false;
-    await act('answer', () => pane.locator('[data-key="live-ask-option-1"]').click());
+    await act('review.answer', () => pane.locator('[data-key="live-ask-option-1"]').click());
     await reload();
     // the pane has no step line any more: the step is a row of the status popover (ORCH-2199)
     await page.locator(`#live-dock .live-pane:has([data-live-body="${own}"]) [data-key="live-status"]`).click();
     await page.locator('#live-dock [data-key="live-status-menu"] [data-key="live-status-step"]', { hasText: 'Writing the invite' })
       .waitFor({ timeout: 20000 });
     await page.keyboard.press('Escape');
-    must(!(await page.locator(`#live-dock [data-live-body="${own}"] [data-live-ask]`).isVisible()),
+    must(!(await page.locator(`#live-dock [data-live-body="${own}"] [data-live-ask]`).isVisible()) && !(await page.locator(`#live-dock [data-live-body="${own}"] .asked-card:not([data-state=done])`).count()),
       'the question box still shows after the answer and a reload');
   },
 };

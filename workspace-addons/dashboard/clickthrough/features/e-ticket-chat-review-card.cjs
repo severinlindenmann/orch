@@ -44,7 +44,7 @@ module.exports = {
     await page.waitForFunction(() => { const i = document.querySelector('.chat-result-pic img'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
     const words = await card.innerText();
     must(/both ferries and a hotel near the port/.test(words) && /Night ferry €148/.test(words) && /Albergo Molo/.test(words), 'the card does not say what you got: ' + words);
-    must(!/Close it|Keep working/.test(words), "the card names Review's buttons: " + words);
+    must(!/Keep working/.test(words), "the card names Review's buttons: " + words);
     await shot('card');
 
     // the picture opens large, with the other one a step away
@@ -101,9 +101,9 @@ module.exports = {
     await until(s => (s.tickets || []).some(t => t.id === tid && t.status === 'done'), 'the ticket is done');
     await reload();
     await chat.locator('[data-key="one-closed"]').waitFor({ timeout: 15000 });
-    must(!(await card.count()), 'the card is still in the chat after Done and a reload');
+    must(await card.count() === 1 && await key('again').count() === 1 && !(await key('done').count()), 'after Done and a reload the result is not one line with Open again');
     must(!orchAsPerson('review', 'list', '--json').includes('core:review:' + tid), 'the result still waits for review');
-    must(!/Close it/.test(await chat.innerText()) && /Moved to Done by/.test(await chat.innerText()), 'the chat does not say Done in one word: ' + await chat.innerText());
+    must(!/Close it/.test(await chat.innerText()) && /Open again/.test(await chat.innerText()), 'the chat does not say Done in one word: ' + await chat.innerText());
     await shot('done');
 
     // Done and the page closed at once: the answer is sent all the same; meanwhile nothing can be written below

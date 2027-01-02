@@ -103,13 +103,13 @@ PLAIN_MAX = 120
 ASK_LEFT = (
     (
         "sent back once already",
-        "Work is still missing: press Keep working and say what, or Close it as it is.",
+        "Work is still missing: press Keep working and say what, or Done as it is.",
     ),
-    (KIND_TEXT["look"], "Look at the pictures: Close it if it looks right, or press Keep working."),
-    (KIND_TEXT["words"], "Read the new words: Close it if they are right, or press Keep working."),
-    ("Done when part", "Check the part with no task: Close it if it is there, or press Keep working."),
+    (KIND_TEXT["look"], "Look at the pictures: press Done if it looks right, or Keep working."),
+    (KIND_TEXT["words"], "Read the new words: press Done if they are right, or Keep working."),
+    ("Done when part", "Check the part with no task: press Done if it is there, or Keep working."),
 )
-ASK_DEFAULT = "Look at the result: Close it if it is right, or press Keep working."
+ASK_DEFAULT = "Look at the result: press Done if it is right, or Keep working."
 
 
 def ask_left(why: str) -> str:

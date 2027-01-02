@@ -637,6 +637,7 @@
   //   UI.forYou(o)                       -> a card that needs the person (Usage stopped a step)
   //   UI.service(row, o)                 -> a background service that stopped, with Start again
   //   UI.chatResult(o)                   -> the review card inside the chat: picture, what you got, Later and Done (ORCH-7008)
+  //   UI.chatCard(o)                     -> the same for everything you decide on or look at (ORCH-7038)
   const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
     handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull', unqueued: 'pull'};
   const STATUS_WORD = {todo: 'To do', doing: 'Doing', waiting: 'Waiting', review: 'Review', done: 'Review', closed: 'Done', blocked: 'Blocked'};
@@ -880,20 +881,21 @@
   // [{text, note, state: ok | fail | missing}] (GOT_SHOWN stand on the card, a line counts the rest), shots: [{label, src,
   // type: img | page | pdf | file}] (the first one is the picture, a click opens them all in UI.reviewViewer), left: {tone:
   // warn | bad, title, text}, then (what Done does when it does more than finish), blocked (why Done is off), done, open (link
-  // to the whole card), id, state: '' | later (one line, still waiting) | saving (Done was pressed, Undo still works)},
-  // o.onDone / o.onLater / o.onShow. No filled button: the chat's page keeps its one for the question above the box.
+  // to the whole card), id, state: '' | later (one line, still waiting) | saving (Done was pressed, Undo still works) |
+  // done (finished, with Open again)}, o.onDone / o.onLater / o.onShow / o.onAgain. No filled button: the chat's page keeps its one for the question above the box.
   const GOT_SHOWN = 3;
   function chatResult(o) {
     o = o || {};
     const key = k => 'chat-result-' + k + (o.id ? '-' + o.id : '');
     const box = el('section', 'chat-result'); box.setAttribute('aria-label', 'Result: ' + (o.title || '')); box.dataset.key = key('card');
     const act = (label, cls, name, fn) => { const b = button(label, cls, fn); b.dataset.key = key(name); return b; };
-    if (o.state === 'later' || o.state === 'saving') {
+    if (o.state === 'later' || o.state === 'saving' || o.state === 'done') {
       box.dataset.state = o.state;
       const line = el('div', 'chat-result-line'), words = el('span', 'chat-result-words');
       words.append(el('strong', '', o.title || 'Result'), el('span', 'meta', o.state === 'later' ? 'Later. It still waits for you.' : 'Done'));
       line.append(ic(o.state === 'later' ? 'clock' : 'check', 16), words);
       if (o.state === 'later' && o.onShow) line.append(act('Show', 'outline sm', 'show', o.onShow));
+      if (o.state === 'done' && o.onAgain) { const b = act('Open again', 'ghost sm', 'again', o.onAgain); b.setAttribute('aria-label', 'Open again: ' + (o.title || '')); line.append(b); }
       box.append(line);
       return box;
     }
@@ -941,11 +943,172 @@
     return box;
   }
 
+  // ORCH-7038 (draft H of ORCH-7008): the cards you decide on or look at, inside a ticket's chat. One frame for every kind:
+  // the top line (kind, what it holds up, when), one sentence, the thing itself small, its answers; answered it is one line.
+  // o: {id, kind: question | choice | ideas | before_after | changed_words | pictures | document | numbers, family: decide |
+  //   look, label ('Question'), holds, when, title, text, facts: [str], then, thenWord, open (link to the whole card), state, ...}
+  //   state '': open. 'line': an older one, its question with Show (o.onShow). 'later': put off, with Show. 'saving': answered,
+  //   Undo still works. 'done': o.did with o.again ({label: 'Change' | 'Open again', onClick}).
+  //   thing: answers [{id, label, note, suggested, src, page}] (o.onAnswer(id); all with a src = a picture each), pair
+  //   [{label, src, page, text}], changes [{from, to}], shots [{label, src, type}] with shotsTotal, doc {heading, lines, size,
+  //   preview}, chart {bars: [{label, value}], unit}, table {cols, rows}, rows [{name, text}] (one answer for several questions),
+  //   ideas [str] with ideaWords [[str]] and sorted {n: word} (o.onSort(n, word), o.onSave()).
+  //   o.onOk / o.okWord and o.onNo / o.noWord (Use it, Keep the old one; Done), o.onLater, o.onWrite(text) with o.draft,
+  //   o.onDraft(text) and o.writing, o.onDiscard, o.onBack (a changed mind: Keep my answer), o.quiet (an older card: the chat has one filled button, the newest card's). o.keyOf(name) names its buttons.
+  const IDEAS_SHOWN = 3, PICS_SHOWN = 3, CHANGES_SHOWN = 2, FACTS_SHOWN = 2, BARS_SHOWN = 6, LINES_SHOWN = 3, ROWS_SHOWN = 4;
+  const IDEA_WORDS = ['Keep', 'Later', 'No'];
+  function chatCard(o) {
+    o = o || {};
+    const key = o.keyOf || (k => 'asked-card-' + k + (o.id ? '-' + o.id : ''));
+    const box = el('section', 'chat-result asked-card'); box.dataset.key = key('card'); box.dataset.kind = o.kind || 'question';
+    box.dataset.family = o.family === 'look' ? 'look' : 'decide'; box.setAttribute('aria-label', (o.label || 'Question') + ': ' + (o.title || ''));
+    const act = (label, cls, name, fn) => { const b = button(label, cls, fn); b.dataset.key = key(name); return b; };
+    const stay = (list, b) => { const on = document.activeElement === b; b.remove(); if (on) { list.tabIndex = -1; list.focus(); } };  // the keyboard stays where the rest came
+    const more = n => el('p', 'meta', n + ' more'), fill = on => (!on ? 'outline' : o.quiet ? 'outline suggested' : 'primary') + ' sm';
+    if (o.state) {
+      box.dataset.state = o.state;
+      const line = el('div', 'chat-result-line'), words = el('span', 'chat-result-words'), done = o.state === 'saving' || o.state === 'done';
+      if (done) words.append(el('span', 'asked-card-did', o.did || 'Done'), el('span', 'meta chat-result-clamp', [o.title, o.when].filter(Boolean).join(' · ')));
+      else words.append(el('strong', 'chat-result-clamp', o.title || 'Question'), el('span', 'meta', (o.label || 'Question') + (o.state === 'later' ? ' · Later. It still waits for you.' : ' · waits for you')));
+      if (done) line.append(ic('check', 16)); else if (o.state === 'later') line.append(ic('clock', 16)); else line.append(el('span', 'asked-card-dot'));
+      line.append(words);
+      if (!done && o.onShow) line.append(act('Show', 'outline sm', 'show', o.onShow));
+      if (o.state === 'done' && o.again) { const b = act(o.again.label, 'ghost sm', 'again', o.again.onClick); b.setAttribute('aria-label', o.again.label + ': ' + (o.title || '')); line.append(b); }
+      box.append(line);
+      return box;
+    }
+    const top = el('p', 'asked-card-top meta');
+    if (o.family !== 'look') top.append(el('span', 'asked-card-dot'));
+    top.append(el('strong', '', o.label || 'Question'), document.createTextNode([o.holds, o.when].filter(Boolean).map(x => ' · ' + x).join('')));
+    box.append(top, el('strong', 'chat-result-title', o.title || ''));
+    if (o.text) box.append(el('span', 'chat-result-text chat-result-clamp', o.text));
+    const facts = (o.facts || []).filter(Boolean);
+    if (facts.length) { const f = el('div', 'asked-card-facts'); facts.slice(0, FACTS_SHOWN).forEach(x => f.append(el('span', '', x))); if (facts.length > FACTS_SHOWN) f.append(more(facts.length - FACTS_SHOWN)); box.append(f); }
+    const rows = (o.rows || []).filter(r => r && (r.name || r.text));
+    if (rows.length) {
+      const ul = el('ul', 'asked-card-rows');
+      const row = r => { const li = el('li'); if (r.name) li.append(el('strong', '', r.name)); if (r.text) li.append(el('span', 'meta', r.text)); return li; };
+      // one answer goes to all of them, so the hidden ones are one click away
+      rows.slice(0, ROWS_SHOWN).forEach(r => ul.append(row(r))); box.append(ul);
+      if (rows.length > ROWS_SHOWN) { const b = act('Show all ' + rows.length, 'ghost sm', 'rows', () => { rows.slice(ROWS_SHOWN).forEach(r => ul.append(row(r))); stay(ul, b); }); b.classList.add('asked-card-more'); box.append(b); }
+    }
+
+    // ---- the thing, small; a click opens it large
+    const large = (list, i, opener) => UI.reviewViewer && UI.reviewViewer(list, i, {title: o.title, opener});
+    const thumb = (x, list, i, name) => {  // a picture or a page, in a button that opens it large
+      const b = el('button', 'asked-card-pic'); b.type = 'button'; b.dataset.key = key(name + '-' + i); b.setAttribute('aria-label', 'Open ' + x.label + ' large');
+      b.append(face(x)); b.addEventListener('click', () => large(list.map(y => ({label: y.label, src: y.src, open: y.src, preview: {type: y.page ? 'page' : y.type || 'img'}})), i, b));
+      return b;
+    };
+    const face = x => {
+      if (x.page) { const f = el('iframe'); f.src = x.src; f.title = x.label || ''; f.setAttribute('sandbox', ''); f.tabIndex = -1; f.loading = 'lazy'; return f; }
+      if (x.type && x.type !== 'img') return ic('file', 24);
+      const im = el('img'); im.src = x.src; im.alt = ''; im.loading = 'lazy'; im.decoding = 'async'; return im;
+    };
+    const pair = (o.pair || []).filter(Boolean);
+    if (pair.length === 2) {
+      const g = el('div', 'asked-card-pair'), list = pair.filter(x => x.src);
+      pair.forEach(x => { const f = el('figure'); f.append(x.src ? thumb(x, list, list.indexOf(x), 'pair') : el('p', 'asked-card-said', x.text || ''), el('figcaption', 'meta', x.label)); g.append(f); });
+      box.append(g); if (o.pairNote) box.append(el('p', 'chat-result-text', o.pairNote));
+    }
+    const changes = (o.changes || []).filter(x => x && (x.from || x.to));
+    if (changes.length) {
+      const g = el('div', 'asked-card-changes');
+      const one = x => { const p = el('p'); if (x.from) p.append(el('del', '', x.from)); if (x.to) p.append(el('ins', '', x.to)); return p; };
+      changes.slice(0, CHANGES_SHOWN).forEach(x => g.append(one(x))); box.append(g);
+      if (changes.length > CHANGES_SHOWN) { const b = act('Show all ' + changes.length + ' changes', 'ghost sm', 'changes', () => { changes.slice(CHANGES_SHOWN).forEach(x => g.append(one(x))); stay(g, b); }); b.classList.add('asked-card-more'); box.append(b); }
+    }
+    const shots = (o.shots || []).filter(x => x && x.src);
+    if (shots.length) {
+      const g = el('div', 'asked-card-pics'), total = Math.max(o.shotsTotal || 0, shots.length); g.dataset.n = String(Math.min(shots.length, PICS_SHOWN));
+      shots.slice(0, PICS_SHOWN).forEach((x, i) => { const b = thumb(x, shots, i, 'pic');
+        if (i === PICS_SHOWN - 1 && total > PICS_SHOWN) { b.append(el('span', 'chat-result-n', '+' + (total - PICS_SHOWN))); b.setAttribute('aria-label', 'Open ' + x.label + ' large (' + (total - PICS_SHOWN) + ' more)'); }
+        g.append(b); });
+      box.append(g);
+    }
+    if (o.doc) {
+      const b = el('button', 'asked-card-doc'); b.type = 'button'; b.dataset.key = key('doc');
+      if (o.doc.heading) b.append(el('strong', '', o.doc.heading));
+      const t = el('span', 'asked-card-lines', (o.doc.lines || []).slice(0, LINES_SHOWN).join(' ')); b.append(t);
+      b.append(el('span', 'meta', [o.doc.size, 'Read it all'].filter(Boolean).join(' · ')));
+      b.addEventListener('click', () => large([{label: o.doc.heading || o.title, preview: o.doc.preview}], 0, b)); box.append(b);
+    }
+    const bars = o.chart && Array.isArray(o.chart.bars) ? o.chart.bars : [];
+    if (bars.length && UI.docBox) { const d = UI.docBox({chart: {...o.chart, bars: bars.slice(0, BARS_SHOWN)}}); d.classList.add('asked-card-chart'); box.append(d); }
+    if (o.table && Array.isArray(o.table.rows) && o.table.rows.length) {
+      const w = el('div', 'asked-card-table'), t = el('table', 'mini-table'), hr = el('tr'), th = el('thead'), tb = el('tbody');
+      (o.table.cols || []).forEach(c => hr.append(el('th', '', c))); th.append(hr);
+      o.table.rows.slice(0, ROWS_SHOWN).forEach(r => { const tr = el('tr'); r.forEach(c => tr.append(el('td', '', c))); tb.append(tr); });
+      t.append(th, tb); w.append(t); w.tabIndex = 0; w.setAttribute('role', 'region'); w.setAttribute('aria-label', 'The first rows'); box.append(w);
+    }
+    if (o.all && (bars.length > BARS_SHOWN || (o.table && o.table.rows.length > ROWS_SHOWN))) {
+      const n = o.table ? o.table.rows.length + ' rows' : bars.length + ' values', b = act('Show all ' + n, 'ghost sm', 'all', () => large([{label: o.title, preview: o.all}], 0, b)); b.classList.add('asked-card-more'); box.append(b);
+    }
+
+    // ---- its answers
+    const answers = (o.answers || []).filter(a => a && a.label), pics = answers.length > 1 && answers.every(a => a.src);
+    const acts = el('div', 'chat-result-acts');
+    if (pics) {
+      const g = el('div', 'asked-card-opts'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', o.title || 'Answers');
+      answers.forEach((a, i) => {
+        const f = el('div', 'asked-card-opt'); if (a.suggested) f.dataset.suggested = '';
+        const use = act(a.button || a.label, fill(a.suggested), 'option-' + i, () => o.onAnswer && o.onAnswer(a.id));
+        const words = el('span', 'asked-card-opt-words'); words.append(el('strong', '', a.label)); if (a.note || a.suggested) words.append(el('span', 'meta', [a.note, a.suggested ? 'suggested' : ''].filter(Boolean).join(' · ')));
+        f.append(thumb(a, answers, i, 'option-pic'), words, use); g.append(f);
+      });
+      box.append(g);
+    } else answers.forEach((a, i) => {
+      const b = act(a.label, fill(a.suggested), 'option-' + i, () => o.onAnswer && o.onAnswer(a.id));
+      if (a.suggested) b.append(el('span', 'asked-card-sug', 'suggested')); if (a.note) b.title = a.note; acts.append(b);
+    });
+    if (o.why) box.append(el('p', 'meta', o.why));
+    const ideas = (o.ideas || []).filter(Boolean);
+    if (ideas.length) {
+      const all = o.sorting || ideas.length <= IDEAS_SHOWN, ol = el('ol', 'asked-card-ideas'), sorted = o.sorted || {}, n = Object.keys(sorted).length;
+      ideas.slice(0, all ? ideas.length : IDEAS_SHOWN).forEach((x, i) => {
+        const li = el('li'), words = (o.ideaWords && o.ideaWords[i]) || IDEA_WORDS; li.append(el('span', 'asked-card-idea', x));
+        if (all) { const seg = el('div', 'segmented'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', x);
+          words.forEach((w, k) => { const b = act(w, 'sm', 'idea-' + (i + 1) + '-' + k, () => o.onSort && o.onSort(i + 1, w)); b.setAttribute('aria-pressed', String(sorted[i + 1] === w)); seg.append(b); }); li.append(seg); }
+        ol.append(li);
+      });
+      box.append(ol);
+      if (!all) { box.append(more(ideas.length - IDEAS_SHOWN)); acts.append(act('Sort all ' + ideas.length, 'outline sm', 'sort', o.onSorting)); }
+      else { const left = ideas.length - n, b = act(!n || !left ? 'Save' : 'Save, ' + left + (o.ideaWords ? ' not answered' : ' left for later'), fill(true), 'save', o.onSave); b.disabled = !n; acts.append(b); if (!n) acts.append(el('span', 'meta', 'Sort one first.')); }
+    }
+    if (o.then) box.append(el('p', 'meta chat-result-then', (o.thenWord ? o.thenWord + ': ' : '') + o.then));
+    const look = o.family === 'look', quiet = el('div', 'chat-result-acts asked-card-quiet'), link = appLink('Open in Review', o.open, 'ghost sm');
+    if (link) link.dataset.key = key('open');
+    if (!look) {
+      const pick = (word, name, fn) => { const on = o.suggest === name, b = act(word, fill(on), name, fn); if (on) b.append(el('span', 'asked-card-sug', 'suggested')); acts.append(b); };
+      if (o.onOk) pick(o.okWord || 'Use it', 'ok', o.onOk);
+      if (o.onNo) pick(o.noWord || 'Keep the old one', 'no', o.onNo);
+    } else if (link) acts.append(link);
+    let line = null, write = null;
+    if (o.onWrite) {
+      const input = el('input', 'input'), send = act('Send', 'outline sm', 'send', () => o.onWrite(input.value));
+      line = el('div', 'live-ask-line');
+      input.type = 'text'; input.value = o.draft || ''; input.placeholder = 'Write an answer'; input.setAttribute('aria-label', 'Your answer'); input.dataset.key = key('text');
+      input.addEventListener('input', () => o.onDraft && o.onDraft(input.value)); input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) o.onWrite(input.value); });
+      line.append(input, send); line.hidden = !!(answers.length || ideas.length || o.onOk) && !o.writing && !o.draft;
+      if (line.hidden) write = act('Write an answer', 'ghost sm', 'write', () => { line.hidden = false; write.remove(); if (o.onWriting) o.onWriting(); input.focus(); });
+    }
+    const discard = o.onDiscard ? act('Discard', 'ghost sm', 'discard', o.onDiscard) : null; if (discard) discard.title = 'It no longer matters: close it without an answer';
+    const later = o.onLater ? act('Later', 'ghost sm', 'later', o.onLater) : null, back = o.onBack ? act('Keep my answer', 'ghost sm', 'back', o.onBack) : null;
+    if (look) {  // Later and Done at the end, quiet: a look is not an act
+      const end = el('span', 'chat-result-end'), ok = o.onOk ? act(o.okWord || 'Done', 'outline sm', 'done', o.onOk) : null; if (ok) ok.prepend(ic('check', 16));
+      [write, discard].filter(Boolean).forEach(x => acts.append(x)); [later, back, ok].filter(Boolean).forEach(x => end.append(x)); acts.append(end);
+    } else [write, later, discard, back, link].filter(Boolean).forEach(x => quiet.append(x));
+    if (acts.children.length) box.append(acts);
+    if (line) box.append(line);
+    if (quiet.children.length) box.append(quiet);
+    return box;
+  }
+
   result.TYPES = TYPES; result.kindOf = kindOf; result.LIMIT = LIMIT; result.parseRows = parseRows;
   result.gist = gist; result.safeHref = safeHref;
   UI.result = result; UI.resultOverlay = resultOverlay;
   UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
   UI.noteWords = noteWords; UI.saidNo = saidNo; UI.plan = plan; UI.prCard = prCard; UI.ticketChip = ticketChip;
   UI.ticketChange = ticketChange; UI.handover = handover; UI.secondOpinion = secondOpinion; UI.compare = compare; UI.forYou = forYou;
-  UI.service = service; UI.chatResult = chatResult;
+  UI.service = service; UI.chatResult = chatResult; UI.chatCard = chatCard;
 })();

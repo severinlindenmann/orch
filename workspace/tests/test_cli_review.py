@@ -801,7 +801,7 @@ def test_looks_good_after_you_sent_it_back(tk, run, clock):
 
 def test_an_open_step_is_left_and_close_it_says_so(tk, run):
     """ORCH-2593 (owner picked draft C, 30 Nov; was ORCH-548): an open step no longer turns the close button
-    off. The card says what is left, suggests Keep working with the step written in, and Close it says it
+    off. The card says what is left, suggests Keep working with the step written in, and Done says it
     closes with the step not done."""
     root, tid = tk
     _in_review(root, tid, finished=False)
@@ -813,8 +813,7 @@ def test_an_open_step_is_left_and_close_it_says_so(tk, run):
     assert card["card"]["then"].startswith("Closes with 1 step not done. Nothing else starts.")
     wire = review.wire_card(card["card"], {})
     assert (
-        wire["then"].startswith("1 step is left: ")
-        and "Close it: Closes with 1 step not done." in wire["then"]
+        wire["then"].startswith("1 step is left: ") and "Done: Closes with 1 step not done." in wire["then"]
     )
     assert wire["then"].endswith("Keep working: A helper starts on it in this ticket.")
     assert _ok(run, tid, card["digest"])[0] == 0
@@ -829,9 +828,9 @@ def test_an_open_question_turns_looks_good_off(tk, run):
     tickets.set_status(root, tid, "review", "agent:claude")
     card = _check_card(run)
     assert card["card"]["blocked"] == (
-        "A question on this ticket still waits for your answer. Answer it first, then press Close it."
+        "A question on this ticket still waits for your answer. Answer it first, then press Done."
     )
-    # ORCH-2521: the Review row's line says what is missing, never the page's own "Close it is off"
+    # ORCH-2521: the Review row's line says what is missing, never the page's own "Done is off"
     assert card["card"]["need"] == "A question on this ticket still waits for your answer"
     assert _ok(run, tid, card["digest"])[0] == 2
     assert run("review", "answer", tid, "q1", "--verdict", "ok", "--picked", "Start", "--by", ME)[0] == 0
@@ -1120,6 +1119,95 @@ def test_change_from_the_terminal_without_a_shown_card_still_replaces(tk, run):
     )
     assert code == 0, out + err
     assert json.loads(out)["decision"]["replaces"] == qid
+
+
+def test_change_with_the_shown_card_is_said_out_loud(tk, run):
+    """ORCH-7038: Change on an answered card in the chat sends the card it showed and --change: a new answer
+    that replaces the old one. Without an answer, with another card's digest or twice it is refused."""
+    root, tid = tk
+    code, out, _ = _add(
+        *(run, tid, "--choose", "Which?", "--option", "A=One", "--option", "B=Two", "--then", "x"),
+        by="agent:claude",
+    )
+    qid = json.loads(out)["id"]
+    shown = _digest(root, tid, qid)
+
+    def change(pick, digest):
+        code, out, _ = run(
+            *("review", "answer", tid, qid, "--verdict", "ok", "--picked", pick, "--change"),
+            *("--digest", digest, "--by", ME, "--json"),
+        )
+        return code, json.loads(out)
+
+    code, res = change("B", shown)
+    assert code == 2 and res["code"] == "changed" and "no answer to change" in res["error"]
+    run("review", "answer", tid, qid, "--verdict", "ok", "--picked", "A", "--digest", shown, "--by", ME)
+    row = json.loads(run("review", "list", "--answered", "--json")[1])[0]
+    assert (row["digest"], row["card_kind"]["kind"]) == (shown, "question")  # what the page sends back
+    assert row["change"] is True and row["options"] == ["A", "B"]
+    code, res = change("B", "0" * 64)
+    assert code == 2 and res["code"] == "changed"
+    code, res = change("B", row["digest"])
+    assert code == 0 and res["decision"]["replaces"] == qid and res["decision"]["picked"] == "B"
+    code, res = change("A", shown)
+    assert code == 2 and "already replaced" in res["error"]
+    rows = json.loads(run("review", "list", "--answered", "--json")[1])
+    assert [(r["key"], r.get("change")) for r in rows if r["key"] == qid] == [(qid, None)]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        {"answer": None},
+        {"kind": "relay:request"},
+        {"action": {"merge": "x"}},
+        {"card": {"kind": "run"}},
+        {"card": {"kind": "link"}},
+        {"itself": {"by": "orch"}},
+        {"decision": {"replaced_by": "q2"}},
+    ],
+)
+def test_what_acted_or_went_elsewhere_is_never_offered_to_change(tmp_path, q):
+    base = {"id": "q1", "text": "Which?", "answer": "A", "decision": {"action": "use"}}
+    assert review.can_change(tmp_path, base) and not review.can_change(tmp_path, {**base, **q})
+
+
+@pytest.mark.parametrize(
+    ("by", "ok"),
+    [(None, True), (ME, True), ("agent:claude", True), ("agent:unknown", True)]
+    + [("agent:release-keeper", False), ("agent:merge-queue", False), ("orch", False)],
+)
+def test_only_what_a_helper_or_a_person_asked_is_offered_to_change(tmp_path, by, ok):
+    q = {"id": "q1", "text": "Which?", "answer": "A", "decision": {"action": "use"}, "asked_by": by}
+    assert review.can_change(tmp_path, q) is ok
+
+
+def test_deploy_now_is_never_said_to_be_changed(tk, run):
+    """ORCH-7038, found by the security review: the keeper acts on the answer to its own card, so a Change to
+    Later that is saved but not obeyed would still deploy. It is not offered, and refused when it is sent."""
+    from orch import releasekeeper
+
+    root, tid = tk
+    options = ["Deploy now", "Already deployed", "Later"]
+    qid = tickets.ask(root, tid, "Put release 7 live?", options, "Deploy now", releasekeeper.BY)[1]["id"]
+    shown = _digest(root, tid, qid)
+    answer = ("review", "answer", tid, qid, "--verdict", "ok", "--digest", shown, "--by", ME, "--json")
+    assert run(*answer, "--picked", "Deploy now")[0] == 0
+    row = next(r for r in json.loads(run("review", "list", "--answered", "--json")[1]) if r["key"] == qid)
+    assert "change" not in row
+    code, out, _ = run(*answer, "--picked", "Later", "--change")
+    assert code == 2 and json.loads(out)["error"] == review.PROGRAM_ASKED
+    t = tickets.load(root, tid)
+    assert len(t["questions"]) == 1 and releasekeeper.deploy_answer(t, 7, qid) == "Deploy now"
+
+
+def test_a_changed_answer_keeps_who_asked(tk, run):
+    """Who asked says who may answer (the dashboard's owner-only cards): a changed answer never loses it."""
+    root, tid = tk
+    qid = tickets.ask(root, tid, "Which?", ["A", "B"], "A", "agent:claude")[1]["id"]
+    review.decide(root, tid, qid, "ok", "A", by=ME, via="dashboard")
+    new = review.change(root, tid, qid, "ok", "B", by=ME, via="dashboard")
+    assert new["asked_by"] == "agent:claude"
 
 
 def test_note_pins_in_whole_millionths_are_kept_as_parts():

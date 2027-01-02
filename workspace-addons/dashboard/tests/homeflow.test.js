@@ -88,7 +88,7 @@ const BUSY = () => {
     core('helper:permission', 't3', 'The helper waits for your OK on its screen.'),
     core('helper:unmerged', 't4', 'The pull request passed its checks but is still open.', {pull:{url:'https://github.com/acme/shop/pull/131', head:'a'.repeat(40)}}),
     core('helper:idle', 't5', 'The helper has been idle for 25 minutes with open tasks.'),
-    core('reviewer:unsure', 't6', 'Too big for a small fix. Look at the result: Close it if it is right, or press Keep working.'),
+    core('reviewer:unsure', 't6', 'Too big for a small fix. Look at the result: press Done if it is right, or Keep working.'),
     {id:'services:failing-web', source:'services', kind:'services:failing', ticket:null, since:at, title:'Shop preview', tone:'bad',
       text:'Shop preview keeps stopping. It is needed for: PIL-3.', actions:[{label:'Restart', verb:'restart', target:'web'}]}];
   const counts = {needs_you:{stopped:4, queue:['x1', 'x2'], items:[{ticket:'t1', question:'q1'}, {ticket:'t2', question:'q1'}, {ticket:'r1'}, {ticket:'r2'}, {ticket:'r3'},
@@ -100,7 +100,7 @@ const BUSY = () => {
 // Home A (ORCH-3902, owner picked A on ORCH-3699): the review cards of the questions and results, as `orch review list` gives them
 const cards = (...list) => ({cards:list});
 const qcard = (t, oneTap) => ({id:'core:q:' + t + ':q1', ticket:t, key:'q1', digest:'d', one_tap:oneTap, options:['Blue', 'Green']});
-const rcard = (t, more = {}) => ({id:'core:review:' + t, ticket:t, key:'review', kind:'check', digest:'cd-' + t, card:{kind:'check', title:'Result ' + t, ok_label:'Close it', ...more}});
+const rcard = (t, more = {}) => ({id:'core:review:' + t, ticket:t, key:'review', kind:'check', digest:'cd-' + t, card:{kind:'check', title:'Result ' + t, ok_label:'Done', ...more}});
 test('Home A: blocked work first, one line and one action each; Needs you lists the core items, three at most, then All N in Review', () => {
   const {tickets, rows, state} = BUSY();
   state.review = cards(qcard('t1', true), qcard('t2', false), rcard('r1'), rcard('r2'), rcard('r3'));
@@ -200,13 +200,13 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
   const said = homeCtx([done('r3', 'Order new chairs', at, 'Twelve chairs ordered, they arrive on Friday.')].map(t => ({...t, key:'PIL-3', status:'review'})), [], {review:cards(rcard('r3')),
     counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
   assert.match(text(key(said, 'need-core:review:r3')), /^checkOrder new chairsPIL-3 ?Result ready: Twelve chairs ordered, they arrive on Friday\./);
-  // a result the Reviewer left for the person (the core's stopped: reviewer:unsure item) is a result row with Close it
-  const unsure = homeCtx([{id:'r2', key:'PIL-2', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r2', {ask:'Look at the result: Close it if it is right, or press Keep working.'})),
+  // a result the Reviewer left for the person (the core's stopped: reviewer:unsure item) is a result row with Done
+  const unsure = homeCtx([{id:'r2', key:'PIL-2', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r2', {ask:'Look at the result: press Done if it is right, or Keep working.'})),
     counts:{needs_you:{stopped:1, queue:[], items:[{ticket:'r2', question:null, stopped:'reviewer:unsure', row:'core:unsure:r2'}]}}}).home();
   assert.match(text(key(unsure, 'need-core:review:r2')), /^checkPaint the roomPIL-2 ?Result readyComment$/, 'never the card\'s words about Review\'s buttons');
   assert.equal(key(unsure, 'need-close-core:review:r2').attrs['data-result'], 'core:review:r2');
   // ORCH-5634: a result the card itself would keep working on (suggest 'no': a step left, no picture of the result, a part
-  // without proof) never offers a one-tap Close it: the row says what is left and opens Review to decide
+  // without proof) never offers a one-tap Done: the row says what is left and opens Review to decide
   const leftRow = more => { const p = homeCtx([{id:'r3', key:'PIL-3', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r3', more)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
     return {row:key(p, 'need-core:review:r3'), close:key(p, 'need-close-core:review:r3'), open:key(p, 'need-open-core:review:r3')}; };
   for (const [more, says] of [
@@ -215,7 +215,7 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
     [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet'],
     [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing']]) {
     const r = leftRow(more);
-    assert.ok(!r.close, says + ' no one-tap Close it');
+    assert.ok(!r.close, says + ' no one-tap Done');
     // ORCH-4802: the ticket is the title, what is left is the line under it
     assert.match(text(r.row), new RegExp('^checkPaint the roomPIL-3 ?' + says + 'Open to decide$'));
     assert.equal(r.open.attrs.href, '#review?card=' + encodeURIComponent('core:review:r3'));

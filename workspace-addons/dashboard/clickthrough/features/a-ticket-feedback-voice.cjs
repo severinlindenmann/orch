@@ -84,7 +84,7 @@ module.exports = {
     must(t.includes('menu-photo.png'), 'the dropped picture is not on the ticket after a reload');
     must(/voice-note-\d{4}\.webm/.test(t), 'the voice note is not on the ticket after a reload');
     must(t.includes('Bigger date line'), 'the words that were sent back are not on the ticket after a reload');
-    must(!(await page.getByRole('button', { name: 'Close it' }).count()), 'the ticket is still in Check after it was sent back');
+    must(!(await page.getByRole('button', { name: 'Done', exact: true }).count()), 'the ticket is still in Check after it was sent back');
 
     // Review: Comment on the card, a voice note, Add note (the card stays)
     const tid = await newCheckTicket(page, open, act, 'Check the seating plan');
@@ -101,12 +101,12 @@ module.exports = {
     await open('#tickets');
     await page.getByText('Check the seating plan').first().click();
     await page.getByRole('button', { name: 'Change title' }).waitFor();
-    must(await page.getByRole('button', { name: 'Close it' }).count() > 0, 'Add note moved the ticket out of Check');
+    must(await page.getByRole('button', { name: 'Done', exact: true }).count() > 0, 'Add note moved the ticket out of Check');
     await reload();
     await page.getByText(/voice-note-\d{4}\.webm/).first().waitFor({ timeout: 10000 }).catch(() => {});
     t = await text();
     must(/voice-note-\d{4}\.webm/.test(t), 'the voice note from Add note is not on the ticket');
     // leave no extra card in Check: later click-throughs (b-answer) expect the seeded cards only
-    await act('ticket.patch', () => page.getByRole('button', { name: 'Close it' }).first().click());
+    await act('ticket.patch', () => page.getByRole('button', { name: 'Done', exact: true }).first().click());
   },
 };

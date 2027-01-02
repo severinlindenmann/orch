@@ -3,7 +3,7 @@
 //   node story_walk.cjs <stage> <cfg.json>
 //   cfg = {out, tokcmd, tag, width, ws: {A: {base, id, dir, name}, B: {...}}, title?, ticket?, question?}
 //
-// Stages: create (A: New ticket, Start now), request (B: Work on it), merge (A: Put it live), close (A: Close it,
+// Stages: create (A: New ticket, Start now), request (B: Work on it), merge (A: Put it live), close (A: Done,
 // Done after a reload, Chat), after (B: Chat, Tickets). Each one signs in the way a person does (a one-time
 // sign-in link), clicks by roles and visible words, takes pictures (<out>/<tag>-<n>-<stage>-<label>.png) and prints
 // ONE JSON line: {ok, faults: [...], vars: {...}}. A console error, a refused action and, on the phone width, a
@@ -84,7 +84,7 @@ async function shot(page, label) {
     if (wide > 2) fault(`${label}: the page at ${hashOf(page)} is ${wide} px wider than the 390 screen (sideways scroll)`);
   }
 }
-// A Review card's answer: one click for Close it / Put it live, pick then "Use <answer>" for a question's options.
+// A Review card's answer: one click for Done / Put it live, pick then "Use <answer>" for a question's options.
 async function answer(page, name) {
   const host = page.locator('[data-key="review-host"]');
   const b = host.getByRole('button', { name }).filter({ visible: true }).first();
@@ -163,7 +163,7 @@ const STAGES = {
     await shot(page, 'A-ticket-after-merge');
   },
 
-  // A: the finished ticket's card on Review, Close it; Done on the page, after a reload; the list
+  // A: the finished ticket's card on Review, Done; Done on the page, after a reload; the list
   async close(browser) {
     const { page } = await signIn(browser, 'A');
     await go(page, '#home', 2500);
@@ -172,19 +172,19 @@ const STAGES = {
     const found = await seen(page, [cfg.title], 'the Check card').then(() => true, () => false);
     await shot(page, 'A-review-check-card');
     if (found) {
-      await step('Close it', () => answer(page, /^\s*Close it/));
+      await step('Done', () => answer(page, /^\s*Done/));
       await sleep(800);
       await go(page, '#ticket/' + cfg.ticket, 3000);  // leaving Review saves the answer at once
     } else {
       // no card: say it, then close the ticket on its own page so the rest of the story still runs
       fault('the Check card is not on Review right after the merge: ' + (await mainText(page)).replace(/\s+/g, ' ').slice(0, 200));
       await go(page, '#ticket/' + cfg.ticket, 3000);
-      await step('Close it on the ticket page', async () => {
-        await page.getByRole('button', { name: 'Close it', exact: true }).filter({ visible: true }).first().click({ timeout: 15000 });
+      await step('Done on the ticket page', async () => {
+        await page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).first().click({ timeout: 15000 });
         await sleep(8000);  // its Undo moment
       });
     }
-    await step('Done on the ticket page', () => seen(page, [cfg.title, 'Done'], 'after Close it'));
+    await step('Done on the ticket page', () => seen(page, [cfg.title, 'Done'], 'after Done'));
     await step('Done after a reload', async () => {
       await sleep(7000);
       await page.reload();

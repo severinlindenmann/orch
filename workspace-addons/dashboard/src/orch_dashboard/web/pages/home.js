@@ -673,10 +673,10 @@ function needQuestionRow(item, fill) {
     : h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-open-' + id}, 'Open to decide');
   return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side, askedThere(t));
 }
-// A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
+// A result to check: the card's own OK word (Done) answers it through the Review page's path (review.answer, after the
 // same 5 s Undo); Comment opens its card on Review with the comment box open. A card that cannot be closed yet (a question still open) opens there.
 // So does one the card itself would keep working on (ORCH-5634: its suggest is 'no', a step left, a part without proof,
-// no picture of the result), or whose pull request is not merged yet (ORCH-5893, 'wait'): the row says what is left and never offers a one-tap Close it.
+// no picture of the result), or whose pull request is not merged yet (ORCH-5893, 'wait'): the row says what is left and never offers a one-tap Done.
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;

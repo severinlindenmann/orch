@@ -1,15 +1,15 @@
-// ORCH-548: Close it (was Looks good) on a Review card either makes the ticket Done or the page says in one line why not and what
+// ORCH-548: Done (was Looks good) on a Review card either makes the ticket Done or the page says in one line why not and what
 // to press. Each case on its own ticket, made in Check by the stand-in helper:
 //  1. plain: the ticket shows Done at once (the save waits 6 s for Undo, then takes seconds more), Done after a reload
 //  2. Undo within those seconds: the ticket is back in Check and nothing was saved
-//  3. a step not finished: Close it stays on, the card says 1 step is left, Keep working is suggested
-//  4. an open question: Close it is off on the card and on the ticket page until it is answered
-//  5. a pull request not merged yet and a second look by the Reviewer still to come: the card says so, Close it works
+//  3. a step not finished: Done stays on, the card says 1 step is left, Keep working is suggested
+//  4. an open question: Done is off on the card and on the ticket page until it is answered
+//  5. a pull request not merged yet and a second look by the Reviewer still to come: the card says so, Done works
 //  6. the Reviewer sends it back while the page still shows the card: the answer says who, when and why
 //  7. it was accepted elsewhere (another tab, the phone): the answer says Done already, not that it failed
 const CARD = id => '#review?card=' + encodeURIComponent('core:review:' + id);
 const HAS_CARD = id => s => (s.review?.cards || []).some(c => c.id === 'core:review:' + id);
-const OK = /^\s*Close it/;
+const OK = /^\s*Done/;
 
 module.exports = {
   name: 'Review page: Looks good finishes a ticket or says why not',
@@ -41,11 +41,11 @@ print(t["id"])`, title, stepOpen ? 'open' : 'done').trim();
       await okButton().click();
       await page.waitForTimeout(400);  // the card leaves in a short fade first
       const now = await shown(plain);
-      must(now && now.status === 'done' && now.saving, `right after Close it the ticket shows ${JSON.stringify(now)}, not Done while it is saved`);
+      must(now && now.status === 'done' && now.saving, `right after Done the ticket shows ${JSON.stringify(now)}, not Done while it is saved`);
       await open('#ticket/' + plain);  // leaving the Review page saves it at once
-      must(/Done/.test(await page.locator('main').innerText()), 'the ticket page does not say Done right after Close it');
+      must(/Done/.test(await page.locator('main').innerText()), 'the ticket page does not say Done right after Done');
     });
-    must(status(plain) === 'done', `the ticket is ${status(plain)} in its file after Close it`);
+    must(status(plain) === 'done', `the ticket is ${status(plain)} in its file after Done`);
     await reload();
     must(/Done/.test(await text()), 'the ticket is not Done after a reload');
 
@@ -54,21 +54,21 @@ print(t["id"])`, title, stepOpen ? 'open' : 'done').trim();
     await until(HAS_CARD(undo), 'the Check card of ' + undo); await open('#home'); await open(CARD(undo)); await top().waitFor();
     await okButton().click();
     await page.waitForTimeout(400);
-    must((await shown(undo))?.status === 'done', 'the ticket does not show Done after Close it');
+    must((await shown(undo))?.status === 'done', 'the ticket does not show Done after Done');
     await page.locator('[data-key="review-host"] button').filter({ hasText: /^\s*Undo/ }).first().click();
     await page.waitForFunction(tid => (state.tickets || []).find(x => x.id === tid)?.status === 'review', undo, { timeout:15000 });  // eslint-disable-line no-undef
     await page.waitForTimeout(6500);  // longer than the wait: an answer would have gone by now
     must(status(undo) === 'review', `after Undo the ticket is ${status(undo)}, not in Check`);
 
-    // 3. a step not finished (ORCH-2593): Close it stays on, the card says 1 step is left, Keep working is suggested
+    // 3. a step not finished (ORCH-2593): Done stays on, the card says 1 step is left, Keep working is suggested
     const stepOpen = inCheck('Looks good walk: a step is open', { stepOpen:true });
     await until(HAS_CARD(stepOpen), 'the Check card of ' + stepOpen); await open('#home'); await open(CARD(stepOpen)); await top().waitFor();
     const host = () => page.locator('[data-key="review-host"]');  // the strip sits in the pinned bar under the card
     await host().locator('.swipe-left').getByText('1 step is left').first().waitFor({ timeout:20000 });
-    must(!(await host().innerText()).includes('Close it is off'), 'the card says Close it is off with only a step open');
-    must((await okButton().getAttribute('aria-disabled')) !== 'true', 'Close it is marked off with a step open');
+    must(!(await host().innerText()).includes('Done is off'), 'the card says Done is off with only a step open');
+    must((await okButton().getAttribute('aria-disabled')) !== 'true', 'Done is marked off with a step open');
     must(/Suggested/.test(await host().locator('button.swipe-act').filter({ hasText:/^\s*Keep working/ }).first().innerText()), 'Keep working is not suggested with a step open');
-    must(!/Suggested/.test(await okButton().innerText()), 'Close it is suggested with a step open');
+    must(!/Suggested/.test(await okButton().innerText()), 'Done is suggested with a step open');
     await page.waitForTimeout(500);
     must(status(stepOpen) === 'review', 'the ticket changed on its own with a step open');
 
@@ -76,10 +76,10 @@ print(t["id"])`, title, stepOpen ? 'open' : 'done').trim();
     const asks = inCheck('Looks good walk: a question waits');
     python('import sys; from pathlib import Path; from orch import tickets; tickets.ask(Path.cwd(), sys.argv[1], "Start the run?", ["Start", "Not now"], None, "agent:standin", kind="factory:start"); tickets.set_status(Path.cwd(), sys.argv[1], "review", "agent:standin")', asks);
     await until(HAS_CARD(asks), 'the Check card of ' + asks); await open('#home'); await open(CARD(asks)); await top().waitFor();
-    await top().getByText('A question on this ticket still waits for your answer. Answer it first, then press Close it.').waitFor({ timeout:20000 });
+    await top().getByText('A question on this ticket still waits for your answer. Answer it first, then press Done.').waitFor({ timeout:20000 });
     await open('#ticket/' + asks);
-    must(await page.locator('[data-key="ticket-review-open-question"]').count() > 0, 'the ticket page does not say the open question stops Close it');
-    must(await page.getByRole('button', { name: 'Close it', exact:true }).first().isDisabled(), 'Close it is on with a question open');
+    must(await page.locator('[data-key="ticket-review-open-question"]').count() > 0, 'the ticket page does not say the open question stops Done');
+    must(await page.getByRole('button', { name: 'Done', exact:true }).first().isDisabled(), 'Done is on with a question open');
 
     // 5. a pull request not merged yet and a second look still to come: said, not stopping. Its checks are not known
     //    green (the stand-in GitHub answers only for standin/lunch): a green one left open is the "passed its checks but
@@ -121,7 +121,7 @@ lookreview.queue(root, tid, "the look of a page changed")`, pr);
     await page.locator('[data-key="ticket-bulk"]').getByRole('button', { name:'Clear' }).click();
     await open(CARD(pr)); await top().waitFor();
     await act('review.answer', async () => { await okButton().click(); await open('#ticket/' + pr); });
-    must(status(pr) === 'done', 'Close it did not make the ticket with an open pull request Done');
+    must(status(pr) === 'done', 'Done did not make the ticket with an open pull request Done');
 
     // 6. the Reviewer sends it back while the page still shows the card
     const race = inCheck('Looks good walk: the Reviewer was first');

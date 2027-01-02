@@ -1972,17 +1972,17 @@ function ticketChangesEditor(t, notes) {  // notes: the warnings are handed out 
   const tip = typeof t.review_tip === 'string' && /^[0-9a-f]{40,64}$/.test(t.review_tip) ? t.review_tip : '';
   const closing = t.status !== 'review';  // W-029: Done was chosen by hand on a ticket that is not in Review
   const kids = ticketKids(t);
-  const closeWord = kids.open ? 'Close, leave ' + kids.open + ' open' : 'Close it';
+  const closeWord = kids.open ? 'Done, leave ' + kids.open + ' open' : 'Done';
   // ORCH-5893: a pull request not merged yet is said here, so the click asks no second time (kids_ok); the button is not the suggested one
   const unmerged = t.unmerged?.count > 0 ? String(t.unmerged.text || '') : '';
   const done = ticketButton(closeWord, (kids.open || unmerged || (!closing && ticketPermanent(t)) ? 'outline' : 'primary') + ' sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, {...(tip ? {review_tip:tip} : {}), ...(kids.open || unmerged ? {kids_ok:true} : {})}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none') + (kids.open ? '-kids' + kids.open : '') + (unmerged ? '-unmerged' : '')}); // keyed by the tip: a refresh never keeps a handler with a stale one
-  // ORCH-250, changed by ORCH-2593: a step still open no longer turns Close it off (only an open question does); the note says what is left.
+  // ORCH-250, changed by ORCH-2593: a step still open no longer turns Done off (only an open question does); the note says what is left.
   const unfinished = array(t.checklist).filter(c => !c.done && !c.wont_do).length;
   // ORCH-548 (owner 18 Nov): an open question stops it too, with the same words as the Review card
   const asks = array(t.questions).filter(q => q && q.answer == null && !q.taken_back).length;
   // W-029: a person who chose Done by hand may finish with tasks open (as Done always did); the line still says so
   if (asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
-  const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Close it.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Close it.')) : null;
+  const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Done.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Done.')) : null;
   const stays = !closing && ticketPermanent(t);  // a person who chose Done by hand may still end it
   if (stays) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
   const staysNote = stays ? h('span', {className:'meta', 'data-key':'ticket-review-permanent'}, 'This ticket stays open for good, so it is not closed as finished work. Press Later on Review, or move it back to To do.') : null;
@@ -2681,7 +2681,7 @@ function overviewInShort(t) {
   const shown = summaryShown(t);
   return [shown ? h('p', {className:'preserve-lines', 'data-key':'summary'}, h('strong', {}, 'In short. '), linkRefs(t, shown)) : null, sinceThenLine(t)];
 }
-// ORCH-2140 W4 (owner accepted A) and O-07 / W-028 (28 Nov): one Result card, short enough that Close it / Keep working
+// ORCH-2140 W4 (owner accepted A) and O-07 / W-028 (28 Nov): one Result card, short enough that Done / Keep working
 // are on the first screen. In short, the result (one file shows itself, the others are rows), one tasks line, the
 // evidence line, then the two buttons under it; Keep working opens its box right here.
 function ticketReviewCard(t) {
@@ -2694,16 +2694,16 @@ function ticketReviewCard(t) {
   return h('section', {className:'card attention decision review-card has-pinned-actions', 'data-key':'review-card-' + t.id},
     h('div', {className:'section-head'}, h('h2', {}, 'Result'), head ? h('span', {className:'meta'}, head) : null),
     notes.length ? h('div', {className:'stack-sm', 'data-key':'review-notes-' + t.id}, notes) : null,
-    closing ? h('p', {className:'meta', 'data-key':'ticket-done-ask'}, 'You chose Done. Look at the result first: Close it finishes the ticket.') : null,
+    closing ? h('p', {className:'meta', 'data-key':'ticket-done-ask'}, 'You chose Done. Look at the result first: Done finishes the ticket.') : null,
     overviewInShort(t),
-    t.verdict_needed ? h('p', {className:'meta', 'data-key':'ticket-verdict-needed'}, 'Marked done without your OK. Review the work, then click Close it.') : null,
+    t.verdict_needed ? h('p', {className:'meta', 'data-key':'ticket-verdict-needed'}, 'Marked done without your OK. Review the work, then click Done.') : null,
     resultFiles(t).length ? overviewResultFiles(t, true) : list.length ? null : h('p', {className:'meta'}, 'No result file and no tasks are attached.'),
     t.done_when ? h('p', {className:'review-check reading'}, 'Is this what you asked for? “', linkRefs(t, t.done_when), '”') : null,
     list.length ? overviewTasksLine(t, reviewEvidence(t)) : reviewEvidence(t),
     ticketProofLine(t, true),
     // ORCH-4802: the two buttons stay in reach while the result above them is read (the master's .card-pinned-actions)
     editor ? h('div', {className:'card-pinned-actions', 'data-key':'review-actions-' + t.id}, editor) : null,
-    snapshot || closing ? null : h('p', {className:'meta', 'data-key':'review-how-' + t.id}, (ticketPermanent(t) && !closing ? '' : ticketKids(t).open ? 'Closing finishes only this ticket. ' : 'Close it finishes the ticket. ') + 'Keep working opens a box right here for what should change.'));
+    snapshot || closing ? null : h('p', {className:'meta', 'data-key':'review-how-' + t.id}, (ticketPermanent(t) && !closing ? '' : ticketKids(t).open ? 'Closing finishes only this ticket. ' : 'Done finishes the ticket. ') + 'Keep working opens a box right here for what should change.'));
 }
 // What the helper (or you) said when a task was finished: the note shown in Results of a Done ticket.
 function completionNotes(t) {
@@ -3200,7 +3200,7 @@ function ticketStartPick(t, next = false) {
 }
 // The bar under the title: equal buttons on one grid (4 across on a computer, 2 per row on a phone). Open in Live comes
 // first; it is the filled button only while a helper runs, else there is nothing live to open (ORCH-4802): the filled
-// button is then the state's own (the start, the answer on the question card, Close it on the result, Mark Done).
+// button is then the state's own (the start, the answer on the question card, Done on the result, Mark Done).
 function ticketBar(t, run, main, menu) {
   if (snapshot) return null;
   const live = ticketHelperLive(t, run);
