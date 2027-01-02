@@ -26,7 +26,7 @@ module.exports = {
         const line = page.getByText(why).first();
         await line.waitFor({ timeout: 15000 });
         // off in its look too, not only in its answer: the kit's disabled colours, its tick as well
-        const off = await page.getByRole('button', { name: /^Close it/ }).first().evaluate(b => {
+        const off = await page.getByRole('button', { name: /^Done/ }).first().evaluate(b => {
           const probe = document.createElement('i');
           probe.style.cssText = 'color:var(--disabled-text);background:var(--disabled-bg)';
           b.parentElement.append(probe);
@@ -35,7 +35,7 @@ module.exports = {
           probe.remove();
           return same;
         });
-        must(off, 'Close it does not look off on the card at ' + width);
+        must(off, 'Done does not look off on the card at ' + width);
         await shot('card-' + width, line);
       }
       const close = page.getByRole('button', { name: /^Done/ }).first();
