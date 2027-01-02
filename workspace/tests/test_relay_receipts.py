@@ -11,10 +11,11 @@ import json
 from pathlib import Path
 
 import jsonschema
+import pytest
 import test_phone_v3 as pv3
 from test_relay_client import PEER, _link, connect, msg
 
-from orch import relay, relay_view, tickets
+from orch import relay, relay_gone, relay_view, tickets
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 OTHER = "ws_contoso001"
@@ -820,3 +821,37 @@ def test_a_declined_pickup_is_no_answer_to_another_message(proj, run, rel, new_t
     _declined(run, rel, tid)
     e = next(x for x in relay_view._sent(proj) if x["id"] == mid)
     assert relay._answered(proj, e, relay.pickups(proj)) is False
+
+
+@pytest.mark.parametrize(
+    ("by", "said"),
+    [("agent:claude", "A helper wrote"), ("human:tester", "You wrote")],
+)
+def test_the_no_answer_question_says_who_wrote_the_text(proj, run, rel, new_ticket, by, said):
+    """ORCH-7069: it said "You wrote" to the person about a text a helper had written."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    code, out, err = run(
+        "relay", "send", PEER, "Can you check the numbers?", "--ticket", tid, "--by", by, "--json"
+    )
+    assert code == 0, err
+    _age_sent(proj, json.loads(out)["id"], 4.2)
+    run("relay", "inbox")
+    (q,) = _no_answer_questions(proj, tid)
+    assert f'{said}: "Can you check the numbers?".' in q["text"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "said"),
+    [
+        ({"by": "person"}, "You wrote"),
+        ({"by": "helper"}, "A helper wrote"),
+        ({"given_by": "helper"}, "A helper wrote"),  # a delegated task
+        ({}, "The message said"),  # a file, or a line from before it was kept
+    ],
+)
+def test_a_question_about_a_removed_workspace_says_who_wrote_it(entry, said):
+    text, _options, _best = relay_gone.question({"to": PEER, "to_name": "Reports", "preview": "Hi", **entry})
+    assert f'{said}: "Hi". What now?' in text
+    assert (said == "You wrote") == ("You wrote" in text)

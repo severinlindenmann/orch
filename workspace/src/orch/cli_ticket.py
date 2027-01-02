@@ -373,17 +373,22 @@ def artifacts(args: argparse.Namespace, root: Path) -> None:
 
 def found(args: argparse.Namespace, root: Path, by) -> None:
     """orch ticket found"""
-    raw = sys.stdin.buffer.read() if not term.is_terminal(sys.stdin) else b""
-    macheld.refuse_if_held(root, raw, "stdin")  # mac.md §2.1: it becomes part of the ticket
+    if args.file:
+        from orch import cli_inbox
+
+        name, raw = cli_inbox._read(args.file)
+    else:
+        name, raw = "stdin", sys.stdin.buffer.read() if not term.is_terminal(sys.stdin) else b""
+    macheld.refuse_if_held(root, raw, name)  # mac.md §2.1: it becomes part of the ticket
     try:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
     except ValueError:
         raise Refused(
-            'What I found is read as JSON from stdin: {"sources": [{"name": ..., "link": ..., '
+            'What I found is read as JSON: {"sources": [{"name": ..., "link": ..., '
             '"lines": ...}], "facts": [...]}. This was not valid JSON.'
         ) from None
     if data is None:
-        raise Refused(f"Pipe the What I found JSON in: orch ticket found {args.id} < found.json")
+        raise Refused(f"Give the What I found JSON: orch ticket found {args.id} --file found.json")
     t = tickets.set_found(root, args.id, data, by())
     cli._out(
         args,
