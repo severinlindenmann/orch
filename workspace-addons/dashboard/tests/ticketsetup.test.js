@@ -36,15 +36,22 @@ function run(s, ms) {
   return line.textContent;
 }
 
-test('it counts 10 seconds, then starts the helper once', async () => {
+test('no countdown: the computer starts it; the page asks for the start only when none came (ORCH-7021)', async () => {
   const s = setup(); s.begin();
-  assert.equal(s.phase().line, 'All set. Starts in 10 seconds.');
-  run(s, 9000); assert.deepEqual(s.calls, []);
-  run(s, 2400); await new Promise(r => setTimeout(r, 0));
+  assert.equal(s.phase().line, 'All set. Your helper starts now.');
+  run(s, 10000); assert.deepEqual(s.calls, []);
+  run(s, 3000); await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
   assert.equal(s.setups.size, 0, 'after the start it is the normal ticket page');
 });
-test('Wait and Escape stop the countdown; nothing starts by itself any more', () => {
+test('a start that waits in line says so, and the page asks for no second one (ORCH-7021)', () => {
+  const s = setup(); s.begin(); s.c.state.start_line = {waiting:[s.t.id]};
+  assert.deepEqual([s.phase().phase, s.phase().line], ['line', 'In line']);
+  run(s, 30000); assert.deepEqual(s.calls, []);
+  const b = buttons(s.page()); assert.ok(b.includes('Full page') && !b.includes('Wait'));
+  s.c.state.start_line = null; assert.equal(s.phase().phase, 'ready');
+});
+test('Wait and Escape hold it; nothing starts by itself any more', () => {
   for (const how of ['wait', 'key']) {
     const s = setup(); s.begin();
     if (how === 'wait') all(s.page()).find(n => n.tag === 'button' && words(n) === 'Wait').click();
@@ -75,7 +82,7 @@ test('an open change is told to the computer, and its end too (ORCH-7021)', asyn
 });
 test('a start that did not get through is no Wait: the computer still starts it (ORCH-7021)', async () => {
   const s = setup({start:{ok:false, text:'No connection'}}); s.begin();
-  run(s, 11000); await new Promise(r => setTimeout(r, 0)); run(s, 5000);
+  run(s, 13000); await new Promise(r => setTimeout(r, 0)); run(s, 5000);
   assert.equal(s.phase().phase, 'held'); assert.match(s.phase().why, /No connection/);
   assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
 });
@@ -87,16 +94,16 @@ test('an unclear wish or an edit by the person: it waits and says why', () => {
     assert.ok(buttons(s.page()).includes('Start now'), 'the person can start it all the same');
   }
 });
-test('no plan came back: it says so, counts and starts all the same; Wait holds it (ORCH-7021)', async () => {
+test('no plan came back: it says so and starts all the same; Wait holds it (ORCH-7021)', async () => {
   const s = setup({t:ticket({state:'rules', why:'x'})}); s.begin();
-  assert.equal(s.phase().line, 'No plan came back. Starts in 10 seconds.');
+  assert.equal(s.phase().phase, 'ready'); assert.equal(s.phase().line, 'No plan came back. Your helper starts now.');
   assert.match(s.phase().why, /plans it from your words/);
-  run(s, 11000); await new Promise(r => setTimeout(r, 0));
-  assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
+  run(s, 13000); await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(s.calls.map(x => x.op), ['run.start'], 'the computer did not start it: the page asks');
   const w = setup({t:ticket({state:'rules'})}); w.begin(); w.c.setupWait(w.t); run(w, 30000);
   assert.ok(!w.calls.some(x => x.op === 'run.start'));
 });
-test('orch still writing: no countdown; after 40 seconds it says that no plan came, and counts', () => {
+test('orch still writing: after 40 seconds it says that no plan came, and starts', () => {
   const s = setup({t:ticket({state:'writing'})}), st = s.begin();
   assert.equal(s.phase().phase, 'writing');
   st.made = Date.now() - 41000;
@@ -110,24 +117,24 @@ test('signed out or no helper: it says so and offers the way out, never a Start 
     assert.ok(all(s.page()).some(n => n.tag === 'a' && n.props.href === '#settings/helper'));
   }
 });
-test('while something is open or typed the countdown rests and begins again with 10 seconds', () => {
+test('while something is open or typed it does not start, and the wait for a start begins again', () => {
   const s = setup(), st = s.begin();
-  run(s, 6000); assert.ok(st.left < 5000);
+  run(s, 6000); assert.ok(st.gone > 5000);
   s.c.taskEdit.tid = s.t.id; assert.equal(s.phase().phase, 'resting');
-  run(s, 1000); assert.equal(st.left, 10000);
+  run(s, 1000); assert.equal(st.gone, 0);
   s.c.taskEdit.tid = null; st.more = true; assert.equal(s.phase().phase, 'resting');
   st.more = false; s.c.locks.add('inline-title-' + s.t.id); assert.equal(s.phase().phase, 'resting');
 });
 test('a computer that slept does not start it on waking up', () => {
   const s = setup(), st = s.begin();
-  run(s, 1000); s.c.document.querySelector = () => ({dataset:{setup:s.t.id}, querySelector:() => ({dataset:{phase:'counting'}, style:{setProperty() {}}})});
+  run(s, 1000); s.c.document.querySelector = () => ({dataset:{setup:s.t.id}, querySelector:() => ({dataset:{phase:'ready'}})});
   s.c.setupStep(clockNow + 3600e3);
-  assert.deepEqual(s.calls, []); assert.ok(st.left > 5000);
+  assert.deepEqual(s.calls, []); assert.ok(st.gone < 5000);
 });
-test('a reload counts again, or waits when Wait was pressed; only the tab that made the ticket shows this view', () => {
-  assert.equal(setup({stored:'["t_abc123"]'}).phase().phase, 'counting');
+test('after a reload it goes on, or waits when Wait was pressed; only the tab that made the ticket shows this view', () => {
+  assert.equal(setup({stored:'["t_abc123"]'}).phase().phase, 'ready');
   assert.equal(setup({t:ticket({wait:'person'}), stored:'["t_abc123"]'}).phase().phase, 'waiting');
-  assert.equal(setup({t:ticket({wait:'edit'}), stored:'["t_abc123"]'}).phase().phase, 'counting');
+  assert.equal(setup({t:ticket({wait:'edit'}), stored:'["t_abc123"]'}).phase().phase, 'ready');
   assert.equal(setup().c.setupShown(ticket()), false);
   const s = setup(); s.begin();
   assert.equal(s.c.setupShown(s.t), true);
@@ -178,7 +185,7 @@ test('a guess is changed with one press; what the person writes is sent as their
   st.guess.value = ' About 45 people ';
   save().click(); await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(JSON.parse(JSON.stringify(s.calls)), [{op:'ticket.choices', args:{ticket:'t_abc123', was:'40 people come', to:'About 45 people'}}]);
-  assert.equal(st.guess, null); assert.equal(s.phase().phase, 'counting');
+  assert.equal(st.guess, null); assert.equal(s.phase().phase, 'ready');
 });
 test('a blank opens empty; empty or unchanged saves nothing', async () => {
   const s = setup({t:ticket({assumed:['40 people come'], open:['Who pays for drinks']})}), st = s.begin();
@@ -197,5 +204,5 @@ test('the example picture opens and closes', () => {
   const s = setup({t:ticket({picture:{title:'Party', rows:['Place 1']}})}), st = s.begin();
   all(s.page()).find(n => words(n) === 'Show it bigger' && n.tag === 'button').click();
   assert.equal(st.big, true); assert.ok(buttons(s.page()).includes('Show it smaller'));
-  assert.equal(s.phase().phase, 'counting', 'looking at it does not stop the countdown');
+  assert.equal(s.phase().phase, 'ready', 'looking at it does not hold the start');
 });

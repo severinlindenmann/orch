@@ -632,12 +632,24 @@ def _clock(monkeypatch, each=lambda n: None):
     return now
 
 
+def test_it_starts_at_once_when_it_is_set_up(proj, quick, make, starts, monkeypatch):
+    tid = make()
+    choices.fill(proj, tid)
+    now = _clock(monkeypatch)
+    assert choices.start_away(proj, tid, "human:tester") and starts == [(tid, "human:tester")]
+    assert now["n"] == 0  # no countdown
+
+
 def test_a_change_begins_the_time_again_and_a_dead_page_holds_nothing(proj, quick, make, starts, monkeypatch):
     tid = make()
     choices.fill(proj, tid)
+    choices.pause(proj, tid, "edit", "human:tester")  # a line is open when the plan comes
 
     def each(n):
+        if n == 10:  # it is closed again
+            choices.pause(proj, tid, "off", "human:tester")
         if n == 15:
+            assert not starts
             choices.take_out(proj, tid, "way.table", "human:tester")
         if n == 30:  # a list is opened, then the phone is locked: nobody says that it was closed
             choices.pause(proj, tid, "edit", "human:tester")
@@ -686,6 +698,7 @@ def test_the_start_looks_again_until_the_last_moment(proj, quick, make, starts, 
     ):
         tid = make()
         choices.fill(proj, tid)
+        choices.pause(proj, tid, "edit", "human:tester")
         monkeypatch.setattr(choices.time, "sleep", lambda s, c=change, i=tid: c(i))
         assert not choices.start_away(proj, tid, "human:tester", 5) and not starts
 
