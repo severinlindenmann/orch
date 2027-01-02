@@ -72,6 +72,7 @@ repeated here:
 {{/workspaces}}
 {{#phones}}
     orch relay send phones "<short result>" --ticket <id>   # over 200 characters: --summary "<what they must know or do>"
+    orch relay push-times            # how long notifications took to reach the phone
 {{/phones}}
 
 A reply to your own ticket comes as that ticket's input (`orch run input <id>`), not as a new inbox message. Do not look

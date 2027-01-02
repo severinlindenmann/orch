@@ -60,6 +60,7 @@ def start(root: Path, tid: str, mid: str) -> bool:
         return procs.background_start(
             root,
             [*procs.orch_python_argv()[:-1], "orch.wordsend", str(root), tid],
+            env={**os.environ, "ORCH_ROOT": str(root)},
             person=True,  # the person looks at the chat right now
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
