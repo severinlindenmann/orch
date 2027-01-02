@@ -1629,7 +1629,8 @@ def test_the_ticket_list_for_the_chat_helper_stays_short_and_never_stops_a_messa
     for i in range(chat.BOARD_MAX + 2):
         tickets.create(proj, f"Ticket {i} " + "x" * 150, by="human:me")
     text = chat.board_text(proj)
-    assert text.count("\n- ") == chat.BOARD_MAX + 1 and "- and 2 more: orch ticket list" in text
+    shown = text.count(': "Ticket ')
+    assert 0 < shown < chat.BOARD_MAX and f"- and {chat.BOARD_MAX + 2 - shown} more: orch ticket list" in text
     assert max(len(line) for line in text.splitlines()) < 200
     gid = tickets.ensure_general(proj, "human:me")
     assert len(chat.helper_prompt(proj, tickets.load(proj, gid), [], "n" * 20000)) <= 12000
@@ -1640,3 +1641,15 @@ def test_the_ticket_list_for_the_chat_helper_stays_short_and_never_stops_a_messa
 def test_a_ticket_chat_message_asks_for_the_answer_before_the_work():
     hint = chat.ticket_hint("BKR-1")
     assert "Answer it first" in hint and 'orch chat reply --ticket BKR-1 "<your answer>"' in hint
+
+
+def test_titles_and_news_never_push_a_rule_out_of_the_chat_helpers_start(proj):
+    gid = tickets.ensure_general(proj, "human:me")
+    rules = chat.helper_prompt(proj, tickets.load(proj, gid), [], "").split("\n\n" + chat.BOARD_HEAD)[0]
+    for _ in range(chat.BOARD_MAX):
+        tickets.create(proj, '"' * 200, by="human:me")
+    prompt = chat.helper_prompt(proj, tickets.load(proj, gid), [], "n" * 20000)
+    assert prompt.startswith(rules) and len(prompt) <= chat.PROMPT_MAX
+    for rule in (chat.STAY_IN_ORCH, "never goes in your text", "You never sign, approve"):
+        assert rule in rules
+    assert len(chat.board_text(proj)) <= chat.BOARD_CHARS + 200
