@@ -555,6 +555,8 @@ class Door:
         self.opening = 0
         self.persons: set[str] = set()  # pages of the person's time in control, also closed ones
         self.theirs = False  # what opens now is the person's: every helper's command is over
+        # a Mac's view shows only these: the page orch opened for the person, and what their pages opened
+        self.followed: list[str] = []
         self.used_tabs: dict[str, int] = {}  # tab -> when something happened there last (a count)
         self.films: dict[str, Callable[[str, dict], None]] = {}  # the live view's sessions (screencast.py)
 
@@ -656,6 +658,8 @@ class Door:
                     # itself has an opener that is not the person's either, so it closes too.
                     self._spawn(self._reject(tid))
                 elif new and (self.theirs or opener in self.persons):
+                    if self.theirs and opener in self.persons:
+                        self.followed.append(tid)
                     self.persons.add(tid)
                     if not self.theirs:  # opened by a page that was just closed
                         self._spawn(self._close(tid))
@@ -792,7 +796,7 @@ class Door:
         """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish.
         What opens from now on is the person's."""
         self.waited = set()
-        self.persons, self.theirs = set(), False
+        self.persons, self.theirs, self.followed = set(), False, []
         await self.shut()
         self.theirs = True
 
@@ -825,13 +829,18 @@ class Door:
 
     async def persons_window(self, prefer: str = "", ticket: str = "") -> None:
         """The address in front, opened afresh in a window of the person's own, on top of the helpers'. Their
-        pages stay as they are underneath, without a way in."""
+        pages stay as they are underneath, without a way in. On a Mac the window stays minimised (the person uses it in
+        the dashboard), and "in front" is what their view showed: the asking ticket's tab used last."""
         url = ""
         # only a tab of the asking ticket: the tab's id comes from a file a helper writes
         asked = str(self.infos.get(prefer, {}).get("url") or "") if self.owner.get(prefer) == ticket else ""
-        for tid, info in list(self.infos.items()):
-            if str(info.get("url") or "").startswith(("http://", "https://")) and await self._shows(tid):
-                url = info["url"]
+        if self.own_window:  # minimised windows: none "shows"
+            url = str(self.infos.get(self.front(ticket) or self.front(), {}).get("url") or "")
+            url = url if url.startswith(("http://", "https://")) else ""
+        else:
+            for tid, info in list(self.infos.items()):
+                if str(info.get("url") or "").startswith(("http://", "https://")) and await self._shows(tid):
+                    url = info["url"]
         if asked.startswith(("http://", "https://")):
             url = asked
         await self._open_window(url or "about:blank")
@@ -853,8 +862,13 @@ class Door:
             return False
 
     async def _open_window(self, url: str) -> None:
-        tid = (await self.link.call("Target.createTarget", {"url": url, "newWindow": True}))["targetId"]
+        # a Mac: never over what the person is doing on that computer
+        how = {**BEHIND, "width": SCREEN[0], "height": SCREEN[1]} if self.own_window else {"newWindow": True}
+        tid = (await self.link.call("Target.createTarget", {"url": url, **how}))["targetId"]
         self.persons.add(tid)
+        self.followed.append(tid)
+        if self.own_window:
+            return
         window = (await self.link.call("Browser.getWindowForTarget", {"targetId": tid}))["windowId"]
         bounds = dict(zip(("left", "top", "width", "height"), (0, 0, *SCREEN), strict=True))
         await self.link.call("Browser.setWindowBounds", {"windowId": window, "bounds": bounds})
@@ -864,7 +878,19 @@ class Door:
         await self._close(tid)
         await self._person_in_front()
 
+    def persons_tabs(self) -> list[dict]:
+        """The person's pages that a Mac's view may show, oldest first."""
+        return [self.infos[t] for t in self.followed if t in self.infos and t in self.persons]
+
+    def choose(self, tid: str) -> None:
+        """The person picked one of their own pages: it is the one shown."""
+        if tid in self.followed and tid in self.persons:
+            self.followed.remove(tid)
+            self.followed.append(tid)
+
     async def _person_in_front(self) -> None:
+        if self.own_window:  # raising it would take over the Mac's screen; the view follows by itself
+            return
         mine = [t for t in self.infos if t in self.persons]
         front = [t for t in mine if await self._shows(t)] or mine[-1:]  # none shows: the newest
         for t in front:
