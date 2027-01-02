@@ -414,6 +414,8 @@ class Browser:
     def clear_leftovers(self) -> None:
         """An earlier run that was killed may have left its browser and screen running: end them, politely first.
         Only when no browser uses the profile any more are its own locks removed."""
+        if windows() and self._profile_free():
+            return  # nothing to look for, and listing the processes takes seconds
         profile_arg = f"--user-data-dir={self.profile}"
         main = _procs_with(profile_arg, skip=" --type=")
         if windows() and main:
@@ -424,6 +426,14 @@ class Browser:
             _end(_procs_with(str(self.xauth)), 2)
         for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
             (self.profile / name).unlink(missing_ok=True)
+
+    def _profile_free(self) -> bool:
+        """Windows: a browser holds the profile's lockfile open while it runs, and it cannot be deleted then."""
+        try:
+            (self.profile / "lockfile").unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
 
     def _close_left(self, pids: list[int]) -> None:
         """Windows: a browser of an earlier run is asked at the port its own command line names."""

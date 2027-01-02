@@ -44,8 +44,18 @@ def test_a_left_browser_is_asked_at_its_own_port_before_it_is_ended(windows, mon
     monkeypatch.setattr(rb, "_ask_close", lambda url, port=0: did.extend(["ask", port]))
     monkeypatch.setattr(rb, "_alive", lambda _pid: False)
     monkeypatch.setattr(rb, "_end", lambda pids, _wait: did.append(("end", tuple(pids))))
+    monkeypatch.setattr(rb.Browser, "_profile_free", lambda _self: False)
     b.clear_leftovers()
     assert did == ["ask", 4321, ("end", (10,)), ("end", ())]
+
+
+def test_a_profile_no_browser_holds_is_not_looked_for(windows, monkeypatch, tmp_path):
+    monkeypatch.setattr(rb, "_processes", lambda: pytest.fail("the processes were listed"))
+    b = rb.Browser(tmp_path)
+    b.profile.mkdir()
+    (b.profile / "lockfile").write_text("left by a browser that is gone")
+    b.clear_leftovers()
+    assert not (b.profile / "lockfile").exists()
 
 
 def test_the_browser_gets_windows_own_folders_and_no_key(windows, monkeypatch):

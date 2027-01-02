@@ -749,8 +749,9 @@ def serve(root: Path, service: bool = False) -> int:
 
 def health(folder: Path) -> int | None:
     """The door's port when this workspace's door answers there."""
-    port = paths.read_state(folder).get("port")
-    if not isinstance(port, int) or port <= 0:
+    st = paths.read_state(folder)
+    port = st.get("port")
+    if not isinstance(port, int) or port <= 0 or st.get("state") == "ended":  # Windows takes 2 s to refuse
         return None
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
