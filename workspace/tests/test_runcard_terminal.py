@@ -6,6 +6,9 @@ answers the card "I ran it" with the output kept on the ticket when it ended wit
 
 import json
 import os
+import shutil
+import sys
+import time
 import venv
 from pathlib import Path
 
@@ -32,12 +35,10 @@ def here(monkeypatch):
 
     calls: list[list[str]] = []
     monkeypatch.setattr(runcard, "_tmux_here", lambda: True)
-    monkeypatch.setattr(
-        sessions, "new", lambda root, kind, by: {"id": "t_term01", "kind": kind, "shell": True}
-    )
+    monkeypatch.setattr(sessions, "shell_on", lambda root, tid: True)
 
     class Done:
-        returncode = 0
+        returncode, stdout = 0, ""
 
     def tmux(root, *args, **kw):
         calls.append(list(args))
@@ -78,7 +79,7 @@ def _open(root, tid, qid, **kw):
 
 
 def _nonce(calls) -> str:
-    args = next(c for c in calls if c[0] == "new-window")
+    args = next(c for c in calls if c[0] == "new-session")
     return next(a for a in args if a.startswith(runcard.CARDRUN_ENV + "=")).split("=", 1)[1]
 
 
@@ -99,8 +100,12 @@ def test_the_click_opens_the_cards_window_with_the_command_waiting(tk, run, here
     spec = _q(root, tid, q["id"])["card"]["run"]
     assert spec["class"] == "copy" and spec["changes"] == "Makes one key" and spec["undo"] == "Delete the key"
     res = _open(root, tid, q["id"])
-    assert res["in_terminal"] is True and res["terminal"] == "t_term01" and res["answered"] is False
-    win = next(c for c in here if c[0] == "new-window")
+    assert (
+        res["in_terminal"] is True
+        and tickets.load(root, res["terminal"])["bound_to"] == tid
+        and res["answered"] is False
+    )
+    win = next(c for c in here if c[0] == "new-session")
     assert win[win.index("-n") + 1] == "card-run" and win[win.index("-c") + 1] == str(Path(root).resolve())
     cmd = win[win.index("--") + 1 :]
     assert Path(cmd[0]).is_absolute() and cmd[-4:] == ["review", "termrun", tid, q["id"]]
@@ -124,7 +129,7 @@ def test_only_the_signed_in_person_opens_it(tk, run, here):
         runcard.run(Path(root), tid, q["id"], d, by=ME, person=True, via="phone", terminal=True)
     with pytest.raises(Refused, match="your own terminal"):  # without the terminal: Copy only, as before
         runcard.run(Path(root), tid, q["id"], d, by=ME, person=True)
-    assert not any(c[0] == "new-window" for c in here)
+    assert not any(c[0] == "new-session" for c in here)
 
 
 def test_no_terminal_here_keeps_copy(tk, run, here, monkeypatch):
@@ -220,7 +225,9 @@ def test_leaving_it_at_the_prompt_runs_nothing(tk, run, here):
         Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=ctrl_c, run_argv=fake
     )
     assert rc == 1 and not seen and _q(root, tid, q["id"])["answer"] is None
-    assert q["id"] not in (tickets.load(root, tid).get("run_attempts") or {})  # the card is as it was
+    card = _q(root, tid, q["id"])["card"]
+    last = review.run_last(tickets.load(root, tid), _q(root, tid, q["id"]), card, Path(root))
+    assert last["run_left"]["at"] and "run_last" not in last and "run_login" not in last  # it says so
 
 
 @POSIX
@@ -491,3 +498,223 @@ def test_a_shortcut_pointed_elsewhere_after_the_click_does_not_run(tk, run, here
             Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "", run_argv=run_argv
         )
     assert not seen and _q(root, tid, q["id"])["answer"] is None
+
+
+# ------------------------------------------------------------------ a terminal of its own (ORCH-7015)
+
+
+def _last(root, tid, qid):
+    return review.run_last(
+        tickets.load(root, tid), _q(root, tid, qid), _q(root, tid, qid)["card"], Path(root)
+    )
+
+
+@POSIX
+def test_two_cards_get_two_terminals_and_never_the_persons_own(tk, run, here):
+    from orch import sessions
+
+    root, tid = tk
+    a, b = _card(run, tid, "sh tools/a.sh"), _card(run, tid, "sh tools/b.sh")
+    one, two = _open(root, tid, a["id"])["terminal"], _open(root, tid, b["id"])["terminal"]
+    assert one != two
+    assert {tickets.load(root, x)["number"] for x in (one, two)} == {2, 3}  # 1 is the person's own
+    assert not any(c[0] == "new-window" for c in here)
+    row = next(s for s in sessions.listing(Path(root)) if s["id"] == one)
+    assert row["title"] == "Command" and row["command"] is True and row["bound"]["id"] == tid
+
+
+@POSIX
+def test_the_terminal_is_free_again_when_its_command_ended(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, _script(root, "exit 0\n"))
+    term = _open(root, tid, q["id"])["terminal"]
+    fake, _ = _fake(1, b"no\n")
+    runcard.termrun(Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "", run_argv=fake)
+    assert tickets.load(root, term)["closed_at"] and "bound_to" not in tickets.load(root, term)
+    assert _open(root, tid, q["id"])["terminal"] == term  # Run again: a fresh one with the same number
+
+
+@POSIX
+@pytest.mark.parametrize(("state", "key"), [("running", "run_last"), ("waiting", "run_left")])
+def test_a_terminal_that_is_gone_does_not_stay_running(tk, run, here, monkeypatch, state, key):
+    from orch import sessions
+
+    root, tid = tk
+    q = _card(run, tid, "sh tools/a.sh")
+    _open(root, tid, q["id"])
+
+    def op(t):
+        t["run_attempts"][q["id"]].update(state=state, started=t["run_attempts"][q["id"]]["at"])
+
+    tickets.apply_op(Path(root), tid, op, by=ME)
+    assert _last(root, tid, q["id"])["run_login"]["state"] == state
+    monkeypatch.setattr(sessions, "shell_on", lambda root, tid: False)  # closed, or the computer restarted
+    got = _last(root, tid, q["id"])
+    assert key in got and "run_login" not in got
+    if state == "running":
+        assert got["run_last"]["why"] == "interrupted" and "unknown" in got["run_last"]["error"]
+    monkeypatch.setattr(sessions, "shell_on", lambda root, tid: True)
+
+
+@POSIX
+def test_the_prompt_closes_when_the_card_is_answered_elsewhere(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, "sh tools/a.sh")
+    assert runcard._still_open(Path(root), tid, q["id"])
+    review.decide(Path(root), tid, q["id"], "no", by=ME, via="dashboard", digest=_digest(root, tid, q["id"]),
+                  person=True)  # fmt: skip
+    assert not runcard._still_open(Path(root), tid, q["id"])
+
+
+def test_the_person_says_it_worked_and_it_is_marked_as_their_word(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, "sh tools/a.sh")
+    d = _digest(root, tid, q["id"])
+    for who, person in ((ME, False), ("agent:x", True)):
+        with pytest.raises(Refused, match="Only the signed-in person"):
+            runcard.said(Path(root), tid, q["id"], d, by=who, person=person, worked=True)
+    with pytest.raises(Refused):
+        runcard.said(Path(root), tid, q["id"], "0" * 64, by=ME, person=True, worked=True)
+    assert _q(root, tid, q["id"])["answer"] is None
+    assert runcard.said(Path(root), tid, q["id"], d, by=ME, person=True, worked=True)["answered"] is True
+    got = _q(root, tid, q["id"])
+    assert got["answer"] == "I ran it" and got["decision"]["ran"]["said"] is True
+    assert got["decision"]["ran"]["exit"] is None and "did not see" in got["decision"]["words"]["text"]
+
+
+def test_the_person_says_it_did_not_work_and_the_helper_hears_it(tk, run, here, monkeypatch):
+    from orch import runs_live
+
+    root, tid = tk
+    told = []
+    monkeypatch.setattr(runs_live, "send", lambda root, tid, by, text, kind="message": told.append(text))
+    q = _card(run, tid, "sh tools/a.sh")
+    runcard.said(Path(root), tid, q["id"], _digest(root, tid, q["id"]), by=ME, person=True, worked=False)
+    assert _q(root, tid, q["id"])["answer"] is None and "did not work" in told[0]
+    assert _last(root, tid, q["id"])["run_last"]["why"] == "said"
+
+
+@POSIX
+def test_nobody_answers_a_card_while_its_command_runs(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, "sh tools/a.sh")
+    _open(root, tid, q["id"])
+    tickets.apply_op(Path(root), tid, lambda t: t["run_attempts"][q["id"]].update(
+        state="running", started=t["run_attempts"][q["id"]]["at"]), by=ME)  # fmt: skip
+    d = _digest(root, tid, q["id"])
+    with pytest.raises(Refused, match="running now"):
+        review.decide(Path(root), tid, q["id"], "no", by=ME, via="dashboard", digest=d, person=True)
+    with pytest.raises(Refused, match="Stop it first"):
+        runcard.said(Path(root), tid, q["id"], d, by=ME, person=True, worked=True)
+
+
+@POSIX
+@pytest.mark.skipif(not shutil.which("tmux"), reason="needs tmux")
+def test_in_a_real_tmux_enter_runs_only_its_own_card_and_stop_ends_it(tk, run, child_trust, monkeypatch):
+    """Two cards open at once: Enter in the first one's terminal runs the first one's command. The second
+    ignores Ctrl+C; Stop ends it anyway and the card says so."""
+    from orch import runs_live, sessions
+
+    root, tid = tk
+    root = Path(root)
+    env = [f"{k}={os.environ[k]}" for k in ("PYTHONPATH", "ORCH_TEST_CHILD_TRUST")]
+    monkeypatch.setattr(
+        runcard, "_orch_argv", lambda: ["/usr/bin/env", *env, sys.executable, "-P", "-m", "orch"]
+    )
+    a = _card(run, tid, _script(root, "echo first > first.txt\nexit 4\n", "a.sh"))
+    b = _card(
+        run, tid, _script(root, "trap '' INT\necho on > second.txt\nwhile :; do sleep 0.2; done\n", "b.sh")
+    )
+    terms = []
+
+    def until(what, secs=10):
+        end = time.monotonic() + secs
+        while not what():
+            assert time.monotonic() < end, [runs_live.tmux(
+                root, "capture-pane", "-p", "-t", runs_live.target(x)).stdout for x in terms]  # fmt: skip
+            time.sleep(0.1)
+
+    def state(q):
+        return (_last(root, tid, q["id"]).get("run_login") or {}).get("state")
+
+    try:
+        terms += [_open(root, tid, q["id"])["terminal"] for q in (a, b)]
+        until(lambda: state(a) == state(b) == "waiting")
+        time.sleep(0.5)
+        runs_live.tmux(root, "send-keys", "-t", runs_live.target(terms[0]), "Enter")
+        until(lambda: "run_last" in _last(root, tid, a["id"]))
+        assert _last(root, tid, a["id"])["run_last"]["exit"] == 4
+        assert (root / "first.txt").exists() and not (root / "second.txt").exists()
+        assert state(b) == "waiting"
+        until(lambda: not sessions.shell_on(root, terms[0]))  # its terminal closed with it
+        runs_live.tmux(root, "send-keys", "-t", runs_live.target(terms[1]), "Enter")
+        until(lambda: (root / "second.txt").exists())
+        runcard.stop_run(root, tid, b["id"], by=ME, person=True, wait=0.5)
+        until(lambda: state(b) is None)
+        until(lambda: _last(root, tid, b["id"]).get("run_last", {}).get("why") == "stopped")
+        assert not sessions.shell_on(root, terms[1])
+    finally:
+        for x in terms:
+            sessions.end_command(root, x, tickets.load(root, x).get("command_use"), kill=True)
+
+
+@POSIX
+def test_a_terminal_that_is_gone_does_not_hide_how_the_command_ended(monkeypatch, tmp_path):
+    """Stop closes the terminal under the runner. Linux then refuses to reset or write to it; that error took
+    the place of the real end and the card never said it was stopped (ORCH-7015)."""
+    import termios
+    import tty
+
+    def gone(*_):
+        raise termios.error(5, "Input/output error")
+
+    write = os.write
+
+    def no_screen(fd, data):
+        if fd == 1:
+            raise OSError(5, "Input/output error")
+        return write(fd, data)
+
+    monkeypatch.setattr(os, "isatty", lambda fd: True)
+    monkeypatch.setattr(termios, "tcgetattr", lambda fd: [])
+    monkeypatch.setattr(tty, "setraw", lambda fd: None)
+    monkeypatch.setattr(termios, "tcsetattr", gone)
+    monkeypatch.setattr(os, "write", no_screen)
+    argv = ["/bin/sh", "-c", "echo hello; exit 3"]
+    code, out = runcard._pty_run(argv, str(tmp_path), dict(os.environ), 20)
+    assert code == 3 and b"hello" in out
+
+
+@POSIX
+def test_a_number_used_again_is_never_closed_by_the_command_before(tk, run, here):
+    """The runner of a stopped command ends late: the next card may have its number by then."""
+    from orch import sessions
+
+    root, tid = tk
+    a, b = _card(run, tid, "sh tools/a.sh"), _card(run, tid, "sh tools/b.sh")
+    term = _open(root, tid, a["id"])["terminal"]
+    old = tickets.load(root, term)["command_use"]
+    sessions.end_command(Path(root), term, old)  # Stop
+    assert _open(root, tid, b["id"])["terminal"] == term
+    assert sessions.end_command(Path(root), term, old) is False  # the late end of the first one
+    now = tickets.load(root, term)
+    assert not now.get("closed_at") and now["bound_to"] == tid
+    got = _last(root, tid, a["id"])  # the first card never follows the second one's terminal
+    assert got.get("run_login", {}).get("state") in (None, "starting")
+    tickets.apply_op(
+        Path(root), tid, lambda t: t["run_attempts"][a["id"]].update(
+            state="waiting", started=t["run_attempts"][a["id"]]["at"]), by=ME)  # fmt: skip
+    assert "run_left" in _last(root, tid, a["id"])
+    assert runcard.stop_run(Path(root), tid, a["id"], by=ME, person=True) == {"ok": True, "stopped": False}
+
+
+@POSIX
+def test_stop_before_its_runner_is_up_leaves_the_card_ready(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, "sh tools/a.sh")
+    term = _open(root, tid, q["id"])["terminal"]
+    assert runcard.stop_run(Path(root), tid, q["id"], by=ME, person=True, wait=0)["stopped"] is True
+    assert "run_left" in _last(root, tid, q["id"]) and tickets.load(root, term)["closed_at"]
+    for who, person in ((ME, False), ("agent:x", True)):
+        with pytest.raises(Refused, match="Only the signed-in person"):
+            runcard.stop_run(Path(root), tid, q["id"], by=who, person=person)

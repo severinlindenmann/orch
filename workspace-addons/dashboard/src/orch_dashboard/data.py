@@ -823,8 +823,9 @@ def _answered_row(q: dict) -> dict:
         if isinstance(ran, dict):
             exit_ = ran.get("exit")
             row["decision"] = {
-                "ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True}
-            }
+                "ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True,
+                        **({"said": True} if ran.get("said") is True else {})}
+            }  # fmt: skip
     return row
 
 
@@ -1737,13 +1738,15 @@ def load_sessions(root: Path) -> list[dict]:
                 "kind": kind,
                 "number": num,
                 "title": SESSION_TITLES[kind] + (f" {num}" if num > 1 else ""),
-                "closed": bool(t.get("closed_at")),
+                "closed": _terminal_closed(root, t),
             }
+            if t.get("one_command") and not row["closed"]:  # a card's or chat's own terminal (ORCH-7015)
+                row.update(title="Command", command=True)
             if kind == "empty":
                 row["model"] = _next_model(t)
             if kind == "terminal" and not t.get("closed_at") and _signin_shown(root, t["id"]):
                 row.update(title="Sign-in", signin=True)  # a sign-in card's window in front (ORCH-865)
-            if isinstance(t.get("bound_to"), str) and (b := _bound(root, t["id"])):
+            if isinstance(t.get("bound_to"), str) and not row["closed"] and (b := _bound(root, t["id"])):
                 row["bound"] = b
             if kind != "terminal" and (qs := _open_questions(root, t)):
                 row["questions"] = qs
@@ -1772,6 +1775,17 @@ def _bound(root: Path, tid: str) -> dict | None:
         return core_sessions.bound(root, tid)
     except Exception:  # noqa: BLE001 - an older core: no binding
         return None
+
+
+def _terminal_closed(root: Path, t: dict) -> bool:
+    """The plain terminal of this ticket is closed (core sessions.closed: one of a single command is open only while
+    it is there)."""
+    if t.get("one_command") and not t.get("closed_at"):
+        with contextlib.suppress(Exception):
+            from orch import sessions as core_sessions
+
+            return core_sessions.closed(root, t)
+    return bool(t.get("closed_at"))
 
 
 def _signin_shown(root: Path, tid: str) -> bool:
@@ -1849,6 +1863,7 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
                 "title": s["title"],
                 "open": not s["closed"] if s["kind"] == "terminal" else on,
                 **({"signin": True} if s.get("signin") else {}),
+                **({"command": True} if s.get("command") else {}),
                 **({"bound": s["bound"]} if s.get("bound") else {}),
                 **({"model": s["model"]} if s.get("model") else {}),
                 **({"questions": s["questions"]} if on and s.get("questions") else {}),

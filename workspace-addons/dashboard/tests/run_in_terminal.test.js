@@ -44,6 +44,13 @@ test('liveRunPlain: an open terminal is used as it is (the workspace has one pla
   assert.equal(c.acts.length, 0);
 });
 
+test('ORCH-7015: a terminal opened for one command is never the one another command is typed into', async () => {
+  const c = chat({sessions:[{id:'t_card01', kind:'terminal', open:true, command:true}]});
+  const r = await c.liveRunPlain('git log -5');
+  assert.equal(r.id, 't_term01');
+  assert.deepEqual(c.acts.map(a => a[0]), ['session.new']);
+});
+
 test('liveRunPlain: a terminal that cannot start, or a refused typing, says why in one sentence', async () => {
   const a = await chat({newOk:false}).liveRunPlain('git log -5');
   assert.equal(a.ok, false);
@@ -137,7 +144,7 @@ function cardFor(kind, {typing = false, owner = false} = {}) {
   c.window.LiveTerm = {mount() { return true; }};
   c.window.orchLogin = {kind:() => kind, owner:() => owner};
   c.liveTermsOpen = () => [];
-  c.runCardNode('t_abc123', {id:'q1', run_terminal:true, card:{kind:'run', run:{command:'kill 8674', class:'copy'}}});
+  c.runCardNode('t_abc123', {id:'q1', run_terminal:true, run_here:true, card:{kind:'run', run:{command:'kill 8674', class:'copy'}}});
   return {o:made[0], api:c.reviewApi(), c};
 }
 

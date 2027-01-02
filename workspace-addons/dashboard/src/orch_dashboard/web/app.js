@@ -442,6 +442,7 @@ function sync(target, source) {
   if (target.nodeType === 3) { if (target.data !== source.data) target.data = source.data; return; }
   if (target.nodeType !== 1) return;
   if (busyNow.has(target)) return;  // its click is on its way: it stays busy, a redraw never makes it ready to press again
+  if (target.runOpts && source.runOpts) { if (!window.UI?.runTake?.(target, source)) target.replaceWith(source); return; }  // a run card keeps its terminal and takes the new facts and handlers (ORCH-7015)
   if (locks.has(target.dataset?.key) || mounts.has(target) || target.id === 'addon-body' || target.classList.contains('fv-pthumb')) return;  // a live thumbnail keeps its frame
   if (target.dataset?.resultsHost !== undefined && target.dataset.resultsHost === source.dataset?.resultsHost) return;  // result widgets fill themselves (pages/results-feed.js)
   for (const attr of [...target.attributes]) {
