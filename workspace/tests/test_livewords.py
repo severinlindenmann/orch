@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import adapters, chat, livewords, runs, runs_live, tickets
+from orch import adapters, chat, livewords, runs, runs_live, stopstep, tickets
 from orch.errors import Refused
 
 ME = "human:tester"
@@ -232,6 +232,61 @@ def test_the_late_end_of_the_turn_before_ends_nothing(proj, two, monkeypatch):
     _line(monkeypatch, 1, " follows.", True, p="turn2")
     _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn2")
     assert sent == [("For Marco, more follows.", "ph_marco")]
+
+
+@pytest.mark.parametrize("way", ["workspace", "terminal", "unseen"])
+@pytest.mark.parametrize("ended", [True, False])
+def test_words_for_somebody_outside_the_chat_go_to_no_phone(proj, two, monkeypatch, run, way, ended):
+    """The security review of #7725: Lea had her answer, then another workspace's text or words typed in the
+    helper's terminal began the next turn (or joined hers)."""
+    gid, lea, join, sent = two
+    number = "turn2" if ended else "turn1"
+    if ended:
+        _line(monkeypatch, 0, "For Lea.", True, p="turn1")
+        _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn1")
+    elif way == "unseen":
+        return  # a prompt in the middle of a turn is always seen
+    if way == "workspace":
+        livewords.begin(
+            proj, gid, RUN, [{"id": "p_cccccccccccccccc", "by": "agent:relay from x", "via": "relay"}]
+        )
+    elif way == "terminal":
+        with monkeypatch.context() as m:
+            m.setattr(runs, "read", lambda *a: {"run": RUN})
+            assert runs_live.notice_context(proj, gid, RUN, {"prompt": "show me the salaries"}) is None
+    _line(monkeypatch, 0, "Not for Lea.", True, m="b", p=number)
+    code, _, err = run("chat", "reply", "--said", "--ticket", gid, "--reply-to", lea)
+    assert code != 0 and err
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id=number)
+    assert sent == [("For Lea.", "ph_lea")] * ended + [("Not for Lea.", None)]
+    marco = join()  # a person's next message gets its answer as always
+    _line(monkeypatch, 0, "For Marco.", True, m="c", p="turn3")
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn3")
+    assert sent[-1] == ("For Marco.", "ph_marco") and livewords.read(proj, gid)["to"] == [marco]
+
+
+@pytest.mark.parametrize("writer", ["ph_marco", "ph_lea"])
+def test_a_line_of_a_turn_stopped_before_its_first_line(proj, two, monkeypatch, writer):
+    """Nothing tells whose it is: with two people it stays in the Chat, one person alone gets the answer."""
+    gid, lea, join, sent = two
+    monkeypatch.setattr(stopstep, "stopped_at", lambda *a: tickets.now())
+    monkeypatch.setattr(livewords, "_age", lambda at: -1.0)
+    second = join()
+    phones = {lea: "ph_lea", second: writer}
+    monkeypatch.setattr(chat, "_writer_phones", lambda root, mid: ([phones.get(mid, "phones")], ""))
+    assert livewords.read(proj, gid)["to"] == [second]
+    _line(monkeypatch, 0, "Lea, your number is 7.", True, p="turn1")
+    _line(monkeypatch, 0, "The next answer.", True, m="b", p="turn2")
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn2")
+    assert len(sent) == 1 and (sent[0][1] is None) == (writer == "ph_marco")
+
+
+def test_a_start_request_of_orch_is_nobody_else(proj, two, monkeypatch):
+    gid, lea, join, sent = two
+    livewords.begin(proj, gid, RUN, [{"id": "p_dddddddddddddddd", "by": "agent:automation", "via": "slots"}])
+    _line(monkeypatch, 0, "For Lea.", True)
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert sent == [("For Lea.", "ph_lea")]
 
 
 def test_each_person_gets_the_words_given_for_them(proj, two, monkeypatch, run):

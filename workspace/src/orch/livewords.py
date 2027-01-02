@@ -16,6 +16,8 @@ Whom the words answer: when the messages of a turn come from people with differe
 its words to a phone by itself. The helper gives each person's words with a --reply-to; what it only wrote
 stays in the Chat. "p" is the tool's number of the turn: a line that comes late, when the next turn has begun
 ("old": the one before), counts for the people of both.
+A turn nobody in the Chat began, or that somebody else joined ("other": another workspace's text, words typed
+in the helper's terminal, a prompt orch did not see), sends nothing to a phone by itself either.
 
 Runs as `python -m orch.livewords` many times in one answer: a line loads only the standard library."""
 
@@ -52,20 +54,25 @@ def _add(p: Path, row: dict) -> None:
 
 def begin(root: Path, tid: str, run: str, items: list[dict]) -> None:
     """The helper takes a person's message: its answer begins. A message it takes in the middle of a turn
-    joins it: no words get lost, and who waited before still waits. A turn that a person stopped is over."""
+    joins it: no words get lost, and who waited before still waits. A turn that a person stopped is over.
+    No items: a prompt that is not orch's notice went in (typed in the terminal)."""
     from orch import runs, stopstep
 
     to = ["m_" + str(i["id"])[2:] for i in items if str(i.get("by") or "").startswith("human:")]
-    if not to:
+    asks = [i for i in items if i.get("via") not in ("start", "slots")]  # those are orch's own
+    other = len(asks) > len(to) or not items
+    if not to and not other:
         return
-    who = {"m_" + str(i["id"])[2:]: _writer(root, i) for i in items}
+    who = {"m_" + str(i["id"])[2:]: _writer(root, i) for i in items if "m_" + str(i["id"])[2:] in to}
     old = read(root, tid)
     if old and old["run"] == run and not old["ended"]:
         if _age(stopstep.stopped_at(root, tid)) > time.time() - old["at"]:
-            return _add(path(root, tid), {"also": to, "who": who})
-    row = {"to": to, "who": who, "run": run, "at": time.time()}
+            return _add(path(root, tid), {"also": to, "who": who, "other": other})
+    row = {"to": to, "who": who, "run": run, "at": time.time(), "other": other}
     if old and old["p"]:
-        row["old"] = {"p": old["p"], "to": old["to"]}
+        row["old"] = {"p": old["p"], "to": old["to"], "other": old["other"]}
+    elif old and old["run"] == run and not old["ended"]:  # stopped before a line of it came: one may come yet
+        row["old"] = {"p": "", "to": old["people"], "other": old["other"]}
     runs._atomic(path(root, tid), json.dumps(row) + "\n", 0o600)  # noqa: SLF001
 
 
@@ -80,9 +87,9 @@ def _phones(root: Path, mid: str) -> tuple[str, ...]:
     return tuple(chat._writer_phones(root, mid)[0])  # noqa: SLF001
 
 
-def _one(root: Path, asked: list[str]) -> bool:
-    """An answer to any of these messages goes to the same phones."""
-    return len({_phones(root, x) for x in asked}) == 1
+def _one(root: Path, now: dict) -> bool:
+    """These words (read) are for people in the Chat with the same phones, and for nobody else."""
+    return not now["other"] and len({_phones(root, x) for x in now["people"]}) == 1
 
 
 def _age(at: str | None) -> float:
@@ -93,11 +100,12 @@ def _age(at: str | None) -> float:
 
 
 def read(root: Path, tid: str) -> dict | None:
-    """{to, people, run, at, open, text, done, saved, over, ended, p} of the turn now; None without one.
+    """{to, people, other, run, at, open, text, done, saved, over, ended, p} of the turn, or None.
 
-    to: every message of the turn; people: the messages whose writers its words may be for; open: those that
-    wait for an answer. text: the words that are not in the Chat yet; done: no piece of them is missing. over:
-    all is answered, what comes now (the closing word) is no answer."""
+    to: every message of the turn; people: the messages whose writers its words may be for; other: they may be
+    for somebody else too; open: the messages that wait for an answer. text: the words that are not in the Chat
+    yet; done: no piece of them is missing. over: all is answered, what comes now (the closing word) is no
+    answer."""
     try:
         raw = path(root, tid).read_bytes()[:FILE_MAX].decode("utf-8", "replace")
     except OSError:
@@ -105,7 +113,7 @@ def read(root: Path, tid: str) -> dict | None:
     turn, parts, last, saved, over, end = None, {}, {}, None, False, False
     wait: list[str] = []
     who: dict[str, str] = {}
-    number, people = "", []
+    number, people, before, other = "", [], {}, False
     for line in raw.splitlines():
         try:
             d = json.loads(line)
@@ -113,18 +121,25 @@ def read(root: Path, tid: str) -> dict | None:
             continue  # cut while it is written: the next look has it
         if not isinstance(d, dict):
             continue
-        if isinstance(d.get("to"), list):
-            turn, parts, last, saved, over, end = d, {}, {}, None, False, False
-            wait = [str(x) for x in d["to"]]
-            turn["to"], who = list(wait), dict(d.get("who") or {})
-            before, number, people = d.get("old") or {}, "", []
-        elif turn is None:
+        row = d if isinstance(d.get("to"), list) else None
+        if end and "d" in d and d.get("p") and d["p"] not in (number, before.get("p")):
+            # the turn was over, and what began this one never came here: it is nobody's in the Chat
+            old = {"p": number, "to": turn["to"], "other": other}
+            row = {**turn, "to": [], "who": {}, "other": True, "old": old}
+        if row:
+            turn, parts, last, saved, over, end = row, {}, {}, None, False, False
+            wait = [str(x) for x in row["to"]]
+            turn["to"], who = list(wait), dict(row.get("who") or {})
+            before, number, people, other = row.get("old") or {}, "", [], bool(row.get("other"))
+            if before and not before.get("p"):  # no number to know its late line by: count its people in
+                people, other = [str(x) for x in before.get("to") or []], other or bool(before.get("other"))
+        if turn is None or row is d:
             continue
-        elif isinstance(d.get("also"), list):
+        if isinstance(d.get("also"), list):
             more = [str(x) for x in d["also"]]
             turn["to"] += more
             who.update(d.get("who") or {})
-            wait, over = wait + more, False
+            wait, over, other = wait + more, False, other or bool(d.get("other"))
         elif "saved" in d:
             saved, re_ = d["saved"], d.get("re")
             # answered: this message, and what the same person wrote before it; the others still wait
@@ -140,6 +155,7 @@ def read(root: Path, tid: str) -> dict | None:
             parts.setdefault(m, {})[d["i"]] = d["d"]
             if d.get("p") and d["p"] == before.get("p"):
                 people = [str(x) for x in before.get("to") or []]
+                other = other or bool(before.get("other"))
             else:
                 number = str(d.get("p") or number)
             if d.get("f"):
@@ -151,6 +167,7 @@ def read(root: Path, tid: str) -> dict | None:
     return {
         "to": turn["to"],
         "people": [*people, *turn["to"]],
+        "other": other,
         "run": str(turn.get("run") or ""),
         "at": float(turn.get("at") or 0),
         "open": wait,
@@ -219,7 +236,7 @@ def _save(root: Path, tid: str, now: dict, text: str) -> str:
         short = " ".join(text.split("\n", 1)[0].split())[: msgsummary.MAX - 1].rstrip()
         if not msgsummary.is_own_summary(short):
             short = "The whole answer is under Details."
-    if _one(root, now["people"]):
+    if _one(root, now):
         with contextlib.suppress(Refused):  # not sent: nobody is there to read why, so it stays in the Chat
             return chat.reply(root, text, tid, now["to"][-1], summary=short)["id"]
     return chat.reply(root, text, tid, None, summary=short, send=False)["id"]
@@ -233,9 +250,11 @@ def take(root: Path, tid: str, run: str | None, to: str | None) -> tuple[str, st
     text, now = said(root, tid, run), read(root, tid)
     if not text or not now or (to and to not in now["to"]):
         return "", to
-    if not _one(root, now["people"]):
+    if not _one(root, now):
         raise Refused(
-            "Several people wait, and orch cannot know whose words these are. Give each person's own: "
+            "Several people wait, or somebody outside the Chat asked too: orch cannot know whose words "
+            "these are. "
+            "Give each person's own: "
             'orch chat reply "<answer>" --reply-to <message id>'
         )
     return text, to or now["to"][-1]

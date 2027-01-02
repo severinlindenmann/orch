@@ -2638,6 +2638,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        sock = getattr(self, "connection", None)
+        if sock is not None:  # a page that stops reading gives its place back, as in _activity
+            sock.settimeout(30)
         try:
             signed_out = self._sign_in_watch()
             self.send_response(200)

@@ -1655,6 +1655,12 @@ def notice_context(root: Path, tid: str | None, run: str | None, payload: dict |
         prompt = payload.get("prompt")
         lines = (notice_line(tid, True), notice_line(tid, False))
         if not isinstance(prompt, str) or prompt.strip() not in lines:
+            if (runs.read(root, tid) or {}).get("run") == run and tickets.general_id(root) == tid:
+                from orch import livewords
+
+                livewords.begin(
+                    root, tid, run, []
+                )  # not a person's Chat message: its answer goes to no phone
             return None
         rec = runs.read(root, tid)
         if not rec or rec.get("run") != run or rec.get("mode") != "live":
