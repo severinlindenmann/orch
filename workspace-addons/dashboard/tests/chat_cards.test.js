@@ -94,6 +94,11 @@ test('a question is asked once: as a card in the chat, else above the box', () =
   assert.deepEqual(asks({snapshot:true}, 'chat'), [0, 0]);
 });
 
+test('one filled button per screen: on the ticket page the newest card has it, in the panel beside a page none has', () => {
+  const p = page(), quiet = place => p.c.chatCardNode(p.rows(place)[1], 't_abcdef').quiet;
+  assert.deepEqual([quiet('chat'), quiet('dock')], [false, true]);
+});
+
 test('when the talk goes on below an open card, the box points back to it', () => {
   const p = page();
   p.rows('chat', [{w:'h', at:T(1)}]);
