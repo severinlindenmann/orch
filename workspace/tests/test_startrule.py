@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from orch import (
+    choices,
     config,
     dispatcher,
     inbox_chat,
@@ -65,6 +66,7 @@ TODAY = {
     "phone_ticket": (STATUS, SENDER),
     "phone_text": (IDLE,),
     "waiting_text": (SENDER,),
+    "made": (STATUS, SENDER, IDLE),
     "queued": (SWITCH, STATUS),
     "in_line": (SENDER,),
     "peer_request": (SENDER,),
@@ -172,6 +174,7 @@ ASKS = {
     ("workspace/src/orch/spaces_work.py", "start_or_line"): ("start_woken", ("woken",)),
     ("workspace/src/orch/dispatcher.py", "_pass"): ("candidates", ("dispatcher",)),
     ("workspace/src/orch/managerrights.py", "_start_do"): ("_start_no", ("manager",)),
+    ("workspace/src/orch/choices.py", "start_away"): ("start_away", ("made",)),
 }
 LOOP = "workspace-addons/automation/src/orch_automation/loop.py"
 ASKS |= {
@@ -410,6 +413,15 @@ def test_a_mail_and_a_closed_ticket_keep_their_words(proj, started):
     r = inbox_drop.put(proj, [mail(2)["batch"]], done, how="person", by=ME, to_closed=True)
     assert r["why_not"] == "the ticket is closed"
     assert started == []
+
+
+@BOTH
+def test_a_new_ticket_whose_page_is_gone(proj, started, block, off):
+    tid = _ticket(proj, status="open", choices={"state": "set", "at": tickets.now()})
+    if off:
+        block("made")
+    assert choices.start_away(proj, tid, ME, 0) is (not off)
+    assert started == ([] if off else [tid])
 
 
 @BOTH

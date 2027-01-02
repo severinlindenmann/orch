@@ -507,7 +507,7 @@ def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> 
     """ORCH-7021: start the new ticket in the name of the person who made it when its page did not. The
     countdown lived only in the browser tab, and a phone stops a tab when it is locked or shows another app:
     the request then lay there until somebody looked again. True: this started it, or put it in line."""
-    from orch import runs
+    from orch import people, runs, startrule
 
     _person(by)
     tid = tickets.resolve(root, tid)
@@ -525,19 +525,28 @@ def start_away(root: Path, tid: str, by: str, seconds: float = AWAY_SECONDS) -> 
         if left <= 0 and not edited:
             break
         time.sleep(min(1.0, max(left, 0.2)))
-    if not _goes(root, tickets.load(root, tid)):
+    t = tickets.load(root, tid)
+    if not _goes(root, t):
         return False
-    try:
-        runs.start(
-            root, tid, by
-        )  # one claim per ticket: a start of the page at the same moment makes no second
-    except runs.Busy:
-        return True  # in line (it starts by itself), or the page was first
-    except Refused as e:
-        if _goes(root, tickets.load(root, tid)):  # the ticket says why nothing works on it
-            tickets.log(root, tid, f"Not started: {e}", "orch")
-        return False
-    return True
+    may = startrule.ask(
+        "made",
+        t,
+        sender=lambda: people.start_allowed(root, tid, by),
+        running=lambda: bool(runs.snapshot(root, tid).held),
+    )
+    why = "" if may else may.why
+    if may:
+        try:
+            # one claim per ticket: a start of the page at the same moment makes no second
+            runs.start(root, tid, by)
+            return True
+        except runs.Busy:
+            return True  # in line (it starts by itself), or the page was first
+        except Refused as e:
+            why = str(e)
+    if _goes(root, tickets.load(root, tid)):  # not the page, a moment earlier: the ticket says why
+        tickets.log(root, tid, f"Not started: {why}", "orch")
+    return False
 
 
 # ------------------------------------------------------------------ the person takes out or adds

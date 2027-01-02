@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from conftest import turn_on
 
-from orch import addons, choices, history, inbox_suggest, offers, runs_prompt, tickets
+from orch import addons, choices, history, inbox_suggest, offers, people, runs_prompt, startrule, tickets
 from orch.errors import Refused
 
 PARTY = (
@@ -658,6 +658,7 @@ def test_a_page_that_starts_it_at_the_same_moment_makes_no_second_helper(proj, q
     runs.claim(proj, tid, "human:tester", "claude", "oneshot")
     assert not choices.start_away(proj, tid, "human:tester", 0)  # seen
     monkeypatch.setattr(choices, "_goes", lambda *a: True)  # not seen in time: the claim says no
+    monkeypatch.setattr(startrule, "ask", lambda *a, **kw: startrule.Answer(True))
     monkeypatch.setattr(runs, "start", lambda root, t, by: runs.claim(root, t, by, "claude", "oneshot"))
     before = runs.read(proj, tid)["run"]
     assert choices.start_away(proj, tid, "human:tester", 0)
@@ -728,3 +729,11 @@ def test_a_helper_neither_holds_nor_starts_it_this_way(proj, quick, make, starts
         with pytest.raises(Refused):
             call()
     assert not starts
+
+
+def test_who_may_not_start_here_starts_nothing_this_way(proj, quick, make, starts, monkeypatch):
+    tid = make()
+    choices.fill(proj, tid)
+    monkeypatch.setattr(people, "start_allowed", lambda *a: (False, "Sam may not start work here"))
+    assert not choices.start_away(proj, tid, "human:tester", 0) and not starts
+    assert tickets.load(proj, tid)["history"][-1]["text"] == "Not started: Sam may not start work here"
