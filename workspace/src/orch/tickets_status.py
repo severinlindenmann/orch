@@ -1558,7 +1558,7 @@ RESTS_MESSAGE = "Not sent to Review: this ticket is permanent. Your run can end 
 def permanent(ticket: dict) -> bool:
     from orch import addons
 
-    return tickets.kept_open(ticket) or addons.works_elsewhere(ticket)
+    return tickets.kept_open(ticket) or addons.scheduled_by_addon(ticket, elsewhere=True)
 
 
 def _outside(status, waiting_on) -> bool:
