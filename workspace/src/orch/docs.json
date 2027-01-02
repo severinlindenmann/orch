@@ -200,7 +200,7 @@
       },
       {
        "if": "You do nothing",
-       "then": "It starts after 10 seconds (a text from the phone: with Automation on)"
+       "then": "It starts as soon as the plan is there (a text from the phone: with Automation on)"
       }
      ]
     },

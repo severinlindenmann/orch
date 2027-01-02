@@ -216,7 +216,7 @@ window.DOCS_SAMPLE = {
       },
       {
        "if": "You do nothing",
-       "then": "It starts after 10 seconds (a text from the phone: with Automation on)"
+       "then": "It starts as soon as the plan is there (a text from the phone: with Automation on)"
       }
      ]
     },
@@ -3379,7 +3379,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
-    "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
+    "You can turn personal skills off for helpers here, plugin skills too, then turn on the ones you need.",
     "No AI call: the list and the switches are a program on this computer.",
     "Health check (on the page): a read-only helper looks at the last 30 days and proposes fixes with evidence. Test one in a throwaway copy, then Accept or Dismiss it; Undo takes an accepted one back.",
     "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."

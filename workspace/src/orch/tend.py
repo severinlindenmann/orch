@@ -77,6 +77,7 @@ from orch import (
     dispatcher,
     history,
     holders,
+    leftovers,
     limitstop,
     mergequeue,
     procs,
@@ -845,6 +846,8 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
             stamp = root.joinpath(".orch", *WAKES_PASS)
             stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
+        with contextlib.suppress(Exception):  # ORCH-7068: in every workspace, also while paused
+            leftovers.free(root, now)
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
@@ -1152,8 +1155,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     if not dry_run:
         done += _computer_switch(root, state, now)
         done += _lift_holds(root, now)
-        done += _free_stale_claims(root, now)
-        done += _clear_dead(root, now)
+        done += leftovers.free(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -1301,44 +1303,6 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     if not dry_run:
         ownpasses.note_ran(root, "watcher")
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
-
-
-def _free_stale_claims(root: Path, now: float) -> list[dict]:
-    """ORCH-4073: a claim made by hand whose session or job is gone (runs.stale_hand_claim) no longer holds
-    its ticket from the dispatcher below; a ticket still Working is Ready again."""
-    out = []
-    for rec in runs_live.records(root):
-        tid = rec["ticket"]
-        try:
-            line = runs.stale_hand_claim(root, tid, now)
-        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
-            continue
-        if not line:
-            continue
-        # input that waits stays queued for the next start; left Working for it, the orphan sweep moved the
-        # ticket minutes later saying no helper had ever started (ORCH-3558)
-        runs.settle(root, tid, BY, say=False, ignore_input=True)
-        with contextlib.suppress(Exception):
-            tickets.log(root, tid, line, BY)
-        key = runs_live.ref(root, tid)
-        out.append({"ticket": tid, "key": key, "action": "free", "done": True, "text": line})
-    return out
-
-
-def _clear_dead(root: Path, now: float) -> list[dict]:
-    """ORCH-4860: the records of helpers killed more than a day ago go (runs.clear_dead)."""
-    out = []
-    for rec in runs_live.records(root):
-        tid = rec["ticket"]
-        try:
-            if not runs.clear_dead(root, tid, BY, now):
-                continue
-        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
-            continue
-        key = runs_live.ref(root, tid)
-        line = "Took a helper that ended more than a day ago off the list."
-        out.append({"ticket": tid, "key": key, "action": "clear", "done": True, "text": line})
-    return out
 
 
 def _lift_holds(root: Path, now: float) -> list[dict]:

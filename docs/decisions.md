@@ -804,3 +804,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2027-01-02 (ORCH-7015, owner): **one terminal per command.** Run in terminal on a card, and Run here in a chat, open a
   terminal of their own that closes when the command ends; the person's plain terminal is never used for them. A run card
   may also be answered by the person's own word (I ran it, It worked anyway), saved as such; a helper never answers one.
+- 2027-01-02 (ORCH-7021, owner: build all three): **nothing waits that need not wait.** A new ticket starts as soon as orch
+  set it up, with no countdown (replaces "starts after 10 seconds" of ORCH-6421), also with the page closed. With no plan it
+  starts too, and its helper plans from the person's words. Wait, an open change and an unclear wish still hold it. In Chat
+  on the computer the helper's lines show while it writes them; the saved message stays the record.

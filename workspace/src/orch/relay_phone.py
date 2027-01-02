@@ -179,7 +179,8 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
         except (Refused, OSError):  # never fail the message on every retry: keep a start of it in the history
             lines.append(
                 f"{_line(raw_text, 1500)}…\n"
-                f"  (Long text, {len(raw_text)} characters: the full text could not be saved.)"
+                f"  (Long text, {len(raw_text)} characters: the full text could not be saved; shortened, "
+                f"the whole message is in .orch/inbox/{mid}.json)"
             )
     else:
         text = _line(body.get("text", ""), 2000)  # one line: it cannot fake the lines orch adds below
@@ -248,7 +249,8 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
     return (
         out
         if len(out) <= DESCRIBE_MAX
-        else out[: DESCRIBE_MAX - 40].rstrip() + "…\n  (the rest is not shown)"
+        else out[: DESCRIBE_MAX - 130].rstrip()
+        + f"…\n  (the rest is not shown; shortened, the whole message is in .orch/inbox/{mid}.json)"
     )
 
 
@@ -388,6 +390,8 @@ def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
     if q.get("card") is not None or q.get("action") is not None:  # these are answered on the card
         return None
     by = relay._phone_by(phone, frm)
+    if len(str(body.get("text") or "").strip()) > 2000:  # an answer holds 2000: say where the rest is
+        words = relay._answer_text(root, tid, msg["id"], body["text"])
     try:
         people.who_sent(root, frm, "answer")
         for mid in sends:  # the relay got a text, no answer: the workspace closes the card (sync_closed)
@@ -533,6 +537,37 @@ def _finished_space(root: Path, tid: str) -> str | None:
     return phone_spaces.FINISHED if spacelead.is_lead(t) and not phone_spaces.lead_space(root, t) else None
 
 
+def _empty(body: dict) -> bool:
+    """No words, recording, file, location or feedback (ORCH-7066). team: the person's Add, an action."""
+    voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
+    words = (body.get("text"), voice.get("transcript"))
+    if any(clean_untrusted(str(w or ""), tickets.LONG_TEXT_MAX).strip() for w in words):
+        return False
+    return not (
+        voice.get("blob_id") or any(body.get(k) for k in ("attachments", "location", "feedback", "team"))
+    )
+
+
+def _keep_empty(root: Path, msg: dict, who: str, by: str) -> tuple[str, str]:
+    """An empty message: one line in the history of its ticket, else of General. No input, no reopen, no new
+    ticket: nothing for a helper to start on. The note must not read as one that starts one (automation)."""
+    mid, frm = msg["id"], msg["from"]
+    tid = msg.get("ticket") if msg.get("ticket") and _ticket_exists(root, msg["ticket"]) else None
+    tid = tid or relay._joined_topic(root, msg) or tickets.ensure_general(root, by)
+
+    def op(t):
+        r = t.setdefault("ext", {}).setdefault("relay", {})
+        if mid in r.get("messages", []):
+            return tickets.NO_WRITE
+        r["messages"] = [*r.get("messages", []), mid][-50:]
+        line = f"From {who}: (empty)"
+        tickets.add_history(t, by, line, "phone", chat=True, mid=relay._line_mid({"id": mid}))
+
+    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+    _ack_once(root, mid, frm, tid, relay._is_general(root, tid), "Got it")
+    return f"empty message, kept on {tid}; nothing started", tid
+
+
 def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     """Act on a text from a phone (under relay.lock). General (body.general) goes to the hidden General
     ticket, a text naming a local ticket continues it, any other makes a new ticket. Every phone text gets
@@ -561,6 +596,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if body.get("drop") is True:  # ORCH-4001: a share into the Inbox: it waits there, no helper reads it
         return _phone_drop(root, msg, who, person, final)
     by = _by_relay(frm)
+    if _empty(body):
+        return _keep_empty(root, msg, who, by)
     # A phone may address General by ticket id instead of body.general; both belong in the Chat day log.
     general = (body.get("general") is True and not msg.get("ticket")) or relay._is_general(
         root, msg.get("ticket")

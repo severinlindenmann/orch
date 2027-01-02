@@ -99,9 +99,9 @@ Every change lands in `orch skills history` with who did it.
   A program that opens its own browser to sign in is marked "signs in on this computer"; its https address is better.
 - A tool's account connectors (the ones of its web account) are off in helper runs here until a person turns them on with
   the switch on the Skills page (Connected services) or `orch config set workspace.account_connectors on`.
-- Personal skills (this computer's and the ones of the tool's account) go off for helpers here when a second person is
-  added to the workspace. The person turns single ones on with their switch on the Skills page, or all of them with
-  `orch config set workspace.personal_skills on` (off: any workspace). Other workspaces keep what they have.
+- Personal skills (this computer's, the tool account's and the installed plugins') reach helpers here until a person
+  turns them off: `orch config set workspace.personal_skills off`. Then the person turns single ones on with their switch
+  on the Skills page (a plugin's skills as one), or all with `orch config set workspace.personal_skills on`.
 - The main orch skill and the workspace's instruction files cannot be turned off here.
 
 ## Health check

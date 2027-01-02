@@ -153,11 +153,28 @@
         },
         "personal_skills": {
           "type": "object", "additionalProperties": false, "required": ["folders", "each"],
-          "description": "Optional (ORCH-4715). Start settings that keep the person's own skills out of helper runs while workspace.personal_skills is off. folders: the tool's own skill folders ({home}). each: the settings key that maps a skill's name to the word that turns it off. account_off: settings that leave out the skills of the tool's signed-in account.",
+          "description": "Optional (ORCH-4715). Start settings that keep the person's own skills out of helper runs while workspace.personal_skills is off. folders: the tool's own skill folders ({home}). each: the settings key that maps a skill's name to the word that turns it off. account_off: settings that leave out the skills of the tool's signed-in account. plugins (ORCH-7070): where the tool's installed plugins are and the settings key that turns a whole one off.",
           "properties": {
             "folders": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 200 } },
             "each": { "type": "object", "additionalProperties": false, "required": ["key", "off"], "properties": { "key": { "type": "string", "minLength": 1, "maxLength": 64 }, "off": { "type": "string", "minLength": 1, "maxLength": 64 } } },
-            "account_off": { "type": "object", "minProperties": 1, "maxProperties": 4, "additionalProperties": { "type": "boolean" } }
+            "account_off": { "type": "object", "minProperties": 1, "maxProperties": 4, "additionalProperties": { "type": "boolean" } },
+            "plugins": {
+              "type": "object", "additionalProperties": false, "required": ["key", "homes", "installed"],
+              "properties": {
+                "key": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "home_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+                "homes": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 200 } },
+                "installed": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "data": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "folder_word": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "data_word": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "settings": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "team_settings": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "local_settings": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "manifests": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+                "servers_file": { "type": "string", "minLength": 1, "maxLength": 64 }
+              }
+            }
           }
         },
         "detect": {
@@ -440,6 +457,11 @@
           "type": "object", "propertyNames": { "pattern": "^[A-Za-z]{1,32}$" },
           "additionalProperties": { "type": "string", "pattern": "^orch work-check --hook [a-z][a-z0-9-]{0,31}$" },
           "description": "Optional. Tool hook event at the end of a turn -> `orch work-check --hook <tool>` (ORCH-1760): when the run's last reply asks the person something and its ticket has no open question, it prints reminder.stop_output once, which sends the helper back to put the question on the ticket with orch ask. Only in the run's own settings blob, never in the workspace's settings file. A tool without it gets one history line after a one-step turn instead. The command always exits 0."
+        },
+        "words_hooks": {
+          "type": "object", "propertyNames": { "pattern": "^[A-Za-z]{1,32}$" },
+          "additionalProperties": { "const": "orch.livewords" },
+          "description": "Optional (ORCH-7021). Tool hook event -> `python -m orch.livewords`: each finished line of the helper's message while it is written, and the end of a turn. Only for the live session of the workspace's Chat, in its own per-run hooks file: the Chat page shows the lines as they come, and `orch chat reply --said` saves them as the answer. A tool without it answers with the whole text as before. The command prints nothing and always exits 0."
         },
         "record_hooks": {
           "type": "object", "propertyNames": { "pattern": "^[A-Za-z]{1,32}$" },

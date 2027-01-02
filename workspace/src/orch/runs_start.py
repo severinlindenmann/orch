@@ -166,7 +166,11 @@ def plan(
                 from orch import chat
 
                 text = chat.helper_prompt(
-                    root, ticket, items, runs._items_text(items, root, tid) if items else ""
+                    root,
+                    ticket,
+                    items,
+                    runs._items_text(items, root, tid) if items else "",
+                    words=mode == "live" and adapters.live_words(name, root),
                 )
             elif ticket.get("manager") is True:
                 from orch import manager

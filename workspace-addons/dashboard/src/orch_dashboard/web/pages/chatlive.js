@@ -10,6 +10,8 @@
 //   - the helper's OK for a command is the master OK card in the chat (live-layer.js liveOkFill, the answer is
 //     checked against the screen it was asked on); a command you run from the + menu ("Run a command") runs on this
 //     computer as its own job (`orch run local`, the owner's sign-in only) and shows what it printed in the chat.
+//   - the helper's answer itself, line by line while it writes it (ORCH-7021, GET /api/chat/words); once it is saved
+//     the message in the chat takes its place.
 //   - the helper's terminal beside the chat (a line to drag, arrow keys move it); on a phone the whole screen.
 // Steps come from the helper's own saved conversation (GET /api/talk/<the chat's ticket>, orch.session_steps, read
 // only, secrets hidden by the server); nothing is stored. The helper's answer itself (its `orch chat reply`) is no
@@ -134,8 +136,18 @@ function clwJobsOf(jobs, mine, chat) {
   return out.sort((a, b) => clwMs(a.at) - clwMs(b.at));
 }
 
+// The words the helper writes now, when they answer this chat: its last message is yours and one of those the turn
+// took (`words` = {to, at, text, saved} of GET /api/chat/words). '' = nothing to show; also saved words stay until
+// their message is in the chat. stoppedAt: a person stopped that turn, so your next message has nothing of it.
+function clwWords(words, messages, stoppedAt = null) {
+  const list = Array.isArray(messages) ? messages : [], last = list[list.length - 1];
+  if (!words || typeof words.text !== 'string' || !Array.isArray(words.to) || last?.by !== 'you') return '';
+  if (!words.to.includes(last.id) && clwMs(stoppedAt) >= words.at * 1000) return '';
+  return list.some(m => m.by === 'you' && words.to.includes(m.id)) ? words.text.trim() : '';
+}
+
 if (typeof module === 'object' && module.exports) {
-  module.exports = {clwSecs, clwIsReply, clwSteps, clwIcon, clwStepSecs, clwWork, clwHead, clwNow, clwFailWords, clwTail, clwJobsOf, CLW_TAIL};
+  module.exports = {clwWords, clwSecs, clwIsReply, clwSteps, clwIcon, clwStepSecs, clwWork, clwHead, clwNow, clwFailWords, clwTail, clwJobsOf, CLW_TAIL};
 } else if (typeof chatPage === 'function') {
   // --- the page ---
   const clwUi = {talk:null, at:0, busy:false, key:'', open:new Set(), shut:new Set(), out:new Set(), seen:new Set(), primed:false,
@@ -171,6 +183,31 @@ if (typeof module === 'object' && module.exports) {
     const w = clwWork(conv, steps, clwRunning(), Date.now(), chatStopped(conv.at(-1)));
     if (w.live && w.live.state === 'stopped' && clwRunning()) w.live.state = 'live';
     return w;
+  }
+
+  // ---- the answer while it is written: one stream, only while your message waits for its answer on this page
+  const clwSay = {es:null, now:null, again:0};
+  const clwWaits = () => clwOn() && !document.hidden && chatConversation().at(-1)?.by === 'you' && !chatStopped(chatConversation().at(-1)) && Date.now() - clwMs(chatConversation().at(-1).at) < 900000;
+  function clwListen() {
+    const want = clwWaits() && typeof EventSource === 'function';
+    if (!want) { clwSay.es?.close(); clwSay.es = null; if (chatConversation().at(-1)?.by !== 'you') clwSay.now = null; return; }
+    if (clwSay.es || Date.now() < clwSay.again) return;
+    const es = clwSay.es = new EventSource('/api/chat/words');
+    es.onmessage = e => {
+      let d = null;
+      try { d = JSON.parse(e.data); } catch { return; }
+      // saved: the words go out of the file, the page keeps them until the message is in the chat
+      clwSay.now = d.saved && clwSay.now && String(clwSay.now.to) === String(d.to) ? {...clwSay.now, saved:d.saved} : d;
+      if (!document.querySelector('.chat-page')) { es.close(); clwSay.es = null; return; }
+      render();
+    };
+    es.onerror = () => { es.close(); if (clwSay.es === es) { clwSay.es = null; clwSay.again = Date.now() + 2000; } };
+  }
+  function clwAnswer() {
+    const conv = chatConversation(), text = clwWords(clwSay.now, conv, state?.chat?.stopped_at);
+    if (!text) return null;
+    chatUi.folds.add('message-live-words');  // a long answer stays open while it grows
+    return clwMessageBefore({id:'live-words', by:'helper', at:new Date().toISOString(), text}, conv.at(-1), null, conv.length, true, -1);
   }
 
   // ---- the work above an answer
@@ -274,7 +311,7 @@ if (typeof module === 'object' && module.exports) {
     const w = clwUi.model || {before:{}, live:null};
     // your newest message with the helper at work: the steps take the place of "Your helper is writing…"
     // (stopped: "Stopped after 12 s" says it)
-    if (m.by === 'you' && w.live && after && /writing|^Stopped/.test(after.textContent || '')) after = null;
+    if (m.by === 'you' && (w.live || clwWords(clwSay.now, chatConversation(), state?.chat?.stopped_at)) && after && /writing|^Stopped/.test(after.textContent || '')) after = null;
     const el = clwMessageBefore(m, previous, g, index, readOnly, lastMine, after);
     const work = m.by !== 'you' ? w.before[m.id] : null;
     const jobs = clwUi.jobs.filter(r => clwMs(r.at) <= clwMs(m.at) && (!previous || clwMs(r.at) > clwMs(previous.at)));
@@ -287,7 +324,7 @@ if (typeof module === 'object' && module.exports) {
     const w = clwUi.model, last = chatConversation().at(-1);
     const jobs = clwUi.jobs.filter(r => !last || clwMs(r.at) > clwMs(last.at));
     return fragment(w?.live ? h('div', {className:'chat-answer', 'data-key':'cw-live'}, clwBlock(w.live, 'live')) : null,
-      clwOkHost(), jobs.map(clwJob), clwEndBefore(g));
+      clwAnswer(), clwOkHost(), jobs.map(clwJob), clwEndBefore(g));
   };
   const clwHeaderBefore = chatHeader;
   chatHeader = function (g) {
@@ -312,6 +349,7 @@ if (typeof module === 'object' && module.exports) {
   chatPage = function () {
     if (clwOn()) {
       clwPoll();
+      clwListen();
       if (typeof window.liveJobsLoad === 'function') window.liveJobsLoad(clwTid());
       clwUi.jobs = clwJobs();
       clwUi.model = clwModel();

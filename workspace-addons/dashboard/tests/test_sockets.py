@@ -191,3 +191,32 @@ def test_remote_status_says_restart_when_the_setting_came_after_the_start(root, 
     assert cli.main(status) == 0
     said = capsys.readouterr().out
     assert "Other computers can open the dashboard" in said and "restart" not in said
+
+
+def test_the_dashboard_itself_is_never_another_program(held, root):
+    """ORCH-7068: a hand-run `orch dashboard serve` on the port is the dashboard, not another program."""
+    port, pid = held
+    if not sockets._listeners(port, time.monotonic() + 4):
+        pytest.skip("no lsof, ss or netstat here")
+    p = sockets.failed("127.0.0.1", port, _busy(port), own=lambda found: found == pid)
+    assert "the dashboard itself" in p["fact"] and "already uses it" not in p["fact"]
+    assert "Ctrl+C" in p["next"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the command line is not read there")
+def test_a_hand_run_serve_of_this_workspace_is_known_as_its_own(root, tmp_path_factory):
+    # only its command line and folder count: a program that shows them, without loading any dashboard
+    p = subprocess.Popen(
+        [sys.executable, "-c", "print('up', flush=True); input()", "-m", "orch_dashboard", "serve"],
+        cwd=root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert p.stdout.readline().strip() == "up"
+        assert service.is_own(root, p.pid)
+        assert not service.is_own(tmp_path_factory.mktemp("other"), p.pid)
+    finally:
+        p.stdin.close()
+        p.wait(10)

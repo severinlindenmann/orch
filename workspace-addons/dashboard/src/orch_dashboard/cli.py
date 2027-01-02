@@ -221,6 +221,12 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         if not _taken(e):
             raise
+        if pid := service.own_holder(root, port):
+            print(
+                f"The dashboard itself (pid {pid}) already listens on port {port}: {service.url(port)}",
+                file=sys.stderr,
+            )
+            return 1
         print(
             f"Port {port} is taken by another program. Start the dashboard in the background with "
             f"orch start, or pick another port: orch dashboard serve --port <number>",
@@ -229,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if srv.state_cache.orch_bin == SELF:
         warm(srv)  # the first state is ready by the time a page asks (ORCH-522)
-    failed = sockets.failed_all(srv.remote_failed)
+    failed = sockets.failed_all(srv.remote_failed, lambda pid: service.is_own(root, pid))
     # before the ready file: the start that waits for it reads this
     if getattr(args, "ready_file", None) or not _running_elsewhere(root):  # never over the background one's
         sockets.save(root, [sockets.bad_setting(why)] if why else failed, None if why else listen or [])

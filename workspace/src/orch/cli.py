@@ -1227,10 +1227,11 @@ def _ticket_parsers(sub, common):
     x = t.add_parser(
         "found",
         parents=[common],
-        help="write the ticket's What I found part (JSON from stdin): the sources read, key facts and the "
-        "sources that could not be opened",
+        help="write the ticket's What I found part (JSON from stdin or --file): the sources read, key facts "
+        "and the sources that could not be opened",
     )
     x.add_argument("id")
+    x.add_argument("--file", metavar="FILE", help="read the JSON from this file, not from stdin")
     x = t.add_parser(
         "prepared", parents=[common], help="end Prepare: one history line of what was read and filled"
     )

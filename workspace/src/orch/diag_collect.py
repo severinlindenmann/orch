@@ -164,6 +164,7 @@ def runs_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
             "last_heartbeat": rec.get("renewed_at"),
             "heartbeat_age_s": _age(rec.get("renewed_at"), now),
             "pid": rec.get("pid"),
+            "elsewhere": rec.get("host") != runs.host(),  # its process cannot be looked up from here
             "pid_started": rec.get("pid_started"),
             "agent_pid": rec.get("agent_pid"),
             "agent_pid_started": rec.get("agent_pid_started"),
