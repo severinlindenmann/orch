@@ -4234,10 +4234,57 @@ def new_round(root: Path, ticket: str) -> None:
         with _scoped(root), runs.locked(root, LOCK_ID, wait=SWEEP_WAIT):
             own = _repo(root)
             tops = [own[0]] if own else [top for _, top, _ in _projects(root)[0]]
+            if ticket in registry(root):
+                return  # its copy is still there (unsaved work): never renamed under it
             for top in tops:
                 _set_aside(top, ticket)
     except Exception as e:  # noqa: BLE001 - a start never fails on an old branch
         _log(root, f"{ticket}: its earlier branch was not set aside ({e})")
+
+
+def note_start(root: Path, ticket: str, mid: str) -> None:
+    """ORCH-7040: what the ticket's branch holds as the message `mid` starts it again, in the signed store:
+    Undo compares it (made_since). Never raises."""
+    with contextlib.suppress(Exception):
+        if not _has_work(root, ticket):
+            return _copy_authority(root, ticket, lambda r: r.pop("again", None)) and None
+        with _scoped(root):
+            top = _top_of(root)
+            tip = _branch_tip(top, ticket) if top is not None else None
+            clean = tip is not None and _copy_holds_tip(root, top, ticket, tip)
+            _copy_authority(root, ticket, lambda r: r.update(again={"id": mid, "tip": tip, "clean": clean}))
+
+
+def made_since(root: Path, ticket: str, mid: str) -> bool:
+    """Did the files of this ticket's copy or branch change since the message `mid` started it again? Nobody
+    looked at that, so the ticket does not go back to Review or Done over it. What git cannot say counts as
+    changed; a ticket without a copy and a branch of its own has nothing to compare."""
+    try:
+        if not _has_work(root, ticket):
+            return False
+        with _scoped(root):
+            top = _top_of(root)
+            if top is None:
+                return (
+                    False  # no git project of its own here (several projects: their pull requests are links)
+                )
+            tip, known = _branch_tip(top, ticket), _copy_authority(root, ticket).get("again") or {}
+            if known.get("id") == mid:
+                same = tip == known.get("tip")
+                return not same or (
+                    known.get("clean") is True and not _copy_holds_tip(root, top, ticket, tip)
+                )
+            if tip is None:
+                return True
+            # a new branch since: only commits that stand elsewhere too, and nothing unsaved
+            rc, n, _ = _git(
+                ["rev-list", "--count", tip, "--not", f"--exclude=refs/heads/orch/{ticket}", "--all"],
+                top,
+                read_only=True,
+            )
+            return rc != 0 or n.strip() != "0" or not _copy_holds_tip(root, top, ticket, tip)
+    except Exception:  # noqa: BLE001 - not known is changed
+        return True
 
 
 def _set_aside(top: Path, ticket: str) -> None:

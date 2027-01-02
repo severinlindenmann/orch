@@ -26,6 +26,7 @@ FINISHED = ("review", *tickets.CLOSED)
 TOO_LATE = (
     "This can't be undone any more: {why}. Press Stop to stop the helper; what it did stays on the ticket."
 )
+STOPPED_LATE = "This can't be undone any more: {why}. The helper is stopped; what it did stays on the ticket."
 NEW_ROUND = (
     "This ticket was finished and closed. The person's next message starts its work again. Add a task for "
     "what they ask now. Its earlier work was handed over: never go on on the earlier branch or its pull "
@@ -72,15 +73,20 @@ def talk(root: Path, ref: str, text: str, by: str | None = None, by_name: str | 
     return {"id": mid, "ticket": t["id"], "key": t.get("key") or t["id"], "talk": True}
 
 
-def _line_text(t: dict, mid: str) -> str:
-    for e in t.get("history") or []:
-        if (
-            e.get("id") == mid
-            and e.get("chat_message") is True
-            and str(e.get("by") or "").startswith("human:")
-        ):
-            return e["text"]
-    raise Refused("That message is not in this ticket's chat any more. Write it again.")
+def _line_text(root: Path, t: dict, mid: str, who: str) -> str:
+    """The words of a message that stands in the chat: only this person's own, written on this computer
+    (a line that came with a synced or edited ticket file never becomes an order to a helper)."""
+    from orch import history
+
+    e = next((e for e in history.lines(root, t) if isinstance(e, dict) and e.get("id") == mid), None)
+    if (
+        e
+        and e.get("chat_message") is True
+        and e.get("by") == who
+        and history.made_here(root, t["id"], [e])[0]
+    ):
+        return chat._ticket_text(e.get("text"))
+    raise Refused("That message can't start the work from here. Write it again.")
 
 
 def start(
@@ -96,7 +102,7 @@ def start(
     a message that stands in the chat already (`talk`)."""
     who = _person(by)
     t = chat._chat_ticket(root, ref)
-    text = _line_text(t, line) if line else chat._ticket_text(text)
+    text = _line_text(root, t, line, who) if line else chat._ticket_text(text)
     if line and t.get("status") not in FINISHED:
         raise Refused("The work goes on already.")
     tid, was = t["id"], t.get("status")
@@ -125,8 +131,9 @@ def start(
         tickets.add_history(ticket, who, f"Status {old} -> ready")
 
     tickets.apply_op(root, tid, op, by=who)
-    from orch import ticketchats
+    from orch import ticketchats, worktrees
 
+    worktrees.note_start(root, tid, mid)
     ticketchats.mark_acted(root, tid, line_id=mid)
     key = t.get("key") or tid
     hint = chat.ticket_hint(key)
@@ -152,13 +159,15 @@ def why_not(t: dict, mid: str) -> str:
 
 
 def _forget_input(root: Path, tid: str, mid: str) -> bool:
-    """The message and orch's hint before it no longer wait. True when a helper had read the message."""
+    """The message and orch's hint before it no longer wait, and the same message can be sent
+    again. True when a helper had read it."""
     pid = chat.input_id(mid)
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid, True)
         at = next((i for i, x in enumerate(items) if x["id"] == pid), None)
-        if at is None or items[at].get("delivered_at"):
+        if at is None:
             return True
+        read = bool(items[at].get("delivered_at"))
         gone = {pid}
         if at and items[at - 1].get("via") == "chat" and items[at - 1].get("by") == "orch":
             gone.add(items[at - 1]["id"])
@@ -168,23 +177,26 @@ def _forget_input(root: Path, tid: str, mid: str) -> bool:
         if rec is not None and rec.get("pending") and not any(not x.get("delivered_at") for x in keep):
             rec["pending"] = False
             runs._write(root, rec)
-    return False
+    return read
 
 
 def undo(root: Path, ref: str, mid: str, by: str | None = None) -> dict:
     """Take back the start that the chat line `mid` made: see the module's first lines."""
     who = _person(by)
     t = chat._chat_ticket(root, ref)
+    from orch import worktrees
+
     tid = t["id"]
     if why := why_not(t, mid):
         raise Refused(TOO_LATE.format(why=why))
+    if worktrees.made_since(root, tid, mid):
+        raise Refused(TOO_LATE.format(why="the helper changed files"))
     runs_live.leave_line(root, tid)
     stopped = runs_live.stop(root, tid, hold=True)
-    read = _forget_input(root, tid, mid)
 
     def op(ticket):
-        if why := why_not(ticket, mid):  # it finished something while it was being stopped
-            raise Refused(TOO_LATE.format(why=why))
+        if why := why_not(ticket, mid) or ("the helper changed files" if changed else ""):
+            raise Refused(STOPPED_LATE.format(why=why))  # it made something while it was being stopped
         a = ticket.pop("again")
         old, ticket["status"] = ticket["status"], a["from"]
         ticket["waiting_on"] = None
@@ -193,9 +205,13 @@ def undo(root: Path, ref: str, mid: str, by: str | None = None) -> dict:
             ticket["superseded_by"] = a["superseded_by"]
         tickets.add_history(ticket, who, f"Status {old} -> {a['from']}")
 
-    t = tickets.apply_op(root, tid, op, by=who)[0]
-    with contextlib.suppress(Exception):
-        runs_live.clear_held(root, tid)  # nothing waits any more: a later message starts as usual
+    changed = worktrees.made_since(root, tid, mid)
+    try:
+        t = tickets.apply_op(root, tid, op, by=who)[0]
+        read = _forget_input(root, tid, mid)
+    finally:
+        with contextlib.suppress(Exception):
+            runs_live.clear_held(root, tid)  # taken back or not: a later message starts a helper as usual
     return {
         "ticket": tid,
         "key": t.get("key") or tid,

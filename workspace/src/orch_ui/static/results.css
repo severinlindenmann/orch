@@ -289,6 +289,7 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 
 /* ORCH-7040: what happens with the message you wrote, in one line under it (UI.chatSaid) */
 .chat-said{display:flex;flex-wrap:wrap;gap:0 var(--s2);align-items:center;align-self:flex-end;justify-content:flex-end;min-height:var(--s5);margin-top:calc(var(--s2) * -1);color:var(--text-muted);font-size:var(--fs-meta)}
+.chat-said .btn{text-decoration:underline;text-underline-offset:3px}
 .chat-said .spinner{flex:none;width:var(--s3);height:var(--s3)}
 
 /* ORCH-7038 (draft H): every card you decide on or look at inside the chat (UI.chatCard), on the frame of .chat-result */

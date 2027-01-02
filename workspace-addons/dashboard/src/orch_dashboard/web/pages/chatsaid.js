@@ -28,8 +28,9 @@ function chatSaidStart(stage, from) {
 }
 // What the words mean here, with what is open in the chat. w: {on, opts, finished, closed}
 function chatSaidMeans(text, w, read) {
+  if (/^\s*!/.test(text) && w.on) return {do:'talk'};  // a command for this computer, never words to read
   const r = w.files ? {do:'start'} : read(text, {on:w.on, opts:w.opts});
-  if (!w.finished || r.do !== 'talk' || w.on === 'result' || w.on === 'closed') return r;
+  if (!w.finished || r.do !== 'talk' || ['result', 'closed', 'act', 'needs'].includes(w.on)) return r;
   // a card is open and it is no answer to it: below a finished result it can still be a question or a change
   return read(text, {on:w.closed ? 'closed' : 'result'}).do === 'start' ? {do:'start'} : r;
 }
@@ -84,7 +85,7 @@ async function chatSaidSend(id, message, plain) {
     // Done that starts something else, or that waits for an answer first, is only its button's
     if (!view.then && !view.blocked) return chatSaidAnswer(id, text, w, r, view);
   }
-  if (w.finished) return chatSaidOn(id, text, files, r.do === 'start', r.do === 'ok');
+  if (w.finished) return chatSaidOn(id, text, files, r.do === 'start', r.do === 'ok' ? 'Saved in the chat. To finish it, press Done on the card.' : w.on === 'act' ? 'Nothing starts. Only the button on the card does it.' : '');
   chatSaidNow.delete(id);
   const sent = await plain();
   if (sent?.ok) chatSaidSet(id, {kind:'sent', text:w.on === 'act' ? 'Sent to your helper. Only the button on the card does it.' : w.it ? 'Sent to your helper. The card stays open.' : ''});
@@ -108,7 +109,7 @@ function chatSaidAnswer(id, text, w, r, view = null) {
   return {ok:true, text:''};
 }
 // Below a finished result or in a closed ticket: work = it starts again, else one line in the chat and nothing else.
-async function chatSaidOn(id, typed, files, work, fine) {
+async function chatSaidOn(id, typed, files, work, why) {
   const note = liveChatNote(id, typed || files.map(f => f.name).join(', '), {pending:true});
   chatSaidSet(id, null);
   let text = typed, r = null;
@@ -123,7 +124,7 @@ async function chatSaidOn(id, typed, files, work, fine) {
   if (!r?.ok) return {ok:false, dropFiles:files.length > 0, text:r?.text || 'Not sent. Check the connection and try again.'};
   liveChatNote(id, text, {done:true});
   if (r.state?.again_result) chatSaidGo(id, r);
-  else if (r.state?.talk_result) chatSaidSet(id, {kind:'talk', id:r.state.talk_result.id, text:fine ? 'Saved in the chat. To finish it, press Done on the card.' : 'Nothing starts. Your message is saved in the chat.'});
+  else if (r.state?.talk_result) chatSaidSet(id, {kind:'talk', id:r.state.talk_result.id, text:why || 'Nothing starts. Your message is saved in the chat.'});
   else { chatSaidNow.set(id, {kind:'sent', text:''}); chatSaidGo(id, r); }  // somebody opened it meanwhile: a normal message
   return {ok:true, text:''};
 }
@@ -159,7 +160,7 @@ const chatSaidUndo = (id, a) => chatSaidPress(id, 'undo', async () => {
   if (!r.ok) return window.orch?.toast?.(r.text || 'Not taken back. Try again.', 'error');
   const back = r.state?.unstart_result || {};
   chatSaidFailed.delete(id);
-  chatSaidNow.set(id, {kind:'talk', id:a.id, text:'Taken back. The ticket is ' + (CHAT_SAID_WORDS[back.status] || 'as it was') + ' again' + (back.read ? ', the helper had read your message.' : '.')});
+  chatSaidNow.set(id, {kind:'talk', id:a.id, text:'Taken back. The ticket is ' + (CHAT_SAID_WORDS[back.status] || 'as it was') + ' again and nothing runs.'});
 });
 const chatSaidWork = (id, mid) => chatSaidPress(id, 'work', async () => {
   const r = await act('chat.start', {ticket:id, id:mid}, {quiet:true});

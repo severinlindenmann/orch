@@ -25,6 +25,8 @@ test('an open card first, then the finished result under it', () => {
   const m = (text, x = {}) => S.chatSaidMeans(text, {...w, ...x}, chatWordsRead).do;
   assert.deepEqual([m('red'), m('make the map bigger'), m('thanks'), m('looks good')], ['pick', 'start', 'talk', 'talk']);
   assert.equal(m('make the map bigger', {finished:false}), 'talk', 'on a ticket in work the words just go to the helper');
+  for (const on of ['act', 'needs']) assert.equal(m('put it live, please', {on, opts:[]}), 'talk', 'a button only, also on a finished ticket');
+  assert.equal(m('!red'), 'talk', 'a command for this computer');
   assert.equal(m('thanks', {files:true}), 'start', 'a file is work');
 });
 
@@ -60,7 +62,7 @@ test('a change in a closed ticket starts the work once, and Undo takes back exac
   assert.deepEqual(plain(p.line().acts.map(a => a.label)), ['Stop', 'Undo, back to Done']);
   await p.press('undo');
   assert.deepEqual(p.calls.acts.at(-1), ['chat.unstart', {ticket:'t_abcdef', id:M}]);
-  assert.match(p.line().text, /^Taken back\. The ticket is Done again\.$/);
+  assert.match(p.line().text, /^Taken back\. The ticket is Done again and nothing runs\.$/);
 });
 test('thanks starts nothing; one button starts the same message', async () => {
   const p = page();

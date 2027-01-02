@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from orch import again, chat, runs, runs_live, tickets, worktrees
+from orch import addons, again, chat, runs, runs_live, tickets, worktrees
 from orch.errors import Refused
 
 ME = "human:lume"
@@ -68,7 +68,7 @@ def test_undo_is_refused_once_the_helper_made_something(proj, new_ticket):
         (lambda t: t["refs"].append({"url": "https://example.com"}), "linked something"),
         (lambda t: t["checklist"].append({"id": "c9", "text": "x", "done": True}), "finished a step"),
         (lambda t: t["questions"].append({"id": "q9", "text": "x"}), "asked you"),
-        (lambda t: t.update(status="review"), "finished already"),
+        (lambda t: t.update(status="review"), "something newer"),
     ):
         tid = _in(proj, new_ticket("Trip page"), "done")
         r = again.start(proj, tid, "Add a hotel", ME)
@@ -106,6 +106,8 @@ def test_undo_stops_the_helper_and_says_when_it_had_read_the_words(proj, new_tic
     monkeypatch.setattr(runs_live, "stop", lambda root, t, hold=False: stopped.append((t, hold)) or True)
     back = again.undo(proj, tid, r["id"], ME)
     assert stopped == [(tid, True)] and back["stopped"] and back["read"]
+    again.start(proj, tid, "", ME, line=r["id"])  # the same message after all: a helper gets it again
+    assert _waiting(proj, tid)[-1]["text"] == "Add a hotel"
 
 
 def test_a_ticket_that_stays_open_for_good_goes_on_and_back(proj, new_ticket):
@@ -164,5 +166,56 @@ def test_talk_starts_nothing_until_the_person_says_so(proj, new_ticket):
     with pytest.raises(Refused, match="goes on already"):
         again.start(proj, tid, "", ME, line=r["id"])
     assert again.undo(proj, tid, r["id"], ME)["status"] == "done"
-    with pytest.raises(Refused, match="not in this ticket"):
+    with pytest.raises(Refused, match="Write it again"):
         again.start(proj, tid, "", ME, line="m_0000000000000000")
+
+
+def test_a_start_that_was_finished_meanwhile_is_forgotten(proj, new_ticket):
+    tid = _in(proj, new_ticket("Trip page"), "done")
+    r = again.start(proj, tid, "Add a hotel", ME)
+    _in(proj, tid, "review")
+    _in(proj, tid, "ready")  # sent back from Review by hand: that is not what the Undo was for
+    assert "again" not in tickets.load(proj, tid)
+    with pytest.raises(Refused, match="something newer"):
+        again.undo(proj, tid, r["id"], ME)
+
+
+def test_only_the_persons_own_line_from_this_computer_starts_the_work(proj, new_ticket, monkeypatch):
+    from orch import history
+
+    tid = _in(proj, new_ticket("Trip page"), "done")
+    r = again.talk(proj, tid, "Maybe a hotel too?", ME)
+    with pytest.raises(Refused, match="Write it again"):
+        again.start(proj, tid, "", "human:someone-else", line=r["id"])
+    monkeypatch.setattr(history, "made_here", lambda root, t, lines: [False] * len(lines))
+    with pytest.raises(Refused, match="Write it again"):
+        again.start(proj, tid, "", ME, line=r["id"])
+    assert tickets.load(proj, tid)["status"] == "done"
+
+
+def test_undo_never_puts_files_nobody_looked_at_back_into_review(proj, new_ticket, monkeypatch):
+    wid, base = addons.workspace_id(proj, create=True), worktrees._copies_base(addons.home(proj))
+    (base / worktrees._ws8(wid)).mkdir(parents=True)
+    worktrees._remember_copies(
+        proj, base / worktrees._ws8(wid)
+    )  # the signed store of the copies, as the first copy makes it
+    _git(proj, "init", "-q", "-b", "main")
+    _git(proj, "commit", "-q", "--allow-empty", "-m", "a")
+    tid = new_ticket("Trip page")
+    _git(proj, "branch", f"orch/{tid}")
+    _in(proj, tid, "review")
+    r = again.start(proj, tid, "Add a hotel", ME)
+    assert again.undo(proj, tid, r["id"], ME)["status"] == "review"  # nothing changed: it goes back
+    r = again.start(proj, tid, "Add a hotel", ME)
+    tree = _git(proj, "rev-parse", "main^{tree}")
+    new = _git(proj, "commit-tree", tree, "-p", "main", "-m", "the helper's work")
+    _git(proj, "update-ref", f"refs/heads/orch/{tid}", new)
+    with pytest.raises(Refused, match="the helper changed files"):
+        again.undo(proj, tid, r["id"], ME)
+    assert tickets.load(proj, tid)["status"] == "ready"
+    # and when it happens while the helper is being stopped
+    seen = iter([False, True])
+    monkeypatch.setattr(worktrees, "made_since", lambda *a: next(seen))
+    with pytest.raises(Refused, match="The helper is stopped"):
+        again.undo(proj, tid, r["id"], ME)
+    assert _waiting(proj, tid)  # the words still wait for the next helper
