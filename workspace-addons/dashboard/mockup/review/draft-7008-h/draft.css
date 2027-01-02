@@ -68,8 +68,6 @@ body.d7008h .d-says>p{max-width:var(--reading-width)}
 body.d7008h .d-who{display:block}
 body.d7008h .d-me-about{display:block;margin-bottom:var(--s1)}
 body.d7008h .d-note{display:flex;align-items:center;justify-content:center;gap:var(--s1);flex-wrap:wrap;font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
-body.d7008h .d-work{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
-body.d7008h .d-work .spinner{width:var(--s3);height:var(--s3)}
 body.d7008h .d-div{display:flex;align-items:center;gap:var(--s3);font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
 body.d7008h .d-div::before,body.d7008h .d-div::after{content:"";flex:1;border-top:1px solid var(--border)}
 body.d7008h .chat-page .d-kid{display:flex;align-items:center;gap:var(--s3);width:100%;max-width:calc(var(--s9) * 8);min-height:var(--s8);padding:var(--s2) var(--s3);border:0;border-radius:var(--radius);background:var(--surface);text-align:left}
@@ -95,11 +93,10 @@ body.d7008h .d-card-top{order:-2}
 body.d7008h .d-thing{min-width:0}
 body.d7008h .d-ans{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 body.d7008h .d-sug-w{margin-left:var(--s2);font-size:var(--fs-meta);font-weight:400;opacity:.8}
-body.d7008h .d-card[data-beside][data-fam=look] .d-thing{display:none}
+body.d7008h .d-card[data-beside]:is([data-fam=look],[data-kind=beforeafter]) .d-thing{display:none}
 /* only you: its own surface, and no fold with an Undo that is not real */
 body.d7008h .d-card[data-fam=only]{background:var(--surface-2);border-color:var(--border-strong)}
 /* needs you: the helper talks, no card around it */
-body.d7008h .d-card[data-fam=needs]{padding:0;border:0;background:none}
 /* answered: one line */
 body.d7008h .d-fold{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;min-height:var(--s5);color:var(--text-muted)}
 body.d7008h .d-fold>.ic{flex:none;color:var(--text-faint)}
@@ -116,8 +113,6 @@ body.d7008h .p-sea{fill:var(--info-soft)}
 body.d7008h .p-land{fill:var(--surface-3)}
 body.d7008h .p-route{fill:none;stroke:var(--text);stroke-width:2;stroke-dasharray:4 5;stroke-linecap:round}
 body.d7008h .p-dot{fill:var(--text);stroke:var(--bg);stroke-width:2}
-body.d7008h .p-t{fill:var(--text);font-size:var(--fs-meta);font-weight:600}
-body.d7008h .p-tm{fill:var(--text-muted);font-size:var(--fs-meta)}
 body.d7008h .d-opts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s3)}
 body.d7008h .chat-page .d-opt{display:grid;align-content:start;min-width:0;padding:0;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--surface-2);text-align:left}
 body.d7008h .chat-page .d-opt:hover{border-color:var(--brand)}
@@ -128,8 +123,6 @@ body.d7008h .d-res{display:flex;align-items:flex-start;gap:var(--s4);min-width:0
 body.d7008h .chat-page .d-res-pic{display:block;flex:none;width:calc(var(--s9) * 3);padding:0;border:0;border-radius:var(--r1);overflow:hidden;background:none}
 body.d7008h .d-res-t{display:grid;gap:var(--s2);flex:1;min-width:0}
 body.d7008h .d-got{display:grid;gap:var(--s1)}
-body.d7008h .d-got li{display:flex;align-items:flex-start;gap:var(--s2)}
-body.d7008h .d-got .ic{flex:none;margin-top:3px;color:var(--text-faint)}
 /* a part you can point at */
 body.d7008h .d-parts{display:grid;gap:var(--space-0);min-width:0}
 body.d7008h .d-part{display:block;width:100%;min-height:var(--s7);padding:var(--s3) var(--s4);border:0;border-radius:var(--radius);background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer}
@@ -140,18 +133,20 @@ body.d7008h .d-prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 
 body.d7008h .d-prow strong{font-weight:600}
 body.d7008h .d-prow-p{font-variant-numeric:tabular-nums;white-space:nowrap}
 body.d7008h .d-prow-s{grid-column:1/-1}
-body.d7008h .d-part-new{display:flex;align-items:baseline;gap:var(--s2);margin-top:var(--s1)}
 body.d7008h .d-part-new .badge{flex:none}
 body.d7008h .d-spotwrap{margin-bottom:var(--s4)}
-body.d7008h :is(.d-spotwrap,.d-ba,.d-gal-pic,.d-ba-l){max-width:calc(var(--s9) * 11);margin-left:auto;margin-right:auto}
+body.d7008h :is(.d-spotwrap,.d-ba,.d-gal-pic,input.d-ba-l){max-width:calc(var(--s9) * 11);margin-left:auto;margin-right:auto}
 body.d7008h .d-gal-pic{width:100%}
 body.d7008h .d-spot{cursor:pointer;outline:none}
-body.d7008h .d-spot-hit{fill:transparent}
-body.d7008h .d-spot-ring{fill:none;stroke:var(--text);stroke-width:2}
-body.d7008h .d-spot:hover .d-spot-ring,body.d7008h .d-spot:focus-visible .d-spot-ring{stroke:var(--brand);stroke-width:3}
-body.d7008h .d-spot[aria-pressed=true] .d-spot-ring{fill:var(--brand);stroke:var(--bg)}
-body.d7008h .d-spot[data-changed] .d-spot-ring{stroke:var(--brand)}
+body.d7008h .d-spot-hit{fill:transparent;stroke:transparent;stroke-width:2}
+body.d7008h .d-spot:hover .d-spot-hit,body.d7008h .d-spot:focus-visible .d-spot-hit{stroke:var(--brand)}
+body.d7008h .d-spot[aria-pressed=true] .d-spot-hit{stroke:var(--brand);fill:var(--brand);fill-opacity:.18}
+body.d7008h .d-pin{fill:var(--brand);stroke:var(--bg);stroke-width:2}
+body.d7008h .p-t{fill:var(--text);font-weight:600}
+body.d7008h .p-tm{fill:var(--text-muted)}
+body.d7008h .d-part-new{display:flex;align-items:baseline;gap:var(--s2)}
 body.d7008h .d-bigopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(calc(var(--s9) * 4),1fr));gap:var(--s5)}
+body.d7008h .d-got li{display:flex;align-items:baseline}
 body.d7008h .d-bigopt{display:grid;gap:var(--s2);align-content:start;min-width:0}
 body.d7008h .d-bigopt figcaption{display:grid}
 
@@ -165,7 +160,6 @@ body.d7008h .d-waitline .truncate{flex:1;min-width:0}
 body.d7008h .d-waitline .ic{flex:none;color:var(--text-faint)}
 body.d7008h .d-facts{display:grid;gap:var(--s1);color:var(--text-muted)}
 body.d7008h .d-ideas{display:grid;gap:var(--s1)}
-body.d7008h .d-ideas li{display:grid;grid-template-columns:var(--s4) minmax(0,1fr);gap:var(--s2);align-items:baseline}
 body.d7008h .d-ideas+.meta{margin-top:var(--s2)}
 body.d7008h .d-sorter{display:grid;gap:var(--space-0)}
 body.d7008h .d-sorter li{display:flex;align-items:center;gap:var(--s2);min-width:0;border-radius:var(--radius);background:var(--surface)}
@@ -176,12 +170,6 @@ body.d7008h .d-seg .btn[aria-pressed=true]{background:var(--surface-3);color:var
 body.d7008h .d-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3)}
 body.d7008h .d-pair figure{display:grid;gap:var(--s1)}
 body.d7008h .d-onechange{margin-top:var(--s3);color:var(--text-muted)}
-body.d7008h .p-big{fill:var(--text);font-size:var(--fs-5);font-weight:600}
-body.d7008h .d-ba{position:relative;--at:50%}
-body.d7008h .d-ba-after{position:absolute;inset:0;clip-path:inset(0 0 0 var(--at))}
-body.d7008h .d-ba-line{position:absolute;top:0;bottom:0;left:var(--at);width:2px;margin-left:-1px;background:var(--text)}
-body.d7008h .d-ba-l{display:flex;align-items:center;gap:var(--s3);margin-top:var(--s3)}
-body.d7008h .d-ba-l input{flex:1;min-width:0;min-height:var(--s6);accent-color:var(--brand)}
 body.d7008h .d-chg{display:grid;gap:var(--s3)}
 body.d7008h .d-chg li,body.d7008h .d-chg1{display:grid;gap:var(--space-0)}
 body.d7008h .d-chg+.meta{margin-top:var(--s2)}
@@ -200,7 +188,6 @@ body.d7008h .d-gal{display:grid;gap:var(--s3)}
 body.d7008h .d-gal-top{display:flex;align-items:center;gap:var(--s2)}
 body.d7008h .d-gal-n{display:grid;flex:1;min-width:0;text-align:center}
 body.d7008h .d-gal-pic{display:block;padding:0;border:0;border-radius:var(--r1);background:none;cursor:crosshair}
-body.d7008h .d-pin{fill:var(--brand);stroke:var(--bg);stroke-width:3}
 body.d7008h .d-gal-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--s8),1fr));gap:var(--s1)}
 body.d7008h .d-gal-thumbs .d-thumb{aspect-ratio:1}
 body.d7008h .d-spotwrap+.d-gal-n{text-align:left}
@@ -228,7 +215,8 @@ body.d7008h .d-th:hover{color:var(--text)}
 body.d7008h .d-th:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 body.d7008h .d-numc{justify-content:flex-end;text-align:right}
 body.d7008h .d-win{position:relative;height:calc(var(--h) * 9);overflow-y:auto;overscroll-behavior:contain}
-body.d7008h .d-whole .d-win{height:calc(var(--h) * 7)}
+body.d7008h .d-tab{--h:calc(var(--s6) + var(--s1))}
+body.d7008h .d-whole .d-win{height:calc(var(--h) * 9)}
 body.d7008h .d-win:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 body.d7008h .d-win-in{position:relative;overflow:hidden}
 body.d7008h .d-win-rows{position:absolute;top:0;left:0;right:0}
@@ -243,32 +231,120 @@ body.d7008h .d-tickbox{display:inline-grid;place-items:center;flex:none;width:va
 body.d7008h .d-tick[aria-checked=true] .d-tickbox{background:var(--surface-3)}
 body.d7008h .d-card>.d-part-new{margin:0}
 
+/* ---------- second pass: changes that show, the message line, the sizes, the drawings ---------- */
+body.d7008h .d-hint{margin-bottom:var(--s3);color:var(--text-faint)}
+body.d7008h .d-card .d-hint{margin-bottom:var(--s2)}
+body.d7008h .d-chg-b{margin-left:var(--s2);color:var(--brand);border-color:transparent;background:var(--brand-soft);vertical-align:1px}
+body.d7008h .d-plain{display:block;margin-top:var(--s1);font-weight:400}
+body.d7008h [data-changed]:is(li,p,figure,div){border-radius:var(--r1)}
+body.d7008h .d-shown{flex:none;white-space:nowrap}
+body.d7008h .d-busy{display:flex;align-items:center;gap:var(--s2);min-height:var(--s6)}
+body.d7008h .d-busy .spinner,body.d7008h .d-msg .spinner{flex:none;width:var(--s3);height:var(--s3)}
+/* one line for what happens to your message, right under it */
+body.d7008h .d-msg{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-height:var(--s5);margin-top:calc(var(--s4) * -1);font-size:var(--fs-meta);line-height:var(--s4);color:var(--text-muted)}
+body.d7008h .d-msg[data-st=stuck],body.d7008h .d-msg[data-st=unread]{color:var(--text)}
+body.d7008h .d-says-pic{width:100%;max-width:calc(var(--s9) * 5);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+body.d7008h .d-says .d-ans{margin-top:var(--space-0)}
+body.d7008h .d-find{padding-top:var(--s2)}
+body.d7008h .d-find .input{min-height:var(--s6);padding-top:var(--s1);padding-bottom:var(--s1)}
+/* the message box has one focus frame: the outer one */
+body.d7008h .d-box .composer-field:is(:focus,:focus-visible){outline:0;box-shadow:none}
+body.d7008h .d-box:focus-within{border-color:var(--brand);box-shadow:none;outline:0}
+/* result: what is in it and what it costs */
+body.d7008h .d-got-p{flex:none;font-variant-numeric:tabular-nums;color:var(--text-muted)}
+body.d7008h .d-total{display:flex;justify-content:space-between;gap:var(--s3);margin-top:var(--s1);padding:var(--s3) var(--s4);border-top:1px solid var(--border);font-variant-numeric:tabular-nums}
+body.d7008h .d-gone{padding:var(--s2) var(--s4)}
+/* choice bigger: under each picture one line why, and its button */
+body.d7008h .d-bigopt .d-spotwrap{margin-bottom:0;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+body.d7008h .d-bigopt .btn{justify-self:start}
+body.d7008h .d-layout,body.d7008h .d-map,body.d7008h .d-tagpic,body.d7008h .d-poster{border-radius:0}
+/* before and after: one picture over the other, cut exactly at the line */
+body.d7008h .d-ba-before{clip-path:inset(0 calc(100% - var(--at)) 0 0)}
+body.d7008h .d-ba-w{position:absolute;top:var(--s2);padding:var(--space-0) var(--s2);border-radius:var(--r1);background:var(--bg);font-size:var(--fs-meta);line-height:var(--s4);color:var(--text);pointer-events:none}
+body.d7008h .d-ba-w--b{left:var(--s2)}
+body.d7008h .d-ba-w--a{right:var(--s2)}
+body.d7008h input.d-ba-l{display:block;width:100%;min-height:var(--s6);margin-top:var(--s2);accent-color:var(--brand)}
+/* numbers: the total, the chart with names and values, then the table */
+body.d7008h .d-num-up{color:var(--success);font-size:var(--fs-meta);line-height:var(--s4)}
+body.d7008h .d-numtop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:end;gap:var(--s4);margin-bottom:var(--s3)}
+body.d7008h .d-numtop .d-spotwrap,body.d7008h .d-numtop .d-num-t--big{margin:0;max-width:none}
+body.d7008h .p-bar{fill:var(--border-strong)}
+/* photos */
+body.d7008h img.d-ph{width:100%;height:100%;object-fit:cover}
+body.d7008h .d-gal-pic{position:relative;overflow:hidden;aspect-ratio:8/5}
+body.d7008h .d-pins{position:absolute;inset:0;height:100%;pointer-events:none}
+body.d7008h .d-ph[data-t=noon]{filter:saturate(1.15) brightness(1.06)}
+body.d7008h .d-ph[data-t=evening]{filter:sepia(.4) saturate(1.3) brightness(.9)}
+body.d7008h .d-ph[data-t=closer]{transform:scale(1.7);transform-origin:60% 65%}
+body.d7008h .d-ph[data-look=bright]{filter:brightness(1.38) saturate(1.1)}
+body.d7008h .d-ph[data-look=bw]{filter:grayscale(1) contrast(1.1)}
+body.d7008h .d-ph[data-look=close]{transform:scale(1.8);transform-origin:50% 60%}
+body.d7008h .d-thumb{position:relative}
+/* only you: the real step comes in another place, a moment later */
+body.d7008h .d-step2{display:flex;align-items:center;gap:var(--s2) var(--s3);flex:1 1 100%;flex-wrap:wrap;padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
+body.d7008h .d-step2 .d-step{flex:1 1 calc(var(--s9) * 3)}
+body.d7008h .d-step2-b{display:flex;gap:var(--s2);flex:none;margin-left:auto}
+/* needs you: no frame, the same left edge, a hairline on top */
+body.d7008h .d-card[data-fam=needs]{padding:var(--s4) var(--s4) 0;border:0;border-top:1px solid var(--border);border-radius:0;background:none}
+/* the drawings */
+body.d7008h .p-shade{fill:var(--bg);fill-opacity:.62}
+body.d7008h .p-on{fill:var(--text);font-weight:600}
+body.d7008h .p-onacc{fill:var(--on-brand);font-weight:600}
+body.d7008h .p-coast{fill:none;stroke:var(--text-faint);stroke-width:1;stroke-linejoin:round}
+body.d7008h .p-geo{fill:var(--text-faint);font-style:italic;letter-spacing:.06em}
+body.d7008h .p-tag{fill:var(--bg);stroke:var(--border-strong)}
+body.d7008h .p-wall{fill:var(--surface-2)}
+body.d7008h .p-paper{fill:var(--text)}
+body.d7008h .p-paper-sh{fill:var(--bg);fill-opacity:.55}
+body.d7008h .p-rule{fill:none;stroke:var(--bg);stroke-opacity:.22}
+body.d7008h .p-hole{fill:var(--surface-2)}
+body.d7008h .p-string{fill:none;stroke:var(--text-faint);stroke-width:1}
+body.d7008h .p-ink{fill:var(--bg);font-weight:600}
+body.d7008h .p-ink-m{fill:var(--bg);fill-opacity:.66}
+body.d7008h .p-ink-l{fill:var(--bg);fill-opacity:.3}
+body.d7008h .p-serif{font-family:Georgia,"Times New Roman",serif}
+body.d7008h .p-price{font-weight:700;letter-spacing:-.01em}
+body.d7008h .p-seal{fill:var(--brand)}
+body.d7008h .p-seal~.p-on{fill:var(--on-brand)}
+
 /* ---------- bigger: Beside, with a pull line ---------- */
 body.d7008h .d-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--border);background:var(--sidebar)}
-body.d7008h .d-side-h{display:flex;align-items:center;gap:var(--s1);flex:none;min-height:var(--s9);padding:var(--s2) var(--s3) var(--s2) var(--s5);border-bottom:1px solid var(--border)}
+body.d7008h .d-side-h{display:flex;align-items:center;gap:var(--s1);flex:none;min-height:var(--s8);padding:var(--s1) var(--s3) var(--s1) var(--s5);border-bottom:1px solid var(--border)}
+body.d7008h .d-side-h[data-whole]{min-height:var(--s9);padding-left:max(var(--s5),calc((100% - var(--s9) * 18) / 2));padding-right:max(var(--s3),calc((100% - var(--s9) * 18) / 2))}
 body.d7008h .d-side-t{display:grid;flex:1;min-width:0}
+body.d7008h .d-side-t .d-topline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.d7008h .d-side-t h2{font-size:var(--fs-body);line-height:var(--s5);font-weight:600;outline-offset:2px}
-body.d7008h .d-side-h .btn{flex:none;min-height:var(--s6);white-space:nowrap}
+body.d7008h .d-side-h .btn{flex:none}
 body.d7008h .d-side-b{flex:1;min-height:0;overflow-y:auto;padding:var(--s5);container-type:inline-size}
 @container (max-width:560px){
   body.d7008h .d-tr{grid-template-columns:calc(var(--s9) + var(--s2)) minmax(0,1fr) calc(var(--s9) + var(--s2))}
   body.d7008h .d-tr .d-wide{display:none}
+  body.d7008h .d-numtop{grid-template-columns:minmax(0,1fr)}
 }
 body.d7008h .d-pull{position:absolute;top:0;bottom:0;z-index:3;width:var(--s3);margin-right:calc(var(--s3) / -2);cursor:col-resize;touch-action:none}
 body.d7008h .d-pull::after{content:"";position:absolute;top:0;bottom:0;left:calc(50% - 1px);width:2px;background:transparent;transition:background var(--dur-fast) var(--ease-out)}
 body.d7008h .d-pull:hover::after,body.d7008h .d-pull:focus-visible::after,body.d7008h .d-pull[data-on]::after{background:var(--brand)}
 body.d7008h .d-pull:focus-visible{outline:none}
-/* whole screen: the thing, its answers, the box, and the helper's last line */
+/* whole screen belongs to the thing: one row below it for the helper's last line, the answers and a one-line box */
 body.d7008h .d-whole{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
 body.d7008h .d-whole>.d-side-b{padding-left:max(var(--s5),calc((100% - var(--s9) * 18) / 2));padding-right:max(var(--s5),calc((100% - var(--s9) * 18) / 2))}
-body.d7008h .d-whole-f{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);flex:none;padding:var(--s2) max(var(--s5),calc((100% - var(--s9) * 11) / 2)) var(--s3);border-top:1px solid var(--border);background:var(--sidebar)}
+body.d7008h .d-whole-f{display:grid;grid-template-columns:minmax(0,1fr);flex:none;padding:0 max(var(--s5),calc((100% - var(--s9) * 18) / 2));border-top:1px solid var(--border);background:var(--sidebar)}
+body.d7008h .d-row1{display:flex;align-items:flex-end;gap:var(--s4);min-height:var(--s9);padding:var(--s3) 0}
+body.d7008h .d-row1>.d-ans{flex:none;flex-wrap:nowrap;min-height:var(--s7)}
 body.d7008h .d-whole-log.chat-page,body.d7008h .d-whole-box.chat-page{display:block;height:auto;min-height:0;overflow:visible}
-body.d7008h .d-whole-log .chat-log{max-height:32dvh;padding-left:0;padding-right:0}
-body.d7008h .d-lastline{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--s6);padding:0;border:0;border-radius:var(--r1);background:none;color:var(--text-muted);font:inherit;text-align:left;cursor:pointer}
+body.d7008h .d-whole-box.chat-page{flex:0 1 calc(var(--s9) * 6);min-width:calc(var(--s9) * 3)}
+body.d7008h .d-whole-log .chat-log{max-height:40dvh;padding-left:0;padding-right:0}
+body.d7008h .d-box--line{padding:var(--space-0) var(--s1) var(--space-0) var(--s3)}
+body.d7008h .d-box--line form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:0 var(--s2)}
+body.d7008h .d-box--line .d-about{flex:1 1 100%;padding:var(--s1) 0}
+body.d7008h .d-box--line .composer-field{flex:1 1 0;width:auto;min-width:0;height:calc(var(--s7) - var(--s1));min-height:calc(var(--s7) - var(--s1));padding:var(--s2) 0;transition:height var(--dur-base) var(--ease-out)}
+body.d7008h .d-box--line .composer-field:is(:focus,:not(:placeholder-shown)){height:calc(var(--s9) + var(--s5))}
+body.d7008h .d-box--line .composer-foot{flex:none;padding:var(--space-0) 0}
+body.d7008h .d-lastline{display:flex;align-items:center;gap:var(--s2);flex:1 1 0;min-width:0;min-height:var(--s7);padding:0;border:0;border-radius:var(--r1);background:none;color:var(--text-muted);font:inherit;text-align:left;cursor:pointer}
 body.d7008h .d-lastline:hover{color:var(--text)}
 body.d7008h .d-lastline:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 body.d7008h .d-lastline>.truncate{flex:1;min-width:0}
-body.d7008h .d-lastline>.meta,body.d7008h .d-lastline>.ic{flex:none}
+body.d7008h .d-lastline>.ic{flex:none}
 
 /* ---------- above the box: what happened, how many are left, the next one; and what the message is about ---------- */
 body.d7008h .d-dock{gap:var(--s2)}
@@ -306,7 +382,7 @@ body.d7008h .chat-page .d-chip-x:hover{color:var(--text)}
   body.d7008h .d-head{padding-top:var(--s1);padding-bottom:var(--s1)}
   body.d7008h .d-head .d-back{margin-left:calc(var(--s2) * -1);padding-left:var(--s1);padding-right:var(--s2)}
   body.d7008h .d-card{padding:var(--s3)}
-  body.d7008h .d-card[data-fam=needs]{padding:0}
+  body.d7008h .d-card[data-fam=needs]{padding:var(--s3) var(--s3) 0}
   body.d7008h .d-opts{gap:var(--s2)}
   body.d7008h .d-opt-t{padding:var(--s1) var(--s2)}
   body.d7008h .chat-page .d-res-pic{width:calc(var(--s9) + var(--s7))}
@@ -316,12 +392,23 @@ body.d7008h .chat-page .d-chip-x:hover{color:var(--text)}
   body.d7008h .d-box .composer-field{flex:1 1 calc(var(--s9) * 2);width:auto;height:var(--touch);min-height:var(--touch)}
   body.d7008h .d-box .composer-foot{flex:0 0 auto}
   body.d7008h .d-box .composer-foot>.grow,body.d7008h .d-attach{display:none}
-  body.d7008h .d-side-h{flex-wrap:wrap;padding:var(--s1) var(--s2) var(--s1) var(--s3)}
+  body.d7008h .d-side-h,body.d7008h .d-side-h[data-whole]{align-items:flex-start;padding:var(--s1) var(--s1) var(--s1) var(--s3)}
+  body.d7008h .d-side-t{padding:var(--s2) 0}
+  body.d7008h .d-row1{flex-wrap:wrap;gap:var(--s1) var(--s2);min-height:0;padding:var(--s2) 0}
+  body.d7008h .d-row1>.d-lastline{flex:1 1 100%}
+  body.d7008h .d-row1>.d-ans{flex:1 1 100%;flex-wrap:wrap}
+  body.d7008h .d-whole-box.chat-page{flex:1 1 100%}
+  body.d7008h .d-box--line .composer-field{height:var(--touch);min-height:var(--touch)}
+  body.d7008h .d-numtop{grid-template-columns:minmax(0,1fr)}
+  body.d7008h .d-step2-b{margin-left:0}
+  body.d7008h input.d-ba-l,body.d7008h .d-find .input{min-height:var(--touch)}
+  body.d7008h .d-msg{margin-top:calc(var(--s3) * -1)}
   body.d7008h .d-side-b{padding:var(--s3)}
-  body.d7008h .d-whole-f{padding:var(--s1) var(--s3) var(--s2)}
+  body.d7008h .d-whole-f{padding:0 var(--s3)}
   body.d7008h .d-bigopts{grid-template-columns:minmax(0,1fr)}
-  body.d7008h .d-seg .btn,body.d7008h .d-th,body.d7008h .d-ba-l input,body.d7008h .chat-page .d-tick,body.d7008h .chat-page .d-waitline{min-height:var(--touch)}
+  body.d7008h .d-seg .btn,body.d7008h .d-th,body.d7008h .chat-page .d-tick,body.d7008h .chat-page .d-waitline{min-height:var(--touch)}
   body.d7008h .d-seg .btn{min-width:var(--touch)}
+  body.d7008h .d-tab{--h:var(--touch)}
   body.d7008h .d-win{height:calc(var(--touch) * 6)}
   body.d7008h .d-whole .d-win{height:calc(var(--touch) * 4)}
   body.d7008h .d-tr{height:var(--touch);grid-template-columns:calc(var(--s9) + var(--s2)) minmax(0,1fr) calc(var(--s9) + var(--s2));padding:0 var(--s3)}
