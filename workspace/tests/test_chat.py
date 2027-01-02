@@ -1592,3 +1592,51 @@ def test_say_refuses_files_in_a_ticket_chat(proj, run):
     tid = json.loads(out)["id"]
     code, _, err = run("chat", "say", "--by", "human:marco", "--ticket", tid, "--file=agenda.txt", "--", "hi")
     assert code != 0 and "--file" in err
+
+
+def test_a_chat_message_comes_with_the_open_tickets_so_the_helper_can_answer_at_once(proj):
+    """ORCH-7021: the helper ran about six commands before its first word; the list goes along instead."""
+    from orch import runs_live
+
+    made = tickets.create(proj, "Order flour for February", by="human:me")
+    step = {"id": "c1", "text": "Call the mill", "done": True, "evidence": []}
+    steps = [step, {**step, "id": "c2", "done": False}]
+    tickets.apply_op(proj, made["id"], lambda t: t.__setitem__("checklist", steps), by=tickets.SYSTEM)
+    done = tickets.create(proj, "An old finished one", by="human:me")
+    tickets.apply_op(proj, done["id"], lambda t: t.__setitem__("status", "done"), by=tickets.SYSTEM)
+    gid = tickets.ensure_general(proj, "human:me")
+    prompt = chat.helper_prompt(proj, tickets.load(proj, gid), [], "")
+    assert prompt.count(chat.BOARD_HEAD) == 1 and f'- {made["key"]}: "Order flour for February" (' in prompt
+    assert (
+        "1 of 2 steps done" in prompt and "An old finished one" not in prompt and "Answer at once" in prompt
+    )
+    runs.pending_add(proj, gid, "human:me", "message", "What is open?", "chat", "p_board00000001")
+    text, n = runs_live.read_input(proj, gid, None, True)
+    assert n == 1 and "What is open?" in text and "Order flour for February" in text
+    assert tickets.load(proj, gid)["title"] not in text.split(chat.BOARD_HEAD)[1]  # the hidden Chat ticket
+    # the Chat's start text has the list already: it comes once
+    start = {"id": "p_1", "by": "orch", "text": prompt, "via": "start"}
+    quoted = {"id": "p_2", "by": "human:me", "text": chat.BOARD_HEAD, "via": "chat"}
+    assert runs_live._chat_board(proj, gid, [start, quoted]) == ""
+    assert chat.BOARD_HEAD in runs_live._chat_board(proj, gid, [quoted])
+    # a ticket's own helper gets its words only
+    runs.pending_add(proj, made["id"], "human:me", "message", "Hurry", "chat", "p_board00000002")
+    text, n = runs_live.read_input(proj, made["id"], None, True)
+    assert n == 1 and chat.BOARD_HEAD not in text
+
+
+def test_the_ticket_list_for_the_chat_helper_stays_short_and_never_stops_a_message(proj, monkeypatch):
+    for i in range(chat.BOARD_MAX + 2):
+        tickets.create(proj, f"Ticket {i} " + "x" * 150, by="human:me")
+    text = chat.board_text(proj)
+    assert text.count("\n- ") == chat.BOARD_MAX + 1 and "- and 2 more: orch ticket list" in text
+    assert max(len(line) for line in text.splitlines()) < 200
+    gid = tickets.ensure_general(proj, "human:me")
+    assert len(chat.helper_prompt(proj, tickets.load(proj, gid), [], "n" * 20000)) <= 12000
+    monkeypatch.setattr(tickets, "list_all", lambda *a, **k: 1 / 0)
+    assert chat.board_text(proj) == ""
+
+
+def test_a_ticket_chat_message_asks_for_the_answer_before_the_work():
+    hint = chat.ticket_hint("BKR-1")
+    assert "Answer it first" in hint and 'orch chat reply --ticket BKR-1 "<your answer>"' in hint
