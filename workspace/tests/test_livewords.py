@@ -395,3 +395,45 @@ def test_a_taken_message_begins_the_turn(proj, monkeypatch):
     assert now["to"] == [mid] and now["run"] == run
     with pytest.raises(Refused):
         runs_live.read_input(proj, gid, "r_other123", True)
+
+
+def _start(proj, gid, monkeypatch, *texts):
+    """The Chat's helper starts with these waiting messages [(by, via)]: what its first `orch run input`
+    hands to begin. Lea's and Marco's phones differ."""
+    ids = [runs.pending_add(proj, gid, by, "text", "What is open?", via)["id"] for by, via in texts]
+    phones = {"m_" + i[2:]: [by.replace("human:", "ph_")] for i, (by, _) in zip(ids, texts, strict=True)}
+    monkeypatch.setattr(chat, "_writer_phones", lambda root, mid: (phones.get(mid, ["phones"]), ""))
+    with runs.locked(proj, gid):
+        runs.prompt_add_locked(proj, gid, "human:tester", "The Chat's start text", ids)
+    livewords.begin(proj, gid, RUN, runs.undelivered(proj, gid))
+    return ["m_" + i[2:] for i in ids]
+
+
+def test_a_start_answers_the_messages_it_took_over_not_itself(proj, monkeypatch):
+    """ORCH-7039: the start has an id of its own, which is no message: its answer went to every phone."""
+    gid = tickets.ensure_general(proj, ME)
+    mids = _start(proj, gid, monkeypatch, ("human:lea", "relay"))
+    now = livewords.read(proj, gid)
+    assert now["to"] == mids and livewords._one(proj, now)
+    assert livewords._phones(proj, now["to"][-1]) == ("ph_lea",)
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        [("human:lea", "relay"), ("human:marco", "relay")],
+        [("human:lea", "relay"), ("agent:relay from x", "relay")],
+        [],
+    ],
+)
+def test_a_start_for_several_or_nobody_known_sends_nothing_by_itself(proj, monkeypatch, texts):
+    gid = tickets.ensure_general(proj, ME)
+    _start(proj, gid, monkeypatch, *texts)
+    assert not livewords._one(proj, livewords.read(proj, gid))
+
+
+def test_a_start_whose_message_is_gone_sends_nothing_by_itself(proj, monkeypatch):
+    gid = tickets.ensure_general(proj, ME)
+    start = {"id": "p_ssssssssssssssss", "by": ME, "via": "start", "carries": ["p_gonegonegonegone"]}
+    livewords.begin(proj, gid, RUN, [start])
+    assert not livewords._one(proj, livewords.read(proj, gid))

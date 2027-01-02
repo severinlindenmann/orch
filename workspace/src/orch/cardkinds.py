@@ -55,6 +55,8 @@ LANES = {
 }
 LANE_ORDER = tuple(LANES)
 _PICTURE_FILES = ("img", "page")
+# What only a person's hands can try (`orch ask --try STEP`, ORCH-7039): the steps, and these two answers
+TRY_OK, TRY_NO = "It works", "It does not work"
 _STUCK_QUESTION_KINDS = ("automation:failure",)
 
 
@@ -93,6 +95,18 @@ def _of_files(files) -> str | None:
     return "document" if kinds else None
 
 
+def is_try(card) -> bool:
+    """The card `orch ask --try` builds: steps to do by hand, answered It works or It does not work."""
+    pv = card.get("preview") if isinstance(card, dict) else None
+    return (
+        isinstance(pv, dict)
+        and card.get("kind") == "draft"
+        and card.get("ok_label") == TRY_OK
+        and pv.get("type") == "doc"
+        and bool(pv.get("steps"))
+    )
+
+
 def kind_of(card, *, question_kind: str | None = None, merge: bool = False, ideas: bool = False) -> str:
     """The card's kind (one of KINDS). card: the stored or shown card; question_kind: the question's own kind
     (`orch ask --kind`); merge: the question carries a merge (a release only the person may make); ideas: it
@@ -105,6 +119,8 @@ def kind_of(card, *, question_kind: str | None = None, merge: bool = False, idea
         return "put_live"
     if ideas:
         return "ideas"
+    if is_try(card):
+        return "try_yourself"
     if k == "run":
         run = card.get("run") if isinstance(card.get("run"), dict) else {}
         return "run_it" if run.get("class") == "orch" else "try_yourself"

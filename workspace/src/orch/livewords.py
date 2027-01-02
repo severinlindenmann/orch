@@ -58,12 +58,11 @@ def begin(root: Path, tid: str, run: str, items: list[dict]) -> None:
     No items: a prompt that is not orch's notice went in (typed in the terminal)."""
     from orch import runs, stopstep
 
-    to = ["m_" + str(i["id"])[2:] for i in items if str(i.get("by") or "").startswith("human:")]
-    asks = [i for i in items if i.get("via") not in ("start", "slots")]  # those are orch's own
-    other = len(asks) > len(to) or not items
+    items, other = _asked(root, tid, items)
+    to = ["m_" + str(i["id"])[2:] for i in items]
     if not to and not other:
         return
-    who = {"m_" + str(i["id"])[2:]: _writer(root, i) for i in items if "m_" + str(i["id"])[2:] in to}
+    who = {"m_" + str(i["id"])[2:]: _writer(root, i) for i in items}
     old = read(root, tid)
     if old and old["run"] == run and not old["ended"]:
         if _age(stopstep.stopped_at(root, tid)) > time.time() - old["at"]:
@@ -74,6 +73,28 @@ def begin(root: Path, tid: str, run: str, items: list[dict]) -> None:
     elif old and old["run"] == run and not old["ended"]:  # stopped before a line of it came: one may come yet
         row["old"] = {"p": "", "to": old["people"], "other": old["other"]}
     runs._atomic(path(root, tid), json.dumps(row) + "\n", 0o600)  # noqa: SLF001
+
+
+def _asked(root: Path, tid: str, items: list[dict]) -> tuple[list[dict], bool]:
+    """(the people's messages among these, the answer may be for somebody else too). A start is no message
+    itself: it stands for the ones it took over (runs.prompt_add_locked). One that is not found, or a start
+    with none: nobody knows whose answer it is (ORCH-7039)."""
+    from orch import runs
+
+    asked, other = [], not items
+    for i in items:
+        if i.get("via") == "start":
+            ids = i.get("carries") or []
+            had = [x for x in runs._pending_read(root, tid) if x["id"] in ids]  # noqa: SLF001
+            other = other or not ids or len(had) < len(ids)
+        else:
+            had = [i]
+        for x in had:
+            if str(x.get("by") or "").startswith("human:"):
+                asked.append(x)
+            elif x.get("via") != "slots":  # that one is orch's own
+                other = True
+    return asked, other
 
 
 def _writer(root: Path, item: dict) -> str:

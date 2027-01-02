@@ -1581,6 +1581,34 @@ def stale_hand_claim(root: Path, tid: str, at: float | None = None) -> str | Non
     return f"Freed the ticket from the claim of {by} (started {rec.get('started_at') or '?'}): {why}."
 
 
+def stale_unbound_claim(root: Path, tid: str, at: float | None = None) -> str | None:
+    """ORCH-7068: frees a claim of this computer that is not made by hand and never got a process id (a start
+    that did not get that far), once nothing was done under it for UNKNOWN_CLAIM_SECONDS and neither its agent
+    process, its terminal session nor a session of its own works on the ticket. Returns why, else None."""
+    at = time.time() if at is None else at
+    with locked(root, tid):
+        rec = read(root, tid)
+        if not rec or rec.get("hand") or isinstance(rec.get("pid"), int) or rec.get("host") != host():
+            return None
+        last = _last_seen(rec)
+        if last is None or at - last <= UNKNOWN_CLAIM_SECONDS:
+            return None
+        if _running(rec.get("agent_pid"), rec.get("agent_pid_started")) or holders.working(root, tid, at):
+            return None
+        if rec.get("mode") == "live":
+            from orch import runs_live
+
+            if runs_live.session_exists(root, tid):
+                return None
+        _end_locked(root, tid, rec, last)
+    _say_ended(root, tid, rec)
+    return (
+        f"Freed the ticket from the claim of {rec.get('by') or 'someone'} (started "
+        f"{rec.get('started_at') or '?'}): no helper process was ever noted, and it was quiet for "
+        f"{UNKNOWN_CLAIM_SECONDS // 3600} hours."
+    )
+
+
 def _last_seen(rec: dict) -> float | None:
     """The latest time the record of a run says anything happened in it, or None."""
     times = (rec.get("started_at"), rec.get("renewed_at"), (rec.get("live") or {}).get("since"))

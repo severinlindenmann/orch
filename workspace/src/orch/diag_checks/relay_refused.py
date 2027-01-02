@@ -32,6 +32,7 @@ def check(snap):
             NAME,
             "problem",
             "the relay answers but refused some sends",
-            [f"{len(no)} refused"] + [f"{c}x {k}" for k, c in kinds],
+            # one line: orch doctor shows only the first
+            [f"{len(no)} refused: " + "; ".join(f"{c}x {k.rstrip('.')}" for k, c in kinds) + "."],
         )
     return verdict(NAME, "ok", f"the relay refused {len(no)} send(s)" if no else "the relay refused no send")

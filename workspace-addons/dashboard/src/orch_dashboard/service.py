@@ -23,6 +23,7 @@ from pathlib import Path
 from orch import runfiles
 from orch.runfiles import alive, valid_pid
 
+from . import sockets
 from .remote import PORT_KEY  # [dashboard] port of .orch/config.toml: the dashboard always uses it
 from .server import DEFAULT_PORT
 
@@ -285,6 +286,11 @@ def start(root: Path, port: int | None = None) -> dict:
                 f"Port {port} is held by an old dashboard of this workspace. "
                 "Restart it in Settings, or: orch dashboard restart"
             )
+        if pid := own_holder(root, port):
+            raise RuntimeError(
+                f"The dashboard itself (pid {pid}) already listens on port {port}. Close it where it runs "
+                "(Ctrl+C), then: orch start"
+            )
         raise RuntimeError(
             f"Port {port} is taken by another program. Stop that program, or choose another port: "
             "orch dashboard start --port <number>."
@@ -433,6 +439,52 @@ def _dashboard_of(root: Path, pid: int) -> bool:
     return runfiles.runs_args(
         runfiles.command(pid), ["-m", "orch_dashboard", "--dir", str(root.resolve()), "serve"]
     )
+
+
+def _cwd(pid: int) -> Path | None:
+    """The folder pid runs in (POSIX), None when it cannot be told."""
+    try:
+        return Path(os.readlink(f"/proc/{pid}/cwd"))
+    except OSError:
+        pass
+    lsof = sockets.system_program("lsof")
+    if not lsof:
+        return None
+    try:
+        r = subprocess.run(
+            [lsof, "-a", "-p", str(int(pid)), "-d", "cwd", "-Fn"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=LSOF_WAIT,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((Path(ln[1:]) for ln in r.stdout.splitlines() if ln[:1] == "n"), None)
+
+
+def is_own(root: Path, pid: int) -> bool:
+    """pid is this dashboard: this process, the background server of this workspace, or one a person runs by
+    hand (`orch dashboard serve` carries no --dir: it runs in the workspace folder). Only for the words about a
+    taken port, never a reason to end a process."""
+    if pid == os.getpid() or _dashboard_of(root, pid):
+        return True
+    if os.name == "nt" or sys.platform == "win32" or not (valid_pid(pid) and alive(pid)):
+        return False
+    if not runfiles.runs_args(runfiles.command(pid), ["-m", "orch_dashboard", "serve"]):
+        return False
+    folder = _cwd(pid)
+    return folder is not None and folder.resolve() == root.resolve()
+
+
+def own_holder(root: Path, port: int) -> int | None:
+    """The pid of this workspace's dashboard when only such processes (never the one asking) listen on `port`,
+    else None."""
+    pids = listeners(port)
+    if not pids or os.getpid() in pids or not all(is_own(root, p) for p in pids):
+        return None
+    return pids[0]
 
 
 def stale_holder(root: Path, port: int) -> list[int] | None:

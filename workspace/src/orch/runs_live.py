@@ -50,6 +50,7 @@ from orch import (
     diag,
     history,
     holders,
+    leftovers,
     people,
     procs,
     runhooks,
@@ -3278,6 +3279,7 @@ def cleanup(root: Path) -> list[str]:
                 with contextlib.suppress(Exception):
                     text = f"Helper ended after a day idle. Stopped with it: {', '.join(running)}"
                     tickets.log(root, tid, text, "orch")
+    leftovers.free(root)
     start_waiting(root)  # a ticket that moved to Review/Done/Dropped may have freed a slot
     return closed
 

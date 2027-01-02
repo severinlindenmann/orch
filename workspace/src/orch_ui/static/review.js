@@ -186,7 +186,8 @@ const mapCard=(c,api,now)=>{const wt=c.waits&&WAITS[c.waits.group]?c.waits:null;
 
 /* ORCH-7038: a comparison is answered in its own words, here and in the chat; a label the helper chose stays */
 const COMPARE_WORDS={before_after:['Use it','Keep the old one'],changed_words:['Use the new words','Keep the old']};
-const compareWords=(kind,k)=>COMPARE_WORDS[kind]&&!['check','link','run','choice'].includes(k.kind)&&(!k.ok_label||k.ok_label==='Looks good')?COMPARE_WORDS[kind]:null;
+const TRY_WORDS=['It works','It does not work'];/* ORCH-7039: orch ask --try */
+const compareWords=(kind,k)=>kind==='try_yourself'&&k.kind==='draft'?TRY_WORDS:COMPARE_WORDS[kind]&&!['check','link','run','choice'].includes(k.kind)&&(!k.ok_label||k.ok_label==='Looks good')?COMPARE_WORDS[kind]:null;
 
 /* ---------- one card for a ticket's same-worded questions (ORCH-5197, owner picked A on ORCH-5059) ----------
    orch marks them (`joint` {key, name, noun, words} of a stack row, orch/jointcards.py: a program's rule); here they become

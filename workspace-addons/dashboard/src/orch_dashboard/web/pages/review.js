@@ -126,7 +126,7 @@ function reviewStuckCards() {
     const links = reviewStuckLinks(row);
     return {id, ticket:row.ticket, ticket_key:typeof t?.key === 'string' && t.key ? t.key : row.ticket, ticket_title:title,
       key:'stuck', cause:String(row.kind || ''), since:row.since, digest:reviewStuckDigest(row), href:'#ticket/' + encodeURIComponent(row.ticket),
-      text:clean(row.text), ...(about ? {about} : {}), ...(links.length ? {links} : {}),
+      text:clean(row.text), ...(done ? {done} : {}), ...(about ? {about} : {}), ...(links.length ? {links} : {}),
       card:{kind:'stuck', title:title || clean(row.text), hint:reviewStuckHint(row), ...(why ? {why} : {})}, answers:reviewStuckAnswers(row)};
   });
 }

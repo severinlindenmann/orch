@@ -119,22 +119,29 @@ def holder(address: str, port: int, end: float) -> dict | None:
     return {"pid": pid, "program": "".join(c for c in name if c.isprintable())[:60]}
 
 
-def failed_all(rows: list[tuple[str, int, OSError]]) -> list[dict]:
+def failed_all(rows: list[tuple[str, int, OSError]], own=None) -> list[dict]:
     end = time.monotonic() + WAIT
-    return [failed(*r, end) for r in rows]
+    return [failed(*r, end, own) for r in rows]
 
 
-def failed(address: str, port: int, e: OSError, end: float | None = None) -> dict:
-    """One socket that did not open, in plain words: {address, port, holder, fact, next}."""
+def failed(address: str, port: int, e: OSError, end: float | None = None, own=None) -> dict:
+    """One socket that did not open, in plain words: {address, port, holder, fact, next}. `own(pid)`: that
+    program is this dashboard (this process, or another one serving this workspace)."""
     codes = (e.errno, getattr(e, "winerror", None))
     who = None
     if any(c in IN_USE for c in codes):
         who = holder(address, port, time.monotonic() + WAIT if end is None else end)
-        if who:
+        fix = "Stop that program or choose another port, then " + RESTART
+        if who and own and own(who["pid"]):
+            why = f"the dashboard itself (pid {who['pid']}) already listens there"
+            if who["pid"] == os.getpid():
+                fix = "Choose another port: orch dashboard remote on --port <number>, then " + RESTART
+            else:
+                fix = "Close the other one (Ctrl+C where it runs), then " + RESTART
+        elif who:
             why = f"{who['program'] or 'a program'} (pid {who['pid']}) already uses it"
         else:
             why = "that port is already taken (orch cannot see by which program)"
-        fix = "Stop that program or choose another port, then " + RESTART
     elif any(c in NO_ADDRESS for c in codes):
         why = "this computer does not have that address now"
         fix = "Check that the private network is connected, then " + RESTART

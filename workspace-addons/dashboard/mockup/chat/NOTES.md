@@ -255,3 +255,10 @@ Apps in Chat on the Skills page: `../skills/skills.html`, tab Connected services
   as cards of one chat (`UI.chatCard`), an older card as a line with Show, one put off, and the answered ones as one line
   with Change or Open again. What only you can press (a command, a merge) stays above the message box.
 - Finishing a result is called Done everywhere (was Close it on Review, Home and the ticket page).
+
+## ORCH-7039: what only you can do, and where a helper is stuck, inside the ticket's chat
+
+- `chat-ticket-cards.html` (more cards below the answered ones): Put it live and Run it on a surface of their own with the
+  real step above the button, one running, one that failed with what it printed; Try it yourself as a list to tick, also
+  asking what went wrong; Blocked with its ways on; the answered lines with Undo, Undo's own step, and Another way
+  (`UI.chatAct`). These no longer stand above the message box.

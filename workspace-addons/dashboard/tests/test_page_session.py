@@ -672,6 +672,7 @@ ACT_ARGS = {
     "run.local.stop": {"ticket": TID, "job": "j_abcdefghij"},
     "card.once": {"ticket": TID, "key": "q1", "digest": "a" * 64, "confirmed": True},
     "card.term": {"ticket": TID, "key": "q1", "digest": "a" * 64},
+    "card.undo": {"ticket": TID, "key": "q1", "digest": "a" * 64},
     "card.said": {"ticket": TID, "key": "q1", "digest": "a" * 64, "worked": True},
     "card.stop": {"ticket": TID, "key": "q1"},
     "chat.term": {"ticket": TID, "text": "brew upgrade --cask codex"},
