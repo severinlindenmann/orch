@@ -813,8 +813,7 @@ def test_an_open_step_is_left_and_close_it_says_so(tk, run):
     assert card["card"]["then"].startswith("Closes with 1 step not done. Nothing else starts.")
     wire = review.wire_card(card["card"], {})
     assert (
-        wire["then"].startswith("1 step is left: ")
-        and "Done: Closes with 1 step not done." in wire["then"]
+        wire["then"].startswith("1 step is left: ") and "Done: Closes with 1 step not done." in wire["then"]
     )
     assert wire["then"].endswith("Keep working: A helper starts on it in this ticket.")
     assert _ok(run, tid, card["digest"])[0] == 0
