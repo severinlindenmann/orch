@@ -284,3 +284,8 @@ orch first", because the relay cannot know it yet (open point 2 of `contracts/mc
 
 - `web-app/not-accepted.html`: a text the workspace did not accept says "Not accepted", with the reason under it.
 - `web-app/tickets-paused.html` and `web-app/ticket-paused.html`: a started ticket with no helper on it is Paused, never Working.
+
+## 2 Jan 2027 — the answer while it is written (ORCH-7021)
+
+- `web-app/chat-writing.html`: the helper's answer comes line by line in its usual bubble; "Writing…" stands where the time
+  will be. The finished answer takes its place. Only on the device that asked.

@@ -1,12 +1,14 @@
 // The helper's answer while it is written (ORCH-7021, relay-api.md "Live words") on a local test relay: a person
 // writes in the General chat, the workspace sends line after line, the page shows them at once as the helper's
 // bubble with "Writing…", and the answer itself takes their place. Another person of the same workspace sees
-// nothing of it. Run it with run.sh (ONLY=words). Pictures at 1280, 1920, 390 and 320 go to OUT.
+// nothing of it. Run it with run.sh (ONLY=words). Pictures at 1280, 1920, 390 and 320 go to OUT; SNAP=<folder> writes the
+// mockup page.
 import { createRequire } from 'module';
 const require = createRequire(process.env.PW_DIR + '/');
 const { chromium } = require('playwright');
 import headless from '../../../e2e/headless.cjs'; // the keychain options (ORCH-615)
 import { makePerson, webSignIn } from './signin.mjs';
+import { makeSnap } from './snap.mjs';
 const PUB = process.env.PUB, ADM = process.env.ADM, TOK = process.env.ADMIN_TOKEN, OUT = process.env.OUT;
 const must = (c, m) => { if (!c) { console.error('FAIL: ' + m); process.exit(1); } else console.log('ok  ' + m); };
 async function admin(method, path, body) {
@@ -38,12 +40,14 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
     return page;
   };
   const page = await open('Alma', '192.0.2.71'), other = await open('Bruno', '192.0.2.72');
+  const snap = makeSnap(page, { 'words-1-writing': 'chat-writing' });
   const shot = async (name) => {
     for (const [w, h] of [[1920, 1080], [390, 844], [320, 700], [1280, 800]]) {
       await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(150);
       await page.screenshot({ path: `${OUT}/${name}-${w}.png` });
       must(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name} ${w}: nothing sideways`);
     }
+    await snap(name);
   };
   const thread = page.locator('#b-thread'), box = thread.locator('[data-composer] [name=text]');
   const ask = async (q) => {
@@ -55,6 +59,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
     throw new Error('the text did not arrive');
   };
   const q = await ask('What should I plant first?'), live = thread.locator('[data-writing]');
+  await page.locator('.toast').waitFor({ state: 'detached', timeout: 15000 }); await shot('words-0-asked');
   const lines = ['Plant the roses first.', 'They need the longest to take root.', 'Then the herbs by the kitchen, and the beans in May.'];
   await box.fill('My next thought');
   const took = [];

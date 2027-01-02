@@ -1,3 +1,6 @@
+# 2 Jan The answer while it is written (ORCH-7021)
+- General chat: the helper's answer comes line by line in its usual bubble; **Writing…** stands where the time will be. The finished answer takes its place. No sound, no notification, no play button for it. The same in the web app (`workspace-addons/dashboard/mockup/relay/web-app/chat-writing.html`).
+
 # 1 Jan Sign-in is the only way in (ORCH-6954)
 - First screen: the relay's address and **Sign in**; then the relay's own page (name, password, code from the authenticator app). No QR code, no invitation link, no "If you are the admin" steps. "No account yet? Ask your relay admin to add you."
 - Settings has no **Add workspace**: the relay admin gives the person a workspace and it shows up by itself. The empty list says so.
