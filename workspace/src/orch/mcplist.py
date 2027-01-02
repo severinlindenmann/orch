@@ -1150,7 +1150,14 @@ def hand_over(
         renamed: dict[str, str] = {}
         if fmt in ("servers-json/1", "local-json/1"):
             doc = json_doc(list(servers), run, tools=fmt == "local-json/1")
-            if not servers and not strict:
+            # ORCH-7070: the services of the plugins turned off for this run, where the run may have the
+            # tool's own (strict leaves them out with the plugin or without)
+            from orch import ownskills
+
+            kept = {} if strict else ownskills.plugin_servers(a, root)
+            for n, server in kept.items():
+                doc["mcpServers"].setdefault(n, server)
+            if not servers and not kept and not strict:
                 return argv, waits
             f = run_file(root, run)
             f.parent.mkdir(parents=True, exist_ok=True)

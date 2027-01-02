@@ -390,6 +390,27 @@
    "looks": []
   },
   {
+   "id": "skill:plugin:writing@team-tools",
+   "kind": "skill",
+   "name": "writing plugin skills",
+   "where": "plugin",
+   "from": "In a Claude plugin",
+   "plugin": "writing@team-tools",
+   "on": false,
+   "switch": "setting",
+   "description": "Off for helpers here: brainstorming, plain-words, proofread",
+   "fields": {},
+   "tools": {
+    "Claude": "off"
+   },
+   "problems": [],
+   "looks": [],
+   "actions": [],
+   "can_off": true,
+   "can_delete": false,
+   "edit_why": "This cannot be edited here"
+  },
+  {
    "id": "skill:account:account-skills",
    "kind": "skill",
    "name": "Claude account skills",
