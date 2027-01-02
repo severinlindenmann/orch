@@ -4255,36 +4255,43 @@ def note_start(root: Path, ticket: str, mid: str) -> None:
             _copy_authority(root, ticket, lambda r: r.update(again={"id": mid, "tip": tip, "clean": clean}))
 
 
-def made_since(root: Path, ticket: str, mid: str) -> bool:
+CHANGED = "the helper changed files"
+NOT_KNOWN = "orch can't tell whether the helper changed files"
+
+
+def made_since(root: Path, ticket: str, mid: str) -> str:
     """Did the files of this ticket's copy or branch change since the message `mid` started it again? Nobody
-    looked at that, so the ticket does not go back to Review or Done over it. What git cannot say counts as
-    changed; a ticket without a copy and a branch of its own has nothing to compare."""
+    looked at that, so the ticket does not go back to Review or Done over it. "" when nothing did, else why not
+    in words; what cannot be compared is never "nothing". A ticket without a copy and a branch of its own has
+    nothing to compare."""
     try:
-        if not _has_work(root, ticket):
-            return False
         with _scoped(root):
-            top = _top_of(root)
-            if top is None:
-                return (
-                    False  # no git project of its own here (several projects: their pull requests are links)
-                )
-            tip, known = _branch_tip(top, ticket), _copy_authority(root, ticket).get("again") or {}
-            if known.get("id") == mid:
-                same = tip == known.get("tip")
-                return not same or (
-                    known.get("clean") is True and not _copy_holds_tip(root, top, ticket, tip)
-                )
+            top, known_copy = _top_of(root), ticket in registry(root)
+            if top is None:  # several projects: a copy of theirs has no one tip to compare
+                return NOT_KNOWN if known_copy else ""
+            name = f"refs/heads/orch/{ticket}"
+            rc, found, _ = _git(["for-each-ref", "--format=%(objectname)", name], top, read_only=True)
+            if rc != 0:
+                return NOT_KNOWN
+            tip = found.strip() or None
             if tip is None:
-                return True
-            # a new branch since: only commits that stand elsewhere too, and nothing unsaved
-            rc, n, _ = _git(
-                ["rev-list", "--count", tip, "--not", f"--exclude=refs/heads/orch/{ticket}", "--all"],
-                top,
-                read_only=True,
-            )
-            return rc != 0 or n.strip() != "0" or not _copy_holds_tip(root, top, ticket, tip)
-    except Exception:  # noqa: BLE001 - not known is changed
-        return True
+                return NOT_KNOWN if known_copy else ""
+            known = _copy_authority(root, ticket).get("again") or {}
+            if known.get("id") == mid:
+                if tip != known.get("tip"):
+                    return CHANGED
+                if known.get("clean") is not True:
+                    return NOT_KNOWN  # it held unsaved work already as the message came
+            else:  # a new branch since: only commits that stand elsewhere too
+                others = ["--not", f"--exclude={name}", "--all"]
+                rc, n, _ = _git(["rev-list", "--count", tip, *others], top, read_only=True)
+                if rc != 0:
+                    return NOT_KNOWN
+                if n.strip() != "0":
+                    return CHANGED
+            return "" if _copy_holds_tip(root, top, ticket, tip) else CHANGED
+    except Exception:  # noqa: BLE001 - not known is not "nothing"
+        return NOT_KNOWN
 
 
 def _set_aside(top: Path, ticket: str) -> None:
