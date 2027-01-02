@@ -1338,10 +1338,24 @@ def test_undo_is_refused_when_the_setting_changed_since(tk, run, person_grant):
     q = _card(run, tid, "orch config set workflow.reviewer_look on")
     person_grant(root)
     assert _run_card(run, root, tid, q["id"])[0] == 0
+    assert runcard.undo_words(root, _q(root, tid, q["id"]))
     run("config", "set", "workflow.reviewer_look", "off", "--by", ME)
+    assert runcard.undo_words(root, _q(root, tid, q["id"])) is None, "not offered any more"
     person_grant(root)
     code, out, err = _undo(run, root, tid, q["id"])
     assert code == 2 and "changed again since" in out + err
+
+
+def test_no_undo_when_the_click_changed_nothing(tk, run, person_grant):
+    root, tid = tk
+    q = _card(run, tid, "orch config set workflow.reviewer_look on")
+    assert run("config", "set", "workflow.reviewer_look", "on", "--by", ME)[0] == 0
+    person_grant(root)
+    assert _run_card(run, root, tid, q["id"])[0] == 0
+    assert runcard.undo_words(root, _q(root, tid, q["id"])) is None
+    person_grant(root)
+    assert _undo(run, root, tid, q["id"])[0] == 2
+    assert runcard._current(Path(root), "workflow.reviewer_look") == "on"
 
 
 @POSIX

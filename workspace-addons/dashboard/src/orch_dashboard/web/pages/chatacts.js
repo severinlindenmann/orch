@@ -79,7 +79,7 @@ async function chatActGo(tid, it, saying, send, focus) {
   const r = await Promise.resolve().then(send).catch(() => ({ok:false, error:'orch did not answer. Look at the ticket before you press it again.'}));
   chatActArmed.delete(it.id);
   if (!r?.ok) {
-    const code = r?.error?.code, text = clean(r?.error?.message || r?.error || 'It did not work. Try again.');
+    const code = r?.error?.code, text = clean(r?.error?.message || (typeof r?.error === 'string' && r.error) || 'It did not work. Try again.');
     chatActError.set(it.id, {digest:it.digest, text});
     window.orch?.toast?.(text, 'error');
     if (code === 'decided') reviewApi().settled(it);
@@ -93,9 +93,9 @@ function chatActArm(tid, it, on) {
   if (chatActBusy.has(it.id)) return;
   if (on) chatActArmed.set(it.id, {digest:it.digest, at:Date.now()}); else chatActArmed.delete(it.id);
   chatActError.delete(it.id);
-  const key = 'asked-card-' + (on ? 'not-yet' : 'act') + '-' + it.id, log = document.activeElement?.closest?.('[data-live-chat]');
-  chatActHold(tid, 'asked-card-act-' + it.id, () => chatCardRefill(tid, key));
-  [...(log?.querySelectorAll('[data-key]') || [])].find(n => n.dataset.key === key)?.focus({preventScroll:true});  // the keyboard is on the way out, never on the act
+  const focusOn = 'asked-card-' + (on ? 'not-yet' : 'act') + '-' + it.id, log = document.activeElement?.closest?.('[data-live-chat]');
+  chatActHold(tid, 'asked-card-act-' + it.id, () => chatCardRefill(tid, focusOn));
+  [...(log?.querySelectorAll('[data-key]') || [])].find(n => n.dataset.key === focusOn)?.focus({preventScroll:true});  // the keyboard is on the way out, never on the act
 }
 // The step opens above its button, and that button keeps its place on the screen: a second click meets the same button.
 function chatActHold(tid, key, redraw) {
@@ -141,11 +141,11 @@ function chatActNode(r, tid) {
       ways:ways.map(a => ({label:a.label, suggested:!!a.suggested, onClick:() => go({verdict:'ok', picked:a.id}, a.label)})), onSay:e => chatActSay(e)});
   } else if (kind === 'try') {
     const steps = (it.preview?.steps || []).filter(x => typeof x === 'string'), mine = chatActTicksOf(it), slot = chatCardSlot(it);
-    const keep = next => chatActTicks.set(id, {...mine, ...next});
+    const keep = next => chatActTicks.set(id, {...chatActTicksOf(it), ...next});
     Object.assign(o, {steps, ticked:mine.set, asking:mine.asking, okWord:'It works', noWord:'It does not work', draft:liveAskDrafts.get(slot) || '', onDraft:v => liveAskDrafts.set(slot, v),
-      onTick:(i, on) => { const set = new Set(mine.set); if (on) set.add(i); else set.delete(i); keep({set}); redraw('tick-' + i); },
+      onTick:(i, on) => { const set = new Set(chatActTicksOf(it).set); if (on) set.add(i); else set.delete(i); keep({set}); redraw('tick-' + i); },
       onOk:() => go({verdict:'ok'}, 'It works'), onNo:() => { keep({asking:true}); redraw('text'); },
-      onWrite:words => { const text = chatActWrong(steps, mine.set, words); if (text) go({verdict:'talk', note:{text}}, 'It does not work'); },
+      onWrite:words => { const text = chatActWrong(steps, chatActTicksOf(it).set, words); if (text) go({verdict:'talk', note:{text}}, 'It does not work'); },
       onBack:r.again ? () => { chatCardBack.delete(id); redraw('again'); } : null});
   } else {
     o.text = it.why || ''; o.node = chatActRun(tid, it);

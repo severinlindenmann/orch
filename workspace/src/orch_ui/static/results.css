@@ -346,6 +346,6 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .asked-card-step-acts{display:flex;flex-wrap:wrap;gap:var(--s2);margin-left:auto}
 .asked-card-ticks{display:grid;margin:0;padding:0;list-style:none}
 .asked-card-tick{display:flex;align-items:center;gap:var(--s3);min-height:var(--s7);cursor:pointer}
-.asked-card-tick input{flex:none;width:18px;height:18px;min-height:0;margin:0}
+.asked-card .asked-card-tick input[type=checkbox]{flex:none;width:18px;height:18px;min-height:0;margin:0}
 .asked-card-out{max-height:calc(var(--s9) * 3);margin:0;overflow:auto}
 @media (max-width:480px){.asked-card-kv>div{grid-template-columns:minmax(0,1fr)}.asked-card-step-acts{margin-left:0}.asked-card-tick{min-height:var(--touch)}}

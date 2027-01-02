@@ -834,6 +834,10 @@ def run(
             return _start_signin(root, tid, qid, digest, spec, attempt, kind="cardrun")
         argv = [*_orch_argv(), *spec["argv"][1:], "--by", by] if spec["class"] == "orch" else [
             spec["exe"], *spec["argv"][1:]]  # fmt: skip
+        if spec["class"] == "orch" and spec["op"]["verb"] == "config.set":
+            attempt["was"] = _current(
+                root, spec["op"]["key"]
+            )  # ORCH-7039: Undo only puts back what really was
         if starting:
             starting()
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
@@ -870,7 +874,8 @@ def record_ran(root: Path, tid: str, qid: str, digest: str, attempt: dict, by: s
         "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
         "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
         "ran": {"at": attempt["at"], "exit": attempt["exit"], "secs": attempt["secs"],
-                "output": attempt["output"], "digest": digest},
+                "output": attempt["output"], "digest": digest,
+                **({"was": attempt["was"]} if attempt.get("was") is not None else {})},
     }  # fmt: skip
     tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
                    person=True, ran=True)  # fmt: skip
@@ -902,6 +907,7 @@ def _undo_of(root: Path | None, q, *, ran_only: bool = True) -> dict | None:
             back["class"] == "orch"
             and back["op"]["verb"] == "config.set"
             and back["op"]["key"] == spec["op"]["key"]
+            and (not ran_only or ran.get("was") == back["op"]["value"])
         ):
             return {
                 "argv": back["argv"],
@@ -913,9 +919,29 @@ def _undo_of(root: Path | None, q, *, ran_only: bool = True) -> dict | None:
 
 
 def undo_words(root: Path | None, q, *, ran_only: bool = True) -> str | None:
-    """What Undo on a run card does, in orch's words; None when there is no Undo (ORCH-7039)."""
+    """What Undo on a run card does, in orch's words; None when there is no Undo (ORCH-7039), also when the
+    setting was changed again since."""
     back = _undo_of(root, q, ran_only=ran_only)
+    if back and ran_only and _current_seen(root, back["op"]["key"]) != back["was"]:
+        return None
     return back["words"] if back else None
+
+
+_SEEN: dict[tuple, str | None] = {}
+
+
+def _current_seen(root: Path, key: str) -> str | None:
+    """_current for a page that asks every few seconds: read again only after the settings file changed."""
+    try:
+        at = (root / ".orch" / "config.toml").stat().st_mtime_ns
+    except OSError:
+        at = 0
+    k = (str(root), key, at)
+    if k not in _SEEN:
+        if len(_SEEN) > 200:
+            _SEEN.clear()
+        _SEEN[k] = _current(root, key)
+    return _SEEN[k]
 
 
 def undo_run(
