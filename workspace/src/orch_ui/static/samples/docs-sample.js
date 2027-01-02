@@ -945,7 +945,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "you",
-     "text": "Stop, or Undo: the ticket is where it was",
+     "text": "Stop the helper, or Undo: the ticket goes back",
      "detail": "Undo works until the helper finished a step, asked you, or linked or changed something.",
      "end": true
     }
@@ -967,6 +967,10 @@ window.DOCS_SAMPLE = {
      [
       "orch chat say \"<text>\" --ticket <ticket> --talk",
       "only a line in the chat"
+     ],
+     [
+      "orch chat start <ticket> <message id>",
+      "the button under talk"
      ],
      [
       "orch chat unstart <ticket> <message id>",
