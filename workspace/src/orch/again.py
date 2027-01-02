@@ -189,13 +189,13 @@ def undo(root: Path, ref: str, mid: str, by: str | None = None) -> dict:
     tid = t["id"]
     if why := why_not(t, mid):
         raise Refused(TOO_LATE.format(why=why))
-    if worktrees.made_since(root, tid, mid):
-        raise Refused(TOO_LATE.format(why="the helper changed files"))
+    if why := worktrees.made_since(root, tid, mid):
+        raise Refused(TOO_LATE.format(why=why))
     runs_live.leave_line(root, tid)
     stopped = runs_live.stop(root, tid, hold=True)
 
     def op(ticket):
-        if why := why_not(ticket, mid) or ("the helper changed files" if changed else ""):
+        if why := why_not(ticket, mid) or changed:
             raise Refused(STOPPED_LATE.format(why=why))  # it made something while it was being stopped
         a = ticket.pop("again")
         old, ticket["status"] = ticket["status"], a["from"]
@@ -206,12 +206,10 @@ def undo(root: Path, ref: str, mid: str, by: str | None = None) -> dict:
         tickets.add_history(ticket, who, f"Status {old} -> {a['from']}")
 
     changed = worktrees.made_since(root, tid, mid)
-    try:
-        t = tickets.apply_op(root, tid, op, by=who)[0]
-        read = _forget_input(root, tid, mid)
-    finally:
-        with contextlib.suppress(Exception):
-            runs_live.clear_held(root, tid)  # taken back or not: a later message starts a helper as usual
+    t = tickets.apply_op(root, tid, op, by=who)[0]  # refused: the helper stays stopped, as the words say
+    read = _forget_input(root, tid, mid)
+    with contextlib.suppress(Exception):
+        runs_live.clear_held(root, tid)  # nothing waits any more: a later message starts a helper as usual
     return {
         "ticket": tid,
         "key": t.get("key") or tid,

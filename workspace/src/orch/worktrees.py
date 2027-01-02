@@ -4261,7 +4261,7 @@ NOT_KNOWN = "orch can't tell whether the helper changed files"
 
 def made_since(root: Path, ticket: str, mid: str) -> str:
     """Did the files of this ticket's copy or branch change since the message `mid` started it again? Nobody
-    looked at that, so the ticket does not go back to Review or Done over it. "" when nothing did, else why not
+    looked at that, so the ticket does not go back to Review or Done over it. "" when nothing did, else why
     in words; what cannot be compared is never "nothing". A ticket without a copy and a branch of its own has
     nothing to compare."""
     try:

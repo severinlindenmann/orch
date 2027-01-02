@@ -213,8 +213,15 @@ def test_undo_never_puts_files_nobody_looked_at_back_into_review(proj, new_ticke
     with pytest.raises(Refused, match="the helper changed files"):
         again.undo(proj, tid, r["id"], ME)
     assert tickets.load(proj, tid)["status"] == "ready"
+    # unsaved work from before the message, or git that gives no answer: orch does not claim to know
+    worktrees._copy_authority(proj, tid, lambda a: a["again"].update(tip=new, clean=False))
+    assert worktrees.made_since(proj, tid, r["id"]) == worktrees.NOT_KNOWN
+    with monkeypatch.context() as m:
+        m.setattr(worktrees, "_git", lambda *a, **k: (128, "", "no answer"))
+        m.setattr(worktrees, "_top_of", lambda root: proj)
+        assert worktrees.made_since(proj, tid, r["id"]) == worktrees.NOT_KNOWN
     # and when it happens while the helper is being stopped
-    seen = iter([False, True])
+    seen = iter(["", worktrees.CHANGED])
     monkeypatch.setattr(worktrees, "made_since", lambda *a: next(seen))
     with pytest.raises(Refused, match="The helper is stopped"):
         again.undo(proj, tid, r["id"], ME)
