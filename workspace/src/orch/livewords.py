@@ -103,9 +103,9 @@ def read(root: Path, tid: str) -> dict | None:
     """{to, people, other, run, at, open, text, done, saved, over, ended, p} of the turn, or None.
 
     to: every message of the turn; people: the messages whose writers its words may be for; other: they may be
-    for somebody else too; open: the messages that wait for an answer. text: the words that are not in the Chat
-    yet; done: no piece of them is missing. over: all is answered, what comes now (the closing word) is no
-    answer."""
+    for somebody else too; open: the messages that wait for an answer. text: the words that are not in the
+    Chat yet; done: no piece of them is missing. over: all is answered, what comes now (the closing word) is
+    no answer."""
     try:
         raw = path(root, tid).read_bytes()[:FILE_MAX].decode("utf-8", "replace")
     except OSError:
