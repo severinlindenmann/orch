@@ -77,7 +77,7 @@ def _screen():
 
 def state(root: Path) -> dict | None:
     """{"tickets", "control"} while the workspace's browser runs and can be shown, else None. Reads one file."""
-    shared = browseview._part("shared") if sys.platform in ("linux", "darwin") else None
+    shared = browseview._part("shared") if sys.platform in ("linux", "darwin", "win32") else None
     if shared is None or not browseview._on(root):
         return None
     try:

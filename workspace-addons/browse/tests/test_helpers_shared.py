@@ -84,6 +84,45 @@ def test_without_the_core_no_name_of_a_site_is_trusted(folder):
     assert shared.free_name(folder, "a.csv").name == "received-a.csv"
 
 
+def test_on_windows_the_browser_tools_stay_one_program_and_none_is_taken_from_beside_the_files(
+    ws, folder, monkeypatch, capsys
+):
+    """orch's own lookup names npx (the full folders of the PATH), never the one that also looks in this folder."""
+    ran = {}
+
+    class Refused(Exception):
+        pass
+
+    def argv(command, args, cwd, _env):
+        if ran.get("missing"):
+            raise Refused("The program npx was not found on this computer.")
+        return ["C:\\node\\npx.cmd", *args]
+
+    def run(argv, env, cwd, check):
+        ran.update(argv=argv, env=env, cwd=cwd)
+        return types.SimpleNamespace(returncode=7)
+
+    orch = types.ModuleType("orch")
+    orch.mcpdoor_up = types.SimpleNamespace(program_argv=argv, Refused=Refused)
+    root_home = shared.home(ws)
+    monkeypatch.setattr(shared, "home", lambda _r: root_home)
+    monkeypatch.setattr(shared, "locked", lambda _r: False)
+    monkeypatch.setitem(sys.modules, "orch", orch)
+    monkeypatch.setattr(
+        shared.shutil, "which", lambda _p: pytest.fail("this also looks in the current folder")
+    )
+    monkeypatch.setattr(shared, "attach", lambda *_a, **_k: {"endpoint": "ws://door"})
+    monkeypatch.setattr(shared.os, "execve", lambda *_a: pytest.fail("exec ends the tools' pipe there"))
+    monkeypatch.setattr(shared.subprocess, "run", run)
+    monkeypatch.setattr(shared.realbrowser, "windows", lambda: True)
+    assert shared.mcp(ws, A) == 7
+    assert ran["argv"][0] == "C:\\node\\npx.cmd" and ran["argv"][-1] == shared.MCP_PACKAGE
+    assert ran["cwd"] == ws / ".orch" / "tickets" / A / "artifacts"
+    assert ran["env"]["NoDefaultCurrentDirectoryInExePath"] == "1"
+    ran["missing"] = True
+    assert shared.mcp(ws, A) == 2 and "npx was not found" in capsys.readouterr().err
+
+
 def test_the_browser_tools_read_files_only_from_the_tickets_files(ws, folder, monkeypatch):
     """They send a file's bytes themselves, so the door cannot check the path: their own rule does (the folder they
     start in), and nothing inherited switches it off."""
@@ -94,6 +133,7 @@ def test_the_browser_tools_read_files_only_from_the_tickets_files(ws, folder, mo
     monkeypatch.setattr(shared.os, "execve", lambda _p, argv, env: ran.update(argv=argv, env=env))
     monkeypatch.setenv("PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS", "true")
     monkeypatch.setenv("PLAYWRIGHT_MCP_CONFIG", "/x.json")
+    monkeypatch.setattr(shared.realbrowser, "windows", lambda: False)
     shared.mcp(ws, A)
     assert ran["cwd"] == ws / ".orch" / "tickets" / A / "artifacts" and ran["cwd"].is_dir()
     assert ran["argv"][-1] == shared.MCP_PACKAGE
