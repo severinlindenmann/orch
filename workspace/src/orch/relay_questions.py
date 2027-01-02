@@ -14,7 +14,7 @@ from pathlib import Path
 
 from orch import history, net, people, personid, review, runs, tickets
 from orch.errors import LockBusy, Refused
-from orch.text import clean_untrusted
+from orch.text import at_word, clean_untrusted
 
 PERMISSION_OPTIONS = ("Once", "Always", "No")
 
@@ -902,10 +902,12 @@ def _review_was(root: Path, tid: str, by: str) -> bool:
 def _answer_text(root: Path, tid: str, mid: str, value) -> str:
     """An answer as it is saved (at most 2000 characters). A longer one says that it is shortened and names
     the file with the whole of it (ORCH-7066): cut without a word, the helper asked for it again."""
-    if len(clean_untrusted(str(value), tickets.LONG_TEXT_MAX).strip()) <= 2000:
-        return clean_untrusted(str(value), 2000)
-    said, whole = relay.short_words(root, tid, mid, value, 1900, lines=True)
-    return f"{said} ({relay.shortened(whole)})"
+    whole_answer = clean_untrusted(str(value), tickets.LONG_TEXT_MAX).strip()
+    if len(whole_answer) <= 2000:
+        return whole_answer
+    _, path = relay.short_words(root, tid, mid, value, 1900, lines=True)  # saves the file
+    # the start as written, not [hidden]: a key pasted there is still kept (keepkey) and taken out
+    return f"{at_word(whole_answer, 1900)} ({relay.shortened(path)})"
 
 
 def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False) -> tuple[str, str | None]:
@@ -1418,7 +1420,9 @@ def _drop_pasted_key(root: Path, m: dict) -> None:
         t = tickets.load(root, str(asked.get("ticket")))
         q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
         clean = keepkey.without_answer_key(
-            m, str(q.get("answer") or ""), lambda s: tickets.drop_link_keys(clean_untrusted(s, 2000).strip())
+            m,
+            str(q.get("answer") or ""),
+            lambda s: tickets.drop_link_keys(_answer_text(root, t["id"], str(m.get("id")), s).strip()),
         )
         if clean is not None:
             m.clear()

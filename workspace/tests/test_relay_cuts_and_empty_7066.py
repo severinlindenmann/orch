@@ -137,3 +137,21 @@ def test_long_words_typed_as_an_answer_name_the_whole_of_them(proj, run, conn): 
     said = _question(proj, tid)["answer"]
     assert len(said) <= 2000
     assert _full(proj, said, tid) == LONG
+
+
+def test_a_key_in_a_long_answer_is_still_kept_and_leaves_the_saved_message(proj, run, rel, new_ticket):
+    key = "sk-ant-" + "oat01-hXcAF5KQxgYUNzxtdje0KeKAF" + "BMYuQ7gJ79yy99aPv3GpIK"  # built at run time
+    tid = new_ticket("Key")
+    connect(run, rel)
+    assert run("ask", tid, "Which?", "--option", "A", "--option", "B", "--phone")[0] == 0
+    (q,) = [m for m in rel.sent if m["type"] == "question"]
+    body = {"question_id": "q1", "answer": f"Use {key} for it. " + LONG, "answered_by": "human:severin"}
+    mid = "m_cut0000000000005"
+    rel.inbox.append(msg(mid, "answer", body, frm="ph_iphone0001", ticket=tid, reply_to=q["id"]))
+    code, out, err = run("relay", "inbox")
+    assert code == 0, out + err
+    said = tickets.load(proj, tid)["questions"][0]["answer"]
+    assert said.startswith("Use [key api-key] for it.") and "shortened" in said
+    saved = (proj / ".orch" / "inbox" / f"{mid}.json").read_text(encoding="utf-8")
+    assert key not in saved + out
+    assert key not in "".join(p.read_text() for p in tickets.artifacts_dir(proj, tid).glob("message-*"))

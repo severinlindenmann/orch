@@ -179,7 +179,7 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
         except (Refused, OSError):  # never fail the message on every retry: keep a start of it in the history
             lines.append(
                 f"{_line(raw_text, 1500)}…\n"
-                f"  (Long text, {len(raw_text)} characters, shortened, "
+                f"  (Long text, {len(raw_text)} characters: the full text could not be saved; shortened, "
                 f"the whole message is in .orch/inbox/{mid}.json)"
             )
     else:
@@ -249,8 +249,8 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
     return (
         out
         if len(out) <= DESCRIBE_MAX
-        else out[: DESCRIBE_MAX - 110].rstrip()
-        + f"…\n  (shortened, the whole message is in .orch/inbox/{mid}.json)"
+        else out[: DESCRIBE_MAX - 130].rstrip()
+        + f"…\n  (the rest is not shown; shortened, the whole message is in .orch/inbox/{mid}.json)"
     )
 
 
