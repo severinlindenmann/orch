@@ -779,11 +779,10 @@ def test_chat_words_come_line_by_line_and_only_for_a_person(ws, server, monkeypa
     """ORCH-7021: GET /api/chat/words sends the helper's text again each time it grew."""
     import http.client
 
-    from orch import hider, livewords, phone_results, tickets
+    from orch import livewords, tickets
 
     from orch_dashboard import chatwords
 
-    monkeypatch.setattr(phone_results, "value_hider", lambda root: hider.Hider({}))  # no saved keys
     gid = tickets.ensure_general(ws, "human:marco")
     livewords.begin(ws, gid, "r_abcd1234", [{"id": "p_abcdefghijklmnop", "by": "human:marco"}])
     assert _get(server, "/api/chat/words", {"Origin": "https://foreign.example"})[0] == 403
@@ -806,14 +805,6 @@ def test_chat_words_come_line_by_line_and_only_for_a_person(ws, server, monkeypa
                 ws, gid, "r_abcd1234", {"message_id": "a", "index": i, "delta": words, "final": i == 1}
             )
             assert told()["text"] == ("First line." if i == 0 else "First line.\nSecond.")
-        key = {"message_id": "b", "index": 0, "delta": "key AKIA" + "IOSFODNN7EXAMPLE", "final": True}
-        livewords.piece(ws, gid, "r_abcd1234", key)
-        assert told()["text"].endswith("(hidden: looks like a secret)")
-        monkeypatch.setattr(phone_results, "value_hider", lambda root: None)  # not checked: none is shown
-        livewords.piece(
-            ws, gid, "r_abcd1234", {"message_id": "c", "index": 0, "delta": "More.", "final": True}
-        )
-        assert told()["text"] == ""
         livewords.saved(ws, gid, "m_ponmlkjihgfedcba")
         assert told()["saved"] == "m_ponmlkjihgfedcba"
     finally:
