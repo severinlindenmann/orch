@@ -671,7 +671,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
     link; the answer is the same ok (the merge card's own label stays its digest's) */
  const isLive=it=>!!it&&it.cardKind==='put_live'&&!isOpt(it)&&(!it.okLabel||/^(merge|looks good|publish)$/i.test(it.okLabel));
  const sendsBack=it=>!!it&&(it.kind==='check'||it.noWords===true);/* its "no" is Send back, which needs words: the comment sheet, and no second Comment button */
- const noWord=it=>it.kind==='check'?(words(it)?'Keep working with your note':it.noLabel||'Keep working'):it.noLabel||(isOpt(it)?'None of these':"Don't do");/* ORCH-2593 (owner picked draft C): Keep working / Close it */
+ const noWord=it=>it.kind==='check'?(words(it)?'Keep working with your note':it.noLabel||'Keep working'):it.noLabel||(isOpt(it)?'None of these':"Don't do");/* ORCH-2593 (owner picked draft C): Keep working / Done */
  /* ORCH-4892 (owner picked B): an option may be any length; a button or the Picked line names it only while it fits on
     one line of a phone, else it says "this answer" (the option itself stands whole on the card, marked as picked) */
  const pickName=s=>String(s).length>24?'this answer':String(s);
@@ -829,7 +829,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(it.why)h.append(el('p','swipe-why',it.why));
   if(it.proposal){const p=it.proposal;h.append(el('p','swipe-why',(p.verdict==='accept'?'The Reviewer proposes to accept':'The Reviewer proposes to send it back')+(p.why?': '+p.why:'.')))}/* Reviewer mode "propose": its verdict, your click */
   if(it.kind==='check'&&!it.why&&hasParts(it)){const n=it.parts.length,ok=it.parts.filter(p=>p.state==='ok').length;h.append(el('p','swipe-why',ok===n?(n===1?'The part you asked for has evidence.':'All '+n+' parts you asked for have evidence.'):ok+' of '+n+' parts have evidence, '+(n-ok)+(n-ok===1?' has':' have')+' none yet.'))}
-  if(it.blocked&&it.kind==='check'&&hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow');g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* the parts say what is open; why Close it is off stays */
+  if(it.blocked&&it.kind==='check'&&hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow');g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* the parts say what is open; why Done is off stays */
   if(it.blocked&&it.kind==='check'&&!hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow'),op=Array.isArray(it.openParts)?it.openParts:[];/* R6 A: You asked for / You got (ORCH-2316) */
    g.append(el('strong','',op.length>1?op.length+' parts are still open':op.length?'One part is still open':'Still open'));op.forEach(x=>g.append(el('p','','You asked for: '+x.asked+'. You got: '+(x.got||'nothing yet')+'.')));g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* R6 A: an open part sits on top, never only in the footer */
   /* ORCH-2182: the facts that decide it, in one box right under the decision; no facts, no box (never a guess) */
@@ -1046,7 +1046,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const TALLY=[['answered','comment','answered','answered'],['good','check','looks good','look good'],['closed','check','closed','closed'],['back','undo','sent back for changes','sent back for changes'],['keep','play','keep working','keep working'],['not','x','not done','not done'],['gone','minus','discarded','discarded']];
  const tallyOf=a=>{const v=a&&a.verdict,it=a&&a.item||{};if(!v||v==='later')return '';if(v==='discard')return 'gone';
   if(it.kind==='choice'||((isOpt(it)||ownAnswers(it))&&v!=='talk'))return 'answered';/* a question: any answer to it is an answer */
-  if(it.kind==='check'&&v!=='ok')return 'keep';if(v==='ok'&&(it.kind==='check'||isList(it)))return 'closed';/* ORCH-5634: Close it closes the ticket: the card's own word, never "looks good" */return v==='ok'?'good':v==='talk'?'back':'not'};
+  if(it.kind==='check'&&v!=='ok')return 'keep';if(v==='ok'&&(it.kind==='check'||isList(it)))return 'closed';/* ORCH-5634: Done closes the ticket: the card's own word, never "looks good" */return v==='ok'?'good':v==='talk'?'back':'not'};
  const summary=()=>{const d=el('div','swipe-done');d.append(UI.statusIcon('done'),el('h3','',"You've answered everything in this review."));
   /* ORCH-3775: counted by what each answer was, no yes-word of L2; a question you answered is answered; no zero lines */
   const t=el('div','tally'),n={};Object.values(ans).forEach(a=>{const k=tallyOf(a);if(k)n[k]=(n[k]||0)+weigh([a.item])});

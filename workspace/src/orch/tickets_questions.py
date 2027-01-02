@@ -1268,6 +1268,9 @@ def answer_words(q: dict) -> str:
     typed in them is not repeated."""
     answer, d = q.get("answer"), q.get("decision")
     d = d if isinstance(d, dict) else {}
+    undone = d["ran"].get("undone") if isinstance(d.get("ran"), dict) else None
+    if isinstance(undone, dict):  # ORCH-7039: the person took back what their click ran
+        return f"{answer}, then taken back: {undone.get('words') or 'undone'}"
     words = d.get("words")
     text = words.get("text") if isinstance(words, dict) else None
     said = " ".join(text.split()) if isinstance(text, str) else ""
@@ -1361,6 +1364,9 @@ def answer(
             raise Refused(runcard.OK_REFUSAL)
         if decision is None and isinstance(q.get("action"), dict) and "merge" in q["action"]:
             raise Refused(f"{qid} merges a pull request: answer it on the card (Merge or Not now).")
+        if decision is None and isinstance(q.get("card"), dict) and q["card"].get("kind") == "link":
+            # ORCH-7039: written words never put something live, only the card's own button
+            raise Refused(f"{qid} puts something live: answer it with the buttons on its card.")
         if isinstance(q.get("action"), dict) and "add_workspace" in q["action"] and not person_click:
             raise Refused(f"{qid} adds a workspace to the chat: only the person answers it (Add or Not now).")
         if isinstance(q.get("action"), dict) and "triage" in q["action"] and not person_click:

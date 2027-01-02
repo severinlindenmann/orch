@@ -36,6 +36,6 @@ module.exports = {
     const t = await text();
     must(t.includes('poster-note.png'), 'the picture is not on the ticket');
     must(t.includes('The red is too strong'), 'the words are not on the ticket');
-    must(!(await page.getByRole('button', { name: 'Close it' }).count()), 'the ticket is still in Check: the Keep working did not land');
+    must(!(await page.getByRole('button', { name: 'Done', exact: true }).count()), 'the ticket is still in Check: the Keep working did not land');
   },
 };

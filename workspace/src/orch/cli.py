@@ -1496,6 +1496,13 @@ def _remaining_parsers(sub, common):
         metavar="COMMAND",
         help="one command the person runs with one click (Run it now); the card answers itself I ran it",
     )
+    k.add_argument(
+        "--try",
+        dest="tries",
+        action="append",
+        metavar="STEP",
+        help="a step only a person's hands can try (1 to 6); they answer It works or It does not work",
+    )
     g.add_argument("--changes", metavar="LINE", help="with --run: what it changes (not for Run it now)")
     g.add_argument("--undo", metavar="LINE", help="with --run: how to undo it (not for Run it now)")
     g.add_argument(

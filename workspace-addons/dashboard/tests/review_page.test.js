@@ -176,7 +176,7 @@ test('ORCH-5058: a set comes before the fold of one ticket, and never crosses th
 });
 test('ORCH-3597: two result cards the Reviewer marked ready are two rows named by their tickets, never one folded group', () => {
   const c = ctx({}), queue = h('div');
-  const ready = 'Ready for you to accept: Close it if it looks right, or press Keep working.';
+  const ready = 'Ready for you to accept: press Done if it looks right, or Keep working.';
   const items = [{id:'r1', kind:'check', reviewerAsk:true, title:ready, ticket:'MA-1', ticketTitle:'Plakat Herbstkampagne gestalten', raw:{}},
     {id:'r2', kind:'check', reviewerAsk:true, title:ready, ticket:'MA-3', ticketTitle:'Flyer Messe', raw:{}},
     {id:'q', title:'Which colour?', ticket:'DT-2', ticketTitle:'Poster', raw:{}}];
@@ -979,7 +979,7 @@ test('ORCH-5656: answering the Check card of a result the Reviewer was not sure 
   c.state.tickets = [{id:'t_aaaa05', status:'review'}, {id:'t_aaaa02', status:'active'}];
   const before = c.needsYouTotal(), api = c.reviewApi();
   api.hold({id:'core:review:t_aaaa05'}, 'ok');
-  assert.equal(c.needsYouTotal(), before - 1, 'Close it takes the card out of the one count while its answer waits');
+  assert.equal(c.needsYouTotal(), before - 1, 'Done takes the card out of the one count while its answer waits');
   assert.match(c.reviewSubtitle(), new RegExp('^' + (before - 1) + ' things need you'));
   // a new state from the server while the answer waits: still left out; other stopped work stays counted
   assert.deepEqual(c.acceptOverlay({counts:{needs_you:{items:[unsure, idle]}}}).counts.needs_you.items.map(i => i.ticket), ['t_aaaa02']);

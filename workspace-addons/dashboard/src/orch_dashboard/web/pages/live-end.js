@@ -143,8 +143,9 @@ if (typeof module === 'object' && module.exports) {
   // The slim line of a helper that looks stuck (ORCH-2201): "Looks blocked · Restart". Quiet sessions have none.
   window.liveEndIdleFill = function liveEndIdleFill(box, id) {
     const m = liveEndModel(liveEndSession(id));
-    box.hidden = !m.stuck;
-    if (!m.stuck) { delete box.dataset.sig; return; }
+    const said = typeof chatActSaysBlocked === 'function' && chatActSaysBlocked(box, id);  // ORCH-7039: the chat says it, with the ways on
+    box.hidden = !m.stuck || said;
+    if (box.hidden) { delete box.dataset.sig; return; }
     const t = liveEndIdleText(m), sig = t.head + '\u0001' + t.tail;
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig; box.textContent = '';

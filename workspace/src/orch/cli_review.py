@@ -48,7 +48,7 @@ SUBS = (
     "undo",
     "challenge",
 )
-CARD_KINDS = ("draft", "link", "plan", "choose", "run")
+CARD_KINDS = ("draft", "link", "plan", "choose", "run", "tries")
 SUGGEST_VERDICTS = ("ok", "no")
 LINKS_MAX = 5  # what a card without options can suggest: approve or don't do
 KEY_RE = re.compile(r"review|q[0-9]+")
@@ -100,6 +100,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--picked", metavar="ID")
     x.add_argument("--note", metavar="JSON", help="changes, words, pins (JSON, at most 8 KB)")
     x.add_argument("--digest", metavar="D", help="the card as it was shown")
+    x.add_argument("--change", action="store_true", help="answer a question again that has an answer")
     x.add_argument("--via", default="cli", metavar="WORD")
 
     x = s.add_parser("run", parents=[common], help="run a run card's command (the signed-in person's click)")
@@ -107,6 +108,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("key", help="the question (q3)")
     x.add_argument("--digest", metavar="D", required=True, help="the card as it was shown")
     x.add_argument("--confirmed", action="store_true", help="the person confirmed a command not orch's")
+    x.add_argument("--undo", action="store_true", help="take back a setting this card's click changed")
     x.add_argument("--via", default="cli", metavar="WORD", help="where the click comes from")
     x.add_argument(
         "--terminal",
@@ -567,7 +569,34 @@ def build_run_card(root: Path, args) -> tuple[dict, list[str], str | None, str]:
     return card, [no_label], args.suggest, title
 
 
+TRY_STEPS_MAX = 6
+
+
+def build_try_card(args) -> tuple[dict, list[str], str | None, str]:
+    """`orch ask TICKET "Please try the card reader once." --try STEP --try STEP` (ORCH-7039): what only a
+    person's hands can try, as a short list they tick, answered It works or It does not work (and why)."""
+    for flag, v in (("--option", args.option), ("--file", args.file), ("--before", args.before),
+                    ("--after", args.after), ("--open", args.open), ("--ok", args.ok),
+                    ("--suggest", args.suggest), ("--merge", getattr(args, "merge", False))):  # fmt: skip
+        if v:
+            raise Refused(
+                f"{flag} does not go with --try: its answers are {cardkinds.TRY_OK} and {cardkinds.TRY_NO}."
+            )
+    steps = [" ".join(s.split()) for s in args.tries]
+    if not all(steps) or len(steps) > TRY_STEPS_MAX or any(len(s) > 200 for s in steps):
+        raise Refused(f"--try is one short step, at most {TRY_STEPS_MAX} of them (200 characters each).")
+    title = " ".join(args.text.split())[:200]
+    card = {"kind": "draft", "title": title, "then": args.then or "The helper goes on.",
+            "ok_label": cardkinds.TRY_OK, "preview": {"type": "doc", "steps": steps}}  # fmt: skip
+    for k, v in (("why", args.why), ("need", args.need)):
+        if v:
+            card[k] = v
+    return card, [], None, title
+
+
 def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str], str | None, str]:
+    if getattr(args, "tries", None) is not None:
+        return build_try_card(args)
     if getattr(args, "run", None) is not None:
         return build_run_card(root, args)
     kind, title = next((k, getattr(args, k)) for k in CARD_KINDS if getattr(args, k, None) is not None)
@@ -769,7 +798,7 @@ def has_card_flags(args) -> bool:
 def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = None) -> tuple[dict, dict]:
     """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it.
     from_ticket (ORCH-2509, ORCH-5659): the ticket of the helper run that asks, as for a plain question."""
-    if not args.then and getattr(args, "run", None) is None:
+    if not args.then and getattr(args, "run", None) is None and getattr(args, "tries", None) is None:
         raise Refused(
             "A card needs --then: what happens after the answer.",
             hint=refusals.again(add=("--then", "<what you do after the answer>")),
@@ -855,6 +884,8 @@ def _answered_tickets(root: Path, limit: int | None, out: list[dict]):
 def _answered(root: Path, limit: int | None = None, only: str | None = None) -> list[dict]:
     """Every answered card question, newest first; with `limit` only the newest `limit`, with `only` those of
     that ticket."""
+    from orch import runcard
+
     out: list[dict] = []
     for stored in _answered_tickets(root, limit, out) if only is None else [tickets.load(root, only)]:
         t = history.shown_json(root, stored)
@@ -878,6 +909,18 @@ def _answered(root: Path, limit: int | None = None, only: str | None = None) -> 
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
                     "decision": q["decision"],
+                    # ORCH-7038: what the chat needs to open an answered question again (Change): the card as
+                    # it was asked and its digest; only when review.change would take a new answer
+                    **({"change": True} if review.can_change(root, q) else {}),
+                    **({"undo": words} if (words := runcard.undo_words(root, q)) else {}),
+                    **{k: q[k] for k in ("options", "recommended", "idea_words") if q.get(k)},
+                    "digest": tickets.question_digest(q),
+                    "card_kind": cardkinds.look(
+                        review._card_of(q),
+                        question_kind=q.get("kind") if isinstance(q.get("kind"), str) else None,
+                        merge=isinstance(q.get("action"), dict) and "merge" in q["action"],
+                        ideas=isinstance(q.get("ideas"), list),
+                    ),
                     **({"ideas": q["ideas"]} if isinstance(q.get("ideas"), list) else {}),
                 }
             )
@@ -1074,10 +1117,17 @@ def _answer(args, root: Path) -> None:
     who = tickets.acting_by(args)
     if not who.startswith("human:"):
         raise ReviewError("needs_person", review_server.AGENT_REFUSED)
-    if q is not None and q.get("answer") is not None and given is not None:
+    if args.change and (q is None or q.get("answer") is None):
+        raise ReviewError("changed", f"{key} has no answer to change. Look at it again, then answer.")
+    replaced = ((q or {}).get("decision") or {}).get("replaced_by")  # review.change refuses that
+    if args.change and not replaced and not review.can_change(root, q):  # the page's rule, kept here too
+        by_program = review.program_asked(root, q.get("asked_by"))
+        raise ReviewError("decided", review.PROGRAM_ASKED if by_program else review.NOT_CHANGEABLE)
+    if q is not None and q.get("answer") is not None and given is not None and not args.change:
         # ORCH-921: a card the page showed open, answered meanwhile in the terminal, on the phone or in
         # another tab. Its digest still matches (it is what was shown, not whether it was answered): say
-        # who answered and when, and change nothing. Changing an answer on purpose works without --digest.
+        # who answered and when, and change nothing. Changing an answer on purpose works without --digest, or
+        # with --change (ORCH-7038: Change on the answered line in the chat).
         raise ReviewError("decided", review.answered_elsewhere(root, t, q, who))
     digest = given or current
     # ORCH-582: a draft, or the Check of a ticket that carries one, needs the signed-in dashboard's one-time
@@ -1124,11 +1174,19 @@ def _run(args, root: Path) -> None:
     via = args.via if re.fullmatch(r"[a-z][a-z0-9-]{0,19}", args.via or "") else "cli"
     if via == "phone":  # a phone runs it through the relay (relay._apply_run), never this command
         raise ReviewError("needs_person", runcard.PERSON_REFUSAL)
+    if args.undo:
+        res = _guard(runcard.undo_run, root, t["id"], args.key, args.digest, by=who, person=granted, via=via)
+        if res["ok"]:
+            with contextlib.suppress(Refused, OSError, StopIteration):  # the helper hears it is taken back
+                q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
+                runs_live.pass_answer(root, t["id"], q, who, wait=False)
+        _out(args, res, res["said"] if res["ok"] else res["error"])
+        if not res["ok"]:
+            args._exit = 1
+        return
     res = _guard(runcard.run, root, t["id"], args.key, args.digest, by=who, person=granted, via=via,
                  confirmed=args.confirmed, terminal=args.terminal)  # fmt: skip
     if res["answered"]:
-        import contextlib
-
         with contextlib.suppress(Refused, KeyError):
             q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
             # ORCH-5659: the stored question itself; it names the ticket whose helper asked (from_ticket)

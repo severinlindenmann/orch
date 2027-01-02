@@ -126,7 +126,7 @@ function reviewStuckCards() {
     const links = reviewStuckLinks(row);
     return {id, ticket:row.ticket, ticket_key:typeof t?.key === 'string' && t.key ? t.key : row.ticket, ticket_title:title,
       key:'stuck', cause:String(row.kind || ''), since:row.since, digest:reviewStuckDigest(row), href:'#ticket/' + encodeURIComponent(row.ticket),
-      text:clean(row.text), ...(about ? {about} : {}), ...(links.length ? {links} : {}),
+      text:clean(row.text), ...(done ? {done} : {}), ...(about ? {about} : {}), ...(links.length ? {links} : {}),
       card:{kind:'stuck', title:title || clean(row.text), hint:reviewStuckHint(row), ...(why ? {why} : {})}, answers:reviewStuckAnswers(row)};
   });
 }
@@ -282,7 +282,7 @@ function reviewWord(answer) {
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
   if (answer.verdict === 'ok') {
     if (note.picked) return 'Use ' + note.picked;
-    const word = it.okLabel || (it.kind === 'check' ? 'Close it' : 'Looks good');
+    const word = it.okLabel || (it.kind === 'check' ? 'Done' : 'Looks good');
     return window.UI?.review?.liveWord ? window.UI.review.liveWord(word, it.cardKind === 'put_live') : word;  // ORCH-4896
   }
   if (answer.verdict === 'no') return it.preview?.type === 'options' ? 'None' : it.kind === 'check' ? 'Keep working' : "Don't do";
@@ -619,7 +619,7 @@ function runCardNode(ticketId, q, o = {}) {
   return held.node;
 }
 // One answer to a Review card (op review.answer, a stuck card's own button, a Factory draft's words): the deck's answer and
-// Home's Close it (ORCH-3902) send it here, so there is one path.
+// Home's Done (ORCH-3902) send it here, so there is one path.
 function reviewIsRequest(id) {
   const m = REVIEW_ID.exec(String(id || ''));
   const q = m && array(ticketOf(m[1])?.questions).find(x => x.id === m[2]);
@@ -630,7 +630,7 @@ function reviewRefusal(text) {
   try { const m = JSON.parse(text)?.error?.message; if (typeof m === 'string' && m) return m.slice(0, 300); } catch (_) { /* plain words */ }
   return String(text || 'This was answered already.').slice(0, 300);
 }
-async function reviewSendAnswer({id, digest, verdict, picked, note}) {
+async function reviewSendAnswer({id, digest, verdict, picked, note, change}) {
   if (STUCK_CARD.test(String(id || ''))) return snapshot ? {ok:false, error:{code:'refused', message:'Nothing can be changed here.'}} : reviewStuckAnswer(id, digest, picked);
   const draft = REVIEW_DRAFT_ID.exec(String(id || ''));
   if (draft) {  // Plan the run, or Ask for changes with your words: sent to the agent on the order, as on the Factory page
@@ -644,6 +644,7 @@ async function reviewSendAnswer({id, digest, verdict, picked, note}) {
   const args = {ticket:m[1] || m[3], key:m[2] || 'review', verdict, digest};
   if (picked) args.picked = picked;
   if (note) args.note = note;
+  if (change === true) args.change = true;  // ORCH-7038: Change on an answered card
   const r = await act('review.answer', args);
   if (r.ok) { reviewSettle({id, digest}); acceptRelease({id}, true); return {ok:true}; }
   if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
@@ -654,7 +655,7 @@ async function reviewSendAnswer({id, digest, verdict, picked, note}) {
   } catch (_) { /* a plain refusal below */ }
   return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not save your answer.').slice(0, 300)}};
 }
-// ORCH-3902: a result to check on Home closes with the card's own OK word (Close it) in the master question card's compact
+// ORCH-3902: a result to check on Home closes with the card's own OK word (Done) in the master question card's compact
 // row: the same 5 s Undo, then the one Review path above. While it is saved the ticket shows Done everywhere (ORCH-548).
 function mountHomeResult(host) {
   const c = typeof reviewCardOf === 'function' ? reviewCardOf(host.dataset.result) : null;

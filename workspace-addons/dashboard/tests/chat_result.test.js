@@ -13,25 +13,25 @@ const T = m => '2027-01-01T14:' + String(m).padStart(2, '0') + ':00Z';
 const plain = x => JSON.parse(JSON.stringify(x));
 
 test('the card says what you got in the parts you asked for, pictures first, and never names a button of Review', () => {
-  const raw = {card:{ask:'Ready for you to accept: Close it if it looks right, or press Keep working.'}};
-  const it = {title:'Ready for you to accept: Close it if it looks right', ticketTitle:'Trip page', why:'The Reviewer checked: 1 picture.', okLabel:'Close it', then:'The ticket is done. Nothing else starts.',
+  const raw = {card:{ask:'Ready for you to accept: press Done if it looks right, or Keep working.'}};
+  const it = {title:'Ready for you to accept: Done if it looks right', ticketTitle:'Trip page', why:'The Reviewer checked: 1 picture.', okLabel:'Done', then:'The ticket is done. Nothing else starts.',
     parts:[{asked:'Both ferries', got:'€148 and €104', state:'ok'}, {asked:'A hotel', got:'', state:'missing'}], left:{tone:'ok', title:'All steps are done'},
     files:[{label:'notes.pdf', type:'pdf', src:'/a'}, {label:'The page', type:'img', src:'/b'}]};
   const v = R.chatResultView(raw, it, 'today 14:10');
   assert.deepEqual([v.label, v.title, v.done, v.then, v.left, v.blocked], ['Result · today 14:10', 'Trip page', 'Done', '', null, '']);
   assert.deepEqual(v.got, [{text:'Both ferries', note:'€148 and €104', state:'ok'}, {text:'A hotel', note:'', state:'missing'}]);
   assert.deepEqual(v.shots.map(x => x.label), ['The page', 'notes.pdf']);
-  assert.doesNotMatch(JSON.stringify(v), /Close it|Keep working/);
+  assert.doesNotMatch(JSON.stringify(v), /Keep working/);
 });
 
 test('without a Done when the steps say it; what is left, a longer Done and an open question are said', () => {
-  const v = R.chatResultView({card:{}}, {title:'Online booking', okLabel:'Close, leave 1 open', then:'Closes with 1 step not done. Nothing else starts.',
+  const v = R.chatResultView({card:{}}, {title:'Online booking', okLabel:'Done, leave 1 open', then:'Closes with 1 step not done. Nothing else starts.',
     preview:{steps:['Done: Build the page — Works on a phone', 'Open: Send the mail', "Won't do: An old idea"]}, left:{tone:'warn', title:'1 step is not done', text:'Send the mail'}});
   assert.deepEqual(v.got, [{text:'Build the page', note:'Works on a phone', state:'ok'}, {text:'Send the mail', note:'', state:'missing'}]);
   assert.equal(v.left.text, '', 'the missing line is named once');
-  assert.deepEqual([v.done, v.then, v.left.title], ['Close, leave 1 open', 'Closes with 1 step not done. Nothing else starts.', '1 step is not done']);
-  const held = R.chatResultView({card:{}}, {title:'x', left:{tone:'warn', title:'y'}, blocked:'A question on this ticket still waits for your answer. Answer it first, then press Close it.'});
-  assert.equal(held.blocked, 'A question still waits for your answer below. After that you can press Done.');
+  assert.deepEqual([v.done, v.then, v.left.title], ['Done, leave 1 open', 'Closes with 1 step not done. Nothing else starts.', '1 step is not done']);
+  const held = R.chatResultView({card:{}}, {title:'x', left:{tone:'warn', title:'y'}, blocked:'A question on this ticket still waits for your answer. Answer it first, then press Done.'});
+  assert.equal(held.blocked, 'A question still waits for your answer in this chat. After that you can press Done.');
   // ORCH-7035: another reason is said as it is; a ticket that stays open for good has no question that waits
   const stays = 'This ticket stays open for good, so it is not closed as finished work. Press Later, or move it back to To do on its page.';
   assert.equal(R.chatResultView({card:{}}, {title:'x', blocked:stays}).blocked, stays);
@@ -57,7 +57,7 @@ function page(o = {}) {
     setTimeout:fn => calls.timers.push(fn), clearTimeout() {}, document:{activeElement:o.focus || null}, oneChatRefill:() => { calls.refills++; }, refresh() { calls.phases.push(c.chatResultIn([], box('chat'), 't_abcdef')[0]?.phase); },
     reviewCardOf:id => id === raw.id ? raw : null, ticketOf:id => id === ticket.id ? ticket : null, route:() => o.route || {kind:'chat'}, reviewListCur:o.cur || '', liveLayerPhone:() => !!o.phone,
     reviewApi:() => ({hold:(it, v) => calls.api.push('hold ' + v), release:() => calls.api.push('release'), settled:() => calls.api.push('settled'), answer:async a => { calls.api.push(a); if (o.lost) throw new Error('offline'); return o.answer || {ok:true}; }}),
-    window:{UI:{chatResult:x => x, review:{mapCard:() => ({title:'Trip page', okLabel:'Close it'})}}, orch:{toast:(text, kind, undo) => { calls.toasts.push({text, kind, undo}); return {endAction() {}}; }}}});
+    window:{UI:{chatResult:x => x, review:{mapCard:() => ({title:'Trip page', okLabel:'Done'})}}, orch:{toast:(text, kind, undo) => { calls.toasts.push({text, kind, undo}); return {endAction() {}}; }}}});
   vm.runInContext(fs.readFileSync(file, 'utf8'), c);
   const box = place => ({closest:s => s === '[data-one-chat]' ? (place === 'dock' ? null : {dataset:{place}}) : s === '#live-dock' && place === 'dock' ? {} : null});
   return {c, calls, raw, rows:(place = 'chat') => plain(c.chatResultIn([{at:T(1)}], box(place), 't_abcdef').map(r => r.w || 'line')), row:() => c.chatResultIn([], box('chat'), 't_abcdef')[0]};

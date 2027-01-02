@@ -1,5 +1,5 @@
 // ORCH-7035: a ticket that stays open for good is never finished work. A helper's finish leaves it where it was; when a
-// person moves it to Review all the same, its card and its page say why Close it is off, and a press closes nothing.
+// person moves it to Review all the same, its card and its page say why Done is off, and a press closes nothing.
 module.exports = {
   name: 'Review: a ticket that stays open for good is never closed as finished work',
   covers: ['page:review'],
@@ -26,7 +26,7 @@ module.exports = {
         const line = page.getByText(why).first();
         await line.waitFor({ timeout: 15000 });
         // off in its look too, not only in its answer: the kit's disabled colours, its tick as well
-        const off = await page.getByRole('button', { name: /^Close it/ }).first().evaluate(b => {
+        const off = await page.getByRole('button', { name: /^Done/ }).first().evaluate(b => {
           const probe = document.createElement('i');
           probe.style.cssText = 'color:var(--disabled-text);background:var(--disabled-bg)';
           b.parentElement.append(probe);
@@ -35,15 +35,15 @@ module.exports = {
           probe.remove();
           return same;
         });
-        must(off, 'Close it does not look off on the card at ' + width);
+        must(off, 'Done does not look off on the card at ' + width);
         await shot('card-' + width, line);
       }
-      const close = page.getByRole('button', { name: /^Close it/ }).first();
+      const close = page.getByRole('button', { name: /^Done/ }).first();
       if (await close.count()) {
-        must(await close.getAttribute('aria-disabled') === 'true', 'Close it is not off on the card');
+        must(await close.getAttribute('aria-disabled') === 'true', 'Done is not off on the card');
         await close.click({ force: true });
       }
-      must(status() === 'review', 'a press on Close it closed it');
+      must(status() === 'review', 'a press on Done closed it');
 
       // its chat shows the same card (ORCH-7008): the same reason, Later, and no Done
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -57,7 +57,7 @@ module.exports = {
       await page.setViewportSize({ width: 1280, height: 800 });
       await open('#ticket/' + id);
       await page.locator('[data-key="ticket-review-permanent"]').first().waitFor({ timeout: 15000 });
-      must(await page.getByRole('button', { name: /^Close it/ }).first().isDisabled(), 'Close it is not off on the ticket page');
+      must(await page.getByRole('button', { name: /^Done/ }).first().isDisabled(), 'Done is not off on the ticket page');
     } finally {
       try { orchAsPerson('ticket', 'status', id, 'dropped'); } catch (e) { /* closed */ }
     }

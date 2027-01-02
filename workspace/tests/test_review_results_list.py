@@ -178,7 +178,7 @@ def test_a_security_review_does_not_wait_for_the_pull_request_it_reads():
 def test_what_the_reviewer_left_never_says_close_it_over_an_open_pull_request(proj, run, new_ticket):
     tid = _finished(proj, run, new_ticket)
     reviewer._write_state(proj, {tid: {"left": "sent back once already and still: work is missing"}})
-    assert "Close it" in review.check_card(tickets.load(proj, tid), proj)["ask"]
+    assert "Done" in review.check_card(tickets.load(proj, tid), proj)["ask"]
     pull = {"kind": "github-pr", "url": "https://github.com/acme/app/pull/12", "status": "open"}
     _edit(proj, tid, lambda t: t.setdefault("refs", []).append(pull))
     card = review.check_card(tickets.load(proj, tid), proj)

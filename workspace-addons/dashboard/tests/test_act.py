@@ -2299,6 +2299,9 @@ def test_review_answer_argv_and_via(act_server, act_orch):
     assert note["words"] == {"text": "darker"} and "text" not in note and note["pins"][0]["n"] == 1
     assert a[a.index("--digest") + 1] == D64 and a[a.index("--via") + 1] == "dashboard"
     assert a[a.index("--by") + 1].startswith("human:") and "--proof-stdin" not in a
+    assert "--change" not in a  # a second answer by accident is refused by the core
+    assert post(act_server, {"op": "review.answer", "args": {**args, "change": True}})[0] == 200
+    assert "--change" in acts(act_orch)[-1]  # ORCH-7038: Change on the answered line
 
 
 @pytest.mark.parametrize(
@@ -2326,6 +2329,8 @@ def test_review_answer_takes_any_text_option(act_server, act_orch, label):
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": "text"},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "note": {"text": "x" * 9000}},
         {"ticket": "../x", "key": "q1", "verdict": "ok", "digest": D64},
+        {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "change": "yes"},
+        {"ticket": "t_abcdef", "key": "review", "verdict": "ok", "digest": D64, "change": True},
         {"ticket": "t_abcdef", "key": "q1", "verdict": "ok", "digest": D64, "by": "human:x"},
     ],
 )
@@ -2690,6 +2695,7 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
     for op, args in (("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}),
                      ("card.term", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64}),
+                     ("card.undo", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64}),
                      ("card.said", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "worked": True}),
                      ("card.stop", {"ticket": "t_abcdef", "key": "q1"}),
                      ("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}),

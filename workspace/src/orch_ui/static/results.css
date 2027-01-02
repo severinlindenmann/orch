@@ -286,3 +286,66 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .chat-result-line>svg{flex:none;color:var(--text-muted)}
 .chat-result[data-state=saving] .chat-result-line>svg{color:var(--done)}
 @media (max-width:480px){.chat-result-pic{width:96px;height:72px}}
+
+/* ORCH-7038 (draft H): every card you decide on or look at inside the chat (UI.chatCard), on the frame of .chat-result */
+.asked-card .asked-card-top{margin:0}
+.asked-card-dot{display:inline-block;flex:none;width:var(--s2);height:var(--s2);margin-right:var(--s2);border-radius:50%;background:var(--needs-you)}
+.asked-card p{margin:0;padding:0;border-radius:0;background:none}
+.asked-card>*{min-width:0;overflow-wrap:anywhere}
+.asked-card-facts{display:grid;gap:var(--s1);color:var(--text-muted)}
+.asked-card-more{justify-self:start;margin-left:calc(var(--s3) * -1)}
+.asked-card-rows,.asked-card-ideas{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none}
+.asked-card-rows li{display:grid}
+.asked-card-ideas{counter-reset:idea}
+.asked-card-ideas li{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;counter-increment:idea}
+.asked-card-ideas li:before{content:counter(idea);flex:none;width:var(--s4);color:var(--text-muted);font-size:var(--fs-meta)}
+.asked-card-idea{flex:1 1 60%;min-width:0}
+.asked-card-pic{position:relative;display:grid;place-items:center;width:100%;min-width:0;aspect-ratio:3/2;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);cursor:zoom-in}
+.asked-card-pic:hover{border-color:var(--brand)}
+.asked-card-pic img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top}
+/* a page is drawn at four times the size and made small, so it looks like the page and not like its corner */
+.asked-card-pic iframe{position:absolute;top:0;left:0;width:400%;height:400%;border:0;transform:scale(.25);transform-origin:0 0;pointer-events:none}
+.asked-card-pair,.asked-card-pics,.asked-card-opts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s3)}
+.asked-card-pics[data-n="1"]{max-width:calc(var(--reading-width) / 2)}
+.asked-card-pair figure{display:grid;gap:var(--s1);align-content:start;min-width:0;margin:0}
+.asked-card p.asked-card-said{padding:var(--s3);border-radius:var(--r1);background:var(--surface-2)}
+.asked-card-changes{display:grid;gap:var(--s3)}
+.asked-card-changes p{display:grid}
+.asked-card-changes del{color:var(--text-muted)}
+.asked-card-changes ins{text-decoration:none}
+.asked-card-doc{display:grid;gap:var(--s1);width:100%;padding:var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text);text-align:left;cursor:zoom-in}
+.asked-card-doc:hover{border-color:var(--brand)}
+.asked-card-lines{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;color:var(--text-muted)}
+.asked-card-chart{padding:0;background:none}
+.asked-card-table{overflow-x:auto}
+.asked-card-opt{display:grid;grid-template-rows:auto 1fr auto;gap:var(--s2);min-width:0}
+.asked-card-opt-words{display:grid;align-content:start;min-width:0;overflow-wrap:anywhere}
+.asked-card-sug{margin-left:var(--s2);font-size:var(--fs-meta);font-weight:400}
+.asked-card .btn{max-width:100%;white-space:normal;text-align:left}
+.asked-card-quiet,.asked-card[data-family=look]:not([data-state]) .chat-result-acts{margin-left:calc(var(--s3) * -1);gap:0}
+.asked-card[data-state]:not([data-state=later]):not([data-state=line]){padding-block:var(--s1);border-color:transparent;background:none}
+.asked-card[data-state=saving] .chat-result-line>svg,.chat-result[data-state=done] .chat-result-line>svg{color:var(--done)}
+.asked-card-did{overflow-wrap:anywhere}
+@media (max-width:480px){.asked-card-opts{grid-auto-flow:row}.asked-card-opt{grid-template:"pic words" 1fr "pic use" auto / 40% minmax(0,1fr);column-gap:var(--s3)}.asked-card-opt .asked-card-pic{grid-area:pic;align-self:start}.asked-card-opt-words{grid-area:words}.asked-card-opt .btn{grid-area:use;justify-self:start}.asked-card-pair,.asked-card-pics{gap:var(--s2)}}
+
+/* ORCH-7039 (draft H): what only you can do (UI.chatAct, family only) has its own surface and a lock; where the helper needs
+   you (family needs) no card stands around it: the helper talks. The real step stands above the button that opened it. */
+.asked-card[data-family=only]:not([data-state]){border-color:var(--border-strong);background:var(--surface-2)}
+.asked-card[data-family=needs]:not([data-state]){padding-inline:0;border-width:1px 0 0;border-radius:0;background:none}
+.asked-card-lock{display:inline-flex;flex:none;margin-right:var(--s2);color:var(--needs-you);vertical-align:-1px}
+.asked-card-lock .ic{width:12px;height:12px}
+.asked-card .btn{user-select:none;-webkit-user-select:none}/* a double click selects no words */
+.asked-card-status,.asked-card-busy{display:flex;align-items:center;gap:var(--s2)}
+.asked-card-status>svg{flex:none;color:var(--text-muted)}
+.asked-card-status[data-tone=failed],.asked-card-status[data-tone=failed]>svg,.asked-card p.asked-card-error{color:var(--danger)}
+.asked-card-kv{display:grid;gap:var(--s2);margin:0}
+.asked-card-kv>div{display:grid;grid-template-columns:calc(var(--s9) * 2) minmax(0,1fr);gap:0 var(--s3);align-items:baseline}
+.asked-card-kv dd{display:grid;gap:var(--s1);justify-items:start;margin:0;overflow-wrap:anywhere}
+.asked-card-step{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
+.asked-card-step p{flex:1 1 calc(var(--s9) * 3)}
+.asked-card-step-acts{display:flex;flex-wrap:wrap;gap:var(--s2);margin-left:auto}
+.asked-card-ticks{display:grid;margin:0;padding:0;list-style:none}
+.asked-card-tick{display:flex;align-items:center;gap:var(--s3);min-height:var(--s7);cursor:pointer}
+.asked-card .asked-card-tick input[type=checkbox]{flex:none;width:18px;height:18px;min-height:0;margin:0}
+.asked-card-out{max-height:calc(var(--s9) * 3);margin:0;overflow:auto}
+@media (max-width:480px){.asked-card-kv>div{grid-template-columns:minmax(0,1fr)}.asked-card-step-acts{margin-left:0}.asked-card-tick{min-height:var(--touch)}}
