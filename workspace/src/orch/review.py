@@ -1391,17 +1391,25 @@ def _checks_chips(ticket: dict) -> list[dict]:
     return out + ([{"text": f"{bad} check{'s' if bad != 1 else ''} failed", "tone": "bad"}] if bad else [])
 
 
+PERMANENT_BLOCKED = (
+    "This ticket stays open for good, so it is not closed as finished work. "
+    "Press Later, or move it back to To do on its page."
+)
+
+
 def accept_blocked(ticket: dict) -> str:
     """Why Close it is off on this Test results, with what to press (ORCH-548); "" when nothing stops it.
-    Only an open question stops it: since ORCH-2593 (owner picked draft C, 30 Nov) an open step no longer
-    does; the card says what is left and Close it says "Closes with 1 step not done"."""
+    An open question stops it; a permanent ticket has it off for good (ORCH-7035). Since ORCH-2593 (owner
+    picked draft C, 30 Nov) an open step no longer does: the card says what is left and Close it says
+    "Closes with 1 step not done"."""
     asks = sum(
         1
         for q in ticket.get("questions") or []
         if isinstance(q, dict) and q.get("answer") is None and tickets.taken_back_text(q) is None
     )
     if not asks:
-        return ""
+        # ORCH-7035: Close it would end a role meant to run for good
+        return PERMANENT_BLOCKED if tickets.permanent(ticket) else ""
     return (
         "A question on this ticket still waits for your answer. Answer it first, then press Close it."
         if asks == 1
@@ -1796,6 +1804,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     if blocked:  # the page turns Close it off and shows this line instead of what it does
         card["blocked"] = blocked
         card["need"] = blocked.split(". ")[0]  # "A question on this ticket still waits for your answer"
+        if blocked == PERMANENT_BLOCKED:
+            card["suggest"] = "no"  # never suggest the button that is off
+            card["need"] = "Not finished work"  # the strip below says the rest, never twice
     if open_parts:  # R6 A (owner, 25 Nov): "You asked for / You got" for each part still open, on top
         card["open_parts"] = open_parts[:5]
     parts = check_parts(ticket)
