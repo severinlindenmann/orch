@@ -68,12 +68,13 @@ def _age(at: str | None) -> float:
 def read(root: Path, tid: str) -> dict | None:
     """{to, run, at, text, done, saved, over} of the turn now; None when there is none. `text`: the words
     that are not in the Chat yet; `done`: no piece of them is missing; `over`: the answer is saved,
-    what comes now (its closing word) is none."""
+    what comes now (its closing word) is none. `groups`: the same words as [message they answer, words]: the
+    one that was open when they were written. A message taken later never gets them, nor its writer."""
     try:
         raw = path(root, tid).read_bytes()[:FILE_MAX].decode("utf-8", "replace")
     except OSError:
         return None
-    turn, parts, last, saved, over = None, {}, {}, None, False
+    turn, parts, last, asked, saved, over = None, {}, {}, {}, None, False
     for line in raw.splitlines():
         try:
             d = json.loads(line)
@@ -90,36 +91,42 @@ def read(root: Path, tid: str) -> dict | None:
         elif isinstance(d.get("d"), str) and isinstance(d.get("i"), int):
             m = str(d.get("m"))
             parts.setdefault(m, {})[d["i"]] = d["d"]
+            asked.setdefault(m, str(turn["to"][-1]) if turn and turn["to"] else "")
             if d.get("f"):
                 last[m] = d["i"]
     if turn is None:
         return None
-    texts = ["".join(p[i] for i in sorted(p)).strip() for p in parts.values()]
+    groups: list[list[str]] = []
+    for m, p in {} if over else parts.items():
+        words = "".join(p[i] for i in sorted(p)).strip()
+        if words and groups and groups[-1][0] == asked[m]:
+            groups[-1][1] += "\n\n" + words
+        elif words:
+            groups.append([asked[m], words])
     return {
         "to": [str(x) for x in turn["to"]],
         "run": str(turn.get("run") or ""),
         "at": float(turn.get("at") or 0),
-        "text": "" if over else "\n\n".join(t for t in texts if t)[:TEXT_MAX],
+        "text": "\n\n".join(words for _, words in groups)[:TEXT_MAX],
+        "groups": groups,
         "done": all(m in last and len(p) == last[m] + 1 for m, p in parts.items()),
         "saved": saved,
         "over": over,
     }
 
 
-def said(root: Path, tid: str, run: str | None) -> tuple[str, list[str]]:
-    """(the words of this run's turn that are not saved yet, the messages they answer). No words when a line
-    of them is missing: half an answer is never saved as the whole one."""
+def said(root: Path, tid: str, run: str | None) -> list[list[str]]:
+    """The groups (read) of this run's turn that are not saved yet. None when a line is missing: half an
+    answer is never saved as the whole one."""
     end = time.monotonic() + LAST_WAIT
     while True:
         now = read(root, tid)
-        if not now or not run or now["run"] != run:
-            return "", []
-        if now["over"]:
-            return "", now["to"]
-        if now["done"] and now["text"]:
-            return now["text"], now["to"]
+        if not now or not run or now["run"] != run or now["over"]:
+            return []
+        if now["done"] and now["groups"]:
+            return now["groups"]
         if time.monotonic() >= end:
-            return "", now["to"]
+            return []
         time.sleep(0.05)
 
 
@@ -149,26 +156,37 @@ def piece(root: Path, tid: str, run: str, payload: dict) -> bool:
     return True
 
 
-def ended(root: Path, tid: str, run: str, whole: str = "") -> str | None:
-    """The turn is over. Words with no reply would go away from the page: they are saved as the answer. whole:
-    the tool's own copy of the last message, when a line of it never came."""
+def _save(root: Path, tid: str, to: str, text: str) -> str:
     from orch import chat, msgsummary
 
-    text, to = said(root, tid, run)
-    if not text:
-        now = read(root, tid)
-        if now and now["run"] == run and not now["over"] and now["text"]:
-            text = whole.strip()[:TEXT_MAX]
-    if not text or not to:
-        return None
-    short = None
+    text, short = text[:TEXT_MAX], None
     if not msgsummary.is_own_summary(text):
         short = " ".join(text.split("\n", 1)[0].split())[: msgsummary.MAX - 1].rstrip()
         if not msgsummary.is_own_summary(short):
             short = "The whole answer is under Details."
-    mid = chat.reply(root, text, tid, to[-1], summary=short)["id"]
-    saved(root, tid, mid, on=True)  # the turn may be sent back by another hook and say more
-    return mid
+    return chat.reply(root, text, tid, to, summary=short)["id"]
+
+
+def take(root: Path, tid: str, run: str | None) -> str:
+    """The words for `orch chat reply --said`. Words for an earlier message are saved to that one first."""
+    groups = said(root, tid, run)
+    for to, text in groups[:-1]:
+        _save(root, tid, to, text)
+    return groups[-1][1][:TEXT_MAX] if groups else ""
+
+
+def ended(root: Path, tid: str, run: str, whole: str = "") -> list[str]:
+    """The turn is over. Words with no reply would go away from the page: they are saved as the answer. whole:
+    the tool's own copy of the last message, when a line of it never came."""
+    groups = said(root, tid, run)
+    if not groups and whole.strip():
+        now = read(root, tid)
+        if now and now["run"] == run and now["groups"]:
+            groups = [[now["groups"][-1][0], whole.strip()]]
+    mids = [_save(root, tid, to, text) for to, text in groups]
+    if mids:
+        saved(root, tid, mids[-1], on=True)  # the turn may be sent back by another hook and say more
+    return mids
 
 
 def main() -> int:

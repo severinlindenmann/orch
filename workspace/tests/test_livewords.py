@@ -82,7 +82,7 @@ def test_the_reply_waits_for_the_last_line(proj, talk, monkeypatch):
             _line(monkeypatch, 0, "Late, but there.", True)
 
     monkeypatch.setattr(livewords.time, "sleep", nap)
-    assert livewords.said(proj, gid, RUN) == ("Late, but there.", [mid])
+    assert livewords.said(proj, gid, RUN) == [[mid, "Late, but there."]]
 
 
 def test_a_turn_without_a_reply_is_saved_as_the_answer(proj, talk, monkeypatch):
@@ -122,6 +122,25 @@ def test_a_message_in_between_loses_no_words_and_a_stopped_turn_is_over(proj, ta
     assert now["to"] == ["m_cccccccccccccccc"] and now["text"] == ""
 
 
+@pytest.mark.parametrize("way", ["the turn ends", "--said"])
+def test_an_answer_never_goes_to_the_next_writer(proj, talk, monkeypatch, run, way):
+    """Lea's answer stands there when Marco writes: Lea's words answer Lea, Marco's answer Marco."""
+    gid, lea = talk
+    _line(monkeypatch, 0, "For Lea.", True)
+    with monkeypatch.context() as person:
+        for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT"):
+            person.delenv(k)
+        marco = chat.say(proj, "And mine?", by="human:marco")["id"]
+    livewords.begin(proj, gid, RUN, [{"id": "p_" + marco[2:], "by": "human:marco"}])
+    _line(monkeypatch, 0, "For Marco.", True, m="b")
+    assert livewords.read(proj, gid)["text"] == "For Lea.\n\nFor Marco."
+    if way == "--said":
+        code, _, err = run("chat", "reply", "--said", "--ticket", gid, "--reply-to", marco)
+        assert code == 0, err
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert [(m["text"], m["reply_to"]) for m in _answers(proj)] == [("For Lea.", lea), ("For Marco.", marco)]
+
+
 def test_a_turn_that_goes_on_after_its_end_says_more(proj, talk, monkeypatch):
     _line(monkeypatch, 0, "One.", True)
     _hook(monkeypatch, hook_event_name="Stop")
@@ -134,7 +153,7 @@ def test_only_the_run_that_took_the_message_writes(proj, talk, monkeypatch):
     gid, _ = talk
     monkeypatch.setenv("ORCH_RUN", "r_other123")
     _line(monkeypatch, 0, "Not mine.", True)
-    assert livewords.read(proj, gid)["text"] == "" and livewords.said(proj, gid, "r_other123") == ("", [])
+    assert livewords.read(proj, gid)["text"] == "" and livewords.said(proj, gid, "r_other123") == []
     monkeypatch.setenv("ORCH_RUN", RUN)
     monkeypatch.setenv("ORCH_TICKET", "../../x")
     _line(monkeypatch, 0, "No.", True)

@@ -382,7 +382,7 @@ def dispatch(args, root: Path) -> bool:
         if args.said and gid and tickets.resolve(root, args.ticket or gid) == gid:
             from orch import livewords
 
-            args.text = livewords.said(root, gid, os.environ.get("ORCH_RUN"))[0]
+            args.text = livewords.take(root, gid, os.environ.get("ORCH_RUN"))
         if not args.text:
             raise Refused('orch has no new words of yours. Give them: orch chat reply "<answer>"')
         if args.ticket and tickets.resolve(root, args.ticket) != gid:

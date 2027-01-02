@@ -1356,7 +1356,8 @@ def _how_to_answer(tid: str, words: bool) -> str:
             "up to 200 characters: orch saves it in the Chat when your turn ends, with no command. With a card, a "
             f"follow-up question or a longer answer, save it right after: orch chat reply --said --ticket {tid} "
             "--reply-to <message id> with those options. It takes the words you just wrote: never write them "
-            f"again. Then end with the one word Done. {cards} If orch says it has no words of yours, give them: "
+            "again. Then end with the one word Done. When several messages wait, answer each one on its own, "
+            f"with its own --reply-to. {cards} If orch says it has no words of yours, give them: "
             f'orch chat reply "<answer>" --ticket {tid} --reply-to <message id>.'
         )
     return (
