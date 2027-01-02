@@ -2042,8 +2042,18 @@ final class AppModel {
     func writeDown(_ clientId: String) async {
         guard !writingDown.contains(clientId), let item = outbox.item(clientId: clientId), item.isWritingDown, let v = item.voice else { return }
         writingDown.insert(clientId); defer { writingDown.remove(clientId) }
+        KeepAwake.hold(); defer { KeepAwake.release() }   // a long memo takes a while (ORCH-7056)
+        #if canImport(UIKit)
+        let holder = BackgroundTaskHolder()
+        holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-voice") { MainActor.assumeIsolated { holder.end() } }
+        defer { holder.end() }
+        #endif
         let url = outbox.fileURL(item, v.file)
         let t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        #if canImport(UIKit)
+        // iOS cut the connection of an app in the background: the memo waits and is written down whole with the next flush
+        if t.failed || t.missing, UIApplication.shared.applicationState == .background { return }
+        #endif
         guard outbox.fillTranscript(clientId, transcript: t.text, lang: t.lang, langSource: t.langSource) else { return }   // discarded meanwhile
         await flushOutbox()
     }

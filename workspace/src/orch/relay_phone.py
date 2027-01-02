@@ -15,7 +15,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from orch import msgsummary, net, people, runs, secretscan, tickets, toread
+from orch import msgsummary, net, people, runs, secretscan, spoken, tickets, toread
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -135,12 +135,15 @@ def _pin_line(pin: dict) -> str:
     else:
         x, y = map(_frac, _parts(a, "x", "y"))
         where = f"the picture at {x}% across, {y}% down" if x is not None and y is not None else "the picture"
-    said = _line(pin.get("text") or pin.get("transcript") or "", 300)
+    spoke = bool(str(pin.get("transcript") or "").strip())
+    said = _line(pin.get("text") or pin.get("transcript") or "", 2000 if spoke else 300)
     n = _int_in(pin.get("n"), 1, 50) or "-"
-    return f"  {n}. {where}: {said}".rstrip(": ")
+    return f"  {n}. {where}: {said}".rstrip(": ") + (f" {spoken.NOTE}" if spoke and said else "")
 
 
 DESCRIBE_MAX = 7500  # runs.pending_add takes 8000
+VOICE_INLINE = 2000  # characters of a transcript in the history; a longer one is a file on the ticket
+VOICE_MAX = 20000  # characters of one transcript (contracts/message.schema.json, voice.transcript)
 LISTED = 10
 
 
@@ -162,6 +165,27 @@ def _long_phone_text(root: Path, tid: str, mid: str, who: str, raw: str, cut: bo
         f"  (Long text, {len(raw)} characters, kept word for word in {done}.{tail} "
         "Read it, then give the ticket a short title and description.)"
     )
+
+
+def _voice_lines(root: Path, tid: str, mid: str, who: str, raw: str, lang: str) -> list[str]:
+    """A voice message for the helper: what was said, and that it is a transcript. A long one is kept whole as
+    voice-<hash of the message id>.md on the ticket (ORCH-7056: it was cut after 2000 characters, two minutes
+    of speech), with its start here."""
+    raw = clean_untrusted(raw, VOICE_MAX).strip()
+    said = _line(raw, VOICE_MAX)
+    if not said:
+        return ["Voice message (nothing could be understood)"]
+    if len(said) <= VOICE_INLINE:
+        return [f'Voice message ({lang}): "{said}"', f"  {spoken.NOTE}"]
+    tag = hashlib.sha256(mid.encode()).hexdigest()[:8]
+    data, by = spoken.noted(raw).encode("utf-8"), _line(who, 100) or "phone"
+    try:
+        kept = tickets.attach(root, tid, "", data, by, exact=f"voice-{tag}.md")["path"]
+    except (Refused, OSError):  # never fail the message on every retry: as much as the history holds
+        cut = f"  (Long voice message, {len(said)} characters: the whole transcript could not be saved.)"
+        return [f'Voice message ({lang}): "{said[: VOICE_INLINE - 1]}…"', cut, f"  {spoken.NOTE}"]
+    whole = f"  (Long voice message: read all {len(said)} characters of it in {kept}.)"
+    return [f'Voice message ({lang}): "{said[:300]}…"', whole, f"  {spoken.NOTE}"]
 
 
 def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool = False) -> str:
@@ -187,12 +211,9 @@ def _describe(root: Path, tid: str, mid: str, who: str, body: dict, final: bool 
             lines.append(text)
     voice = body.get("voice")
     if isinstance(voice, dict):
-        said = _line(voice.get("transcript", ""), 2000)
         lang = str(voice.get("lang", ""))
         lang = lang if re.fullmatch(r"[a-z]{2}(-[A-Z]{2})?", lang) else "unknown"
-        lines.append(
-            f'Voice message ({lang}): "{said}"' if said else "Voice message (nothing could be understood)"
-        )
+        lines += _voice_lines(root, tid, mid, who, str(voice.get("transcript") or ""), lang)
         if lang != "unknown":
             st = _v3_state(root)
             st["lang"][tid] = lang
@@ -329,8 +350,7 @@ def _chat_record(root: Path, mid: str, body: dict, frm: str | None = None, final
     """Keep Chat before completing intake; retry temporary failures until the last attempt."""
     from orch import chat
 
-    spoken = body.get("voice", {}).get("transcript", "") if isinstance(body.get("voice"), dict) else ""
-    text = str(body.get("text") or spoken or "")
+    text = spoken.words(body)
     if not text.strip():
         return
     try:
@@ -358,8 +378,13 @@ def _chat_answers(root: Path, tid: str, frm: str, msg: dict) -> dict | None:
     person who may answer. A text that asks something back, comments on a file, adds a workspace or holds a
     key answers nothing."""
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
-    voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
-    words = clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 2000).strip()
+    said = clean_untrusted(spoken.of(body), VOICE_MAX).strip()
+    words = said or clean_untrusted(str(body.get("text") or ""), 2000).strip()
+    if said:  # an answer holds 2000 characters; the helper gets the whole message too (_continue)
+        room = 1900 - len(spoken.NOTE)
+        if len(said) > room:
+            words = said[:room].rstrip() + "… (the rest is in the message)"
+        words = spoken.noted(words)
     if not words or "?" in words or "feedback" in body or "team" in body or secretscan.find(words, root):
         return None
     phone = relay._paired_phone(root, frm)
@@ -612,8 +637,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
             return f"added to {tid} and the group", tid
         return (f"added to {tid}; added a workspace to its chat" if added else f"added to {tid}"), tid
     if tid is None:
-        spoken = body.get("voice", {}).get("transcript", "") if isinstance(body.get("voice"), dict) else ""
-        said = str(body.get("text") or spoken or "")
+        # the title; that it was spoken is said in the history
+        said = str(body.get("text") or spoken.of(body))
         # ORCH-424: the person's Human review needed choice on the phone; no field = the workspace default
         review = body["human_review"] if isinstance(body.get("human_review"), bool) else None
         # in the same write as the ticket: a stop in between never leaves one the next try would not find

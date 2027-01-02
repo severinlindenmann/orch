@@ -1,7 +1,7 @@
 """Voice into the message box of the new Focus (ORCH-696, draft D feature 13): the page records a few seconds in the
-browser and posts the sound here (POST /api/voice/words); this turns it into words through the connected relay
-(orch.relay.transcribe: the relay keeps the speech key) and answers {text}. The words go back into the box for the
-person to check and change; nothing is sent to a helper from here. Only while the relay add-on is on and connected
+browser and posts the sound here (POST /api/voice/words), a long recording in pieces under two minutes (ORCH-7056);
+this turns it into words through the connected relay (orch.relay.transcribe: the relay keeps the speech key) and
+answers {text}. The words go back into the box for the person to check and change; nothing is sent to a helper from here. Only while the relay add-on is on and connected
 (R1.1: the page shows no microphone otherwise), and every refusal is one plain sentence."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ TYPES = (
     "audio/m4a",
     "audio/wav",
 )  # what a browser's MediaRecorder makes (and the relay takes)
-MAX_AUDIO = 10 * 1024 * 1024  # the relay's limit; two minutes of Opus is far below
+MAX_AUDIO = 10 * 1024 * 1024  # the relay's limit; one piece of a recording is far below
 
 OFF = "Speaking needs the relay, and it is not on here."
 NO_KEY = "Speaking is not set up on your relay, so type your message instead."

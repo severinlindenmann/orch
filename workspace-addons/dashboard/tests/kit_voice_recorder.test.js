@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const SRC = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/composer.js'), 'utf8');
 const tick = () => new Promise(r => setTimeout(r, 0));
-function load({media = true, recorder = true, speech = null, deny = false, pending = false, type = 'audio/webm;codecs=opus'} = {}) {
+function load({media = true, recorder = true, speech = null, deny = false, pending = false, type = 'audio/webm;codecs=opus', clock = null} = {}) {
   const made = [];
   class FakeRec {
     constructor(stream, o) { this.state = 'inactive'; this.mimeType = (o && o.mimeType) || type; made.push(this); }
@@ -20,7 +20,7 @@ function load({media = true, recorder = true, speech = null, deny = false, pendi
   const button = () => ({classList:{add(){}, remove(){}}, setAttribute(){}, lastChild:{textContent:''}, set innerHTML(v) { this._html = v; this.lastChild = {textContent:''}; }, get innerHTML() { return this._html; }});
   const win = {UI:{}, MediaRecorder:recorder ? FakeRec : undefined, ...(speech || {})};
   const ctx = {window:win, navigator:{language:'en-US', mediaDevices:media ? {getUserMedia:async () => { if (pending) return new Promise(() => {}); if (deny) { const e = new Error('no'); e.name = 'NotAllowedError'; throw e; } const t = {stopped:false, stop() { this.stopped = true; }}; tracks.push(t); return {getTracks:() => [t]}; }} : undefined},
-    document:{createElement:button, addEventListener(){}}, File:class { constructor(parts, name, o) { this.name = name; this.type = o.type; } }, Event:class {}, setTimeout, setInterval:() => 1, clearInterval(){}, Date};
+    document:{createElement:button, addEventListener(){}}, File:class { constructor(parts, name, o) { this.name = name; this.type = o.type; } }, Event:class {}, setTimeout, setInterval:() => 1, clearInterval(){}, Date:clock || Date};
   ctx.UI = win.UI;  // the browser global UI is window.UI
   vm.createContext(ctx); vm.runInContext(SRC, ctx);
   return {UI:win.UI, made, tracks};
@@ -136,4 +136,37 @@ test('level(): 0 when nothing records or the browser cannot measure, never a pag
   assert.equal(r.level(), 0, 'no AudioContext here: no level, the recording still runs');
   assert.equal(r.recording, true);
   r.cancel();
+});
+// ORCH-7056: the speech service takes two minutes at a time, so a long recording comes in pieces.
+test('partSecs: a long recording comes as several files, in order, none over the limit, nothing between them lost', async () => {
+  let now = 1000;
+  class Clock extends Date { constructor() { super(now); } static now() { return now; } }
+  const {UI, made, tracks} = load({clock:Clock});
+  const got = [], states = [], lengths = [];
+  const r = UI.voiceRecorder({words:false, partSecs:110, onState:on => states.push(on), onDone:(file, _w, secs, files) => got.push([file, secs, files])});
+  r.start(); await tick();
+  const began = new Map([[made[0], now]]);
+  for (let s = 0; s < 300; s++) {
+    now += 1000;
+    const cur = made[made.length - 1], n = made.length;
+    cur.ondataavailable({data:{size:1}});
+    if (made.length > n) { began.set(made[n], now); lengths.push((now - began.get(cur)) / 1000); assert.equal(cur.state, 'inactive'); assert.equal(made[n].state, 'recording'); }
+  }
+  assert.deepEqual(lengths, [110, 110]);
+  assert.equal(got.length, 0, 'still one recording');
+  r.stop(); await tick();
+  assert.equal(got.length, 1);
+  const [file, secs, files] = got[0];
+  assert.equal(secs, 300); assert.equal(files.length, 3); assert.equal(files[0], file);
+  assert.match(files[2].name, /^voice-note-\d{4}-3\.webm$/);
+  assert.deepEqual(states, [true, false]); assert.equal(tracks[0].stopped, true);
+});
+test('partSecs: Cancel in the second piece drops all of it', async () => {
+  let now = 1000;
+  class Clock extends Date { static now() { return now; } }
+  const {UI, made} = load({clock:Clock}), got = [], states = [];
+  const r = UI.voiceRecorder({words:false, partSecs:110, onState:(on, how) => states.push([on, how.cancelled]), onDone:f => got.push(f)});
+  r.start(); await tick(); now += 111000; made[0].ondataavailable({data:{size:1}});
+  assert.equal(made.length, 2); r.cancel(); await tick();
+  assert.equal(got.length, 0); assert.deepEqual(states, [[true, undefined], [false, true]]);
 });

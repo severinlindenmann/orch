@@ -2,13 +2,14 @@
 started the helper and the question stayed open, so orch refused Review ("q1 is not answered yet")."""
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
 from test_relay_client import msg
 
-from orch import net, people, relay, runs, tickets
+from orch import net, people, relay, runs, spoken, tickets
 
 WORDS = "Neither, take the blue ones from Meier"
 MID = "m_say0000000000001"
@@ -90,7 +91,21 @@ def test_a_voice_message_answers_too(proj, run, conn):  # noqa: F811
     tid = _ticket(run)
     _ask(run, tid)
     _say(run, conn, tid, {"voice": {"transcript": WORDS, "lang": "en"}})
-    assert _question(proj, tid)["answer"] == WORDS
+    # the answer says it was spoken: a wrong word may be a misheard one (ORCH-7056)
+    assert _question(proj, tid)["answer"] == f"{WORDS}\n\n{spoken.NOTE}"
+
+
+def test_a_long_voice_message_answers_with_its_start_and_reaches_the_helper_whole(proj, run, conn):  # noqa: F811
+    tid = _ticket(run)
+    _ask(run, tid)
+    said = " ".join(f"word{i}" for i in range(1200))
+    _say(run, conn, tid, {"voice": {"transcript": said, "lang": "en"}})
+    answer = _question(proj, tid)["answer"]
+    assert len(answer) <= 2000 and "(the rest is in the message)" in answer and answer.endswith(spoken.NOTE)
+    (item,) = runs._pending_read(proj, tid)
+    kept = re.search(r"in (\.orch/\S+/voice-[0-9a-f]{8}\.md)\.", item["text"])[1]
+    whole = (proj / kept).read_text("utf-8")
+    assert said in whole and whole.rstrip().endswith(spoken.NOTE)
 
 
 def test_a_reply_to_the_question_answers_it_when_two_are_open(proj, run, conn):  # noqa: F811

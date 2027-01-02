@@ -7,7 +7,9 @@
 //   Listening: a strip above the box says so with the time, Stop and Cancel; Esc cancels; the microphone is hidden.
 //   Then: "Writing down your words…", then the words in the box with draft D's line under it. A refusal (microphone
 //   blocked, nothing heard, the relay said no) is one plain sentence in the same place.
-const LIVE_VOICE_MAX_SECS = 120;   // the relay's limit for one recording (relay-api.md /v1/transcribe: 2 min)
+const LIVE_VOICE_MAX_SECS = 1800;  // one recording: 30 minutes (owner, ORCH-7056), then it stops by itself
+const LIVE_VOICE_PART_SECS = 110;  // it goes to the speech service in pieces: that takes 2 minutes at most (relay-api.md /v1/transcribe)
+const LIVE_VOICE_NOTE = '(Voice transcript: some words may be misheard.)';  // core: spoken.py NOTE
 const LIVE_VOICE_TEXT = 2000;      // run.send's limit (LIVE_MSG_MAX in livegroups.js); a box's own maxlength wins, none (-1) keeps all
 const LIVE_VOICE_SAY = {
   blocked:'The microphone is blocked for this page; allow it in the browser, then try again.',
@@ -25,6 +27,7 @@ const VOICE_BOX_SAY = {
   later:'Speak now. Your words show up when you press Done.',
 };
 const LIVE_VOICE_ELSEWHERE = 'Another pane is listening. Stop or cancel it there, then press Speak here.';
+const LIVE_VOICE_CUT = 'This box takes no more words, so the end is left out. Send this, then speak the rest.';
 const LIVE_VOICE_DONE = 'From your voice. Check the words, change what is wrong, then send.';
 
 // --- the model: plain data, no page (tested in tests/live_voice.test.js) ---
@@ -34,12 +37,42 @@ function liveVoiceOn(st, isSnapshot) {
   const rows = Array.isArray(st.settings?.addons) ? st.settings.addons : [];
   return rows.some(a => a && a.name === 'relay' && a.active === true && a.detail?.connected === true);
 }
-// The words go after what is already typed, on the same line, never over the box's limit.
+// The words go after what is already typed, never over the box's limit, and under them one line that says they were
+// spoken: whoever reads them knows that a wrong word may be a misheard one (ORCH-7056). Spoken twice: the line once.
 function liveVoiceJoin(typed, words, max = LIVE_VOICE_TEXT) {
-  const a = String(typed || '').replace(/\s+$/, ''), b = String(words || '').trim();
+  const was = String(typed || '').replace(/\s+$/, ''), b = String(words || '').trim();
   if (!b) return String(typed || '');
-  const joined = a ? a + ' ' + b : b;  // max -1: a box with no maxlength, a long text goes whole as a file (ORCH-4280)
-  return max < 0 ? joined : joined.slice(0, max > 0 ? max : LIVE_VOICE_TEXT);
+  const a = was.endsWith(LIVE_VOICE_NOTE) ? was.slice(0, -LIVE_VOICE_NOTE.length).replace(/\s+$/, '') : was;
+  const joined = a ? a + ' ' + b : b, tail = '\n\n' + LIVE_VOICE_NOTE;
+  // max -1: a box with no maxlength, a long text goes whole as a file (ORCH-4280)
+  return (max < 0 ? joined : joined.slice(0, (max > 0 ? max : LIVE_VOICE_TEXT) - tail.length)) + tail;
+}
+// The words do not fit in a box that keeps its limit (a shared chat): the line under it says so.
+const liveVoiceOver = (typed, words, max) => max > 0 && liveVoiceJoin(typed, words, max).length < liveVoiceJoin(typed, words, -1).length;
+// The pieces of one recording to words, in order, each in its own request: {text, fail}. A busy or unreachable speech
+// service gets two more tries per piece. A piece with nothing in it (a pause) is no failure. When a piece still could
+// not be written down the whole fails and the page offers Try again; `done` (a Map) keeps the pieces that were written.
+async function liveVoiceWrite(files, {signal, failed, answer, done = new Map(), post = (...a) => fetch(...a), wait = ms => new Promise(r => setTimeout(r, ms))}) {
+  for (const file of files) {
+    if (done.has(file)) continue;
+    let why = '';
+    for (const pause of [2000, 5000, 0]) {
+      let status = 0;
+      why = failed;
+      try {
+        const r = await post('/api/voice/words', {method:'POST', body:file, headers:{'Content-Type':file.type || 'audio/webm'}, signal});
+        status = r.status;
+        if (r.ok) { done.set(file, String((await r.json())?.text || '').trim()); why = ''; break; }
+        if (status === 422) { done.set(file, ''); why = ''; break; }
+        why = answer(status, await r.text(), failed).split('\n')[0].slice(0, 200);
+      } catch (e) { if (e?.name === 'AbortError') throw e; }
+      if (files.length < 2 || !pause || (status && status !== 429 && status < 500)) break;  // a short one: the person tries again
+      await wait(pause);
+      if (signal?.aborted) throw Object.assign(new Error('cancelled'), {name:'AbortError'});
+    }
+    if (why) return {text:'', fail:why};
+  }
+  return {text:files.map(f => done.get(f)).filter(Boolean).join(' '), fail:''};
 }
 const liveVoiceClock = n => Math.floor(Math.max(0, n) / 60) + ':' + String(Math.max(0, n) % 60).padStart(2, '0');
 
@@ -107,40 +140,46 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     const n = sess && liveVoiceShown() ? liveVoiceNote.get(sess.id) : null;
     if (!n) return null;
     return n.kind === 'err'
-      ? h('p', {className:'meta live-vhint', role:'alert', 'data-key':'live-voice-error'}, n.text)
+      ? h('p', {className:'meta live-vhint', role:'alert', 'data-key':'live-voice-error'}, n.text,
+        liveVoiceKept.has(sess.id) ? [' ', h('button', {type:'button', className:'btn outline sm', 'data-live-voice':'again', 'data-session':sess.id, 'data-key':'live-voice-again'}, 'Try again')] : null)
       : h('p', {className:'meta live-vhint', role:'status', 'data-key':'live-voice-done'}, n.text);
   };
 
-  async function liveVoiceWords(id, file) {
+  const liveVoiceKept = new Map();  // session -> {files, done}: a recording that could not be written down, for Try again
+  async function liveVoiceWords(id, files, done = new Map()) {
+    liveVoiceKept.delete(id);
     const ctl = new AbortController();
     liveVoiceAt = {id, phase:'busy', ctl};
     repaint(null);
     let text = '', fail = '';
     try {
-      const r = await fetch('/api/voice/words', {method:'POST', body:file, headers:{'Content-Type':file.type || 'audio/webm'}, signal:ctl.signal});
-      if (r.ok) text = String((await r.json())?.text || '').trim();
-      else fail = window.DashHelpers.answerText(r.status, await r.text(), LIVE_VOICE_SAY.failed).split('\n')[0].slice(0, 200);
+      ({text, fail} = await liveVoiceWrite(files, {signal:ctl.signal, failed:LIVE_VOICE_SAY.failed, answer:window.DashHelpers.answerText, done}));
     } catch (e) {
       if (e?.name === 'AbortError') return;  // cancelled: end() already ran
       fail = LIVE_VOICE_SAY.failed;
     }
     if (!liveVoiceAt || liveVoiceAt.ctl !== ctl) return;  // cancelled meanwhile
-    if (!text) { end(id, {kind:'err', text:fail || LIVE_VOICE_SAY.empty}, 'live-voice'); return; }
+    if (!text) {
+      if (fail) liveVoiceKept.set(id, {files, done});
+      end(id, {kind:'err', text:fail || LIVE_VOICE_SAY.empty}, 'live-voice');
+      return;
+    }
     // the words go into the composer's box as typing does (an input event, so the composer keeps them as its draft),
     // before the line under them is set: that event would otherwise take the line away again
     const box = document.querySelector(`#live-dock [data-live-msg-text="${id.replace(/["\\]/g, '')}"]`);
+    const over = !!box && liveVoiceOver(box.value, text, box.maxLength);
     if (box) {
       box.value = liveVoiceJoin(box.value, text, box.maxLength);
       box.dispatchEvent(new Event('input', {bubbles:true}));
     } else if (typeof liveMsgDraft === 'object') liveMsgDraft.set(id, liveVoiceJoin(liveMsgDraft.get(id), text, -1));
-    end(id, {kind:'done', text:LIVE_VOICE_DONE}, null);
+    end(id, {kind:'done', text:over ? LIVE_VOICE_CUT : LIVE_VOICE_DONE}, null);
     if (box) requestAnimationFrame(() => { box.focus({preventScroll:true}); box.setSelectionRange(box.value.length, box.value.length); });
   }
 
   function liveVoiceStart(id) {
     if (liveVoiceAt || fieldAt || !liveVoiceShown()) return;
-    liveVoiceNote.delete(id);
-    const rec = window.UI.voiceRecorder({words:false, maxSecs:LIVE_VOICE_MAX_SECS,
+    liveVoiceNote.delete(id); liveVoiceKept.delete(id);
+    const rec = window.UI.voiceRecorder({words:false, maxSecs:LIVE_VOICE_MAX_SECS, partSecs:LIVE_VOICE_PART_SECS,
       onState(on, how) {
         if (liveVoiceRec !== rec) return;
         if (on) {
@@ -152,7 +191,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
         if (how?.cancelled) { end(id, null, 'live-voice'); }
         else if (how?.empty) { end(id, {kind:'err', text:LIVE_VOICE_SAY.empty}, 'live-voice'); }
       },
-      onDone(file) { if (liveVoiceRec === rec) liveVoiceWords(id, file); },
+      onDone(_f, _w, _n, files) { if (liveVoiceRec === rec) liveVoiceWords(id, files); },
       onError(_msg, code) {
         if (liveVoiceRec !== rec) return;
         const text = LIVE_VOICE_SAY[code] || LIVE_VOICE_SAY.none;
@@ -189,12 +228,16 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     const strip = h('div', {className:'live-voice', role:'status', hidden:true, 'data-key':'voice-field-strip'});
     wrap.append(mic, strip);
     let timer = null;
-    const say = (text, err) => {
+    const say = (text, err, again) => {
       hint.hidden = !text; hint.replaceChildren();
       if (!text) return;
       if (err) hint.setAttribute('role', 'alert'); else hint.removeAttribute('role');
       const ic = h('span', {'aria-hidden':'true'}); ic.innerHTML = err ? '' : icon('mic', 14);
       hint.append(...(err ? [] : [ic]), h('span', {}, text));
+      if (!again) return;
+      const b = h('button', {type:'button', className:'btn outline sm', 'data-key':'voice-field-again'}, 'Try again');
+      b.onclick = () => { if (!fieldAt && !liveVoiceAt) { say(''); fieldAt = {}; words(again.files, again.done); } };
+      hint.append(b);
     };
     const wave = () => h('span', {className:'live-voice-wave', 'aria-hidden':'true'}, ...Array.from({length:8}, () => h('i', {})));
     const show = (phase, secs = 0) => {
@@ -213,9 +256,9 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       strip.replaceChildren(wave(), h('span', {}, phase === 'rec' ? 'Listening ' : 'Asking for the microphone… ',
         phase === 'rec' ? h('span', {className:'live-voice-t', 'aria-hidden':'true'}, liveVoiceClock(secs)) : null), h('span', {className:'grow'}), stop, cancel);
     };
-    const end = (note, err, focusMic) => {
+    const end = (note, err, focusMic, again) => {
       clearInterval(timer); timer = null; fieldAt = null; show('');
-      say(note, err);
+      say(note, err, again);
       // back to the box or Speak, unless the person went on to something else meanwhile
       const here = !document.activeElement || document.activeElement === document.body || wrap.contains(document.activeElement);
       if (here) requestAnimationFrame(() => (focusMic || !note || err ? mic : input).focus({preventScroll:true}));
@@ -228,38 +271,37 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       end('', false, true);  // at once, also while the browser still asks: the recorder's late calls are ignored
       rec?.cancel();
     };
-    const words = async file => {
+    const words = async (files, kept = new Map()) => {
       const ctl = new AbortController(), mine = fieldAt;
       if (!mine) return;
       mine.ctl = ctl; mine.rec = null; show('busy');
       let text = '', fail = '';
       try {
-        const r = await fetch('/api/voice/words', {method:'POST', body:file, headers:{'Content-Type':file.type || 'audio/webm'}, signal:ctl.signal});
-        if (r.ok) text = String((await r.json())?.text || '').trim();
-        else fail = window.DashHelpers.answerText(r.status, await r.text(), LIVE_VOICE_SAY.failed).split('\n')[0].slice(0, 200);
+        ({text, fail} = await liveVoiceWrite(files, {signal:ctl.signal, failed:LIVE_VOICE_SAY.failed, answer:window.DashHelpers.answerText, done:kept}));
       } catch (e) {
         if (e?.name === 'AbortError') return;
         fail = LIVE_VOICE_SAY.failed;
       }
       if (fieldAt !== mine) return;  // cancelled meanwhile
-      if (!text) { end(fail || LIVE_VOICE_SAY.empty, true); return; }
+      if (!text) { end(fail || LIVE_VOICE_SAY.empty, true, false, fail ? {files, done:kept} : null); return; }
+      const over = liveVoiceOver(input.value, text, input.maxLength);
       input.value = liveVoiceJoin(input.value, text, input.maxLength);
       input.dispatchEvent(new Event('input', {bubbles:true}));  // the form keeps it as typing (validity, height, draft)
-      end(done, false);
+      end(over ? LIVE_VOICE_CUT : done, false);
       if (document.activeElement === input || wrap.contains(document.activeElement) || document.activeElement === document.body) requestAnimationFrame(() => input.setSelectionRange(input.value.length, input.value.length));
     };
     mic.onclick = () => {
       if (fieldAt) return;
       if (liveVoiceAt) { window.orch?.toast?.('A helper pane is listening. Stop or cancel it there, then press Speak here.', 'ok'); return; }
       say('');
-      const rec = window.UI.voiceRecorder({words:false, maxSecs:LIVE_VOICE_MAX_SECS,
+      const rec = window.UI.voiceRecorder({words:false, maxSecs:LIVE_VOICE_MAX_SECS, partSecs:LIVE_VOICE_PART_SECS,
         onState(on, how) {
           if (fieldAt?.rec !== rec) return;
           if (on) { show('rec', 0); requestAnimationFrame(() => strip.querySelector('[data-key="voice-field-stop"]')?.focus()); return; }
           if (how?.cancelled) end('', false, true);
           else if (how?.empty) end(LIVE_VOICE_SAY.empty, true);
         },
-        onDone(file) { if (fieldAt?.rec === rec) words(file); },
+        onDone(_f, _w, _n, files) { if (fieldAt?.rec === rec) words(files); },
         onError(_msg, code) { if (fieldAt?.rec === rec) end(LIVE_VOICE_SAY[code] || LIVE_VOICE_SAY.none, true); }});
       if (!rec) return;
       fieldAt = {rec};
@@ -331,10 +373,11 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       delete host.dataset.voice; panel.hidden = true; panel.replaceChildren(); refresh();
       if (words) {
         before = field.value;
+        const line = liveVoiceOver(before, words, field.maxLength) ? LIVE_VOICE_CUT : LIVE_VOICE_DONE;
         field.value = liveVoiceJoin(field.value, words, field.maxLength);
         field.dispatchEvent(new Event('input', {bubbles:true}));  // the composer keeps it as typing (draft, Send, height)
-        tell(LIVE_VOICE_DONE);
-        say(LIVE_VOICE_DONE, () => { field.value = before; field.dispatchEvent(new Event('input', {bubbles:true})); say(''); field.focus(); });
+        tell(line);
+        say(line, () => { field.value = before; field.dispatchEvent(new Event('input', {bubbles:true})); say(''); field.focus(); });
       }
       if (!gone) requestAnimationFrame(() => { field.focus({preventScroll:true}); field.setSelectionRange(field.value.length, field.value.length); });
     };
@@ -380,18 +423,16 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       }
     };
     // the sound to our own speech service (through the relay); kept until the words are back or the person drops it
-    const write = async file => {
+    const write = async (files, done = new Map()) => {
       const me = mine;
       if (!me) return;
       if (!relay()) { end(''); return; }  // the relay went off meanwhile: the sound stays here and is dropped
-      kept = file;
+      kept = files;
       me.ctl = new AbortController(); me.rec = null;
       show('busy');
       let text = '', fail = '';
       try {
-        const r = await fetch('/api/voice/words', {method:'POST', body:file, headers:{'Content-Type':file.type || 'audio/webm'}, signal:me.ctl.signal});
-        if (r.ok) text = String((await r.json())?.text || '').trim();
-        else fail = window.DashHelpers.answerText(r.status, await r.text(), VOICE_BOX_SAY.failed).split('\n')[0].slice(0, 200);
+        ({text, fail} = await liveVoiceWrite(files, {signal:me.ctl.signal, failed:VOICE_BOX_SAY.failed, answer:window.DashHelpers.answerText, done}));
       } catch (e) {
         if (e?.name === 'AbortError') return;
         fail = VOICE_BOX_SAY.failed;
@@ -401,21 +442,21 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       if (!fail) { kept = null; show('problem', {text:VOICE_BOX_SAY.empty, retry:start}); return; }
       const again = kept;
       me.ctl = null;
-      show('problem', {text:VOICE_BOX_SAY.failed, file:again, retry:() => write(again)});
+      show('problem', {text:VOICE_BOX_SAY.failed, file:again, retry:() => write(again, done)});
     };
     function start() {
       if (gone || !on) return;
       if (liveVoiceAt || (fieldAt && fieldAt !== mine)) { window.orch?.toast?.('Another box is listening. Stop or cancel it there, then speak here.', 'ok'); return; }
       say(''); stopTimers(); kept = null;
       const me = {};
-      const rec = window.UI.voiceRecorder({level:true, words:false, maxSecs:LIVE_VOICE_MAX_SECS,
+      const rec = window.UI.voiceRecorder({level:true, words:false, maxSecs:LIVE_VOICE_MAX_SECS, partSecs:LIVE_VOICE_PART_SECS,
         onState(on, how) {
           if (mine !== me) return;
           if (on) { show('rec'); return; }
           if (how?.cancelled) end('');
           else if (how?.empty) show('problem', {text:VOICE_BOX_SAY.empty, retry:start});
         },
-        onDone(file) { if (mine === me) write(file); },
+        onDone(_f, _w, _n, files) { if (mine === me) write(files); },
         onError(_msg, code) { if (mine === me) show('problem', {text:VOICE_BOX_SAY[code] || VOICE_BOX_SAY.none, retry:start}); }});
       if (!rec) return;
       me.rec = rec; mine = me; fieldAt = me;
@@ -438,6 +479,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (what === 'start' && liveVoiceAt && liveVoiceAt.id !== id) window.orch?.toast?.(LIVE_VOICE_ELSEWHERE, 'ok');
     else if (what === 'start' && fieldAt) window.orch?.toast?.('Another box is listening. Stop or cancel it there, then press Speak here.', 'ok');
     else if (what === 'start') liveVoiceStart(id);
+    else if (what === 'again' && liveVoiceKept.has(id) && !liveVoiceAt && !fieldAt) { const k = liveVoiceKept.get(id); liveVoiceNote.delete(id); liveVoiceWords(id, k.files, k.done); }
     else if (what === 'stop' && live(id) === 'rec') liveVoiceRec?.stop();
     else if (what === 'cancel' && liveVoiceAt?.id === id) liveVoiceCancel();
   });
@@ -462,4 +504,4 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (form) liveVoiceNote.delete(String(form.dataset.liveMsg || '').replace(/:stopped$/, ''));
   }, true);
 }
-if (typeof module === 'object' && module.exports) module.exports = {liveVoiceOn, liveVoiceJoin, liveVoiceClock, VOICE_BOX_SAY, LIVE_VOICE_SAY, LIVE_VOICE_DONE, LIVE_VOICE_MAX_SECS};
+if (typeof module === 'object' && module.exports) module.exports = {liveVoiceOn, liveVoiceJoin, liveVoiceClock, VOICE_BOX_SAY, LIVE_VOICE_SAY, LIVE_VOICE_DONE, LIVE_VOICE_MAX_SECS, LIVE_VOICE_PART_SECS, LIVE_VOICE_NOTE, liveVoiceWrite, liveVoiceOver};

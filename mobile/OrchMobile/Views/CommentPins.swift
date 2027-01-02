@@ -143,9 +143,16 @@ struct PinEditorSheet: View {
         working = true
         job = Task { @MainActor in
             defer { working = false }
-            if recorder.isRecording {
-                guard let segment = recorder.stop().first else { return }
-                let draft = await model.voiceDraft(for: segment)
+            if recorder.isRecording || !recorder.finished.isEmpty {   // also a take that stopped by itself
+                let segments = recorder.stop()
+                guard let segment = segments.first else { return }
+                var draft = await model.voiceDraft(for: segment)
+                // a call in between makes several takes: the words of all of them (ORCH-7056)
+                for more in segments.dropFirst() where !Task.isCancelled {
+                    let words = await model.voiceDraft(for: more).transcript
+                    draft.transcript = [draft.transcript, words].filter { !$0.isEmpty }.joined(separator: " ")
+                }
+                draft.transcript = String(draft.transcript.prefix(2000))   // what a comment holds (message.schema.json)
                 guard !Task.isCancelled, store.editing != nil else { return }
                 do {
                     // The recorder owns segment.url and deletes it on disappearance.

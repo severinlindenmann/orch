@@ -37,7 +37,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 from pathlib import Path
 
-from orch import history, inbox_sorted, startnote, startrule, tickets
+from orch import history, inbox_sorted, spoken, startnote, startrule, tickets
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -556,9 +556,7 @@ def from_phone(root: Path, msg: dict, who: str, fetch, final: bool = False, *, b
     attachment or None (it may raise to be tried again later). A ticket the person picked in the share
     sheet (msg.ticket) gets the group at once; nothing else reaches a helper."""
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
-    text = str(body.get("text") or "")
-    if not text.strip() and isinstance(body.get("voice"), dict):
-        text = str(body["voice"].get("transcript") or "")
+    text = spoken.words(body)
     files, missing, over = [], [], 0
     for att in body.get("attachments") if isinstance(body.get("attachments"), list) else []:
         if not isinstance(att, dict):
