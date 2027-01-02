@@ -20,7 +20,7 @@ final class StopHelperTests: XCTestCase {
     }
     private func paired() async throws -> (AppModel, MockRelay) {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         let mock = try XCTUnwrap(m.mock)
         await mock.seedV2([MockV2.running(at: "2026-12-24T14:02:00Z")]); await mock.setFeedOn(true)
         m.feedState = nil; m.feedCursor = nil; m.v2Missing = false

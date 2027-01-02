@@ -19,7 +19,7 @@ import time
 import traceback
 from pathlib import Path
 
-from lib import add_phone, check, scenario, wait_http
+from lib import add_person, check, scenario, signin_info, wait_http
 
 
 def relay_stop(e):
@@ -47,9 +47,8 @@ def sim(e):
     ctl.mkdir(parents=True, exist_ok=True)
     e.ensure_addons()
     ids = e.relay_all()
-    r = add_phone(e.rel.admin, "Simulator phone", [ids["Pilatus"]])
-    check(r.status == 201, f"add phone: {r}")
-    info = {"link": r.json()["link"], "relay": e.rel.url, "ws": ids["Pilatus"], "ids": ids,
+    person = add_person(e, "Simulator person " + os.urandom(3).hex(), {ids["Pilatus"]: "owner"})
+    info = {"signin": signin_info(e, person), "relay": e.rel.url, "ws": ids["Pilatus"], "ids": ids,
             "ws_path": str(e.ws("Pilatus")), "tmp": str(e.tmp), "pid": os.getpid()}
     (ctl / "info.json").write_text(json.dumps(info))
     S: dict = {}

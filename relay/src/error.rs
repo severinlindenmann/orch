@@ -36,14 +36,6 @@ pub fn unlinked() -> ApiError {
         "The relay unlinked this workspace after a long time without contact. Ask your relay admin for a new access key, then connect again.",
     )
 }
-/// A pairing code this relay does not know (never made here, or its phone was removed before it was paired).
-pub fn unknown_pair_code() -> ApiError {
-    e(
-        StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "This relay does not know this pairing code. Ask your relay admin for a new one.",
-    )
-}
 pub fn forbidden(m: impl Into<String>) -> ApiError {
     e(StatusCode::FORBIDDEN, "forbidden", m)
 }

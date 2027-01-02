@@ -2,14 +2,14 @@
 
 A person's own skills are the ones in the agent tool's skill folder of this computer, and the ones the tool
 brings from its signed-in account. In a workspace several people share they cost every helper tokens and show
-one person's topics to the others, so they are off there from the moment the second person is added; a person
-turns single ones on (the skill's own switch) or all of them (`orch config set workspace.personal_skills on`).
+one person's topics to the others: a person turns them off there (`... personal_skills off`), and then turns
+single ones on (the skill's own switch) or all of them (`orch config set workspace.personal_skills on`).
 
 Nothing changes for a workspace that never had the setting, shared or not: no entry = everything is there.
 Kept per machine in the orch home (like workspace.account_connectors), so no file in the folder decides it:
 
     no entry                               every own skill is there, as the tool does it by itself
-    "on"                                   the same, and a person said so: it stays when others are added
+    "on"                                   the same, and a person said so
     {"on": ["<name>", ...], "account": x}  off, but for these names (account true: the account's too)
 
 Only helper runs are changed, through the settings orch gives the tool at its start (adapter
@@ -50,20 +50,10 @@ def set_value(root: Path, choice: str) -> str:
     if v not in CHOICES:
         raise Refused("Use off (helpers here get no personal skills) or on (they get them).")
     if v == "on":
-        config._copies_set(root, SETTING, "on")  # said by a person: adding someone later does not change it
+        config._copies_set(root, SETTING, "on")
     elif _state(root) is None:
         config._copies_set(root, SETTING, {"on": [], "account": False})
     return v
-
-
-def default_off(root: Path) -> bool:
-    """The workspace got its second person: off, unless a person chose already. True: turned off now."""
-    from orch import config
-
-    if config._copies_get(root, SETTING) is not None:
-        return False
-    set_value(root, "off")
-    return True
 
 
 def is_on(root: Path | None, name: str) -> bool:

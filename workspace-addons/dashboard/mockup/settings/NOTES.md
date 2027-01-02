@@ -447,8 +447,8 @@ a connection address to show.
 - RP1 (`settings-phone.html`, draft rp1-b): Relay is two steps. Step 1 "Connect this workspace": a multi-line paste box
   ("Paste the whole text here..."), Connect, and "Copy a note for my admin". Step 2 "Your admin chooses who you can
   write to" is marked as the admin's turn ("Nothing for you to do"). Replaces the old "1. Phone link" card.
-- RP6 (draft rp6-b): a "Phones" section with three plain steps (Ask your admin for a phone code; Install the orch app
-  on your iPhone and scan the code; Done) and a phone row "Anna's iPhone, Paired." with a Remove button.
+- RP6 (draft rp6-b): a "Phones" section with three plain steps (Ask your admin for a relay account; Install the orch
+  app on your iPhone and sign in with that account; Done; ORCH-6954, before: a phone code to scan) and a phone row "Anna's iPhone, Paired." with a Remove button.
 - RP8 B: "Workspaces" lists who the admin connected; empty reads "No other workspaces yet". The "Allow a workspace" form
   is gone, the admin does that.
 
@@ -491,7 +491,7 @@ tab the order is: what most people change first, rare things last.
 | General › Sharing and finished work | Tell teammates about orch | Adds a short note to the project's guide file | `share.set` | `test_act.py` | General |
 | General › Working copies | Several helpers at once · when · most copies · clean up · get a copy ready with | Each helper works in its own copy of the folder | `copies.set`, `copies.clean`, `copies.retry`, `copies.remove_orphaned` | `test_act.py`, `test_copies_disk.py` | General |
 | General › Report a problem | Problem log · Delete all saved reports | Background notes for a problem report | `diag.set`, `diag.delete_reports` | `test_page_session.py`, `workspace/tests/test_diag_api.py` | General |
-| People | People on or off, Add a person, rights, Rename, Remove, phones | Who may use this workspace and what they may do | `people.*` | `test_act.py`, `test_people.py`, `people_list.test.js` | People |
+| People | The owner · phones: Cut off, Let in again | A workspace has only its owner; the relay's admin adds people and phones (ORCH-6954) | `people.*` | `test_act.py`, `test_people.py`, `people_list.test.js` | People |
 | People | Let me type into the plain terminal | Typing into a shell on this computer | `terminal_typing.set` (session) | `addon_names_catalogue.test.js` | People (the owner's switch) |
 | Helper | Helper tool · Test · Add your own helper | Which helper tool starts work | `config.agent`, `config.agent.test`, `config.agent.add` | `test_act.py`, `test_page_proxy.py` | Helper |
 | Helper | What helpers need | Logins and keys a helper needs, with Renew / Check again | renew ops | `test_logins_state.py`, `logins_warning.test.js` | Helper |
@@ -522,9 +522,8 @@ the page is new work, not a move, and was not built here.
   `POST /session/end`. Built from master rows (`.card-row`, `.set-label`, `.chip success`), no draft sheet: draft A's
   own looks (device card, sign-in steps) come into the master with the screens that need them (Login 2 password and
   code, Login 3 relay); those screens stay on branch `draft/orch-3027-unified-login` until then.
-- Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
-  (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
-  setup link and a recovery link work once for 10 minutes.
+- A workspace has only its owner (ORCH-6954): nobody is invited here. The setup link and a recovery link work once for
+  10 minutes. Other people sign in through the relay.
 
 ## A part that did not load (ORCH-4856)
 

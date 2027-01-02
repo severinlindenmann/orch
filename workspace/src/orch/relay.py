@@ -511,7 +511,7 @@ def name_of(root: Path, ws_id: str) -> str:
 
 def idle_notices(root: Path) -> list[dict]:
     """ORCH-2798: the phones and workspaces in the last list that the relay warned for silence: a phone or
-    browser is removed (and must be paired again), a workspace unlinked (and must be linked again) at
+    browser is removed (and must sign in again), a workspace unlinked (and must be linked again) at
     `idle_until` unless it makes contact. [{id, kind, name, until, text}]; the names come from the relay, so
     they are data (R3.2)."""
     d = _read_dir(root)
@@ -527,7 +527,7 @@ def idle_notices(root: Path) -> list[dict]:
             word = "browser" if w.get("kind") == "browser" else "phone"
             text = (
                 f'The {word} "{name}" ({wid}) has had no contact for a while: the relay removes it '
-                f"{net.when(until)} unless it opens orch. After that it must be paired again."
+                f"{net.when(until)} unless it opens orch. After that it must sign in again."
                 if kind == "phone"
                 else f'The workspace "{name}" has had no contact for a while: the relay unlinks it '
                 f"{net.when(until)} unless it connects. After that the admin must link it again."
@@ -563,7 +563,7 @@ def message_summary(m: dict, limit: int = 60) -> str:
 # The one plain line instead, with the person's next step ({} = message or question).
 NO_PHONE = (
     "No phone is paired with this workspace, so no phone got this {}. "
-    "To pair one: ask your admin for a phone code and scan it with the orch app."
+    "To add one: install the orch app and sign in with your relay account."
 )
 
 

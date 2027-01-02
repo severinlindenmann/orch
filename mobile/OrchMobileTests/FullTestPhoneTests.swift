@@ -15,7 +15,7 @@ import XCTest
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("full-test-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         await model.refresh()
         return model
     }

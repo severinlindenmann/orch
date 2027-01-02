@@ -360,14 +360,18 @@ def test_a_signed_in_start_with_wait_signin_starts_as_before(proj, chosen, monke
 
 @pytest.fixture
 def no_start(proj):
-    """A person on the people list who may decide (answer) but not start work, and one who may."""
+    """A people list from before ORCH-6954: Max, who starts nothing any more, and Lea, the owner."""
     from orch import people
 
-    people.turn_on(proj, "Sev")
-    return {
-        "max": "human:" + people.add(proj, "Max", ["write", "decide"])["id"],
-        "lea": "human:" + people.add(proj, "Lea", ["write", "decide", "start"])["id"],
-    }
+    at = {"rights": ["write"], "added_at": "2026-12-01T00:00:00Z", "removed_at": None}
+    rows = [
+        {"id": "pr_leaaaaaaaa", "name": "Lea", "owner": True, **at},
+        {"id": "pr_maxaaaaaaa", "name": "Max", "owner": False, **at},
+    ]
+    doc = {"schema": people.SCHEMA, "revision": 3, "people": rows, "devices": [], "log": []}
+    people.path(proj).parent.mkdir(parents=True, exist_ok=True)
+    people.path(proj).write_text(json.dumps(doc), encoding="utf-8")
+    return {"max": "human:pr_maxaaaaaaa", "lea": "human:pr_leaaaaaaaa"}
 
 
 @pytest.mark.parametrize("way", ["answer", "answer to prepare", "--wait-signin", "--prepare"])
@@ -390,12 +394,12 @@ def test_a_person_without_start_work_starts_nothing_also_not_after_the_sign_in(
 
     tid, code, err = go(no_start["max"])
     if way == "--wait-signin":
-        assert code != 0 and "Max may not start work here" in err
+        assert code != 0 and "Max (removed) may not start work here" in err
     t = tickets.load(proj, tid)
     assert t["status"] == "open" and not renew.waits_for_signin(t)
     assert (t.get("prepare") or {}).get("signin") is not True
     if way == "answer":
-        assert any("Max may not start work here" in x for x in _texts(proj, tid))
+        assert any("Max (removed) may not start work here" in x for x in _texts(proj, tid))
     allowed, _, _ = go(no_start["lea"])  # who may start: it waits for the sign-in, as before
 
     began = []
@@ -458,7 +462,7 @@ def test_the_first_start_right_after_init_waits_for_nobody_without_start_work(
     """ORCH-5416 with ORCH-4926: also when the start itself finds the helper signed out."""
     tid = new_ticket("Write the offer")
     code, _, err = run("run", "start", tid, "--wait-signin", "--by", no_start["max"])
-    assert code != 0 and "Max may not start work here" in err
+    assert code != 0 and "Max (removed) may not start work here" in err
     t = tickets.load(proj, tid)
     assert t["status"] == "open" and not renew.waits_for_signin(t) and claims == []
     assert run("run", "start", tid, "--wait-signin", "--by", no_start["lea"])[0] == 0

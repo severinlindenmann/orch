@@ -8,7 +8,7 @@ ORCH_HOME. It makes, with this checkout's orch:
   network     the same, and a second workspace "Printshop", an own test relay and an own test publish server, both on
               127.0.0.1, with each workspace connected to them and allowed to write to the other
 
-In both, Anna owns Studio and Lea may only write (docs/people.md); person.py opens a browser as either of them.
+In both, Anna owns Studio and Lea is not its owner (docs/people.md); person.py opens a browser as either of them.
 Helpers are the scripted one of e2e/fixtures/generic-agent: it does the next open task of its ticket and ends.
 """
 
@@ -114,10 +114,9 @@ def person(e, ws: str, *words: str) -> dict:
 
 
 def people(e, ws: str) -> str:
-    """Anna owns the workspace, Lea may only write: on the people list and with sign-ins of their own."""
-    e.person(ws, "people", "on", "--name", OWNER)
-    e.person(ws, "people", "add", WRITER)
-    return person(e, ws, "make", OWNER, WRITER)["id"]
+    """Anna owns the workspace, with a sign-in of their own; the other person's name (person.py does the sign-in of Lea)."""
+    person(e, ws, "make", OWNER)
+    return WRITER
 
 
 def network(e) -> dict:

@@ -42,13 +42,13 @@ final class AppModelTests: XCTestCase {
     override func setUp() async throws { Keychain.delete() }
     override func tearDown() async throws { Keychain.delete() }
 
-    func testPairAnswerSendSignOutFlow() async throws {
+    func testSignInAnswerSendSignOutFlow() async throws {
         let model = AppModel(useMock: true, voiceMode: .scripted)
         XCTAssertEqual(model.phase, .onboarding)
-        model.openInvite("garbage"); XCTAssertNotNil(model.message)
-        model.openSampleInvite()
-        XCTAssertEqual(model.inviteState, .found(host: "relay.severin.io"))
-        await model.connect(phoneName: "Test phone")
+        await model.signIn(address: "not an address", phoneName: "Test phone")
+        XCTAssertEqual(model.message, AppModel.badAddressMessage); XCTAssertEqual(model.phase, .onboarding)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone")
+        XCTAssertNil(model.message); XCTAssertEqual(model.relayHost, "relay.severin.io")
         XCTAssertEqual(model.phase, .notifyStep); XCTAssertEqual(model.pairedWorkspaces.count, 2)
         XCTAssertNotNil(Keychain.load())
         await model.finishSetup(allowNotifications: false)
@@ -62,18 +62,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .onboarding); XCTAssertNil(Keychain.load()); XCTAssertTrue(model.workspaces.isEmpty)
     }
 
-    func testExpiredInvitationGivesFriendlyMessage() async throws {
-        let model = AppModel(useMock: true, voiceMode: .scripted)
-        model.openInvite("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_expired0000000000000000")
-        await model.connect(phoneName: "Test phone")
-        XCTAssertEqual(model.message, "This invitation has expired or was already used. Ask the person who invited you for a new one.")
-        XCTAssertEqual(model.inviteState, .found(host: "relay.severin.io"))
-        XCTAssertEqual(model.phase, .onboarding)
-    }
-
     func testLastUpdatedSaysJustNow() async throws {
         let model = AppModel(useMock: true, voiceMode: .scripted)
-        model.openSampleInvite(); await model.connect(phoneName: "T"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "T"); await model.finishSetup(allowNotifications: false)
         XCTAssertEqual(model.lastUpdatedText, "Last updated just now")
     }
 

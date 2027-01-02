@@ -161,24 +161,9 @@ async fn pairing_takes_the_versions_and_a_new_sign_in_without_them_is_v1() {
         let t = &t;
         let a = &a;
         async move {
-            let (s, v) = t.phone_code(&[&a.id], json!({"name": "Test iPhone"})).await;
-            assert_eq!(s, 201, "{v}");
-            let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-            let mut body = json!({"code": code, "name": "Test iPhone"});
-            if let Some(m) = msg {
-                body["msg"] = m;
-            }
-            let r = t
-                .http
-                .post(format!("{}/v1/phone/pair", t.base))
-                .json(&body)
-                .send()
+            let code = t.phone_code(&[&a.id], "Test iPhone").await;
+            t.phone_signin(&code, msg.map_or(json!({}), |m| json!({"msg": m})))
                 .await
-                .unwrap();
-            (
-                r.status().as_u16(),
-                r.json::<Value>().await.unwrap_or(Value::Null),
-            )
         }
     };
     let (s, v) = pair(Some(json!({"versions": [1, 2]}))).await;

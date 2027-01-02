@@ -22,7 +22,7 @@ final class PhoneBundle2Tests: XCTestCase {
     private func paired(_ items: [PhoneItem]) async throws -> (AppModel, MockRelay) {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir.appendingPathComponent("out"),
                          speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         let mock = try XCTUnwrap(m.mock)
         await mock.seedV2(items); await mock.setFeedOn(true)
         m.feedState = nil; m.feedCursor = nil; m.v2Missing = false

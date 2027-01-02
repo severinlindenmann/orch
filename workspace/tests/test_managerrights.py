@@ -6,8 +6,9 @@ import os
 import time
 
 import pytest
+from conftest import old_people_file
 
-from orch import brake, config, managercost, managerrights, managerservice, people, runs, tickets, worklimits
+from orch import brake, config, managercost, managerrights, managerservice, runs, tickets, worklimits
 from orch.errors import Refused
 
 ME = "human:t"
@@ -253,10 +254,7 @@ def test_only_the_owner_changes_the_rights(proj, task, monkeypatch, run):
     assert managerrights.level(proj, task) == "tell" and managerrights.always(proj) == set(
         managerrights.ALWAYS
     )
-    people.turn_on(proj, "Severin", by=ME)
-    anna = people.add(proj, "Anna", ["write", "decide", "start"], by=ME)
-    pid = next(p["id"] for p in people.load(proj)["people"] if p["name"] == "Anna")
-    assert anna
+    pid = old_people_file(proj)
     with pytest.raises(Refused, match="Only the owner"):
         managerrights.set_level(proj, task, "alone", f"human:{pid}")
 

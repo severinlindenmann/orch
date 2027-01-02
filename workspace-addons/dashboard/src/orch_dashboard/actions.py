@@ -1091,62 +1091,14 @@ def _copies_set(a):
     return ["config", "set", "workflow.copy_setup"], [], [v.strip() or "none"]
 
 
-_PERSON_ID = re.compile(r"pr_[a-z0-9]{10}")
-_RIGHTS = ("write", "decide", "start")
-
-
-def _person_name(a) -> str:
-    name = a.get("name")
-    if not isinstance(name, str) or not name.strip() or len(name) > 60 or any(c in name for c in "\r\n\x00"):
-        raise BadRequest("Type a name, at most 40 letters.")
-    return name.strip()
-
-
-def _person_id(a) -> str:
-    pid = a.get("id")
-    if not isinstance(pid, str) or not _PERSON_ID.fullmatch(pid):
-        raise BadRequest("That person is not in the list.")
-    return pid
-
-
-def _person_rights(a) -> list[str]:
-    r = a.get("rights")
-    if not isinstance(r, list) or any(x not in _RIGHTS for x in r):
-        raise BadRequest("Pick rights from Write, Decide and Start work.")
-    return [x for x in _RIGHTS if x in r]
-
-
 def _expect(a) -> list[str]:
     """The list's revision the page showed: a list changed meanwhile is refused by core."""
     v = a.get("revision")
+    if v is None:  # nothing was ever cut off here: no file yet
+        return []
     if type(v) is not int or v < 1:
         raise BadRequest("Reload the page and try again.")
     return ["--expect", str(v)]
-
-
-def _people_on(a):
-    """Settings > People: turn the person list on, the person at this computer as its owner (core refuses helpers)."""
-    _only(a, ("name",))
-    return ["people", "on"], [f"--name={_person_name(a)}"] if a.get("name") else [], []
-
-
-def _people_add(a):
-    _only(a, ("name", "rights", "revision"))
-    return (
-        ["people", "add"],
-        ["--rights", ",".join(_person_rights(a)) or "none", *_expect(a)],
-        [_person_name(a)],
-    )
-
-
-def _people_rename(a):
-    _only(a, ("id", "name", "revision"))
-    return ["people", "rename", _person_id(a)], _expect(a), [_person_name(a)]
-
-
-def _people_rights(a):
-    _only(a, ("id", "rights", "revision"))
-    return ["people", "rights", _person_id(a), ",".join(_person_rights(a)) or "none"], _expect(a), []
 
 
 _PHONE_ID = re.compile(r"ph_[A-Za-z0-9_-]{1,64}")
@@ -1159,20 +1111,15 @@ def _phone_id(a) -> str:
     return v
 
 
-def _people_tie(a):
-    """Settings > People > Phones: whose phone this is (a paired phone; pairing itself happens elsewhere)."""
-    _only(a, ("phone", "id", "revision"))
-    return ["people", "tie", _phone_id(a), _person_id(a)], _expect(a), []
-
-
 def _people_cut(a):
+    """Settings > People: this phone is let in no more (a lost phone)."""
     _only(a, ("phone", "revision"))
     return ["people", "cut", _phone_id(a)], _expect(a), []
 
 
-def _people_remove(a):
-    _only(a, ("id", "revision"))
-    return ["people", "remove", _person_id(a)], _expect(a), []
+def _people_let_in(a):
+    _only(a, ("phone", "revision"))
+    return ["people", "let-in", _phone_id(a)], _expect(a), []
 
 
 def _diag_set(a):
@@ -3296,13 +3243,8 @@ OPS = {
     "reviewer.kinds": _reviewer_kinds,
     "release_merge.set": _release_merge_set,
     "prepare.set": _prepare_set,
-    "people.on": _people_on,
-    "people.add": _people_add,
-    "people.rename": _people_rename,
-    "people.rights": _people_rights,
-    "people.remove": _people_remove,
-    "people.tie": _people_tie,
     "people.cut": _people_cut,
+    "people.let_in": _people_let_in,
     "auto_reviewer.set": _auto_reviewer_set,
     "reviewer_mode.set": _reviewer_mode_set,
     "away.set": _away_set,
@@ -3371,7 +3313,7 @@ def computer_user_before() -> str:
 # Settings, People (ORCH-1161) is the owner's alone, at this computer: only the sign-in link's session runs these
 # ops, never a token-login browser or an add-on page's pass (ORCH-1486, review of #2269).
 PEOPLE_OPS = "people."
-PEOPLE_OWNER_ONLY = "Only the owner can change the people list. Ask the owner to do it in Settings, People."
+PEOPLE_OWNER_ONLY = "Only the owner can do this. Ask the owner to do it in Settings, People."
 # The plain terminal's typing switch (ORCH-1684): a shell with the owner's logins and keys, so the owner's alone too.
 TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People."
 # A "!" line in a stopped helper's chat (ORCH-3272) is a free shell line with the owner's logins and keys, like the
@@ -3433,7 +3375,7 @@ EVERYONE_OPS = frozenset(
         *("space.new", "space.edit", "space.todo", "space.done", "space.move", "space.run", "space.unrun"),
         *("space.remove", "space.notes", "space.lead", "space.finish", "space.reopen"),
         # who this browser is: the server answers these for a person with their own sign-in
-        *("person.set", "person.add"),
+        "person.set",
     }
 )
 # The add-on buttons that are work on a ticket or only read; every other add-on button is the owner's.
@@ -4140,13 +4082,13 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return publish_connect(root, orch_bin, args, session)
     if op in MOBILE_STDIN_OPS:  # a pasted text that carries a token: on stdin only, like publish (ORCH-2748)
         return MOBILE_STDIN_OPS[op](root, orch_bin, args, session)
-    if op in ("person.set", "person.add"):  # "You: <name>": a name only, kept here, nothing runs
+    if op == "person.set":  # "You: <name>": a name only, kept here, nothing runs
         if not isinstance(args, dict):
             raise BadRequest("The arguments must be an object.")
         if not session:  # watch-only: choosing who you are is the person's click
             raise NeedsPerson(SIGNIN)
         try:
-            return 200, "", {"people": people.choose(root, args.get("name"), add=op == "person.add")}
+            return 200, "", {"people": people.choose(root, args.get("name"), add=True)}
         except people.BadName as e:
             raise BadRequest(str(e)) from None
     if op == "ticket.seen":  # a pinned ticket was looked at (Home, Tickets > Pinned, the ticket; ORCH-6227)

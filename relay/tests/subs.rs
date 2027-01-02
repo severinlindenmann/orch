@@ -1304,22 +1304,15 @@ mod v2 {
 
     /// A browser with its own key (relay-api.md "Relay fan-out").
     async fn browser(t: &T, w: &Ws) -> (String, String, SigningKey) {
+        let code = t.phone_code(&[&w.id], "My browser").await;
+        let sk = SigningKey::from_bytes(&[7; 32]);
         let (s, v) = t
-            .phone_code(&[&w.id], json!({"name": "My browser", "kind": "phone"}))
+            .phone_signin(
+                &code,
+                json!({"public_key": URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes())}),
+            )
             .await;
         assert_eq!(s, 201, "{v}");
-        let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-        let sk = SigningKey::from_bytes(&[7; 32]);
-        let r = t
-            .http
-            .post(format!("{}/v1/phone/pair", t.base))
-            .json(&json!({"code": code, "name": "dev",
-                "public_key": URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes())}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 201);
-        let v: Value = r.json().await.unwrap();
         t.as_old_browser(v["phone_id"].as_str().unwrap());
         (
             v["phone_id"].as_str().unwrap().into(),

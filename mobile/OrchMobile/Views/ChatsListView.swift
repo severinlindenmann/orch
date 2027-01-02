@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum ShellSheet: String, Identifiable {
-    case newTopic, addWorkspace
+    case newTopic
     var id: String { rawValue }
 }
 
@@ -48,23 +48,13 @@ struct ChatsListView: View {
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
             .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
             .chatDestinations($model.path, tab: .chats)
-            // An invitation opened while paired (ORCH-2127): the Add workspace confirmation, after an open New topic closes.
-            .onChange(of: model.incomingInvite, initial: true) { _, _ in showIncomingInvite() }
-            .onChange(of: sheet) { _, _ in showIncomingInvite() }
             .sheet(item: $sheet) { item in
                 switch item {
                 case .newTopic:
                     NewTopicScreen(workspaceId: nil, asSheet: true).presentationDetents([.large])
-                case .addWorkspace:
-                    AddWorkspaceView().presentationDetents([.medium, .large])
                 }
             }
         }
-    }
-
-    private func showIncomingInvite() {
-        guard model.incomingInvite != nil, sheet == nil, !model.addWorkspaceOpen else { return }
-        sheet = .addWorkspace
     }
 
     private var header: some View {
@@ -118,7 +108,8 @@ struct ChatsListView: View {
                 Image(systemName: "bubble.left").themeFont(32).foregroundStyle(Theme.brand)
                     .frame(width: 70, height: 70).background(Theme.surface, in: RoundedRectangle(cornerRadius: 24))
                 Text("No chats yet").themeFont(20, .semibold)
-                Button("Add a workspace") { sheet = .addWorkspace }.buttonStyle(PrimaryButtonStyle())
+                Text("Your relay admin gives you workspaces. They show up here by themselves.")
+                    .themeFont(15).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             }.frame(maxWidth: .infinity).padding(.vertical, 50).accessibilityIdentifier("chats-empty")
         } else {
             let all = model.workspaceSummaries

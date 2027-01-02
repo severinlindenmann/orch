@@ -5,9 +5,8 @@ import UIKit
 
 /// The phone side of orch-relay. `URLSessionRelayClient` is the real thing, `MockRelay` the in-process fake.
 protocol RelayAPI: Sendable {
-    /// `publicKey`: this phone's own signing key (PhoneKey), registered with the relay by this pairing (ORCH-1204).
-    func pair(code: String, name: String, publicKey: String?) async throws -> PairResponse
     /// Sign in with the relay account (ORCH-6954): the page to open, then the phone's token for the page's code.
+    /// `publicKey`: this phone's own signing key (PhoneKey), registered with the relay by this sign-in (ORCH-1204).
     func signInStart(challenge: String, state: String, name: String) async throws -> URL
     func signInToken(code: String, verifier: String, publicKey: String?) async throws -> PairResponse
     func registerPush(apnsToken: String, sandbox: Bool) async throws
@@ -32,7 +31,6 @@ protocol RelayAPI: Sendable {
     func setTicketNews(workspace: String, ticket: String, _ patch: TicketNewsPatch) async throws -> [TicketNews]
     func updateSettings(_ patch: SettingsPatch) async throws -> PhoneSettings
     /// Redeem an invitation code (an already paired phone gets more workspaces).
-    func redeem(code: String) async throws -> RedeemResponse
     func setMute(workspace: String, mute: Mute) async throws -> Workspace
     /// Hide or show a workspace in this person's lists (ORCH-4525); the mute stays as it is.
     func setHidden(workspace: String, hidden: Bool) async throws -> Workspace
@@ -58,7 +56,6 @@ protocol RelayAPI: Sendable {
 }
 
 extension RelayAPI {
-    func pair(code: String, name: String) async throws -> PairResponse { try await pair(code: code, name: name, publicKey: nil) }
     func messages() async throws -> [PhoneMessage] { try await messages(after: nil, limit: nil).items }
     /// A plain text: `ticket` nil = a new topic (see Phone app v3). Fresh client_id; the Outbox is what retries.
     func send(to: String, text: String, ticket: String?) async throws -> String {
@@ -87,9 +84,9 @@ enum RelayError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .api(_, _, let m): return m
-        case .unauthorized: return "This phone was signed out. Open the invitation you were sent to connect again."
+        case .unauthorized: return "This phone was signed out. Sign in again with your relay account."
         case .network(let m): return m
-        case .badLink: return "That invitation link does not look right. Check you copied the whole link, or ask the person who invited you for a new one."
+        case .badLink: return "The sign-in did not come back right. Try again."
         }
     }
 }
@@ -183,12 +180,6 @@ struct URLSessionRelayClient: RelayAPI {
         throw RelayError.api(status: status, code: e?.error ?? "error", message: e?.message ?? "Something went wrong (\(status)). Try again.")
     }
 
-    func pair(code: String, name: String, publicKey: String?) async throws -> PairResponse {
-        // `msg`: what this phone reads (message-standard.md §7.2); an older relay ignores the field
-        struct Req: Encodable { let code: String; let name: String; let publicKey: String?; var msg = V2Caps.phone }
-        let d = try await request("POST", "/v1/phone/pair", body: Req(code: code, name: name, publicKey: publicKey), auth: false)
-        return try JSONCoding.decoder.decode(PairResponse.self, from: d)
-    }
     func signInStart(challenge: String, state: String, name: String) async throws -> URL {
         struct Req: Encodable { let codeChallenge: String; var codeChallengeMethod = "S256"; let state: String; let name: String }
         struct Res: Decodable { let url: URL }
@@ -265,10 +256,6 @@ struct URLSessionRelayClient: RelayAPI {
     }
     func updateSettings(_ patch: SettingsPatch) async throws -> PhoneSettings {
         try JSONCoding.decoder.decode(PhoneSettings.self, from: try await request("PATCH", "/v1/phone/settings", body: patch))
-    }
-    func redeem(code: String) async throws -> RedeemResponse {
-        struct Req: Encodable { let code: String }
-        return try JSONCoding.decoder.decode(RedeemResponse.self, from: try await request("POST", "/v1/phone/invitations/redeem", body: Req(code: code)))
     }
     func setMute(workspace: String, mute: Mute) async throws -> Workspace {
         guard BlobID.isValid(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }

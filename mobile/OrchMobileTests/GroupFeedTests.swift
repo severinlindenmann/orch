@@ -180,7 +180,7 @@ final class GroupFeedTests: XCTestCase {
     @MainActor private func paired() async throws -> (AppModel, MockRelay) {
         UserDefaults.standard.set(true, forKey: "mockGroups"); UserDefaults.standard.set(true, forKey: "mockGroupFeed")
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         await m.refresh()
         return (m, try XCTUnwrap(m.mock))
     }

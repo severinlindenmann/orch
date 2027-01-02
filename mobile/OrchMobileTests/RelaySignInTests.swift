@@ -24,4 +24,12 @@ final class RelaySignInTests: XCTestCase {
         XCTAssertNil(code("orch://pair?code=sc_1&state=abc"))
         XCTAssertNil(code("orch://signin/back?state=abc"))
     }
+
+    /// The phone's token goes only over https, or to this device itself (the Simulator's local relay).
+    func testRelayMustBeHttpsOrThisDevice() {
+        for bad in ["http://relay.severin.io", "http://192.168.1.20:8080", "http://mac.local", "ftp://a.io"] {
+            XCTAssertFalse(RelayURL.isSafe(URL(string: bad)!), bad)
+        }
+        for good in ["http://127.0.0.1:8080", "HTTPS://relay.severin.io"] { XCTAssertTrue(RelayURL.isSafe(URL(string: good)!), good) }
+    }
 }

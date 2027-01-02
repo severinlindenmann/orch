@@ -3661,7 +3661,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         # a password, outside-account or (retired) token sign-in acts as its own person, never the computer's "You: ..."
-        if tok is not None and body.get("op") in ("person.set", "person.add"):
+        if tok is not None and body.get("op") == "person.set":
             return self._token_person(body)
         if not session:
             # every op needs the page key (ORCH-4978): the cookie alone, or a pass that may not act, names no person,
@@ -3676,7 +3676,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._act_run(body, op_name, session)
 
     def _token_person(self, body):
-        """person.set / person.add from a browser signed in as its own person: never the computer's "You: ..."
+        """person.set from a browser signed in as its own person: never the computer's "You: ..."
         (that would change who every other browser acts as)."""
         return self._send(400, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
 

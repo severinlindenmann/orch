@@ -6,6 +6,7 @@ import sys
 import threading
 
 import pytest
+from conftest import old_people_file
 from fakes import helper_on
 
 from orch import (
@@ -216,9 +217,7 @@ def test_a_copy_on_another_computer_does_not_count(on, tmp_path, monkeypatch):
 
 
 def _anna(root):
-    people.turn_on(root, "Severin", by=ME)
-    people.add(root, "Anna", ["write", "decide", "start"], by=ME)
-    return "human:" + next(p["id"] for p in people.load(root)["people"] if p["name"] == "Anna")
+    return "human:" + old_people_file(root)
 
 
 @pytest.mark.parametrize("manager", [True, False])
@@ -501,7 +500,6 @@ def test_undo_needs_the_right_to_change_tickets(on):
     did = _handle(on, _wish(tickets.create(on, "Price list", ME), "ready"))[0]
     managerservice.note(on, {"why": "clock", "task": "low", "did": [did]})
     anna = _anna(on)
-    people.set_rights(on, anna.removeprefix("human:"), ["decide"], by=ME)
     with pytest.raises(Refused, match="may not change tickets"):
         managerrights.undo(on, did["id"], anna)
 

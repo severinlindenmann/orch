@@ -21,7 +21,7 @@ final class WorkspaceSwipeTests: XCTestCase {
     private func ready() async -> AppModel {
         let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
         model.readAllDelay = .seconds(600)   // the Undo ends only when a test says so
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         await model.refresh()
         XCTAssertTrue(Set(model.workspaces.map(\.id)).isSuperset(of: [pilatus, reports]), "the sample is loaded")
         return model

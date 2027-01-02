@@ -3441,12 +3441,11 @@ PHONE_ROUTES = [
     ("GET", r"/v1/phone/settings", None, {200: "settings"}),
     ("PATCH", r"/v1/phone/settings", "settings_patch_request", {200: "settings"}),
     ("PATCH", r"/v1/phone/groups/ws_[a-z0-9]{10}/grp_t_[a-z0-9]{6,16}", "group_mute_request", {200: "group_mute_response"}),
-    ("POST", r"/v1/phone/invitations/redeem", "redeem_request", {200: "redeem_response"}),
     ("POST", r"/v1/phone/transcribe(\?.*)?", None, {200: "transcribe_response"}),
     ("PUT", r"/v1/me/pins", "pins_put_request", {200: "pins_response"}),  # ORCH-3542 Start tab
     ("PUT", r"/v1/me/spaces", "spaces_put_request", {200: "spaces_response"}),  # ORCH-4228 Spaces on the phone
 ]
-NEW_PHONE_PATHS = ["/v1/phone/blobs", "/v1/phone/speech/", "/v1/phone/settings", "/v1/phone/invitations/redeem", "/v1/phone/groups/"]
+NEW_PHONE_PATHS = ["/v1/phone/blobs", "/v1/phone/speech/", "/v1/phone/settings", "/v1/phone/groups/"]
 _seen_new = set()
 for i, ex in enumerate(json.loads((review / "relay-api.examples.json").read_text(encoding="utf-8"))):
     req, resp = ex["request"], ex["response"]

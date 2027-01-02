@@ -1,13 +1,13 @@
 import XCTest
 
 /// REUSE NOTES (other lanes may drive this class; accessibility ids are stable, do not rename them):
-///  1. Start the host side (relay + Pilatus workspace + invitation), from the repo root:
+///  1. Start the host side (relay + Pilatus workspace + a person), from the repo root:
 ///       e2e/run.sh V3-SIM        (run inside a temp dir run by e2e/run.sh; it prints `tmp <dir>`; control folder = <dir>/ctl,
-///       `<dir>/ctl/info.json` holds the pair `link`, `ws` id and `relay` url). It ends when `<dir>/ctl/stop` exists.
+///       `<dir>/ctl/info.json` holds `signin` (the person's relay account), `ws` id and `relay` url). It ends when `<dir>/ctl/stop` exists.
 ///  2. Run the Simulator walk (builds with xcodegen first; tests are ordered and share state):
 ///       TEST_RUNNER_ORCH_E2E_CTL=<dir>/ctl TEST_RUNNER_ORCH_SHOTS=<shots folder> xcodebuild test -project OrchMobile.xcodeproj \
 ///         -scheme OrchMobile -destination id=<simulator udid> -only-testing:OrchMobileUITests/RealRelayE2ETests/<test names, comma-free: repeat the flag>
-///     test00 pairs with the invitation (single use: do not rerun it against the same harness).
+///     test00 signs in with the person's relay account (it uses up one recovery code).
 ///  Env vars: ORCH_E2E_CTL (required, else every test skips), ORCH_SHOTS (optional png folder), ORCH_E2E_UDID (optional).
 ///  DEBUG launch arg for drivers: `-open general:<ws> | topic:<ws>:<ticket> | workspace:<ws> | settings:chats | archived`
 ///  navigates straight to that screen after launch (release builds ignore it; `archived` is ignored until the archive list exists).
@@ -106,18 +106,12 @@ final class RealRelayE2ETests: XCTestCase {
         return nil
     }
 
-    // MARK: 0 pair
-    func test00PairWithTheInvitationLink() {
+    // MARK: 0 sign in
+    func test00SignInWithTheRelayAccount() {
         let app = launch(reset: true)
-        must(app, app.buttons["invite-paste"], "paste button", timeout: 20)
+        must(app, app.textFields["signin-address"], "relay address field", timeout: 20)
         shot("00-onboarding")
-        app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        must(app, f, "invite field"); f.tap(); f.typeText(info["link"] as? String ?? "")
-        app.buttons["invite-continue"].tap()
-        must(app, app.buttons["Connect this phone"], "Connect this phone")
-        shot("01-invite-found")
-        app.buttons["Connect this phone"].tap()
+        signInOnRelay(app, info["signin"] as? [String: Any] ?? [:])
         must(app, app.buttons["Not now"], "notification step", timeout: 30); app.buttons["Not now"].tap()
         must(app, app.buttons["room-\(ws)"], "workspace in Chats", timeout: 30)
         sleep(1); shot("02-chats")
@@ -294,12 +288,8 @@ final class RealRelayE2ETests: XCTestCase {
         """)
         must(app, el(app, "answer-Red"), "second question", timeout: 40)
         let r = host("""
-        from lib import http
-        import time
-        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Second phone ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [info['ws']]}}).json()  # ORCH-4504: a phone belongs to a person
-        a = e.rel.admin.call('POST','/admin/api/phones',{'name':'Second phone','person':p['id']}).json()
-        code = a['link'].split('code=')[1]
-        pj = http('POST', e.rel.url + '/v1/phone/pair', None, {'code': code, 'name': 'Second phone'}).json()
+        from lib import http, sign_in_phone
+        pj = sign_in_phone(e, 'Second phone', [info['ws']], right='member').json
         h = {'X-Orch-Phone': pj['phone_id'], 'Authorization': 'Bearer ' + pj['token']}
         qs = http('GET', e.rel.url + '/v1/phone/questions', h).json()['items']
         q = [x for x in qs if 'colour' in x['message']['body']['text']][0]
@@ -382,13 +372,8 @@ final class RealRelayE2ETests: XCTestCase {
         sleep(2); shot("84-voice-settings-changed")
     }
 
-    // MARK: 10 mute, add by invitation, remove
+    // MARK: 10 mute, a new right, remove
     func test10MuteAddAndRemoveWorkspace() {
-        let link = host("""
-        p = e.rel.admin.call('POST', '/admin/api/people', {'name': 'Home invitation ' + __import__('uuid').uuid4().hex[:6], 'workspaces': {w: 'member' for w in [ids['Home']]}}).json()  # ORCH-4504: a phone belongs to a person
-        a = e.rel.admin.call('POST','/admin/api/phones',{'name':'Home invitation','person':p['id']}).json()
-        out = a['link']
-        """)
         let app = launch()
         el(app, "settings-button").tap()
         must(app, el(app, "settings-workspaces"), "Workspaces line in Settings"); shot("100-settings"); el(app, "settings-workspaces").tap()
@@ -398,16 +383,12 @@ final class RealRelayE2ETests: XCTestCase {
         must(app, app.buttons["Until I unmute"], "mute options"); app.buttons["Until I unmute"].tap(); sleep(2); shot("101-muted")
         el(app, "workspace-notifications").tap(); must(app, app.buttons["Unmute"], "unmute"); app.buttons["Unmute"].tap(); sleep(2)
         back(app); must(app, el(app, "settings-ws-\(ws)"), "back on Workspaces"); back(app)
-        must(app, el(app, "add-workspace"), "back on Settings"); el(app, "add-workspace").tap()
-        must(app, app.buttons["invite-paste"], "invite-paste"); app.buttons["invite-paste"].tap()
-        let f = app.textFields["invite-field"]
-        must(app, f, "invite field"); f.tap(); f.typeText(link)
-        app.buttons["invite-continue"].tap()
-        sleep(1); shot("102-add-found")
-        let add = el(app, "invite-add")
-        if add.waitForExistence(timeout: 10) { add.tap() }
-        let homeId = host("out = ids['Home']")
-        back(app)
+        // the admin gives the person a right on Home: it shows up by itself (ORCH-6954, no invitation)
+        let homeId = host("""
+        r = e.rel.admin.call('PATCH', '/admin/api/people/' + info['signin']['person'], {'workspaces': {ids['Pilatus']: 'owner', ids['Home']: 'owner'}})
+        assert r.status == 200, r
+        out = ids['Home']
+        """)
         must(app, el(app, "settings-workspaces"), "Workspaces line"); el(app, "settings-workspaces").tap()
         must(app, el(app, "settings-ws-\(homeId)"), "Home added", timeout: 30); shot("103-home-added")
         el(app, "settings-ws-\(homeId)").tap()

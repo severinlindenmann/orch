@@ -2,13 +2,14 @@
 
 A person signs in to the dashboard from another device with their name, a password and the 6-digit code of an
 authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 s, one step either side). A lost authenticator is
-replaced with one of ten one-time recovery codes, or by a person who manages people (a reset link). After the
+replaced with one of ten one-time recovery codes. After the
 second step the browser gets a session record of orch.dashlogin (door "password"): 30 days from its last use,
 at most 180, like every other sign-in.
 
-People: the first person comes from a setup link (`orch login --setup`, one use, 10 minutes), which
-exists only while nobody is set up yet. Everyone after that is invited from Settings > Sign-in by a person
-who manages people (one use, 24 hours). Every person has a fixed id; the name is a label.
+Who: the owner only (ORCH-6954), from a setup link (`orch login --setup`, one use, 10 minutes), which exists
+only while nobody is set up yet. Other people sign in through the relay. A file from before may hold invited
+people: they are left out as it is read, so they cannot sign in, their sessions end, and the next write drops
+them.
 
 Storage, in the key folder of the guarded orch home (0600, written under keys.lock, atomic replace):
 - `signin-people.json`: per person `{id, name, admin, owner, pw, totp, totp_last, recovery, fails, created}`;
@@ -53,8 +54,7 @@ from orch.errors import Refused
 FILE = "signin-people.json"
 KEY_FILE = "signin.key"
 SCHEMA = "orch.signin/1"
-SETUP_LIFE = 600  # the first person's setup link and a reset link: 10 minutes, one use
-INVITE_LIFE = 86400  # an invite link: 24 hours, one use
+SETUP_LIFE = 600  # the setup link: 10 minutes, one use
 HALF_LIFE = 300  # between the password and the code: 5 minutes
 FRESH = 600  # a sign-in younger than this may change sign-in settings without another code (step-up)
 PW_MIN, PW_MAX = 12, 200
@@ -62,7 +62,6 @@ SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
 STEP, DIGITS, WINDOW = 30, 6, 1
 RECOVERY_N = 10
 FAIL_MAX, FAIL_WINDOW = 5, 15 * 60
-MAX_PEOPLE = 50
 MAX_LINKS = 50
 LOG_KEEP = 200
 _LINK_RE = re.compile(r"[A-Za-z0-9_-]{32,64}")
@@ -84,7 +83,7 @@ correcthorsebatterystaple
 BAD_SIGNIN = "That name and password do not match. Check both and try again."
 BAD_CODE = "That code is not right. Use the newest code in your app."
 BAD_RECOVERY = "That recovery code does not work. Each code works once; try another one."
-BAD_LINK = "This setup link does not work any more. Ask for a new one."
+BAD_LINK = "This setup link does not work any more. Make a new one with orch login --setup."
 EXPIRED_STEP = "That took too long. Start again with your name and password."
 NEEDS_HTTPS = "Sign-in with a password only works over https. Open the https address of this dashboard."
 
@@ -127,6 +126,16 @@ def _empty() -> dict:
     return {"schema": SCHEMA, "people": [], "links": [], "log": []}
 
 
+def _owner_only(data: dict) -> dict:
+    """`data` with the owner as its only person (the first one set up, in a file that marks nobody) and no
+    link an invited person could use."""
+    people = data["people"]
+    marked = [p for p in people if p.get("owner") is True]
+    data["people"] = (marked or sorted(people, key=lambda p: p.get("created") or 0))[:1]
+    data["links"] = [x for x in data["links"] if x.get("kind") == "setup"]
+    return data
+
+
 def _load(d: Path) -> dict:
     """The people file, or an empty one when missing. A file that cannot be read is treated as empty for
     reads (nobody signs in: fail closed); writers refuse instead (see _load_for_write)."""
@@ -142,11 +151,11 @@ def _load(d: Path) -> dict:
         if not isinstance(data.get(k), list):
             data[k] = []
         data[k] = [x for x in data[k] if isinstance(x, dict)]
-    return data
+    return _owner_only(data)
 
 
 def _load_for_write(d: Path) -> dict:
-    """Like _load, but a file that is there and cannot be read refuses (a write would drop every person)."""
+    """Like _load, but a file that is there and cannot be read refuses (a write would drop the owner)."""
     p = d / FILE
     if not p.exists():
         return _empty()
@@ -437,14 +446,8 @@ def _link(data: dict, token) -> dict | None:
             and (x.get("expires") or 0) > now
         ):
             hit = x
-    if hit and hit.get("kind") == "setup" and any(isinstance(p.get("totp"), dict) for p in data["people"]):
+    if hit and any(isinstance(p.get("totp"), dict) for p in data["people"]):
         return None  # the first person's link dies once anyone is set up
-    if hit and hit.get("kind") in ("invite", "reset"):
-        by = _person(data, hit.get("by"))
-        # a self-reset removed its maker's own authenticator: that link stays good (ORCH-3246, L1)
-        own = hit.get("kind") == "reset" and hit.get("by") == hit.get("person")
-        if by is None or not by.get("admin") or not (own or isinstance(by.get("totp"), dict)):
-            return None  # the person who made it was removed, reset or no longer manages people
     return hit
 
 
@@ -460,7 +463,8 @@ def setup_link(root: Path) -> str:
         data = _load_for_write(d)
         if any(isinstance(p.get("totp"), dict) for p in data["people"]):
             raise Refused(
-                "Someone is set up already. New people come by invite: Settings > Sign-in > Invite someone."
+                "You are set up already. Other people sign in through your relay: "
+                "its admin page gives them access."
             )
         _key(d, create=True)
         data["links"] = [x for x in data["links"] if x.get("kind") != "setup"]  # a new link ends the old one
@@ -470,7 +474,7 @@ def setup_link(root: Path) -> str:
 
 
 def link_info(root: Path, token) -> dict | None:
-    """What a setup, invite or reset link is for: `{kind, name, expires}`, or None when it does not work."""
+    """What a setup link is for: `{kind, name, expires}`, or None when it does not work."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
@@ -490,29 +494,14 @@ def setup_begin(root: Path, token, name, password, workspace: str = "") -> dict:
         x = _link(data, token)
         if not x:
             raise Refused(BAD_LINK)
-        if x.get("kind") == "reset":
-            target = _person(data, x.get("person"))
-            if not target:
-                raise Refused(BAD_LINK)
-            name = target["name"]
-        elif x.get("kind") == "invite":
-            # the name is the one the inviter chose: the form shows it, the person cannot change it (security
-            # review of #4157, M1: otherwise an invited person could sign in as the owner's name)
-            name = _clean_name(x.get("name"))
-            if _by_name(data, name) is not None:
-                raise Refused("Someone here already signs in with that name. Ask for a new invite.")
-        else:
-            name = _clean_name(name)
-            other = _by_name(data, name)
-            if other is not None:
-                raise Refused("Someone here already signs in with that name. Pick another one.")
+        name = _clean_name(name)
         why = password_problem(password, name)
         if why:
             raise Refused(why)
         key = _key(d, create=True)
         if key is None:
             raise Refused("The sign-in key cannot be read. Run orch doctor.")
-        pid = x.get("person") or x.setdefault("pid", "p_" + secrets.token_hex(6))
+        pid = x.setdefault("pid", "p_" + secrets.token_hex(6))
         secret = new_secret()
         x["pending"] = {"name": name, "pw": hash_password(password), "totp": _seal(key, pid, secret)}
         _save(d, data)
@@ -520,8 +509,7 @@ def setup_begin(root: Path, token, name, password, workspace: str = "") -> dict:
 
 
 def setup_finish(root: Path, token, code, device: str = "") -> dict:
-    """Step 2 of a setup link: the first code from the new authenticator. The person is set up (or, for a
-    reset link, their password and authenticator replaced and every session of theirs ended); the link is
+    """Step 2 of a setup link: the first code from the new authenticator. The owner is set up; the link is
     spent. Returns `{person, recovery}` with the ten recovery codes, shown once."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
@@ -531,7 +519,7 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
         if not x or not isinstance(pend, dict):
             raise Refused(BAD_LINK)
         key = _key(d, create=False)
-        pid = x.get("person") or x.get("pid")
+        pid = x.get("pid")
         secret = _open(key, pid, pend.get("totp")) if key and isinstance(pid, str) else None
         if secret is None:
             raise Refused(BAD_LINK)
@@ -539,26 +527,8 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
         if step is None:
             raise Refused(BAD_CODE)
         codes = _recovery_codes()
-        kind = x.get("kind")
-        if kind == "reset":
-            p = _person(data, pid)
-            if p is None:
-                raise Refused(BAD_LINK)
-        else:
-            if kind == "setup" and any(isinstance(q.get("totp"), dict) for q in data["people"]):
-                raise Refused(BAD_LINK)
-            if _by_name(data, pend["name"]) is not None:
-                raise Refused("Someone here already signs in with that name. Pick another one.")
-            if len(data["people"]) >= MAX_PEOPLE:
-                raise Refused(f"There are already {MAX_PEOPLE} people here. Remove one first.")
-            p = {
-                "id": pid,
-                "name": pend["name"],
-                "created": _now(),
-                "admin": kind == "setup" or bool(x.get("admin")),
-            }
-            p["owner"] = kind == "setup"
-            data["people"].append(p)
+        p = {"id": pid, "name": pend["name"], "created": _now(), "admin": True, "owner": True}
+        data["people"] = [p]
         p.update(
             pw=pend["pw"],
             totp=pend["totp"],
@@ -568,10 +538,8 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
             gen=int(p.get("gen") or 0) + 1,
         )
         data["links"] = [y for y in data["links"] if y is not x]
-        _log(data, "reset_done" if kind == "reset" else "set_up", pid, device)
+        _log(data, "set_up", pid, device)
         _save(d, data)
-    if kind == "reset":
-        _end_sessions(root, pid)
     return {"person": _public(p), "recovery": codes}
 
 
@@ -846,16 +814,9 @@ def new_recovery_codes(root: Path, pid: str) -> list[str]:
     return codes
 
 
-def _admin(data: dict, pid) -> dict:
-    p = _person(data, pid)
-    if p is None or not p.get("admin"):
-        raise Refused("Only a person who manages people can do this.")
-    return p
-
-
 def _owner_names(root: Path) -> set[str]:
     """The names the owner acts under at this computer (casefolded): the "You: ..." name, the computer's user
-    and the owner in the people list. Nobody signs in with one of them (security review of #4157, M1)."""
+    and the owner in the people list. Nobody else signs in with one of them (security review of #4157, M1)."""
     names: set[str] = set()
     try:
         from orch import whoami
@@ -899,80 +860,9 @@ def _profile_names(root: Path) -> set[str]:
     return {n.strip().casefold() for n in names if isinstance(n, str) and n.strip()}
 
 
-def invite(root: Path, by: str, name, admin: bool = False) -> str:
-    """An invite link (one use, INVITE_LIFE) for a new person, made by `by`, who manages people. The caller
-    checked the step-up. The name is fixed here: the invited person signs in under it and cannot change it.
-    Never the owner's name; a profile name only when the owner invites (giving that profile a sign-in).
-    Returns the link token (shown once)."""
-    d = _dir(root, create=False)
-    with orch_home._key_lock(d):
-        data = _load_for_write(d)
-        maker = _admin(data, by)
-        name = _clean_name(name)
-        if _by_name(data, name) is not None:
-            raise Refused("Someone here already signs in with that name. Pick another one.")
-        key = name.strip().casefold()
-        if key in _owner_names(root) or (not maker.get("owner") and key in _profile_names(root)):
-            raise Refused("That name is already used by a person in this workspace. Pick another one.")
-        if len(data["people"]) >= MAX_PEOPLE:
-            raise Refused(f"There are already {MAX_PEOPLE} people here. Remove one first.")
-        token = _new_link(data, "invite", INVITE_LIFE, name=name, admin=bool(admin), by=by)
-        _log(data, "invited", None, by=by)
-        _save(d, data)
-    return token
-
-
-def reset(root: Path, by: str, pid: str) -> str:
-    """A person who manages people resets `pid`'s sign-in (the owner and people who manage people only by the
-    owner, or by themselves): their authenticator and recovery codes stop
-    working,
-    every session of theirs ends, and a reset link (one use, SETUP_LIFE) lets them choose a new password and
-    authenticator. Logged for everyone who manages people to see (Settings > Sign-in). Returns the link."""
-    d = _dir(root, create=False)
-    with orch_home._key_lock(d):
-        data = _load_for_write(d)
-        maker = _admin(data, by)
-        p = _person(data, pid)
-        if p is None:
-            raise Refused("That person is not here any more.")
-        # the reset link goes to its maker, who then picks the new password and authenticator: so only the
-        # owner resets the owner or another person who manages people (security review of #4157, M2)
-        if pid != by and (p.get("owner") or p.get("admin")) and not maker.get("owner"):
-            raise Refused("Only the owner can reset the owner or a person who manages people.")
-        p.pop("totp", None)
-        p.pop("totp_pending", None)
-        p["recovery"] = []
-        p["gen"] = int(p.get("gen") or 0) + 1
-        data["links"] = [x for x in data["links"] if x.get("person") != pid and x.get("by") != pid]
-        token = _new_link(data, "reset", SETUP_LIFE, person=pid, name=p["name"], by=by)
-        _log(data, "reset", pid, by=by)
-        _save(d, data)
-    _end_sessions(root, pid)
-    return token
-
-
-def remove(root: Path, by: str, pid: str) -> None:
-    """A person who manages people removes `pid` (never the owner, never themselves): every session of theirs
-    ends."""
-    d = _dir(root, create=False)
-    with orch_home._key_lock(d):
-        data = _load_for_write(d)
-        _admin(data, by)
-        p = _person(data, pid)
-        if p is None:
-            raise Refused("That person is not here any more.")
-        if p.get("owner") or pid == by:
-            raise Refused("The owner and you yourself cannot be removed here.")
-        data["people"] = [q for q in data["people"] if q is not p]
-        data["links"] = [x for x in data["links"] if x.get("person") != pid and x.get("by") != pid]
-        _log(data, "removed", pid, by=by)
-        _save(d, data)
-    _end_sessions(root, pid)
-
-
 def _end_sessions(root: Path, pid: str, keep: str | None = None, gen: int | None = None) -> None:
     """Drop the person's session records. Even when this write fails, the sessions are dead: each holds the
-    person's `gen` from its sign-in, and a reset, removal or new authenticator raised it (dashlogin
+    person's `gen` from its sign-in, and a new authenticator raised it (dashlogin
     checks)."""
     from orch import dashlogin
 
