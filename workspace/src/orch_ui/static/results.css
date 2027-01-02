@@ -262,3 +262,27 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 @media (prefers-reduced-motion:reduce){.chat-compare-pair:after{transition:none}}
 /* a widget's own lines are no chat bubbles (the chat draws a bubble for every p of a message) */
 .chat-note p.chat-note-line,.chat-note p.meta,.chat-foryou p.chat-foryou-text,.chat-service p.chat-service-why,.activity p.activity-cost{margin:0;padding:0;border-radius:0;background:none;white-space:normal}
+
+/* ORCH-7008: the review card inside a ticket's chat (UI.chatResult): a small picture, what you got, Later and Done at the end */
+.chat-result{display:grid;gap:var(--s3);width:100%;max-width:var(--reading-width);padding:var(--s3);border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface)}
+.chat-result-body{display:flex;gap:var(--s3);align-items:flex-start;min-width:0}
+.chat-result-pic{position:relative;display:grid;flex:none;place-items:center;width:152px;height:104px;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);cursor:zoom-in}
+.chat-result-pic:hover{border-color:var(--brand)}
+.chat-result-pic img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top}
+.chat-result-n{position:absolute;right:var(--s1);bottom:var(--s1);padding:0 var(--s1);border-radius:var(--r1);background:var(--surface);color:var(--text);font-size:var(--fs-meta)}
+.chat-result-main{display:grid;flex:1;gap:var(--s1);min-width:0;overflow-wrap:anywhere}
+.chat-result-title{font-weight:600}
+.chat-result-text{color:var(--text-muted)}
+.chat-result-got{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none}
+.chat-result-got li{display:flex;gap:var(--s2);align-items:baseline}
+.chat-result-mark{flex:none;width:16px;color:var(--done);text-align:center}
+.chat-result-got li[data-state=missing] .chat-result-mark{color:var(--warning)}
+.chat-result-got li[data-state=fail] .chat-result-mark{color:var(--danger)}
+.chat-result-words{display:grid;flex:1;min-width:0;overflow-wrap:anywhere}
+.chat-result-clamp{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.chat-result-acts{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.chat-result-end{display:flex;gap:var(--s2);align-items:center;margin-left:auto}
+.chat-result-line{display:flex;gap:var(--s2);align-items:center}
+.chat-result-line>svg{flex:none;color:var(--text-muted)}
+.chat-result[data-state=saving] .chat-result-line>svg{color:var(--done)}
+@media (max-width:480px){.chat-result-pic{width:96px;height:72px}}

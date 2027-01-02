@@ -27,7 +27,9 @@ def test_a_new_ticket_with_choose_is_made_at_once_and_set_up_behind_it(act_serve
     assert code == 200, text
     new = next(c for c in acts(act_orch) if c[:2] == ["ticket", "new"])
     assert "--choose" in new
-    assert _wait(act_orch, "--fill") == [["ticket", "choices", "t_epic001", "--fill", "--json"]]
+    got = _wait(act_orch, "--fill")  # ORCH-7021: and started for the person when the page does not do it
+    assert len(got) == 1 and got[0][:5] == ["ticket", "choices", "t_epic001", "--fill", "--start"]
+    assert got[0][got[0].index("--by") + 1].startswith("human:")
 
 
 def test_without_choose_nothing_is_set_up(act_server, act_orch):
@@ -42,6 +44,14 @@ def test_taking_out_and_adding_are_one_command_each(act_server, act_orch):
         assert post(act_server, {"op": "ticket.choices", "args": args})[0] == 200
         last = [c for c in acts(act_orch) if c[:2] == ["ticket", "choices"]][-1]
         assert last[2] == "t_abcdef" and flag in last
+
+
+def test_a_wait_is_told_to_the_computer(act_server, act_orch):
+    """ORCH-7021"""
+    for hold in ("person", "edit", "off"):
+        args = {"ticket": "t_abcdef", "hold": hold}
+        assert post(act_server, {"op": "ticket.choices", "args": args})[0] == 200
+        assert f"--hold={hold}" in [c for c in acts(act_orch) if c[:2] == ["ticket", "choices"]][-1]
 
 
 def test_putting_a_guess_right_is_one_command(act_server, act_orch):
@@ -62,6 +72,8 @@ def test_putting_a_guess_right_is_one_command(act_server, act_orch):
         {"ticket": "t_abcdef", "id": "publish.answers\n", "out": True},
         {"ticket": "t_abcdef", "id": "publish.answers", "out": "yes"},
         {"ticket": "t_abcdef", "id": "publish.answers"},
+        {"ticket": "t_abcdef", "hold": "--start"},
+        {"ticket": "t_abcdef", "hold": "off", "id": "publish.answers"},
         {"ticket": "--all", "id": "publish.answers", "out": True},
         {"ticket": "t_abcdef", "id": "publish.answers", "out": True, "ask": "x"},
     ],

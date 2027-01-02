@@ -126,6 +126,18 @@
       UI.compare([{label: 'Computer 1280', before: IMG, after: IMG}, {label: 'Phone 390', before: IMG, after: IMG}], {name: 'Home: before and after'}),
       UI.forYou({title: 'Usage stopped a step', text: 'No room for Reviews: over today’s limit of 5. The helper did not spend it.', actions: [{label: 'Open Usage', href: '#'}]}),
       UI.service({id: 'web', name: 'Preview of the map draft', state: 'failing', question: {text: 'It stopped 10 times in 10 minutes: another program uses its address.'}}, {onStart: () => UI.toast?.('Starting (demo).'), href: '#'}),
+      // ORCH-7008: the review card inside the chat: with a picture, one that is not finished, put off, Done with Undo open
+      UI.chatResult({id: 'g1', label: 'Result · today 14:10', title: 'Trip page with a hotel', text: 'Now with a hotel near the port for the night of 6 May.', open: '#',
+        got: [{text: 'Two hotels near the port', note: 'Albergo Molo €96, Casa Cala €82'}, {text: 'Both free on 6 May'}, {text: 'The rest of the page as before'}, {text: 'The map shows both'}],
+        shots: ITEMS.filter(x => x.type === 'picture').concat(ITEMS.filter(x => x.type === 'picture')).map((x, i) => ({label: i ? 'On a phone' : 'The page', src: x.src, type: 'img'})), onDone: () => {}, onLater: () => {}}),
+      UI.chatResult({id: 'g2', label: 'Result · today 14:10', title: 'Online booking page', got: [{text: 'People can book a table'}, {text: 'A mail confirms it', state: 'missing'}], open: '#',
+        left: {tone: 'warn', title: '1 part has no evidence yet'}, then: 'Closes with 1 step not done. Nothing else starts.', done: 'Close, leave 1 open', onDone: () => {}, onLater: () => {}}),
+      UI.chatResult({id: 'g5', label: 'Result · yesterday 18:40', title: 'The merge queue check no longer slows this computer down while several helpers work on other tickets at the same time',
+        text: 'The Reviewer checked: you answered Use it on 1 Jan, one picture of the built result came after that, the pull request was merged with every check green and every step has its evidence. Nothing else is left to look at here.', open: '#',
+        got: [{text: 'While the queue checks a group on this computer with helpers at work, the load stays under 24', note: 'First round in what-makes-the-load-2026-12-31.md: 6 of 7 checks stayed at 24 or below; only the browser page step with 11 helpers went over. Since then all ten checks passed in 121 to 574 seconds.'}],
+        blocked: 'A question still waits for your answer below. After that you can press Done.', onDone: () => {}, onLater: () => {}}),
+      UI.chatResult({id: 'g3', title: 'Trip page with a hotel', state: 'later', onShow: () => {}}),
+      UI.chatResult({id: 'g4', title: 'Trip page with a hotel', state: 'saving'}),
       UI.activity([{id: 'q1', words: 'Ran git push', state: 'ok', note: {kind: 'push', branch: 'feat/picks', new: true}}, {id: 'q2', words: 'Ran orch secret scan', state: 'ok', note: {kind: 'secret', ok: true}},
         {id: 'q3', words: 'Ran orch lessons add', state: 'ok', note: {kind: 'lesson', text: 'The travel deploy needs the sync key'}}, {id: 'q4', words: 'Ran orch relay send', state: 'ok', note: {kind: 'sent', to: 'Management'}},
         {id: 'q5', words: 'Ran orch ticket new', state: 'ok', note: {kind: 'ticket', what: 'made', ticket: 'PER-71', title: 'Map of the picks'}}], {open: true, cost: 0.42, model: 'opus'}));

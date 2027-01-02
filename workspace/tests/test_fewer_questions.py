@@ -341,6 +341,31 @@ def test_a_finished_step_takes_its_question_back(tk, run):
     assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "question", "ref": "q2"}
 
 
+def test_finishing_a_task_says_which_question_it_took_back(tk, run):
+    _, tid = tk
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c1")
+    code, out, _ = run("check", "done", tid, "c1", "--note", "wrote it", "--by", "agent:x")
+    assert code == 0
+    assert 'Question q1 ("Which format?") was taken back' in out and "Still needed?" in out
+    code, out, _ = run("check", "done", tid, "c2", "--note", "tested", "--by", "agent:x")
+    assert code == 0 and "taken back" not in out  # said once, by the command that did it
+
+
+def test_wont_do_says_which_question_it_took_back(tk, run):
+    _, tid = tk
+    ask(run, tid, "Which Windows?", ("10", "11"), "--check", "c2")
+    code, out, err = run("check", "wont-do", tid, "c2", "--by", "human:sam")
+    assert code == 0, out + err
+    assert 'Question q1 ("Which Windows?") was taken back' in out
+
+
+def test_asking_on_a_task_says_when_the_question_goes(tk, run):
+    _, tid = tk
+    out = ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c1")
+    assert "taken back by itself once c1 is finished" in out
+    assert "taken back" not in ask(run, tid, "Which colour?", ("Red", "Blue"))
+
+
 def test_the_last_question_gone_ends_the_wait(tk, run):
     root, tid = tk
     ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "c1")

@@ -50,8 +50,34 @@ test('Wait and Escape stop the countdown; nothing starts by itself any more', ()
     if (how === 'wait') all(s.page()).find(n => n.tag === 'button' && words(n) === 'Wait').click();
     else { s.c.document.querySelector = q => q === '[data-setup]' ? {dataset:{setup:s.t.id}} : null; s.c.key({key:'Escape'}); }
     assert.equal(s.phase().phase, 'waiting');
-    run(s, 30000); assert.deepEqual(s.calls, []);
+    run(s, 30000);
+    assert.deepEqual(s.calls.map(x => [x.op, x.args.hold]), [['ticket.choices', 'person']], 'the computer hears it once (ORCH-7021)');
   }
+});
+test('a wait the computer did not hear is said and told again (ORCH-7021)', async () => {
+  const s = setup(), st = s.begin(), said = [];
+  let ok = false;
+  s.c.window.orch.toast = x => said.push(x);
+  s.c.act = async (op, args) => { s.calls.push({op, args}); return ok ? {ok:true} : {ok:false, text:'No connection'}; };
+  s.c.setupWait(s.t); await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(said, ['Not saved yet: No connection']);
+  run(s, 400); assert.equal(s.calls.length, 1, 'not again at once');
+  ok = true; st.toldAt -= 4000; run(s, 400); await new Promise(r => setTimeout(r, 0));
+  assert.equal(st.told, 'person'); assert.equal(s.calls.length, 2);
+});
+test('an open change is told to the computer, and its end too (ORCH-7021)', async () => {
+  const s = setup(), st = s.begin(), step = async () => { run(s, 400); await new Promise(r => setTimeout(r, 0)); };
+  st.more = true; await step(); await step();
+  st.more = false; await step(); await step();
+  assert.deepEqual(s.calls.map(x => x.args.hold), ['edit', 'off']);
+  st.more = true; await step(); st.toldAt -= 31000; await step();
+  assert.deepEqual(s.calls.map(x => x.args.hold), ['edit', 'off', 'edit', 'edit'], 'a living page says it again');
+});
+test('a start that did not get through is no Wait: the computer still starts it (ORCH-7021)', async () => {
+  const s = setup({start:{ok:false, text:'No connection'}}); s.begin();
+  run(s, 11000); await new Promise(r => setTimeout(r, 0)); run(s, 5000);
+  assert.equal(s.phase().phase, 'held'); assert.match(s.phase().why, /No connection/);
+  assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
 });
 test('no plan, a plan by plain rules, an unclear wish or an edit by the person: it waits and says why', () => {
   for (const [choices, line] of [[{state:'rules', why:'x'}, /No plan came back/], [{state:'off', why:'You changed it first.'}, /Not started/], [{unclear:true}, /Not started/]]) {
@@ -89,9 +115,10 @@ test('a computer that slept does not start it on waking up', () => {
   s.c.setupStep(clockNow + 3600e3);
   assert.deepEqual(s.calls, []); assert.ok(st.left > 5000);
 });
-test('a reload waits, and only the tab that made the ticket shows this view', () => {
-  const again = setup({stored:'["t_abc123"]'});
-  assert.equal(again.phase().phase, 'waiting');
+test('a reload counts again, or waits when Wait was pressed; only the tab that made the ticket shows this view', () => {
+  assert.equal(setup({stored:'["t_abc123"]'}).phase().phase, 'counting');
+  assert.equal(setup({t:ticket({wait:'person'}), stored:'["t_abc123"]'}).phase().phase, 'waiting');
+  assert.equal(setup({t:ticket({wait:'edit'}), stored:'["t_abc123"]'}).phase().phase, 'counting');
   assert.equal(setup().c.setupShown(ticket()), false);
   const s = setup(); s.begin();
   assert.equal(s.c.setupShown(s.t), true);
