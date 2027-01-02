@@ -605,7 +605,7 @@ def ask(
                     old.get("asked_by") == by and tickets.checks_of(old) == cids and not old.get("owner_only")
                 )
                 own = own and (old.get("from_ticket") or ticket["id"]) == (from_ticket or ticket["id"])
-                if own and old["answer"] is None and _plain_question(old) and _same_words(old["text"], text):
+                if own and old["answer"] is None and plain_question(old) and _same_words(old["text"], text):
                     settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
         if start_when is not None and expect_wait not in tickets.active_waits(ticket):
             # ORCH-5120: any of its waits (`orch wait --also`), not only the one shown as waiting_on
@@ -710,7 +710,7 @@ def _step_names(ticket: dict, cids: list[str]) -> list[str]:
     return [r if len(r) <= BECAUSE_MAX else r[: BECAUSE_MAX - 1].rstrip() + "\u2026" for r in rows]
 
 
-def _plain_question(q: dict) -> bool:
+def plain_question(q: dict) -> bool:
     """A helper's plain question: no card, no add-on's own kind, nothing that happens on its answer."""
     return q.get("kind") in (None, "plain") and not any(q.get(k) for k in ("action", "card", "ideas"))
 
@@ -759,7 +759,7 @@ def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
     raw, ticket = ticket, history.shown_ticket(root, ticket)
     rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
     q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
-    if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):
+    if q is None or not plain_question(q) or q.get("said") or seen(q) != seen(asked):
         return None
     if q.get("previewed") or not history.answer_stands_here(root, raw, q):
         return None
@@ -796,7 +796,7 @@ def _drop_step_questions(root: Path, ticket: dict, by: str) -> None:
 
     for q in ticket.get("questions") or []:
         cids = tickets.checks_of(q)
-        if q.get("answer") is None and _plain_question(q) and cids and all(closed(c) for c in cids):
+        if q.get("answer") is None and plain_question(q) and cids and all(closed(c) for c in cids):
             settle_taken_back(ticket, q, STEP_FINISHED, by, None)
             _release_wait(root, ticket["id"], ticket, q["id"])
 

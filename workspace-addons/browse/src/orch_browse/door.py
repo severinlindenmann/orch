@@ -829,18 +829,13 @@ class Door:
 
     async def persons_window(self, prefer: str = "", ticket: str = "") -> None:
         """The address in front, opened afresh in a window of the person's own, on top of the helpers'. Their
-        pages stay as they are underneath, without a way in. On a Mac the window stays minimised (the person uses it in
-        the dashboard), and "in front" is what their view showed: the asking ticket's tab used last."""
+        pages stay as they are underneath, without a way in. On a Mac the window stays minimised. "In front" is what
+        the person's view showed: the asking ticket's tab used last."""
         url = ""
         # only a tab of the asking ticket: the tab's id comes from a file a helper writes
         asked = str(self.infos.get(prefer, {}).get("url") or "") if self.owner.get(prefer) == ticket else ""
-        if self.own_window:  # minimised windows: none "shows"
-            url = str(self.infos.get(self.front(ticket) or self.front(), {}).get("url") or "")
-            url = url if url.startswith(("http://", "https://")) else ""
-        else:
-            for tid, info in list(self.infos.items()):
-                if str(info.get("url") or "").startswith(("http://", "https://")) and await self._shows(tid):
-                    url = info["url"]
+        url = str(self.infos.get(self.front(ticket) or self.front(), {}).get("url") or "")
+        url = url if url.startswith(("http://", "https://")) else ""
         if asked.startswith(("http://", "https://")):
             url = asked
         await self._open_window(url or "about:blank")
@@ -879,7 +874,7 @@ class Door:
         await self._person_in_front()
 
     def persons_tabs(self) -> list[dict]:
-        """The person's pages that a Mac's view may show, oldest first."""
+        """The person's pages that the view in control may show, oldest first."""
         return [self.infos[t] for t in self.followed if t in self.infos and t in self.persons]
 
     def choose(self, tid: str) -> None:

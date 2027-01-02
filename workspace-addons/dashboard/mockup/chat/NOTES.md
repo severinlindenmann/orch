@@ -240,3 +240,10 @@ Apps in Chat on the Skills page: `../skills/skills.html`, tab Connected services
   one ticket here waited for their answer says "Added to <ticket> · it was waiting on them", with Move to undo it.
 - `chat-workspace.html`: the answer to a text you typed in Chat stays in the conversation ("→ Chat · no ticket", Move,
   "Answers your message") for everyone; it no longer says "Not picked up yet" and makes no ticket.
+
+## ORCH-7008: the review card inside the ticket's chat
+
+- `chat-ticket-result.html` (new): a finished ticket's chat. Where the result came stands its review card: a small
+  picture (a click opens all of them large), what you got, Open in Review, Later and Done; the message box is right below.
+  Later folds the card to one line with Show. This is the step the three drafts of one chat (E, F and G on ORCH-7008)
+  share; the list, the menu and the Review and Live pages stay as they are until the owner picks one.

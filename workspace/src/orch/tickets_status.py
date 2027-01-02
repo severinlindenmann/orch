@@ -274,6 +274,12 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
         raise Refused(_hidden_refusal(ticket))
     if tickets.agent_tool():  # an agent in the environment counts as an agent whatever --by says
         by = "agent:" + str(tickets.agent_tool())
+    finishing = status in ("done", "review") and by.startswith("agent:") and ticket["status"] != status
+    if finishing and ticket["status"] not in CLOSED and permanent(ticket):  # ORCH-7035
+        _check_not_too_early(root, ticket)
+        if status == "done":
+            tickets._check_can_finish(ticket, root)
+        return _rest(ticket, by, f"{by} finished its work"), by
     if status == "done" and ticket["status"] != "done" and ownerpick.carries_draft(ticket):
         if by.startswith("agent:"):
             _check_not_too_early(root, ticket)
@@ -446,6 +452,8 @@ def accept_for_owner(
         if auto is not None:
             ownerpick.refuse_auto(ticket, root)  # Human review needed on: never the Auto Reviewer's
         tickets._check_can_finish(ticket, root)
+        if permanent(ticket):  # ORCH-7035
+            raise Refused("A permanent ticket is not closed as finished work.")
         if tickets.open_questions(ticket):
             raise Refused("A question on this ticket still waits for an answer.")
         kids = kids_count(root, ticket["id"])
@@ -670,6 +678,9 @@ def agent_stopped(
             ticket["status"], ticket["waiting_on"] = "waiting", {"kind": "tickets", "ref": ticket["id"]}
             kids = kids_count(root, ticket["id"])
             tickets.add_history(ticket, by, f"The helper stopped; {KIDS_WAIT.format(**kids)}")
+            return True
+        if permanent(ticket) and isinstance(ticket.get("rests_on"), dict):
+            ticket["status"] = _rest(ticket, by, "The helper stopped")
             return True
         ticket["status"] = "ready"
         ticket["waiting_on"] = None
@@ -1538,6 +1549,55 @@ def waits_for_kids(t: dict | None) -> bool:
     return (t or {}).get("status") == "waiting" and isinstance(w, dict) and w.get("kind") == "tickets"
 
 
+# ORCH-7035: a permanent ticket (kept open, or its repeat runs a script or makes sub-tickets) is never
+# finished work. A repeat whose helper writes a report each run is not one: the report comes to Review.
+RESTS = "it is a permanent ticket, so it does not go to Review"
+RESTS_MESSAGE = "Not sent to Review: this ticket is permanent. Your run can end now."
+
+
+def permanent(ticket: dict) -> bool:
+    from orch import addons
+
+    return tickets.kept_open(ticket) or addons.scheduled_by_addon(ticket, elsewhere=True)
+
+
+def _outside(status, waiting_on) -> bool:
+    """A wait on something outside orch, as a role is parked by hand; never one of a start that failed."""
+    w = waiting_on if isinstance(waiting_on, dict) else {}
+    return (
+        status == "waiting"
+        and w.get("kind") == "external"
+        and not any(k in w for k in ("start", "signin", "hold"))
+    )
+
+
+def note_rest(ticket: dict, status, waiting_on, by: str) -> None:
+    """Called on every ticket write with what stood before: remember the outside wait a permanent ticket
+    leaves, so it goes back there after a helper's short job. A person who moves it to To do ends that."""
+    now = ticket.get("status")
+    if by.startswith("human:") and now in ("open", "ready") and status != now:
+        ticket.pop("rests_on", None)
+    elif status in ("open", "ready") and status != now:
+        ticket.pop("rests_on", None)  # it rested in To do: an older wait is over
+    elif _outside(status, waiting_on) and not _outside(now, ticket.get("waiting_on")) and permanent(ticket):
+        ticket["rests_on"] = waiting_on
+
+
+def _rest(ticket: dict, by: str, why: str) -> str:
+    """Put a permanent ticket back where it was: its outside wait, else To do. Returns the status."""
+    if ticket.get("status") in ("open", "ready"):
+        return ticket["status"]  # it already rests
+    status, waiting_on = "ready", None
+    if _outside(ticket.get("status"), ticket.get("waiting_on")):
+        status, waiting_on = "waiting", ticket["waiting_on"]
+    elif isinstance(ticket.get("rests_on"), dict):
+        status, waiting_on = "waiting", ticket["rests_on"]
+    if (status, waiting_on) != (ticket.get("status"), ticket.get("waiting_on")):
+        ticket["waiting_on"] = waiting_on
+        tickets.add_history(ticket, by, f"{why}; {RESTS}")
+    return status
+
+
 def kids_finished(root: Path, parent: str) -> dict | None:
     """ORCH-4302: a sub-ticket was just finished. When its parent waits for its sub-tickets and none is open
     any more, the parent moves to Review (a person accepts it there). Never raises; the parent or None."""
@@ -1548,6 +1608,10 @@ def kids_finished(root: Path, parent: str) -> dict | None:
         def op(ticket):
             if not waits_for_kids(ticket) or kids_count(root, parent)["open"]:
                 return  # counted again under the lock: a sub-ticket made or reopened meanwhile
+            if permanent(ticket):
+                ticket["waiting_on"] = None
+                ticket["status"] = _rest(ticket, tickets.SYSTEM, "All its sub-tickets are finished")
+                return
             ticket["status"], ticket["waiting_on"] = "review", None
             tickets.add_history(ticket, tickets.SYSTEM, KIDS_DONE)
 
@@ -1560,7 +1624,7 @@ def children_wait(root: Path, t: dict) -> dict | None:
     """ORCH-4302: an open ticket whose own steps are finished and whose sub-tickets are still open (an epic
     whose work goes on in them) waits for them: {"kind": "tickets", "what": "its sub-tickets (3 of 12 done)"},
     else None. Its helper is then Waiting, never Blocked or reminded. Counted from the ticket index."""
-    if t.get("status") in (*CLOSED, "review") or not t.get("id"):
+    if t.get("status") in (*CLOSED, "review") or not t.get("id") or permanent(t):
         return None
     if any(not c.get("done") and not c.get("wont_do") for c in t.get("checklist") or []):
         return None

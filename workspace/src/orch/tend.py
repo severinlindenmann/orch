@@ -869,8 +869,8 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 limitstop.forget(root, [row["ticket"]])
                 continue
             if row["action"] == "kids":  # as in the full pass: it has no wait to clear and starts nothing
-                if tickets.kids_finished(root, row["ticket"]):
-                    done.append({**public, "done": True, "text": tickets.KIDS_DONE})
+                if up := tickets.kids_finished(root, row["ticket"]):
+                    done.append({**public, "done": True, "text": _kids_text(up)})
                 continue
             line = _resume(root, row) or None if row["action"] == "resume" else _wake(root, row)
             if line is None:
@@ -1232,8 +1232,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
                 done.append({**public, "done": True, "text": ""})
                 continue
         elif action == "kids":
-            if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
-                done.append({**public, "done": True, "text": tickets.KIDS_DONE})
+            if up := tickets.kids_finished(
+                root, tid
+            ):  # its last sub-ticket was finished while it was set Waiting
+                done.append({**public, "done": True, "text": _kids_text(up)})
             continue
         elif action in ("ask", "wake", "synced"):
             line = _wake(root, row)
@@ -1426,6 +1428,12 @@ def queue(root: Path) -> list[dict]:
     ]
 
 
+def _kids_text(t: dict) -> str:
+    """A permanent ticket went back to where it was, never to Review (ORCH-7035)."""
+    done = "All its sub-tickets are finished"
+    return tickets.KIDS_DONE if t.get("status") == "review" else f"{done}; {tickets.RESTS}"
+
+
 NOT_FROM_SPACE_LINE = "not started from its space's line for a free helper"
 WORDS = {
     "end": "ended",
@@ -1435,7 +1443,7 @@ WORDS = {
     "restart": "started fresh",
     "leave": "left for a person",
     "wake": "goes on (what it waited on is finished)",
-    "kids": "moved to Review (all its sub-tickets are finished)",
+    "kids": "moved on (all its sub-tickets are finished)",
     "synced": "not started: its wait was not set on this computer",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",

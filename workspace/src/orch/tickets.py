@@ -1090,6 +1090,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
             parent, _, leaf = expect[0].rpartition(".")
             raise _conflict(root, ticket, parent.split(".")[-1] or leaf, _get(ticket, parent or leaf))
         was_review = ticket.get("status") == "review"
+        stood_on = ticket.get("waiting_on")
         wont_before = _wont_view(ticket)
         stands = _done_by(root, ticket)
         result = fn(ticket)
@@ -1114,6 +1115,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
             from orch import phone_view  # phone_view imports tickets
 
             phone_view.close_rounds(root, tid)
+        note_rest(ticket, eff_status, stood_on, by)  # ORCH-7035
         if not info.get("keep_revision"):
             ticket["revision"] = revision(ticket) + 1
         ticket["updated_at"] = now()
@@ -2070,7 +2072,6 @@ from orch.tickets_questions import (  # noqa: E402, F401
     _new_to_question,
     _parse_utc,
     _permission_question,
-    _plain_question,
     _refuse_owner_only,
     _release_wait,
     _reviewer_answer_stored,
@@ -2100,6 +2101,7 @@ from orch.tickets_questions import (  # noqa: E402, F401
     new_answers,
     open_questions,
     pick_up_answers,
+    plain_question,
     question_digest,
     record_answered,
     refuse_if_taken_back,
@@ -2180,6 +2182,8 @@ from orch.tickets_status import (  # noqa: E402, F401
     QUIET_HOURS,
     RECHECK_HINT,
     RECHECK_TEXT,
+    RESTS,
+    RESTS_MESSAGE,
     REVIEWER,
     REVIEWER_VIA,
     SENT_BACK_LINE,
@@ -2202,8 +2206,10 @@ from orch.tickets_status import (  # noqa: E402, F401
     _no_secret_in_wait,
     _note_agent_finish,
     _one_line,
+    _outside,
     _preparing_agent,
     _promise_hint,
+    _rest,
     _undo_person,
     _utc,
     _wait_id,
@@ -2231,8 +2237,10 @@ from orch.tickets_status import (  # noqa: E402, F401
     kind_label,
     mark_working,
     note_history,
+    note_rest,
     open_children,
     overdue,
+    permanent,
     plain_wait,
     pr_ref,
     quiet_label,

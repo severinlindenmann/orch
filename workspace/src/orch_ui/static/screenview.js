@@ -1,15 +1,13 @@
-/* The workspace's one browser, live: Watch or Control (ORCH-4536, owner pick A: Control fills the window). The whole
-   screen comes as VNC, drawn by noVNC (novnc.js, loaded with the first view; licence in LICENSE-novnc.txt). The looks are
-   the helper's browser's own (browser.css .bview*).
-     UI.screenView({label, connect, onHide, load, pictures})  -> {el, state(), dispose()}
+/* The workspace's one browser, live: Watch or Control (ORCH-4536, owner pick A: Control fills the window). The browser
+   itself sends the pictures (ORCH-7003, control ORCH-7004; Linux too since ORCH-7005). The looks are the helper's
+   browser's own (browser.css .bview*).
+     UI.screenView({label, connect, onHide})  -> {el, state(), dispose()}
        connect(mode, move, on) -> {send(bytes), act(action, epoch) -> Promise<{ok, text}>, close()}   the page's connection.
-            mode 'watch' | 'control'; move: take control from the person's other page. It calls on.data(Uint8Array),
-            on.control({state: 'helper'|'finishing'|'person'|'paused', epoch, mine, asking?}) and once on.end({why}).
-       load() -> Promise<{RFB, keysyms}>   novnc.js
-       pictures (a Mac, ORCH-7003, control ORCH-7004): no noVNC. Pictures come as on.picture(Uint8Array), one JPEG
-            each, drawn on a canvas; an empty one: no page is open. In control on.page({tabs, front}) names the person's
-            pages and on.page({pick}) a drop-down list; what the person does goes up as lines of JSON (screencast.py).
-            While watching nothing is sent.
+            mode 'watch' | 'control'; move: take control from the person's other page. It calls on.picture(Uint8Array),
+            one JPEG each, drawn on a canvas (an empty one: no page is open), on.control({state:
+            'helper'|'finishing'|'person'|'paused', epoch, mine, asking?}) and once on.end({why}). In control
+            on.page({tabs, front}) names the person's pages and on.page({pick}) a drop-down list; what the person does
+            goes up as lines of JSON (screencast.py). While watching nothing is sent.
    The server decides what a view may do; this only draws it. A view that ends is opened again to watch, after 1, 2, 4, 8,
    then every 15 s. In control every key goes to the site; F6 moves to the buttons. Pasted text is typed; nothing is copied
    back. On a touch screen Keyboard opens the phone's keyboard. Pure part for tests: UI.screenView.paint, typed. */
@@ -17,8 +15,7 @@
   'use strict';
   const UI = (typeof window === 'object' ? (window.UI = window.UI || {}) : {});
   const WAIT = [1000, 2000, 4000, 8000, 15000];
-  const ENTER = 0xFF0D, TAB = 0xFF09, BACKSPACE = 0xFF08, HELD = [0xFFE3, 0xFFE4, 0xFFE7, 0xFFE8, 0xFFEB, 0xFFEC];
-  // A Mac's view: the keys sent as keys (the rest arrive as the text they make), and how much goes in one line
+  // The keys sent as keys (the rest arrive as the text they make), and how much goes in one line
   const NAMED = ['Enter', 'Tab', 'Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
   const BATCH = 40, TEXT_MAX = 2000, MOVE_EVERY = 40, DRAG = 8, SETTLE = 700;
 
@@ -60,28 +57,29 @@
     bar.append(say, seg);
     const hide = o.onHide ? button('Hide', 'ghost', () => o.onHide()) : null;
     if (hide) bar.append(hide);
-    const screen = make('div', 'bview-screen'), pic = make('div', 'bview-vnc');
+    const screen = make('div', 'bview-screen'), pic = make('div', 'bview-pic');
     pic.setAttribute('role', 'img');
+    pic.tabIndex = -1;  // a click focuses it: what is typed then is no shortcut of the page
     const field = make('textarea', 'sr-only');  // the phone's keyboard types into it
     field.setAttribute('aria-label', 'Type into the browser'); field.setAttribute('autocapitalize', 'off'); field.setAttribute('autocomplete', 'off'); field.setAttribute('spellcheck', 'false'); field.tabIndex = -1;
     screen.append(pic, field);
-    const tabs = make('ul', 'bview-tabs'), list = make('div', 'menu bview-pick');  // a Mac in control
+    const tabs = make('ul', 'bview-tabs'), list = make('div', 'menu bview-pick');  // in control
     tabs.setAttribute('aria-label', 'Your pages'); tabs.hidden = true;
     list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Choices'); list.hidden = true;
-    if (o.pictures) screen.append(list);
+    screen.append(list);
     const box = make('div', 'bview-ctl'), text = make('div', 'bview-ctl-text'), line = make('p', 'bview-ctl-line'), more = make('p', 'bview-ctl-more meta'), note = make('p', 'bview-ctl-note meta'), acts = make('div', 'bview-ctl-acts');
     line.setAttribute('role', 'status'); note.setAttribute('role', 'status');
     text.append(line, more, note); box.append(text, acts);
     el.append(bar, screen, box);
-    if (o.pictures) el.append(tabs);
+    el.append(tabs);
 
-    let mode = 'watch', phase = 'connecting', why = '', ctl = null, link = null, rfb = null, channel = null, run = 0, tries = 0, timer = 0, disposed = false, drawn = '';
-    let empty = false, decoding = false, next = null;  // a Mac: no page; one picture is decoded at a time
-    let front = '', listed = '', coming = '', chosen = '', quiet = 0, unasked = false, queue = [], later = 0, picked = 0, held = '', last = {x: 0, y: 0}, spot = 0, touched = null;  // spot: where the last click was, across  // a Mac in control
+    let mode = 'watch', phase = 'connecting', why = '', ctl = null, link = null, run = 0, tries = 0, timer = 0, disposed = false, drawn = '';
+    let empty = false, decoding = false, next = null;  // no page; one picture is decoded at a time
+    let front = '', listed = '', coming = '', chosen = '', quiet = 0, unasked = false, queue = [], later = 0, picked = 0, held = '', last = {x: 0, y: 0}, spot = 0, touched = null;  // spot: where the last click was, across  // in control
 
     function show() {
-      const p = paint(mode, phase, ctl, why, o.pictures ? {empty} : null), sig = JSON.stringify(p);
-      screen.hidden = !!o.pictures && mode === 'watch' && empty && phase === 'live';  // no page: no empty box
+      const p = paint(mode, phase, ctl, why, {empty}), sig = JSON.stringify(p);
+      screen.hidden = mode === 'watch' && empty && phase === 'live';  // no page: no empty box
       tabs.hidden = !(mode === 'control' && phase === 'live' && tabs.children.length);
       el.dataset.state = phase; el.dataset.control = mode === 'control' && phase === 'live' ? 'person' : 'helper';
       if (mode === 'control' && phase === 'live') el.dataset.full = 'true'; else delete el.dataset.full;
@@ -111,15 +109,14 @@
     function drop() {
       run += 1;
       clearTimeout(timer);
-      if (rfb) { try { rfb.disconnect(); } catch (e) { /* it ended already */ } }
       if (link) link.close();
-      rfb = link = channel = null; ctl = null; next = null; empty = false; decoding = false;
+      link = null; ctl = null; next = null; empty = false; decoding = false;
       clearTimeout(later); later = 0; queue = []; front = listed = coming = chosen = ''; quiet = 0; unasked = false; held = ''; touched = null;
       tabs.replaceChildren(); closeList();
-      if (o.pictures) pic.replaceChildren();  // no picture stays after the view ends
+      pic.replaceChildren();  // no picture stays after the view ends
     }
 
-    /* A picture of a Mac's view. Only the newest waits while one is decoded. */
+    /* A picture. Only the newest waits while one is decoded. */
     function picture(bytes, here) {
       if (!bytes.length) { empty = true; phase = 'live'; tries = 0; next = null; pic.replaceChildren(); show(); return; }
       next = bytes; next.of = coming;  // the page this picture is of
@@ -161,48 +158,12 @@
       const here = () => !disposed && mine === run;
       mode = want; phase = 'connecting'; note.textContent = '';
       show();
-      if (o.pictures) {
-        link = o.connect(want, !!move, {
-          data: () => {},
-          picture: bytes => { if (here()) picture(bytes, here); },
-          page: d => { if (here() && want === 'control') pages(d || {}); },
-          control: c => { if (here()) { ctl = c; show(); } },
-          end: d => { if (here()) ended(d || {}, want); },
-        });
-        return;
-      }
-      let kit = null;
-      try { kit = await o.load(); } catch (e) { if (here()) ended({why: 'The live view did not load. Try again.'}, want); return; }
-      if (!here()) return;
-      channel = {binaryType: 'arraybuffer', protocol: '', readyState: 'open', onopen: null, onmessage: null, onerror: null, onclose: null,
-        send: d => { if (here() && link) link.send(d instanceof Uint8Array ? d.slice() : new Uint8Array(d.slice(0))); }, close() {
-          if (this.readyState === 'closed') return;
-          this.readyState = 'closed';
-          Promise.resolve().then(() => { if (this.onclose) this.onclose({code: 1000, reason: '', wasClean: true}); });  // noVNC waits for it
-        }};
-      const mineChannel = channel;
       link = o.connect(want, !!move, {
-        data: bytes => {
-          if (!here()) return;
-          if (!rfb) start(kit, mineChannel, here);
-          if (mineChannel.onmessage) mineChannel.onmessage({data: bytes.buffer.byteLength === bytes.length ? bytes.buffer : bytes.slice().buffer});
-        },
+        picture: bytes => { if (here()) picture(bytes, here); },
+        page: d => { if (here() && want === 'control') pages(d || {}); },
         control: c => { if (here()) { ctl = c; show(); } },
         end: d => { if (here()) ended(d || {}, want); },
       });
-    }
-    function start(kit, ch, here) {
-      pic.replaceChildren();
-      rfb = new kit.RFB(pic, ch, {shared: true});
-      rfb.viewOnly = mode !== 'control'; rfb.scaleViewport = true; rfb.background = ''; rfb.qualityLevel = 6; rfb.compressionLevel = 2;
-      rfb.addEventListener('connect', () => {
-        if (!here()) return;
-        phase = 'live'; tries = 0;
-        pic.setAttribute('aria-label', 'Picture of the shared browser.' + (mode === 'control' ? ' Keys go to the site. F6 moves to the buttons.' : ''));
-        show();
-        if (mode === 'control') rfb.focus();
-      });
-      rfb.addEventListener('disconnect', () => { if (here()) ended({}, mode); });
     }
     function ended(d, was) {
       drop();
@@ -213,8 +174,8 @@
       tries += 1;
     }
 
-    /* --- a Mac in control: lines of JSON up --- */
-    const hands = () => !!o.pictures && mode === 'control' && phase === 'live' && !!link && !!front;
+    /* --- in control: lines of JSON up --- */
+    const hands = () => mode === 'control' && phase === 'live' && !!link && !!front;
     const canvasNow = () => pic.querySelector('canvas');
     function flush() {
       clearTimeout(later); later = 0;
@@ -361,17 +322,10 @@
       const at = rows.indexOf(e.target), next_ = rows[within(at + (e.key === 'ArrowDown' ? 1 : -1), rows.length - 1)];
       if (next_) next_.focus();
     });
-    if (o.pictures) pointers();
+    pointers();
 
     /* --- keys --- */
-    const driving = () => mode === 'control' && phase === 'live' && (rfb || !!o.pictures);
-    function type(s) {
-      for (const ch of String(s).slice(0, 2000)) {
-        const sym = ch === '\n' || ch === '\r' ? ENTER : ch === '\t' ? TAB : keys(ch);
-        if (sym) rfb.sendKey(sym);
-      }
-    }
-    const keys = ch => { const n = ch.codePointAt(0); return n < 32 ? 0 : n < 256 ? n : 0x01000000 | n; };
+    const driving = () => mode === 'control' && phase === 'live';
     el.addEventListener('keydown', e => {
       if (!driving()) {
         // a letter typed on the watched picture is meant for the site: it must not run one of the page's own shortcuts
@@ -380,8 +334,8 @@
       }
       if (e.key === 'F6') { e.preventDefault(); e.stopImmediatePropagation(); const first = acts.querySelector('button'); if (first) first.focus(); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v') e.stopImmediatePropagation();  // the paste itself comes next
-      // a Mac: keys typed on the picture. The buttons, the tabs and the list keep their own
-      if (!o.pictures || !(e.target === field || pic.contains(e.target))) return;
+      // keys typed on the picture. The buttons, the tabs and the list keep their own
+      if (!(e.target === field || pic.contains(e.target))) return;
       e.stopImmediatePropagation();  // none of them is a shortcut of the dashboard
       if (e.isComposing) return;
       const letter = String(e.key).toLowerCase();
@@ -389,35 +343,21 @@
       else if ((e.ctrlKey || e.metaKey) && !e.altKey && ['a', 'z', 'y'].includes(letter)) { e.preventDefault(); key(letter === 'z' && e.shiftKey ? 'y' : letter, mods(e)); }
     }, true);
     el.addEventListener('paste', e => {
-      if (o.pictures) {
-        if (!driving()) return;
-        e.preventDefault();
-        write(e.clipboardData ? e.clipboardData.getData('text') : '', 'paste');
-        return;
-      }
-      if (!driving() || e.target === field) return;
+      if (!driving()) return;
       e.preventDefault();
-      for (const k of HELD) rfb.sendKey(k, null, false);  // Ctrl or Cmd went to the site before
-      type(e.clipboardData ? e.clipboardData.getData('text') : '');
+      write(e.clipboardData ? e.clipboardData.getData('text') : '', 'paste');
     });
     let had = '';
     const clear = () => { field.value = had = '\u00a0'.repeat(20); };  // something for Backspace to take away
     field.addEventListener('focus', clear);
-    field.addEventListener('compositionend', () => { if (o.pictures) clear(); });
+    field.addEventListener('compositionend', clear);
     field.addEventListener('input', e => {
       if (!driving()) return;
       const {back, text: came} = typed(had, field.value);
-      if (o.pictures) {
-        for (let i = 0; i < back; i += 1) key('Backspace', 0);
-        came.split(/(\n|\t)/).forEach(part => { if (part === '\n') key('Enter', 0); else if (part === '\t') key('Tab', 0); else write(part, 'text'); });
-        had = field.value;
-        if (!(e && e.isComposing)) clear();  // what was typed does not stay in the page
-        return;
-      }
-      for (let i = 0; i < back; i += 1) rfb.sendKey(BACKSPACE);
-      type(came);
+      for (let i = 0; i < back; i += 1) key('Backspace', 0);
+      came.split(/(\n|\t)/).forEach(part => { if (part === '\n') key('Enter', 0); else if (part === '\t') key('Tab', 0); else write(part, 'text'); });
       had = field.value;
-      if (had.length < 5 || had.length > 200) clear();
+      if (!(e && e.isComposing)) clear();  // what was typed does not stay in the page
     });
 
     open('watch');

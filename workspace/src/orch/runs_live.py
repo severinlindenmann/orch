@@ -1602,7 +1602,21 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             runs._write(root, rec)
     if items:
         runs.notify_working(root)
-    return input_text(told) + _still_open(root, tid, items), len(items)
+    return input_text(told) + _still_open(root, tid, items) + _chat_board(root, tid, items), len(items)
+
+
+def _chat_board(root: Path, tid: str, items: list[dict]) -> str:
+    """ORCH-7021: a message in Chat comes with the open tickets of this moment, so the helper can answer at
+    once. A start text of the Chat (chat.helper_prompt) has them already."""
+    from orch import chat
+
+    if (
+        not items
+        or tickets.general_id(root) != tid
+        or any(i.get("via") == "start" and chat.BOARD_HEAD in str(i["text"]) for i in items)
+    ):
+        return ""
+    return clean(chat.board_text(root))
 
 
 def _still_open(root: Path, tid: str, items: list[dict]) -> str:

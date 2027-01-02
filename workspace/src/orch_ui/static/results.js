@@ -636,6 +636,7 @@
   //   UI.compare(sets, o)                -> before and after as a slider of the same page; widths as tabs
   //   UI.forYou(o)                       -> a card that needs the person (Usage stopped a step)
   //   UI.service(row, o)                 -> a background service that stopped, with Start again
+  //   UI.chatResult(o)                   -> the review card inside the chat: picture, what you got, Later and Done (ORCH-7008)
   const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
     handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull', unqueued: 'pull'};
   const STATUS_WORD = {todo: 'To do', doing: 'Doing', waiting: 'Waiting', review: 'Review', done: 'Review', closed: 'Done', blocked: 'Blocked'};
@@ -875,11 +876,76 @@
     return box;
   }
 
+  // ORCH-7008: a finished ticket's review card inside its chat. o: {label ('Result · today 14:10'), title, text, got:
+  // [{text, note, state: ok | fail | missing}] (GOT_SHOWN stand on the card, a line counts the rest), shots: [{label, src,
+  // type: img | page | pdf | file}] (the first one is the picture, a click opens them all in UI.reviewViewer), left: {tone:
+  // warn | bad, title, text}, then (what Done does when it does more than finish), blocked (why Done is off), done, open (link
+  // to the whole card), id, state: '' | later (one line, still waiting) | saving (Done was pressed, Undo still works)},
+  // o.onDone / o.onLater / o.onShow. No filled button: the chat's page keeps its one for the question above the box.
+  const GOT_SHOWN = 3;
+  function chatResult(o) {
+    o = o || {};
+    const key = k => 'chat-result-' + k + (o.id ? '-' + o.id : '');
+    const box = el('section', 'chat-result'); box.setAttribute('aria-label', 'Result: ' + (o.title || '')); box.dataset.key = key('card');
+    const act = (label, cls, name, fn) => { const b = button(label, cls, fn); b.dataset.key = key(name); return b; };
+    if (o.state === 'later' || o.state === 'saving') {
+      box.dataset.state = o.state;
+      const line = el('div', 'chat-result-line'), words = el('span', 'chat-result-words');
+      words.append(el('strong', '', o.title || 'Result'), el('span', 'meta', o.state === 'later' ? 'Later. It still waits for you.' : 'Done'));
+      line.append(ic(o.state === 'later' ? 'clock' : 'check', 16), words);
+      if (o.state === 'later' && o.onShow) line.append(act('Show', 'outline sm', 'show', o.onShow));
+      box.append(line);
+      return box;
+    }
+    const body = el('div', 'chat-result-body'), shots = (o.shots || []).filter(x => x && x.src && x.label);
+    if (shots.length) {
+      const first = shots[0], pic = el('button', 'chat-result-pic'); pic.type = 'button'; pic.dataset.key = key('pic');
+      pic.setAttribute('aria-label', 'Open ' + first.label + ' large' + (shots.length > 1 ? ' (' + (shots.length - 1) + ' more)' : ''));
+      if (first.type === 'img') { const im = el('img'); im.src = first.src; im.alt = ''; im.loading = 'lazy'; im.decoding = 'async'; pic.append(im); }
+      else pic.append(ic('file', 24));
+      if (shots.length > 1) { const n = el('span', 'chat-result-n', '+' + (shots.length - 1)); n.setAttribute('aria-hidden', 'true'); pic.append(n); }
+      pic.addEventListener('click', () => UI.reviewViewer && UI.reviewViewer(shots.map(x => ({label: x.label, src: x.src, open: x.src,
+        preview: {type: ['img', 'page', 'pdf'].includes(x.type) ? x.type : 'file'}})), 0, {title: o.title || 'Result', opener: pic}));
+      body.append(pic);
+    }
+    const main = el('div', 'chat-result-main');
+    main.append(el('span', 'meta', o.label || 'Result'), el('strong', 'chat-result-title', o.title || 'Result'));
+    if (o.text) main.append(el('span', 'chat-result-text chat-result-clamp', o.text));
+    body.append(main); box.append(body);
+    const got = (o.got || []).filter(x => x && x.text);
+    if (got.length) {
+      const ul = el('ul', 'chat-result-got'); ul.setAttribute('aria-label', 'What you got');
+      for (const g of got.slice(0, GOT_SHOWN)) {
+        const st = g.state === 'fail' || g.state === 'missing' ? g.state : 'ok', li = el('li'), words = el('span', 'chat-result-words'); li.dataset.state = st;
+        const mark = el('span', 'chat-result-mark', st === 'ok' ? '✓' : st === 'fail' ? '✕' : '–');
+        mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', {ok: 'done', fail: 'failed', missing: 'no evidence yet'}[st]);
+        words.append(el('span', 'chat-result-clamp', g.text)); if (g.note) words.append(el('span', 'meta chat-result-clamp', g.note));
+        li.append(mark, words); ul.append(li);
+      }
+      if (got.length > GOT_SHOWN) ul.append(el('li', 'meta', 'and ' + (got.length - GOT_SHOWN) + ' more'));
+      box.append(ul);
+    }
+    if (o.left && o.left.title) {
+      const s = el('div', 'swipe-left open' + (o.left.tone === 'bad' ? ' bad' : '')), x = el('span', 'swipe-left-text');
+      x.append(el('strong', '', o.left.title)); if (o.left.text) x.append(el('span', '', o.left.text));
+      s.append(ic('target', 16), x); box.append(s);
+    }
+    const note = o.blocked || (o.then ? (o.done || 'Done') + ': ' + o.then : '');
+    if (note) box.append(el('span', 'meta chat-result-then', note));
+    const foot = el('div', 'chat-result-acts'), open = appLink('Open in Review', o.open, 'ghost sm');
+    if (open) { open.dataset.key = key('open'); foot.append(open); }
+    const end = el('span', 'chat-result-end');
+    if (o.onLater) end.append(act('Later', 'ghost sm', 'later', o.onLater));
+    if (o.onDone && !o.blocked) { const b = act(o.done || 'Done', 'outline sm', 'done', o.onDone); b.prepend(ic('check', 16)); end.append(b); }
+    foot.append(end); box.append(foot);
+    return box;
+  }
+
   result.TYPES = TYPES; result.kindOf = kindOf; result.LIMIT = LIMIT; result.parseRows = parseRows;
   result.gist = gist; result.safeHref = safeHref;
   UI.result = result; UI.resultOverlay = resultOverlay;
   UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
   UI.noteWords = noteWords; UI.saidNo = saidNo; UI.plan = plan; UI.prCard = prCard; UI.ticketChip = ticketChip;
   UI.ticketChange = ticketChange; UI.handover = handover; UI.secondOpinion = secondOpinion; UI.compare = compare; UI.forYou = forYou;
-  UI.service = service;
+  UI.service = service; UI.chatResult = chatResult;
 })();
