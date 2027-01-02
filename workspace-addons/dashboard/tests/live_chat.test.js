@@ -64,7 +64,7 @@ test('an answer given for you by a program is an event, not your message', () =>
   const t = ticket();
   t.questions[0].answered_by = 'agent:reviewer';
   const rows = plain(C.liveChatModel(t, 'human:lume'));
-  assert.deepEqual(rows.find(r => r.text.startsWith('Answered')), {w: 'd', text: 'Answered for you: Keep', at: '2026-11-19T14:55:00Z', ask: 'Keep the old file name?', who: ''});
+  assert.deepEqual(rows.find(r => r.text.startsWith('Answered')), {w: 'd', q: 'q1', text: 'Answered for you: Keep', at: '2026-11-19T14:55:00Z', ask: 'Keep the old file name?', who: ''});
 });
 
 test('technical history lines stay on the ticket; a step without a time is left out', () => {

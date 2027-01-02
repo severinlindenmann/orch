@@ -131,16 +131,38 @@
         got: [{text: 'Two hotels near the port', note: 'Albergo Molo €96, Casa Cala €82'}, {text: 'Both free on 6 May'}, {text: 'The rest of the page as before'}, {text: 'The map shows both'}],
         shots: ITEMS.filter(x => x.type === 'picture').concat(ITEMS.filter(x => x.type === 'picture')).map((x, i) => ({label: i ? 'On a phone' : 'The page', src: x.src, type: 'img'})), onDone: () => {}, onLater: () => {}}),
       UI.chatResult({id: 'g2', label: 'Result · today 14:10', title: 'Online booking page', got: [{text: 'People can book a table'}, {text: 'A mail confirms it', state: 'missing'}], open: '#',
-        left: {tone: 'warn', title: '1 part has no evidence yet'}, then: 'Closes with 1 step not done. Nothing else starts.', done: 'Close, leave 1 open', onDone: () => {}, onLater: () => {}}),
+        left: {tone: 'warn', title: '1 part has no evidence yet'}, then: 'Closes with 1 step not done. Nothing else starts.', done: 'Done, leave 1 open', onDone: () => {}, onLater: () => {}}),
       UI.chatResult({id: 'g5', label: 'Result · yesterday 18:40', title: 'The merge queue check no longer slows this computer down while several helpers work on other tickets at the same time',
         text: 'The Reviewer checked: you answered Use it on 1 Jan, one picture of the built result came after that, the pull request was merged with every check green and every step has its evidence. Nothing else is left to look at here.', open: '#',
         got: [{text: 'While the queue checks a group on this computer with helpers at work, the load stays under 24', note: 'First round in what-makes-the-load-2026-12-31.md: 6 of 7 checks stayed at 24 or below; only the browser page step with 11 helpers went over. Since then all ten checks passed in 121 to 574 seconds.'}],
-        blocked: 'A question still waits for your answer below. After that you can press Done.', onDone: () => {}, onLater: () => {}}),
+        blocked: 'A question still waits for your answer in this chat. After that you can press Done.', onDone: () => {}, onLater: () => {}}),
       UI.chatResult({id: 'g3', title: 'Trip page with a hotel', state: 'later', onShow: () => {}}),
       UI.chatResult({id: 'g4', title: 'Trip page with a hotel', state: 'saving'}),
+      UI.chatResult({id: 'g6', title: 'Trip page with a hotel', state: 'done', onAgain: () => {}}),
+      // ORCH-7038: every card you decide on or look at inside the chat, then an older one, one put off, and the answered lines
+      ...chatCards(),
       UI.activity([{id: 'q1', words: 'Ran git push', state: 'ok', note: {kind: 'push', branch: 'feat/picks', new: true}}, {id: 'q2', words: 'Ran orch secret scan', state: 'ok', note: {kind: 'secret', ok: true}},
         {id: 'q3', words: 'Ran orch lessons add', state: 'ok', note: {kind: 'lesson', text: 'The travel deploy needs the sync key'}}, {id: 'q4', words: 'Ran orch relay send', state: 'ok', note: {kind: 'sent', to: 'Management'}},
         {id: 'q5', words: 'Ran orch ticket new', state: 'ok', note: {kind: 'ticket', what: 'made', ticket: 'PER-71', title: 'Map of the picks'}}], {open: true, cost: 0.42, model: 'opus'}));
+  }
+  function chatCards() {
+    const PIC = (ITEMS.find(x => x.type === 'picture') || {}).src, no = () => {}, decide = {onWrite: no, onDiscard: no, open: '#', when: 'today 14:10'}, look = {family: 'look', onLater: no, onOk: no, onWrite: no, open: '#', when: 'today 14:10'};
+    const IDEAS = ['Show the ferry on a map', 'Add the weather', 'A packing list', 'Opening times of the museum', 'A page for the phone'];
+    return [
+      {id: 'c1', label: 'Question', holds: 'Work waits', title: 'Which ferry should I book?', facts: ['The night ferry costs €148 for two.', 'The day ferry costs €104.'], why: 'Suggested because: you save one hotel night.', answers: [{id: 'a', label: 'Night ferry', suggested: true}, {id: 'b', label: 'Day ferry'}], ...decide},
+      {id: 'c2', kind: 'choice', label: 'Choice', quiet: true, title: 'The colour of the trip page', answers: [{id: 'A', label: 'Deep blue', button: 'Use A', src: PIC}, {id: 'B', label: 'Sea green', button: 'Use B', src: PIC, suggested: true}], then: 'I use it on every page', thenWord: 'Then', ...decide},
+      {id: 'c3', kind: 'ideas', label: 'Ideas', quiet: true, title: 'Which ideas should I keep?', ideas: IDEAS, onSorting: no, onLater: no, ...decide},
+      {id: 'c4', kind: 'ideas', label: 'Ideas', quiet: true, title: 'Which ideas should I keep?', ideas: IDEAS, sorting: true, sorted: {1: 'Keep', 2: 'No'}, onSort: no, onSave: no, onLater: no, ...decide},
+      {id: 'c5', kind: 'before_after', label: 'Before and after', quiet: true, title: 'The header of the trip page', pair: [{label: 'Before', src: PIC}, {label: 'After', src: PIC}], pairNote: 'The header is darker.', okWord: 'Use it', noWord: 'Keep the old one', onOk: no, onNo: no, ...decide},
+      {id: 'c6', kind: 'changed_words', label: 'Changed words', quiet: true, title: 'The mail to guests', changes: [{from: 'Your booking is confirmed.', to: 'Your table is booked for 5 May at 19:30.'}, {from: 'Click the link to pay.', to: 'You pay at the restaurant.'}, {from: 'Regards', to: 'See you soon'}], okWord: 'Use the new words', noWord: 'Keep the old', onOk: no, onNo: no, ...decide},
+      {id: 'c7', kind: 'pictures', label: 'Pictures', title: 'The trip page', shots: [1, 2, 3, 4].map(i => ({label: 'Picture ' + i, src: PIC})), shotsTotal: 30, okWord: 'Looks good', then: 'I put the page online for you', thenWord: 'Looks good', ...look},
+      {id: 'c8', kind: 'document', label: 'Document', title: 'Plan for the trip', doc: {heading: 'trip-plan.md', lines: ['We take the night ferry, so the first day starts in Palermo.', 'The hotel is six minutes from the port and serves breakfast from seven.'], size: '41 words', preview: {type: 'doc', heading: 'trip-plan.md', paras: ['We take the night ferry, so the first day starts in Palermo.']}}, okWord: 'Looks good', ...look},
+      {id: 'c9', kind: 'numbers', label: 'Numbers', title: 'What the trip costs', text: 'The trip costs €412 for two', chart: {unit: ' €', bars: [{label: 'Ferry', value: 148}, {label: 'Hotel', value: 192}, {label: 'Museum', value: 24}]}, okWord: 'Looks good', ...look},
+      {id: 'c10', label: 'Changed words', title: 'The mail to guests', state: 'line', onShow: no},
+      {id: 'c11', label: 'Ideas', title: 'Which ideas should I keep?', state: 'later', onShow: no},
+      {id: 'c12', title: 'Which ferry should I book?', state: 'saving', did: 'You answered: Day ferry', when: 'today 14:10'},
+      {id: 'c13', title: 'Which ferry should I book?', state: 'done', did: 'You answered: Day ferry', when: 'today 14:10', again: {label: 'Change', onClick: no}},
+      {id: 'c14', title: 'The trip page', state: 'done', did: 'You answered: Looks good', when: 'today 14:10', again: {label: 'Open again', onClick: no}}].map(UI.chatCard);
   }
   function start() {
     if (!q('#rw-grid')) return;

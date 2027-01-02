@@ -4,18 +4,19 @@
 // Later and Done. Written below it, in the chat's own box, the words go to the helper as always.
 //   - the card is the Review page's own (state.review.cards, UI.review.mapCard) and Done is its own answer (review.js
 //     reviewApi: hold, answer, release), with the same Undo time as a question answered in the chat
+//   - finished, it is one line with Open again
 //   - Later is the Review page's Later: the card still waits; here it folds to one line until Show
 //   - a page that shows the result beside the chat (Review, the ticket's page) keeps it there: never twice on one page
 const chatResultId = id => 'core:review:' + id;
 
 // What the kit's card shows (UI.chatResult), from a Review card: raw = the row of `orch review list`, it = mapCard(raw).
-// The card's own words that name Review's buttons ("Close it", "Keep working") stay on Review.
+// The card's own words that name Review's button ("Keep working") stay on Review.
 function chatResultView(raw, it, when = '') {
   const card = raw?.card || {}, steps = Array.isArray(it?.preview?.steps) ? it.preview.steps : [];
   const got = it?.parts?.length ? it.parts.map(p => ({text:p.asked, note:p.got, state:p.state}))
     : steps.map(s => /^(?:(Done|Open|Won't do): )?([\s\S]*?)(?: — ([\s\S]*))?$/.exec(String(s)))
       .filter(m => m && m[2] && m[1] !== "Won't do").map(m => ({text:m[2], note:m[3] || '', state:m[1] === 'Open' ? 'missing' : 'ok'}));
-  const plain = !it?.okLabel || it.okLabel === 'Close it', then = String(it?.then || '');
+  const then = String(it?.then || '');
   return {
     label:'Result' + (when ? ' · ' + when : ''),
     title:(card.ask ? '' : it?.title) || it?.ticketTitle || 'Result',
@@ -26,10 +27,10 @@ function chatResultView(raw, it, when = '') {
     left:it?.left && it.left.tone !== 'ok' && !it.blocked ? {tone:it.left.tone, title:it.left.title, text:got.some(g => g.state === 'missing') ? '' : it.left.text} : null,  // the line above names what is missing
     // said only when Done does more than finish the ticket
     then:then && then !== 'The ticket is done. Nothing else starts.' ? then : '',
-    // why Done is off (review.py accept_blocked): an open question, its card stands below, right above the message box;
+    // why Done is off (review.py accept_blocked): an open question, its card stands in this chat;
     // or a ticket that stays open for good, in Review's own words (ORCH-7035)
-    blocked:/^(?:A question|\d+ questions) on this ticket /.test(it?.blocked || '') ? 'A question still waits for your answer below. After that you can press Done.' : it?.blocked || '',
-    done:plain ? 'Done' : it.okLabel,
+    blocked:/^(?:A question|\d+ questions) on this ticket /.test(it?.blocked || '') ? 'A question still waits for your answer in this chat. After that you can press Done.' : it?.blocked || '',
+    done:it?.okLabel || 'Done',
   };
 }
 // The rows with the card's row in its place by time (after what was said at the same moment).
@@ -62,9 +63,14 @@ function chatResultBeside(box, id) {
   const r = route(), ticket = r.kind === 'ticket' && ticketOf(r.id)?.id === id;
   return ticket || ((r.kind === 'review' || (r.kind === 'space' && r.tab === 'review')) && typeof reviewListCur === 'string' && reviewListCur === chatResultId(id));
 }
+// Finished from here or from Review: the line that says so carries Open again (ORCH-7038), which puts the ticket back in Review.
+function chatResultOver(rows, box, id) {
+  const t = ticketOf(id), n = snapshot || t?.status !== 'done' || !window.UI?.chatResult || chatResultSaving.has(id) || chatResultBeside(box, id) ? -1 : rows.map(r => r.w === 'e' && /^Moved to Done by /.test(r.text)).lastIndexOf(true);
+  return n < 0 ? rows : rows.map((r, i) => i === n ? {w:'c', at:r.at, text:r.text, phase:'done', title:clean(t.title || ''), sig:'done'} : r);
+}
 function chatResultIn(rows, box, id) {
   const raw = snapshot || typeof reviewCardOf !== 'function' ? null : reviewCardOf(chatResultId(id));
-  if (!raw || raw.card?.kind !== 'check' || !window.UI?.chatResult || !window.UI.review?.mapCard || chatResultBeside(box, id)) return rows;
+  if (!raw || raw.card?.kind !== 'check' || !window.UI?.chatResult || !window.UI.review?.mapCard || chatResultBeside(box, id)) return chatResultOver(rows, box, id);
   const t = ticketOf(id);
   if (!chatResultSaving.has(id) && chatResultGone(t)) return rows;
   const phase = chatResultSaving.has(id) ? 'saving' : chatResultLater.get(id) === raw.digest ? 'later' : '';
@@ -73,6 +79,7 @@ function chatResultIn(rows, box, id) {
   return chatResultPlace(rows, {w:'c', at, text:String(raw.card.title || ''), raw, phase, sig:[raw.digest, phase, raw.card.blocked || '', JSON.stringify(raw.card.left || '')].join('\u0003')});
 }
 function chatResultCard(r, id) {
+  if (r.phase === 'done') return window.UI.chatResult({id, state:'done', title:r.title, when:r.at ? time(r.at) : '', onAgain:() => moveTicket(id, 'review')});
   const raw = r.raw, view = chatResultView(raw, window.UI.review.mapCard(raw, reviewApi(), now()), r.at ? time(r.at) : '');
   return window.UI.chatResult({...view, id, state:r.phase, open:needAddress(raw.id),
     onLater:() => { chatResultLater.set(id, raw.digest); chatResultRefill(id, 'show'); },

@@ -206,10 +206,10 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = [], events
     }
     if (q.answer == null) continue;
     // ORCH-7008: a result finished with the card's Done: "Moved to Done by ..." says it, never a second line with Review's word
-    if (/^Close it\.?$/.test(clean0(q.answer)) && /^Check: /.test(String(q.text || ''))) continue;
+    if (/^(?:Close it|Done)\.?$/.test(clean0(q.answer)) && /^Check: /.test(String(q.text || ''))) continue;
     const line = done ? done(q, me) : null, said = clean0(q.answer);
     // an answer in the person's own words is their message, whole, with the question it answers (ORCH-4701)
-    if (line && said.length > 60 && /^human:/.test(String(q.answered_by || '')) && q.card?.kind !== 'run') rows.push({w:'y', text:said, at:line.at, who:line.who, ask:line.ask, phone:q.via === 'phone' ? clean0(q.device) || 'the phone' : ''});
+    if (line && said.length > 60 && /^human:/.test(String(q.answered_by || '')) && q.card?.kind !== 'run') rows.push({w:'y', text:said, at:line.at, who:line.who, q:q.id, lead:line.text, ask:line.ask, phone:q.via === 'phone' ? clean0(q.device) || 'the phone' : ''});
     else if (line) rows.push(line);
   }
   for (const e of Array.isArray(t.history) ? t.history : []) {
@@ -1027,6 +1027,7 @@ function liveChatRow(r, tid = '') {
     return card;
   }
   if (r.w === 'c') return chatResultCard(r, tid);  // the review card (ORCH-7008)
+  if (r.w === 'k') return chatCardNode(r, tid);  // a card you decide on or look at (ORCH-7038)
   if (r.w === 'j' && typeof window === 'object' && window.liveJobRow) return window.liveJobRow(r, tid);
   if (r.w === 'r') return typeof window === 'object' && window.liveReportRow ? window.liveReportRow(r, tid)
     : h('p', {className:'live-ev meta'}, r.text);  // ORCH-4227: a space lead's report card
@@ -1094,7 +1095,9 @@ function liveChatFill(box) {
   const talked = stopped ? liveChatStopped(base, jobs, window.liveStoppedAt?.(id) || '') : liveChatWith(base, jobs);
   // ORCH-7008: a finished ticket's review card stands in its chat, where the result came (pages/chatresult.js)
   const all = typeof chatResultIn === 'function' ? chatResultIn(talked, box, id) : talked;
-  const rows = typeof chatDayWord === 'function' ? liveChatDays(all, chatDayWord, chatDayWord(st.now || new Date().toISOString())) : all;
+  // ORCH-7038: what you decide on or look at stands there too (pages/chatcards.js)
+  const cards = typeof chatCardsIn === 'function' ? chatCardsIn(all, box, id) : all;
+  const rows = typeof chatDayWord === 'function' ? liveChatDays(cards, chatDayWord, chatDayWord(st.now || new Date().toISOString())) : cards;
   if (t && typeof tcMedia === 'function') for (const r of rows) if (r.e) r.media = tcMedia(t, r.e, tcWho(r.e, tcGroupOf(t)));
   // the label says the chat is a summary once orch knows it cannot read the real conversation (not while it asks)
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
@@ -1104,7 +1107,7 @@ function liveChatFill(box) {
   const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, r.media ? JSON.stringify(r.media) : '', r.full ? liveFoldSig('live-' + id + '-' + r.at) : '', (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
     r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : '',
-    r.w === 'c' ? r.sig : '',
+    r.w === 'c' || r.w === 'k' ? r.sig : '',
     r.w === 'r' && typeof window === 'object' && typeof window.liveReportSig === 'function' ? window.liveReportSig(r) : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   const fresh = !box.dataset.sig;  // a new box: the pane was drawn again, or the chat opens

@@ -601,7 +601,7 @@ def wire_card(card: dict, refs: dict) -> dict:
             _LIMITS["then"],
         )
     if isinstance(card.get("blocked"), str) and card["blocked"]:  # ORCH-548: the phone's card says why, too
-        out["then"] = _clip("Close it is off: " + card["blocked"], _LIMITS["then"])
+        out["then"] = _clip("Done is off: " + card["blocked"], _LIMITS["then"])
     if isinstance(card.get("preview"), dict):
         out["preview"] = pv(card["preview"])
     check_wire_card(out, 20)
@@ -1398,9 +1398,9 @@ PERMANENT_BLOCKED = (
 
 
 def accept_blocked(ticket: dict) -> str:
-    """Why Close it is off on this Test results, with what to press (ORCH-548); "" when nothing stops it.
+    """Why Done is off on this Test results, with what to press (ORCH-548); "" when nothing stops it.
     An open question stops it; a permanent ticket has it off for good (ORCH-7035). Since ORCH-2593 (owner
-    picked draft C, 30 Nov) an open step no longer does: the card says what is left and Close it says
+    picked draft C, 30 Nov) an open step no longer does: the card says what is left and Done says
     "Closes with 1 step not done"."""
     asks = sum(
         1
@@ -1408,30 +1408,30 @@ def accept_blocked(ticket: dict) -> str:
         if isinstance(q, dict) and q.get("answer") is None and tickets.taken_back_text(q) is None
     )
     if not asks:
-        # ORCH-7035: Close it would end a role meant to run for good
+        # ORCH-7035: Done would end a role meant to run for good
         return PERMANENT_BLOCKED if tickets.permanent(ticket) else ""
     return (
-        "A question on this ticket still waits for your answer. Answer it first, then press Close it."
+        "A question on this ticket still waits for your answer. Answer it first, then press Done."
         if asks == 1
         else f"{asks} questions on this ticket still wait for your answer. Answer them first, "
-        "then press Close it."
+        "then press Done."
     )
 
 
-# What each button of a Check card does, in the card's own words (ORCH-585, ORCH-2593 draft C): Close it only
+# What each button of a Check card does, in the card's own words (ORCH-585, ORCH-2593 draft C): Done only
 # closes the ticket (tickets.accept_review); Keep working adds the note as a task and starts a helper on it
 # (tickets.ask_for_changes). The card says what is left first ("left") and suggests the button that fits.
 CHECK_DONE = "The ticket is done. Nothing else starts."
 CHECK_DONE_UNCOVERED = "The ticket is done as it is. The missing part is dropped."
 CHECK_KEEP = "A helper starts on it in this ticket."
 CHECK_PULL_OPEN = "Nobody looks after the merge then."
-CHECK_OK_LABEL = "Close it"
+CHECK_OK_LABEL = "Done"  # ORCH-7038: one word for finishing, here and on the card in the chat
 CHECK_NO_LABEL = "Keep working"
 
 
 def _kids_strip(card: dict, ticket: dict, kids: dict, root: Path) -> None:
     """ORCH-4615: a finished-work card over open sub-tickets: the strip says how many are open and which, and
-    the closing button and its line say that they stay open, never a plain Close it."""
+    the closing button and its line say that they stay open, never a plain Done."""
     n, said = kids["open"], tickets.kids_open_text(kids)
     names = [_clip(str(k.get("title") or k["id"]), 80) for k in tickets.open_children(root, ticket["id"])]
     left = card["left"]
@@ -1443,7 +1443,7 @@ def _kids_strip(card: dict, ticket: dict, kids: dict, root: Path) -> None:
         **({"fill": left["fill"]} if left.get("fill") else {}),
     }
     card["suggest"] = "no"
-    card["ok_label"] = f"Close, leave {n} open"
+    card["ok_label"] = f"Done, leave {n} open"
     stay = "Its open sub-ticket stays" if n == 1 else f"Its {n} open sub-tickets stay"
     card["then"] = card["then"].replace("Nothing else starts.", "").strip() + f" {stay} open."
     if not card.get("blocked"):
@@ -1476,8 +1476,8 @@ def _open_steps(ticket: dict) -> list[str]:
 
 def check_left(ticket: dict, uncovered: list) -> dict:
     """What is left on a finished-work card (ORCH-2593 draft C): the strip above its two buttons. tone ok =
-    nothing is left (Close it is the suggested button), warn = a step is open or a Done-when part has no
-    task and no step is open (Close it is suggested, the part is a note); an open step suggests Keep
+    nothing is left (Done is the suggested button), warn = a step is open or a Done-when part has no
+    task and no step is open (Done is suggested, the part is a note); an open step suggests Keep
     working."""
     steps = _open_steps(ticket)
     total = sum(1 for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do"))
@@ -1510,7 +1510,7 @@ def check_left(ticket: dict, uncovered: list) -> dict:
 
 
 def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
-    """What Close it does (ORCH-585, ORCH-2593), with what does not stop it said in the same line (ORCH-548):
+    """What Done does (ORCH-585, ORCH-2593), with what does not stop it said in the same line (ORCH-548):
     a step still open, a pull request not merged yet, the Reviewer's second look still to come. Only the
     pull request's number, never its changing GitHub state, so the card (and its digest) changes only when it
     is merged."""
@@ -1588,7 +1588,7 @@ def _review_ask(ticket: dict, root: Path | None) -> tuple[str, str]:
     return reviewer.ask_left(left), reviewer.plain_left(left)
 
 
-READY_ASK = "Ready for you to accept: Close it if it looks right, or press Keep working."
+READY_ASK = "Ready for you to accept: press Done if it looks right, or Keep working."
 
 
 def _review_ready(ticket: dict, root: Path | None) -> str:
@@ -1728,7 +1728,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
     kids = tickets.kids_count(root, ticket["id"]) if root is not None else {"open": 0}
-    # over open sub-tickets the Reviewer's "Close it if it looks right" is not what to do (ORCH-4615)
+    # over open sub-tickets the Reviewer's "Press Done if it looks right" is not what to do (ORCH-4615)
     ask, left_why = ("", "") if problem or kids["open"] else _review_ask(ticket, root)
     pulls = tickets.unmerged_pulls(ticket)
     if pulls:  # ORCH-5893: nor over an open pull request; why the Reviewer left it stays
@@ -1751,7 +1751,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     if uncovered:  # what the person can do about it (ORCH-183)
         paras.append(
             "What to do: press Keep working and say which part is missing,"
-            " or Close it if that part does not matter."
+            " or Done if that part does not matter."
         )
     chips = _checks_chips(ticket)
     tested = any(c["tone"] == "ok" for c in chips)
@@ -1797,11 +1797,11 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     card["left"] = left
     card["suggest"] = "ok" if left["tone"] == "ok" else "no"  # warn or bad (ORCH-4328): Keep working
     # the need is the Review row's second line: what to look at, in the person's words, never the page's own
-    # words for its buttons or fields (ORCH-2521: "Close it is off", "Done when is not fully covered")
+    # words for its buttons or fields (ORCH-2521: "Done is off", "Done when is not fully covered")
     if uncovered:
         card["need"] = "A part you asked for may be missing"
     blocked = accept_blocked(ticket)
-    if blocked:  # the page turns Close it off and shows this line instead of what it does
+    if blocked:  # the page turns Done off and shows this line instead of what it does
         card["blocked"] = blocked
         card["need"] = blocked.split(". ")[0]  # "A question on this ticket still waits for your answer"
         if blocked == PERMANENT_BLOCKED:
@@ -2347,7 +2347,7 @@ def _decide_check(
     if verdict == "ok" and card.get("blocked"):
         raise Refused(card["blocked"])
     if verdict == "ok" and kids["open"] and digest is None:  # ORCH-4615: only from a card that said so
-        raise Refused(f"{tickets.kids_open_text(kids)}. Close it from its card on the dashboard or phone.")
+        raise Refused(f"{tickets.kids_open_text(kids)}. Press Done on its card on the dashboard or phone.")
     if verdict == "ok":
         d = _bare("approve", card["ok_label"], [], n)
         tickets.accept_review(root, tid, by, via, person=person, open_kids=kids["open"])
@@ -2367,6 +2367,47 @@ def _decide_check(
         "decision": d,
     }
     return tickets.record_answered(root, tid, entry, by, via, person=person)
+
+
+PROGRAM_ASKED = "orch acts on the first answer to this card, so it cannot be changed. Nothing was changed."
+NOT_CHANGEABLE = "This answer was acted on already, so it cannot be changed here. Nothing was changed."
+
+
+def program_asked(root: Path, by) -> bool:
+    """Did one of orch's own programs (the release keeper, the merge queue) ask this card, not a helper or a
+    person? Such a program reads the answer to the very card it asked. No asker kept: no program."""
+    if not isinstance(by, str) or not by or by.startswith("human:"):
+        return False
+    name = by.removeprefix("agent:")
+    if name == by:  # "orch", "orch:manager"
+        return True
+    if name == "unknown":  # a helper whose tool orch does not recognise (tickets.helper_tool)
+        return False
+    from orch import adapters
+
+    try:
+        adapters.load(name, root)
+    except Exception:  # noqa: BLE001 - no agent tool of that name here: a program of orch
+        return True
+    return False
+
+
+def can_change(root: Path, q: dict) -> bool:
+    """A plain question's answer that `change` takes again with one click (ORCH-7038). Not one replaced
+    already, nor one that acted or went elsewhere (a command, a merge, a link, an add-on's or another
+    workspace's), nor one a program of orch asked: the release keeper reads the answer on its own card, not
+    what replaced it."""
+    kind = (q.get("card") or {}).get("kind") if isinstance(q.get("card"), dict) else None
+    return (
+        q.get("answer") is not None
+        and q.get("kind") is None
+        and not q.get("action")
+        and not isinstance(q.get("itself"), dict)
+        and kind not in ("check", "run", "link", "stuck")
+        and not (q.get("decision") or {}).get("replaced_by")
+        and tickets.taken_back_text(q) is None
+        and not program_asked(root, q.get("asked_by"))
+    )
 
 
 def change(
@@ -2431,6 +2472,8 @@ def change(
             "shown",
             "ideas",
             "from_ticket",
+            "asked_by",  # ORCH-7038: who may answer it (the owner only) stays as it was
+            "owner_only",
         )
         if old.get(k) is not None or k in ("options", "recommended")
     }

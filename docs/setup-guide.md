@@ -93,7 +93,7 @@ is a second ticket, a notice for the shop window. Claude Code was closed when th
 <img src="images/setup/6-result-390.png" width="190" alt="The same result at phone width">
 </p>
 
-Good? Click **Close it**, on Home or on Review. Not yet? Choose **Keep working** on Review, and a helper goes on with the ticket.
+Good? Click **Done**, on Home or on Review. Not yet? Choose **Keep working** on Review, and a helper goes on with the ticket.
 
 **That is all of orch you need.** The rest is optional.
 

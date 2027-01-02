@@ -282,7 +282,7 @@ def _review_answer(a):
     The core re-checks the digest and the size of the note; this only keeps the argv plain.
     picked is one of the question's own options, a plain option by its whole text (ORCH-4882): only the core says
     which options there are (review._decision), so there is no second rule on its length or first character here."""
-    _only(a, ("ticket", "key", "verdict", "picked", "note", "digest"))
+    _only(a, ("ticket", "key", "verdict", "picked", "note", "digest", "change"))
     key = a.get("key")
     if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)):
         raise BadRequest("That is not a card.")
@@ -290,6 +290,10 @@ def _review_answer(a):
     if verdict not in REVIEW_VERDICTS:
         raise BadRequest("The answer must be ok, no or talk.")
     flags = ["--verdict", verdict]
+    if "change" in a:  # ORCH-7038: Change on an answered card, never a second answer by accident
+        if a["change"] is not True or key == "review":
+            raise BadRequest("Only an answered question can be changed.")
+        flags.append("--change")
     picked = a.get("picked")
     if picked is not None:
         if not (isinstance(picked, str) and picked):
@@ -3480,16 +3484,12 @@ def _helper_asked(root: Path, by) -> bool:
     False for one of orch's own programs, whose cards act on the setup."""
     if not isinstance(by, str) or not by.startswith("agent:"):
         return True
-    name = by.removeprefix("agent:")
-    if name == "unknown":  # a helper whose tool orch does not recognise (tickets.helper_tool)
-        return True
     try:
-        from orch import adapters
+        from orch import review
 
-        adapters.load(name, root)
-    except Exception:  # noqa: BLE001 - no agent tool of that name here: a program of orch
+        return not review.program_asked(root, by)
+    except Exception:  # noqa: BLE001 - cannot be told: the owner's (fail closed)
         return False
-    return True
 
 
 def everyone_may(op, args, root: Path | None = None) -> bool:
