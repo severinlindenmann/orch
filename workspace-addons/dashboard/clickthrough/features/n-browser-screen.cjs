@@ -1,7 +1,8 @@
 // The workspace's one browser, watch or control (ORCH-4536). On a Linux computer with Xvfb and a full Chromium: a
 // helper has a sign-in page open in the real browser; the person sees it live in the ticket, presses Control, types the
 // sign-in into the live page while the helper's connection is gone, gives back, and the ticket says who controlled when.
-// Anywhere else (CI's Ubuntu has no Xvfb; not run on a Mac) the ticket shows no such view.
+// Anywhere else (a Mac; a Linux without Xvfb, or one that blocks the browser's sandbox, as Ubuntu does by default) no
+// real browser is started, and the ticket shows no such view.
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -9,6 +10,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const has = name => { try { execFileSync('which', [name], { stdio: 'ignore' }); return true; } catch { return false; } };
+// the browser's sandbox needs this right, and orch never starts the browser without it (test_real_browser.py asks the same)
+const sandbox = () => { try { execFileSync('unshare', ['-Ur', 'true'], { stdio: 'ignore' }); return true; } catch { return false; } };
 const PY = `import json, sys
 from pathlib import Path
 from orch_browse import shared
@@ -28,7 +31,7 @@ module.exports = {
     const tid = JSON.parse(orch('ticket', 'new', 'Check our listing on the partner site', '--json')).id;
     orch('check', 'add', tid, 'Open the partner directory');
     const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
-    const real = process.platform === 'linux' && has('Xvfb') && fs.existsSync(browsers)
+    const real = process.platform === 'linux' && has('Xvfb') && sandbox() && fs.existsSync(browsers)
       && fs.readdirSync(browsers).some(d => /^chromium-\d+$/.test(d));
     if (!real) {
       await open('#ticket/' + tid);
