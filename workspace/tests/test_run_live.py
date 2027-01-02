@@ -17,7 +17,7 @@ import jsonschema
 import pytest
 from conftest import CONTRACTS
 
-from orch import addons, cli_addons, config, procs, runs, runs_live, tickets
+from orch import addons, chat, cli_addons, config, procs, runs, runs_live, tickets
 
 AGENT = Path(__file__).resolve().parents[2] / "e2e" / "fixtures" / "generic-agent" / "agent.py"
 SID = "f88ec2ca-0930-42dd-9d5e-00fbbd59067d"
@@ -385,6 +385,29 @@ def test_a_crashed_session_is_continued_by_id(proj, run, lab, tmp_path, monkeypa
     assert code == 0 and json.loads(out)["resumed"] is True
     _until(lambda: calls.read_text().strip())
     assert calls.read_text().split()[:2] == ["--resume", SID]
+
+
+@needs_tmux
+def test_a_chat_helper_that_dies_before_it_was_up_says_so_in_chat(proj, run, lab):
+    """ORCH-7021: it ended inside its own terminal, so the start limit never judged it: Chat said nothing and
+    then "has not answered yet"."""
+    py = shlex.quote(sys.executable)
+    dies = f"{py} -c 'import sys; sys.exit(1)'"
+    config.add_agent(proj, "dies", f"{dies} {{prompt}}", dies, approve=True)
+    config.set_key(proj, "workspace", "agent", "dies")
+    gid = tickets.ensure_general(proj, "human:tester")
+    chat.say(proj, "are you there?", by="human:tester")
+
+    def texts():
+        return [m["text"] for m in chat.status(proj, by="human:tester")["messages"]]
+
+    run("run", "start", gid)
+    said = "Couldn't start the helper: it stopped with an error"
+    _until(lambda: said in texts(), what="the reason in Chat")
+    _until(lambda: runs.read(proj, gid) is None, what="the run ended")
+    run("run", "start", gid)  # a second try that dies the same way does not say it twice
+    _until(lambda: runs.read(proj, gid) is None, what="the second run ended")
+    assert texts().count(said) == 1
 
 
 # ---------------------------------------------------------------- stop, limit, attach, fallback
