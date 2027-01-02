@@ -74,6 +74,7 @@ def test_a_helper_lists_signins_but_never_forgets_one(ws, capsys, monkeypatch):
 
 
 def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_away(ws, folder, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(shared.realbrowser, "own_window", lambda: False)  # only there it closes by itself
     monkeypatch.setattr(realbrowser, "mac", lambda: False)  # a Mac's window never closes for being idle
 
     async def go():

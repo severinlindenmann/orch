@@ -61,6 +61,7 @@ def test_empty_fragments_give_exactly_base_and_package_has_all_parts():
         "reminder_hooks",
         "step_hooks",
         "stop_hooks",
+        "words_hooks",
         "record_hooks",
         "guard_hooks",
         "reminder",

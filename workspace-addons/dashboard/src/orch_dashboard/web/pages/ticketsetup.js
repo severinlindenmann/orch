@@ -1,17 +1,19 @@
 'use strict';
 // ORCH-6421 (draft R of ORCH-6356): the ticket right after "Create ticket". orch writes title and tasks and chooses
-// what fits (orch ticket choices, in the background); this page shows it, counts 10 seconds and starts. The person
-// only takes out or adds. The countdown on screen lives in the tab that made the ticket. ORCH-7021: with the tab closed
-// or the phone locked the computer starts it (choices.start_away); Wait and an open change are told to the computer
-// (setupTell), so it never starts over them. In every other tab it is the normal ticket page with the chosen lines on it.
-const SETUP_SECONDS = 10, SETUP_LATE = 40000, SETUP_STORE = 'orch-ticket-setup';
-const setups = new Map();  // ticket id -> {left (ms), waiting, why, starting, more, all, find, made, guess, big}
+// what fits (orch ticket choices, in the background); this page shows it. The person only takes out or adds.
+// ORCH-7021: the computer starts it as soon as it is set up (choices.start_away), with no countdown and also with the
+// tab closed or the phone locked. Wait and an open change are told to the computer (setupTell), so it never starts over
+// them. Only when nothing started for SETUP_LATE_START does this page ask for the start itself, and says what came back.
+// In every other tab it is the normal ticket page with the chosen lines on it.
+const SETUP_LATE_START = 12000, SETUP_LATE = 40000, SETUP_STORE = 'orch-ticket-setup';
+const SETUP_BARE = 'Your helper plans it from your words and asks when something is unclear.';
+const setups = new Map();  // ticket id -> {gone (ms it is ready), waiting, why, starting, more, all, find, made, guess, big}
 function setupRemember() {
   try { sessionStorage.setItem(SETUP_STORE, JSON.stringify([...setups.keys()].slice(-5))); } catch (_) { /* no store: a reload shows the normal page */ }
 }
-try { for (const id of JSON.parse(sessionStorage.getItem(SETUP_STORE) || '[]')) setups.set(String(id), {left:SETUP_SECONDS * 1000, made:Date.now()}); } catch (_) { /* nothing kept */ }
+try { for (const id of JSON.parse(sessionStorage.getItem(SETUP_STORE) || '[]')) setups.set(String(id), {gone:0, made:Date.now()}); } catch (_) { /* nothing kept */ }
 function setupBegin(id) {
-  setups.set(id, {left:SETUP_SECONDS * 1000, made:Date.now()});
+  setups.set(id, {gone:0, made:Date.now()});
   setupRemember();
 }
 function setupLeave(id) { setups.delete(id); setupRemember(); }
@@ -23,14 +25,16 @@ function setupShown(t) {
   if (snapshot || !setupChoices(t) || t.status !== 'open' || array(t.sessions).length || state?.runs?.[t.id]?.running || questions(t).length || t.waiting_on) return false;
   return !(typeof justStarted === 'function' && justStarted(t.id));
 }
-// Something is open or being typed: the countdown rests, and begins again with 10 seconds.
+// Something is open or being typed: it does not start meanwhile.
 function setupResting(t, s) {
   if (s.more || s.all || s.guess || saving.has(t.id) || taskEdit.tid === t.id) return true;
   const at = document.activeElement;
   if (at?.closest?.('[data-setup]') && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) return true;
   return ['title', 'note'].some(f => locks.has('inline-' + f + '-' + t.id));
 }
-// -> {phase, line, why}. phase: writing | counting | resting | held | waiting | starting
+// The computer asked for the start and it waits for a helper place (state.start_line, orch.runs_live.line_status).
+const setupInLine = t => array(state?.start_line?.waiting).includes(t.id);
+// -> {phase, line, why}. phase: writing | ready | line | resting | held | waiting | starting
 function setupPhase(t, s) {
   const c = setupChoices(t), late = c.state === 'writing' && Date.now() - (s.made || 0) > SETUP_LATE;
   const off = window.DashHelpers.helperStartReason?.(state?.logins) || '';
@@ -38,14 +42,14 @@ function setupPhase(t, s) {
   if (s.why) return {phase:'held', line:'Not started', why:s.why};
   if (ticketNoHelperTool()) return {phase:'held', line:'Not started', why:'No helper is set up yet.', stop:true};
   if (off) return {phase:'held', line:'Not started', why:off, stop:true};
-  if (c.state === 'writing' && !late) return {phase:'writing', line:'Setting it up…', why:'orch writes the tasks and chooses what fits. You can wait or start now.'};
-  if (late || c.state === 'rules') return {phase:'held', line:'No plan came back, so it has not started.', why:'Start now works from your text alone.'};
+  if (c.state === 'writing' && !late) return {phase:'writing', line:'Setting it up…', why:'orch writes the tasks and chooses what fits. Then your helper starts.'};
   if (c.state === 'off') return {phase:'held', line:'Not started', why:clean(c.why || '') || 'It starts when you press Start now.'};
   if (c.unclear) return {phase:'held', line:'Not started', why:'Say a bit more in your words, or press Start now.'};
   if (s.waiting || c.wait === 'person') return {phase:'waiting', line:'Waiting', why:'It starts when you press Start now.'};
-  if (setupResting(t, s)) return {phase:'resting', line:'Paused while you change it', why:'Starts ' + SETUP_SECONDS + ' seconds after you are done.'};
-  const sec = Math.max(1, Math.ceil(s.left / 1000));
-  return {phase:'counting', line:'All set. Starts in ' + sec + (sec === 1 ? ' second.' : ' seconds.'), why:setupWho(t, c)};
+  if (setupResting(t, s)) return {phase:'resting', line:'Paused while you change it', why:'It starts a few seconds after you are done.'};
+  if (setupInLine(t)) return {phase:'line', line:'In line', why:'It starts by itself when a helper is free.'};
+  if (late || c.state === 'rules') return {phase:'ready', line:'No plan came back. Your helper starts now.', why:SETUP_BARE};  // it starts all the same
+  return {phase:'ready', line:'All set. Your helper starts now.', why:setupWho(t, c)};
 }
 // Who sees something, in one line.
 function setupWho(t, c) {
@@ -170,21 +174,18 @@ function setupBar(t, s) {
   start.onkeydown = e => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };  // the key still held from Create ticket
   if (p.phase !== 'starting' && !p.stop) acts.push(start);
   if (p.stop) acts.push(h('a', {className:'btn primary sm', href:'#settings/helper', ...key('helper')}, 'Set up your helper'));
-  if (['writing', 'counting', 'resting'].includes(p.phase) && !s.waiting) acts.push(ticketButton('Wait', 'outline sm', () => setupWait(t), key('wait')));
-  if (['held', 'waiting'].includes(p.phase)) acts.push(ticketButton('Full page', 'outline sm', () => { setupLeave(t.id); render(); }, key('full')));
+  if (['writing', 'ready', 'resting'].includes(p.phase) && !s.waiting) acts.push(ticketButton('Wait', 'outline sm', () => setupWait(t), key('wait')));
+  if (['held', 'waiting', 'line'].includes(p.phase)) acts.push(ticketButton('Full page', 'outline sm', () => { setupLeave(t.id); render(); }, key('full')));
   if (p.phase !== 'starting') acts.push(ticketButton('Delete ticket', 'ghost sm', () => setupDelete(ticketOf(t.id) || t), key('delete')), h('span', {className:'meta'}, 'Uses paid helper time.'));
-  const ring = h('span', {className:'setup-ring', 'aria-hidden':'true', 'data-setup-ring':''});
-  ring.style?.setProperty?.('--p', String(setupPart(s)));
-  const mark = ['writing', 'starting'].includes(p.phase) ? h('span', {className:'spinner', 'aria-hidden':'true'}) : ['counting', 'resting'].includes(p.phase) ? ring : iconEl('pause');
+  const mark = ['writing', 'ready', 'starting'].includes(p.phase) ? h('span', {className:'spinner', 'aria-hidden':'true'}) : iconEl('pause');
   return h('div', {className:'banner setup-bar', role:'group', 'aria-label':'Start', 'data-phase':p.phase, 'data-key':'setup-bar'},
     h('span', {className:'setup-mark'}, mark),
-    h('div', {className:'setup-say'}, h('strong', {className:'setup-line', 'data-setup-line':''}, p.line), h('span', {className:'meta', 'data-key':'setup-why'}, p.why),
-      h('span', {className:'sr-only', role:'status', 'data-key':'setup-said'}, p.phase === 'counting' ? 'All set. It starts in ' + SETUP_SECONDS + ' seconds. Escape makes it wait.' : p.line + ' ' + p.why)),
+    h('div', {className:'setup-say'}, h('strong', {className:'setup-line'}, p.line), h('span', {className:'meta', 'data-key':'setup-why'}, p.why),
+      h('span', {className:'sr-only', role:'status', 'data-key':'setup-said'}, p.line + ' ' + p.why + (p.phase === 'writing' ? ' Escape makes it wait.' : ''))),
     h('div', {className:'setup-acts'}, acts));
 }
-const setupPart = s => Math.round(100 - s.left / (SETUP_SECONDS * 10));
 // What orch assumed or does not know: one line, the rest behind "+N more". A press changes it in place; what the person
-// writes counts as their words (orch ticket choices --change), and the countdown begins again.
+// writes counts as their words (orch ticket choices --change).
 const guessKey = id => 'setup-guess-in-' + id;
 function setupGuess(t, s, c) {
   const rows = [...array(c.said).map(x => ['You said: ', x.text, x.about === 'open' ? x.was : '']), ...array(c.assumed).map(x => ['Assumed: ', x]), ...array(c.open).map(x => ['Not known: ', x, '', true])].filter(r => r[1]);
@@ -262,7 +263,7 @@ function setupPage(t) {
       pic ? h('section', {className:'setup-see' + (s.big ? ' big' : ''), 'data-key':'setup-see'}, h('h2', {}, 'What you get'), h('div', {className:'setup-pic'}, pic),
         ticketButton(s.big ? 'Show it smaller' : 'Show it bigger', 'ghost sm setup-zoom', () => { s.big = !s.big; render(); }, {'data-key':'setup-zoom', 'aria-expanded':String(!!s.big)})) : null)));
 }
-// One clock for the page on screen: it moves the words and the ring, and starts the ticket at 0.
+// One clock for the page on screen: it tells the computer what is open, and asks for a start that did not come.
 let setupClock = null, setupLast = 0;
 function setupStep(now = Date.now()) {
   const host = document.querySelector('[data-setup]'), id = host?.dataset.setup, s = id && setups.get(id), t = s && ticketOf(id);
@@ -270,17 +271,12 @@ function setupStep(now = Date.now()) {
   setupLast = now;
   if (!t || !setupShown(t)) { clearInterval(setupClock); setupClock = null; setupLast = 0; return; }
   const p = setupPhase(t, s), bar = host.querySelector('.setup-bar');
-  const resting = ['writing', 'counting', 'resting'].includes(p.phase) && setupResting(t, s);
+  const resting = ['writing', 'ready', 'resting'].includes(p.phase) && setupResting(t, s);
   if (s.pressed) setupTell(t, s, 'person');
-  else if (['writing', 'counting', 'resting'].includes(p.phase)) setupTell(t, s, resting ? 'edit' : 'off');
-  if (p.phase !== 'counting') s.left = SETUP_SECONDS * 1000;
-  else s.left -= gone;
-  if (p.phase === 'counting' && s.left <= 0) { setupStart(t); return; }
-  if (bar?.dataset.phase !== p.phase) { render(); return; }
-  if (p.phase !== 'counting') return;
-  const line = host.querySelector('[data-setup-line]');
-  if (line && line.textContent !== p.line) line.textContent = p.line;
-  host.querySelector('[data-setup-ring]')?.style.setProperty('--p', String(setupPart(s)));
+  else if (['writing', 'ready', 'resting'].includes(p.phase)) setupTell(t, s, resting ? 'edit' : 'off');
+  s.gone = p.phase === 'ready' ? s.gone + gone : 0;
+  if (s.gone >= SETUP_LATE_START) { setupStart(t); return; }
+  if (bar?.dataset.phase !== p.phase) render();
 }
 function setupTick() {
   if (setupClock || typeof setInterval !== 'function') return;
@@ -293,5 +289,5 @@ if (typeof document === 'object' && document.addEventListener) document.addEvent
   const id = document.querySelector('[data-setup]')?.dataset.setup, s = id && setups.get(id), t = s && ticketOf(id);
   if (!t || !setupShown(t)) return;
   if (s.more || s.all || s.guess) { s.more = s.all = false; guessEnd(t, s); return; }
-  if (['writing', 'counting'].includes(setupPhase(t, s).phase)) setupWait(t);
+  if (['writing', 'ready'].includes(setupPhase(t, s).phase)) setupWait(t);
 });

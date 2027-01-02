@@ -216,7 +216,7 @@ window.DOCS_SAMPLE = {
       },
       {
        "if": "You do nothing",
-       "then": "It starts after 10 seconds (a text from the phone: with Automation on)"
+       "then": "It starts as soon as the plan is there (a text from the phone: with Automation on)"
       }
      ]
     },
@@ -2170,12 +2170,12 @@ window.DOCS_SAMPLE = {
    "id": "browse",
    "icon": "eye",
    "title": "Browser that only reads",
-   "one": "On Windows, and everywhere in locked mode, each ticket gets a private browser that only reads.",
+   "one": "In locked mode each ticket gets a private browser that only reads.",
    "steps": [
     {
      "who": "you",
-     "text": "On Linux and macOS you turn on Locked mode on the Browser page",
-     "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On Windows helpers always have this browser."
+     "text": "You turn on Locked mode on the Browser page",
+     "detail": "Helpers normally use the shared browser, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off."
     },
     {
      "who": "you",
@@ -2229,7 +2229,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
-    "On Linux and macOS without locked mode helpers use the shared browser instead: see the next page."
+    "Without locked mode helpers use the shared browser instead: see the next page."
    ],
    "related": [
     "helper-run",
@@ -2295,7 +2295,7 @@ window.DOCS_SAMPLE = {
    "id": "browse-shared",
    "icon": "eye",
    "title": "Shared browser: watch or control",
-   "one": "On Linux and macOS a workspace keeps one browser that stays signed in; you watch it or take control.",
+   "one": "A workspace keeps one browser that stays signed in; you watch it or take control.",
    "steps": [
     {
      "who": "helper",
@@ -2341,7 +2341,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
-    "The view shows the web page, without the browser around it. On a Mac the browser's window stays minimised; a site that opens a window of its own can still bring it to the front there.",
+    "The view shows the web page, without the browser around it. On a Mac and on Windows the browser's window stays minimised; a site that opens a window of its own can still bring it to the front there.",
     "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
     "No AI call in any of this: a program decides who has the browser."
    ],

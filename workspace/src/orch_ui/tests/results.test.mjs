@@ -388,6 +388,11 @@ test('ORCH-7039: Undo on an answered line has its own step; without an act there
   assert.ok(!acts(o).by('act')); assert.ok(acts({...o, act: {label: 'Undo'}}).by('act') && !acts({...o, act: {label: 'Undo'}}).by('now'));
   assert.ok(acts({...o, act: {label: 'Undo'}, armed: true}).by('now'));
 });
+test('ORCH-7039: no act, way on or step is a filled button, so the card adds none to the page or the Focus panel', () => {
+  const act = {act: {label: 'Put it live'}, step: 'Real.', now: 'Put it live now', onNo() {}, onLater() {}};
+  const ways = {family: 'needs', kind: 'blocked', ways: [{label: 'Remind', suggested: true}, {label: 'Start fresh'}], onSay() {}}, tries = {family: 'needs', kind: 'try', steps: ['One'], asking: true, onOk() {}, onNo() {}, onWrite() {}};
+  for (const o of [act, {...act, armed: true}, {...act, state: 'done', armed: true}, ways, tries]) assert.equal(acts(o).c.find('primary').length, 0);
+});
 test('ORCH-7039: steps to try are ticked; what went wrong is written only after It does not work', () => {
   const o = {family: 'needs', kind: 'try', steps: ['One', 'Two'], ticked: new Set([1]), onOk() {}, onNo() {}, onWrite() {}};
   const t = acts(o); assert.equal(t.by('tick-1').checked, true); assert.equal(t.by('tick-0').checked, false); assert.ok(!t.by('text')); assert.ok(acts({...o, asking: true}).by('text'));

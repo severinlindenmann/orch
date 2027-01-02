@@ -140,6 +140,8 @@ function chatCardsIn(rows, box, id) {
     out = c.it.raw.key === 'stuck' ? [...out, row] : chatResultPlace(out, row);  // stuck is how it stands now: always last
   }
   const open = out.filter(r => r.w === 'k' && !r.again && !['saving', 'later', 'done'].includes(r.phase)).pop();
+  // the panel stands beside a page that has its own filled button (Home's first question): its cards are outlined
+  if (box.closest?.('#live-dock')) for (const r of out) if (r.w === 'k') r.quiet = true;
   if (open && out.slice(out.indexOf(open) + 1).some(r => r.w !== 'k')) chatCardTail.set(id, open.it.id); else chatCardTail.delete(id);
   return out;
 }
@@ -173,7 +175,7 @@ function chatCardNode(r, tid) {
       redraw('idea-' + n + '-' + ((it.ideaWords?.[n - 1] || Object.keys(CHAT_SORT)).indexOf(w))); },
     onSave:() => { const note = chatCardSorted(sort.by, it.ideaWords); go({verdict:'ok', note}, note.picks ? window.UI.picksWord(note.picks, it.ideas.length) : window.UI.ideasWord(note.ideas, it.ideas.length)); },
     onBack:r.again ? () => { chatCardBack.delete(id); chatCardRefill(tid, 'asked-card-again-' + id); } : null,
-    quiet:!first, again:{label:look ? 'Open again' : 'Change', onClick:() => { chatCardBack.add(id); chatCardRefill(tid, 'asked-card-card-' + id); }}};
+    quiet:!first || !!r.quiet, again:{label:look ? 'Open again' : 'Change', onClick:() => { chatCardBack.add(id); chatCardRefill(tid, 'asked-card-card-' + id); }}};
   if (view.okWord && !view.answers) o.onOk = () => go({verdict:'ok'}, view.okWord);
   if (view.noWord && !view.answers && !look) o.onNo = () => go({verdict:'no'}, view.noWord);
   if (!r.again && !it.joint && reviewApi().canDiscard(it)) o.onDiscard = () => chatCardDiscard(tid, it);

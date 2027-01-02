@@ -78,6 +78,12 @@ def record_hook_command(tool: str | None = None) -> str:
     return command_line(record_hook_argv() + (["--with", tool] if tool else []))
 
 
+def words_hook_command() -> str:
+    """The Chat helper's words while it writes them (ORCH-7021): a module of its own, so a line costs one
+    small Python start and none of orch's command line."""
+    return command_line([*orch_argv()[:-1], "orch.livewords"])
+
+
 def can_import(root: Path | None) -> bool:
     """The hook's interpreter and flags (same argv up to `work-check`) can import orch (not so for a pip
     --user or PYTHONPATH install). Out of time says only that the computer is busy: asked once more, with

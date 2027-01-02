@@ -16,7 +16,18 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import msgsummary, net, phone_view, relay, runs, runs_live, runs_switch, startnote, tickets
+from orch import (
+    livewords,
+    msgsummary,
+    net,
+    phone_view,
+    relay,
+    runs,
+    runs_live,
+    runs_switch,
+    startnote,
+    tickets,
+)
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -743,12 +754,14 @@ def reply(
     refs: list[dict] | None = None,
     summary: str | None = None,
     follow: list[str] | None = None,
+    send: bool = True,
 ) -> dict:
     """The helper answers in Chat (`orch chat reply`). follow (ORCH-4585): up to 3 short follow-up questions
     the page shows under the newest answer. It is kept in the Chat history first; when a relay is
     connected the paired phones get it too. No relay (or the add-on off) is not an error: the dashboard shows it.
     ORCH-2551: with several people, an answer to one person's phone text (--reply-to) goes to that person's
-    phones only (_writer_phones); before, everybody's phone listed it, without the question."""
+    phones only (_writer_phones); before, everybody's phone listed it, without the question.
+    send=False: it stays in the Chat of this computer (ORCH-7021: nobody knows whose answer it is)."""
     from orch import addons
 
     text = (text or "").strip()
@@ -767,7 +780,7 @@ def reply(
     if not gid or tickets.resolve(root, ticket) != gid:
         raise Refused("A Chat answer belongs to the Chat ticket.")
     relay.check_reply_to(reply_to)
-    if "relay" in addons.active(root):
+    if send and "relay" in addons.active(root):
         try:
             to, asked = _writer_phones(root, reply_to)
             first, wire = relay.chat_wire(root, to[0], text)
@@ -777,6 +790,7 @@ def reply(
                     _set_summary(root, msg["id"], short, follow)
             if len(to) > 1 and msg.get("type") == "text":
                 _copy_to_phones(root, to[1:], text, asked, msg, reply_to)
+            livewords.saved(root, gid, msg["id"], reply_to)
             _note_use(root, msg["id"])
             return {"id": msg["id"], "sent": bool(msg.get("sent", True))}
         except Refused as e:
@@ -788,6 +802,7 @@ def reply(
         root, gid, lambda t: tickets.add_history(t, who, text, chat=True, mid=mid, summary=short), by=who
     )
     record(root, mid, "helper", "helper", text, reply_to=reply_to, refs=refs, summary=short, follow=follow)
+    livewords.saved(root, gid, mid, reply_to)
     _note_use(root, mid)
     return {"id": mid, "sent": False}
 
@@ -1328,8 +1343,37 @@ def _pass_on_lines(root: Path) -> list[str]:
     ]
 
 
-def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str:
-    """What a fresh helper session starts with (the Chat of one workspace, one persistent helper)."""
+def _how_to_answer(tid: str, words: bool) -> str:
+    """words (ORCH-7021): the person reads the helper's message line by line while it is written; then it is
+    saved with --said, so the answer is written once."""
+    cards = (
+        "Add --ref ticket:<KEY> for a ticket you opened, --ref reference:<url> or --ref file:<path> "
+        "for something you point to: they show as cards."
+    )
+    if words:
+        return (
+            "Answer by writing it as your message, before any command: the person reads each line the moment you "
+            "finish it. The first line is the answer in at most 12 words, then a line break; what else they need "
+            "follows in short lines. Write only what is meant for the person. That is all for a plain answer of "
+            "up to 200 characters: orch saves it in the Chat when your turn ends, with no command. With a card, a "
+            f"follow-up question or a longer answer, save it right after: orch chat reply --said --ticket {tid} "
+            "--reply-to <message id> with those options. It takes the words you just wrote: never write them "
+            "again. Then end with the one word Done. When more than one person wrote to you in this turn, or something else asked too (another workspace, "
+            "the terminal), give each person their own words: "
+            f'orch chat reply "<answer>" --ticket {tid} --reply-to <message id>. '
+            f"{cards} If orch says it has no words of yours, give them: "
+            f'orch chat reply "<answer>" --ticket {tid} --reply-to <message id>.'
+        )
+    return (
+        f'Answer with: orch chat reply "<answer>" --ticket {tid} --reply-to <message id>. '
+        "It works with or without a phone connected, and it is the one way to answer in Chat: with "
+        f"--reply-to the answer reaches the person who wrote that message. {cards}"
+    )
+
+
+def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str, words: bool = False) -> str:
+    """What a fresh helper session starts with (the Chat of one workspace, one persistent helper). words: its
+    tool hands over its words while it writes them (adapters.live_words)."""
     tid = ticket["id"]
     out = [
         f"You are {helper_name(root)}: the one helper of this workspace. A person writes to you in Chat from "
@@ -1343,11 +1387,7 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         "worked out on the ticket, not before your answer.",
         "Read .agents/skills/orch/SKILL.md only before you change something in orch. Answer short and in plain "
         "words, in the person's language.",
-        f'Answer with: orch chat reply "<answer>" --ticket {tid} --reply-to <message id>. '
-        "It works with or without a phone connected, and it is the one way to answer in Chat: with "
-        "--reply-to the answer reaches the person who wrote that message. "
-        "Add --ref ticket:<KEY> for a ticket you opened, --ref reference:<url> or --ref file:<path> "
-        "for something you point to: they show as cards.",
+        _how_to_answer(tid, words),
         "Start with what the person must know or do. An answer longer than 200 characters needs "
         '--summary "<that, in at most 200 characters>": it shows first, the answer opens under Details '
         "(orch refuses a long answer without one). No file paths, line numbers or commit ids in the summary.",
@@ -1477,7 +1517,7 @@ HELPER_COMMANDS = {
     # only (secret-scanned in reply); helper_prompt asks for them, so they must pass here (ORCH-4839)
     ("chat", "reply"): (
         "reply",
-        {"text", "reply_to", "ticket", "ref", "summary", "follow", "about", "done_when", "step"},
+        {"text", "said", "reply_to", "ticket", "ref", "summary", "follow", "about", "done_when", "step"},
         ("ticket",),
     ),
     # ORCH-4590: keep a password or key it made for a card (value on stdin), and end it; Show, Copy and Delete

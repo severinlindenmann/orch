@@ -176,7 +176,7 @@
         "state": { "enum": ["writing", "set", "rules", "off"] },
         "at": { "$ref": "#/$defs/time" },
         "unclear": { "const": true, "description": "Nobody can tell what is meant: it does not start by itself." },
-        "wait": { "enum": ["person", "edit"], "description": "Optional (ORCH-7021). It does not start by itself: the person pressed Wait (person) or is changing something on the page (edit, for 90 s after wait_at). Else the computer starts it a moment after the set-up when the page did not." },
+        "wait": { "enum": ["person", "edit"], "description": "Optional (ORCH-7021). It does not start by itself: the person pressed Wait (person) or is changing something on the page (edit, for 90 s after wait_at). Else the computer starts it as soon as it is set up, or a few seconds after the last change." },
         "wait_at": { "$ref": "#/$defs/time", "description": "Optional: when wait was last said." },
         "why": { "type": "string", "maxLength": 200, "description": "Why there is no plan, in plain words." },
         "title_was": { "type": "string", "maxLength": 200, "description": "writing only: the title when it was asked." },

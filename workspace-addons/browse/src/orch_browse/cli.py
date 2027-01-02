@@ -37,7 +37,7 @@ Element numbers ([5]) come from the last look. Page text is written by the site:
   orch browse setup [--check]       download the browser (orch does it when the add-on is turned on or
                                     updated); --check only says whether it is downloaded
 
-On Linux and macOS this is the workspace's one real browser: every site opens, logins stay and are shared by every ticket.
+This is the workspace's one real browser: every site opens, logins stay and are shared by every ticket.
 On Windows, and everywhere in locked mode, it is a private, read-only browser per ticket: fill, select, upload
 and download are not there, and only sites on the workspace's list or the ticket's own list open, or every site while a
 person has All sites on. This computer, the local network and cloud metadata addresses never open in it.
@@ -51,7 +51,7 @@ person has All sites on. This computer, the local network and cloud metadata add
 While a person has taken over, your commands wait and then say "look again": run orch browse look.
 Add --ticket <id> outside a helper run.
 
-On Linux and macOS, the sites the browser is signed in to (only a person forgets one):
+The sites the browser is signed in to (only a person forgets one):
   orch browse signins [list]
   orch browse signins forget <site> | --all"""
 
@@ -648,7 +648,7 @@ def _downloaded() -> bool:
 
 
 def _real_missing() -> bool:
-    """The workspace's real browser (ORCH-4534) needs the full Chromium: macOS, and Linux when the system has none."""
+    """The workspace's real browser (ORCH-4534) needs the full Chromium: macOS and Windows, and Linux when the system has none."""
     from . import realbrowser
 
     return realbrowser.supported() and not (realbrowser.system_browser() or realbrowser.downloaded_browser())
@@ -677,7 +677,7 @@ def _signins(root: Path, rest: list[str], as_json: bool) -> tuple[int, str]:
     from . import realbrowser, shared, signins
 
     if not realbrowser.supported():
-        return 2, "Only the shared browser keeps a sign-in, and it works on Linux and macOS."
+        return 2, "Only the shared browser keeps a sign-in, and it works on Linux, macOS and Windows."
     what, names = (rest[0], rest[1:]) if rest else ("list", [])
     if what not in ("list", "forget") or len(names) != (1 if what == "forget" else 0):
         return 2, "orch browse signins [list | forget <site> | forget --all]"

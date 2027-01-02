@@ -157,7 +157,8 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   the last 8 lines it printed, the tests. The slim line under the chat's name says what the helper does now with its
   clock, Open terminal (a command runs) or Open Live, and the one Stop (the step stops, the helper stays). The helper's
   picture pulses once when it takes your message up. Steps come from the helper's own saved conversation (read only);
-  its answer itself (`orch chat reply`) is no step. In the message box Stop stands in place of Send and of its hint
+  its answer itself (`orch chat reply`) is no step. Under the steps its answer grows line by line while it writes
+  (ORCH-7021, owner 2 Jan), in the look of a saved message; the saved message then takes its place. In the message box Stop stands in place of Send and of its hint
   while the helper writes (ORCH-6911, owner 31 Dec); with words or files in the box
   Send is back in its place and Stop stands beside it, so what you typed can always be sent. The same in the
   ticket's chat, Live and a Space.
@@ -192,8 +193,8 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   the phone sheet. Not built from the draft: hand-written titles ("Sign-up form"; the helper records only the path)
   and results on a file ("2 tests").
 
-Not built from the draft (later tickets): From the live work (ORCH-4586) not built: the answer written word by word (the helper's
-answer arrives whole: no streaming from the helper tool), the "Go to the question" pill (the OK card stays near the
+Not built from the draft (later tickets): From the live work (ORCH-4586) not built: the answer written word by word (since ORCH-7021
+it comes line by line, as the helper tool hands it over), the "Go to the question" pill (the OK card stays near the
 end of the chat), the watcher line after an answer ("Watching the support inbox since 14:21": no source for it
 yet), Send turning into Stop (the live line's Stop is the one Stop), and the flow player of `e-flow.html` (a demo of
 the draft, not a screen).

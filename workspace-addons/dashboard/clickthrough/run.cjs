@@ -412,7 +412,14 @@ function tools(page, srv, rec, shots = null) {
     /** run fn and wait for the action `op` it sends; returns {status, text}. `refused: true` = a 4xx is the expected answer */
     // ORCH-6421: a new ticket opens on its set-up view; a click-through that is about something else gets the normal
     // page at once, as a person does with Full page (setup: true keeps the set-up view)
-    async act(op, fn, { refused = false, timeout = 60000, setup = false } = {}) {
+    // and a ticket that is not started (hold-start, server.py)
+    async act(op, fn, opts = {}) {
+      if (op !== 'ticket.new' || opts.setup) return t.sent(op, fn, opts);
+      const hold = on => fs.writeFileSync(path.join(srv.dir, 'hold-start'), on);
+      hold('on');
+      try { return await t.sent(op, fn, opts); } finally { hold('off'); }
+    },
+    async sent(op, fn, { refused = false, timeout = 60000, setup = false } = {}) {
       if (refused) rec.refusedOk.add(op);
       const before = rec.ops.length;
       await fn();
