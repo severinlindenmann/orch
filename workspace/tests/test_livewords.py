@@ -35,8 +35,8 @@ def _hook(monkeypatch, **payload):
     assert livewords.main() == 0
 
 
-def _line(monkeypatch, i, text, final=False, m="a"):
-    _hook(monkeypatch, message_id=m, index=i, delta=text, final=final)
+def _line(monkeypatch, i, text, final=False, m="a", p="t"):
+    _hook(monkeypatch, message_id=m, index=i, delta=text, final=final, prompt_id=p)
 
 
 def _answers(proj):
@@ -82,7 +82,7 @@ def test_the_reply_waits_for_the_last_line(proj, talk, monkeypatch):
             _line(monkeypatch, 0, "Late, but there.", True)
 
     monkeypatch.setattr(livewords.time, "sleep", nap)
-    assert livewords.said(proj, gid, RUN) == [[[mid], "Late, but there."]]
+    assert livewords.said(proj, gid, RUN) == "Late, but there."
 
 
 def test_a_turn_without_a_reply_is_saved_as_the_answer(proj, talk, monkeypatch):
@@ -135,7 +135,7 @@ def _next(proj, monkeypatch, gid, by="human:marco"):
 def _phones_of(monkeypatch, who):
     """Each message came from its own person's phone; what is sent is kept as (text, phones)."""
     sent = []
-    monkeypatch.setattr(chat, "_writer_phones", lambda root, mid: ([who[mid]] if mid else ["phones"], ""))
+    monkeypatch.setattr(chat, "_writer_phones", lambda root, mid: ([who.get(mid, "phones")], ""))
     real = chat.reply
 
     def reply(root, text, ticket, reply_to=None, *a, send=True, **k):
@@ -146,29 +146,124 @@ def _phones_of(monkeypatch, who):
     return sent
 
 
-def test_words_for_two_people_at_once_go_to_no_phone(proj, talk, monkeypatch, run):
-    """Both wait before the first word: nobody knows whose answer it is. It stays in the Chat."""
+@pytest.fixture
+def two(proj, talk, monkeypatch):
+    """Lea waits, each person has their own phone; join() is Marco writing in the middle of the turn."""
     gid, lea = talk
-    marco = _next(proj, monkeypatch, gid)
-    sent = _phones_of(monkeypatch, {lea: "ph_lea", marco: "ph_marco"})
+    who = {lea: "ph_lea"}
+    sent = _phones_of(monkeypatch, who)
+    livewords.begin(proj, gid, "r_before", [{"id": "p_bbbbbbbbbbbbbbbb", "by": ME}])
+    livewords.begin(proj, gid, RUN, [{"id": "p_" + lea[2:], "by": ME}])
+
+    def join():
+        real = livewords.begin
+        monkeypatch.setattr(livewords, "begin", lambda *a: None)
+        mid = _next(proj, monkeypatch, gid)
+        monkeypatch.setattr(livewords, "begin", real)
+        who[mid] = "ph_marco"
+        livewords.begin(proj, gid, RUN, [{"id": "p_" + mid[2:], "by": "human:marco"}])
+        return mid
+
+    return gid, lea, join, sent
+
+
+@pytest.mark.parametrize("to", ["", "lea", "marco"])
+def test_words_for_two_people_at_once_go_to_no_phone(proj, two, monkeypatch, run, to):
+    """Both wait before the first word: nobody knows whose answer it is. It stays in the Chat."""
+    gid, lea, join, sent = two
+    marco = join()
     assert livewords.read(proj, gid)["open"] == [lea, marco]
     _line(monkeypatch, 0, "For one of you.", True)
-    code, _, err = run("chat", "reply", "--said", "--ticket", gid)
+    more = ("--reply-to", {"lea": lea, "marco": marco}[to]) if to else ()
+    code, _, err = run("chat", "reply", "--said", "--ticket", gid, *more)
     assert code != 0 and "Several people wait" in err and not sent
     _hook(monkeypatch, hook_event_name="Stop")
     assert sent == [("For one of you.", None)] and _answers(proj)[0].get("reply_to") is None
 
 
-def test_said_gives_each_person_only_their_own_words(proj, talk, monkeypatch, run):
-    gid, lea = talk
-    _line(monkeypatch, 0, "For Lea.", True)
-    marco = _next(proj, monkeypatch, gid)
-    sent = _phones_of(monkeypatch, {lea: "ph_lea", marco: "ph_marco"})
-    _line(monkeypatch, 0, "For Marco.", True, m="b")
+def test_more_words_for_the_first_writer_never_go_to_the_second(proj, two, monkeypatch, run):
+    """The security review of #7725: Lea has words already, Marco writes, and Lea's answer goes on."""
+    gid, lea, join, sent = two
+    _line(monkeypatch, 0, "Lea, a moment.", True)
+    marco = join()
+    _line(monkeypatch, 0, "Lea, your number is 7.", True, m="b")
+    for to in (lea, marco):
+        code, _, err = run("chat", "reply", "--said", "--ticket", gid, "--reply-to", to)
+        assert code != 0 and "Several people wait" in err and not sent
+    assert run("chat", "reply", "For Marco.", "--ticket", gid, "--reply-to", marco)[0] == 0
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert sent == [("For Marco.", "ph_marco"), ("Lea, a moment.\n\nLea, your number is 7.", None)]
+
+
+def test_a_late_line_for_one_person_never_goes_to_the_next(proj, two, monkeypatch, run):
+    """Lea has her answer when Marco writes in the same turn; a line for Lea comes after that."""
+    gid, lea, join, sent = two
+    assert run("chat", "reply", "For Lea.", "--ticket", gid, "--reply-to", lea)[0] == 0
+    marco = join()
+    assert livewords.read(proj, gid)["open"] == [marco]
+    _line(monkeypatch, 0, "Lea, your number is 7.", True)
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert sent == [("For Lea.", "ph_lea"), ("Lea, your number is 7.", None)]
+
+
+@pytest.mark.parametrize("writer", ["ph_marco", "ph_lea"])
+def test_a_line_of_the_turn_before_never_goes_to_the_next_person(proj, two, monkeypatch, writer):
+    """Its hook was so late that the next turn has begun. One person alone still gets the next answer."""
+    gid, lea, join, sent = two
+    _line(monkeypatch, 0, "For Lea.", True, p="turn1")
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn1")
+    second = join()
+    phones = {lea: "ph_lea", second: writer}
+    monkeypatch.setattr(chat, "_writer_phones", lambda root, mid: ([phones.get(mid, "phones")], ""))
+    _line(monkeypatch, 0, "Lea, your number is 7.", True, m="late", p="turn1")
+    _line(monkeypatch, 0, "The next answer.", True, m="b", p="turn2")
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn2")
+    assert sent[0] == ("For Lea.", "ph_lea") and len(sent) == 2 and "The next answer." in sent[1][0]
+    assert (sent[1][1] is None) == (writer == "ph_marco")
+
+
+def test_the_late_end_of_the_turn_before_ends_nothing(proj, two, monkeypatch):
+    gid, lea, join, sent = two
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn1")
+    join()
+    _line(monkeypatch, 0, "For Marco, more", p="turn2")  # still writing
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn1", last_assistant_message="For Lea.")
+    assert not sent and not livewords.read(proj, gid)["ended"]
+    _line(monkeypatch, 1, " follows.", True, p="turn2")
+    _hook(monkeypatch, hook_event_name="Stop", prompt_id="turn2")
+    assert sent == [("For Marco, more follows.", "ph_marco")]
+
+
+def test_each_person_gets_the_words_given_for_them(proj, two, monkeypatch, run):
+    gid, lea, join, sent = two
+    _line(monkeypatch, 0, "For Lea, then Marco.", True)
     code, _, err = run("chat", "reply", "--said", "--ticket", gid, "--reply-to", "m_zzzzzzzzzzzzzzzz")
     assert code != 0 and "for that message" in err and not sent
-    assert run("chat", "reply", "--said", "--ticket", gid, "--reply-to", lea)[0] == 0
-    assert sorted(sent) == [("For Lea.", "ph_lea"), ("For Marco.", "ph_marco")]
+    marco = join()
+    assert run("chat", "reply", "For Marco.", "--ticket", gid, "--reply-to", marco)[0] == 0
+    assert livewords.read(proj, gid)["open"] == [lea]
+    assert run("chat", "reply", "For Lea.", "--ticket", gid, "--reply-to", lea)[0] == 0
+    _line(monkeypatch, 0, "Done", True, m="b")
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert sent == [("For Marco.", "ph_marco"), ("For Lea.", "ph_lea")]
+    later = join()  # the turn is over: this one is Marco's alone
+    _line(monkeypatch, 0, "Only Marco.", True, m="c", p="next")
+    assert run("chat", "reply", "--said", "--ticket", gid, "--reply-to", later)[0] == 0
+    assert sent[-1] == ("Only Marco.", "ph_marco")
+
+
+def test_one_answer_to_two_messages_of_one_person_is_saved_once(proj, two, monkeypatch, run):
+    gid, lea, _, sent = two
+    monkeypatch.setattr(chat, "_writer_phones", lambda root, mid: (["ph_lea"], ""))
+    second = lea[:-1] + "9"
+    livewords.begin(proj, gid, "r_other123", [{"id": "p_" + lea[2:], "by": ME}])
+    livewords.begin(proj, gid, RUN, [{"id": "p_" + lea[2:], "by": ME}])
+    livewords.begin(proj, gid, RUN, [{"id": "p_" + second[2:], "by": ME}])
+    _line(monkeypatch, 0, "For both.", True)
+    assert run("chat", "reply", "--said", "--ticket", gid, "--reply-to", second)[0] == 0
+    _line(monkeypatch, 0, "That was it.", True, m="b")
+    _hook(monkeypatch, hook_event_name="Stop")
+    assert [m["text"] for m in _answers(proj)] == ["For both."]
 
 
 def test_an_answer_that_cannot_be_sent_stays_in_the_chat(proj, talk, monkeypatch):
@@ -187,36 +282,6 @@ def test_an_answer_that_cannot_be_sent_stays_in_the_chat(proj, talk, monkeypatch
     assert livewords.read(proj, gid)["open"] == []
 
 
-def test_who_waited_first_still_gets_an_answer(proj, talk, monkeypatch, run):
-    """Marco is answered first, with --reply-to; Lea's plain answer after it is still hers."""
-    gid, lea = talk
-    marco = _next(proj, monkeypatch, gid)
-    sent = _phones_of(monkeypatch, {lea: "ph_lea", marco: "ph_marco"})
-    _line(monkeypatch, 0, "For Marco.", True)
-    assert run("chat", "reply", "--said", "--ticket", gid, "--reply-to", marco)[0] == 0
-    _line(monkeypatch, 0, "Done", True, m="b")
-    _line(monkeypatch, 0, "For Lea.", True, m="c")
-    _hook(monkeypatch, hook_event_name="Stop")
-    assert sent == [("For Marco.", "ph_marco"), ("For Lea.", "ph_lea")]
-    later = _next(proj, monkeypatch, gid)  # the turn is over: nobody waits from before
-    assert livewords.read(proj, gid)["open"] == [later]
-
-
-@pytest.mark.parametrize("way", ["the turn ends", "--said"])
-def test_an_answer_never_goes_to_the_next_writer(proj, talk, monkeypatch, run, way):
-    """Lea's answer stands there when Marco writes: Lea's words answer Lea, Marco's answer Marco."""
-    gid, lea = talk
-    _line(monkeypatch, 0, "For Lea.", True)
-    marco = _next(proj, monkeypatch, gid)
-    _line(monkeypatch, 0, "For Marco.", True, m="b")
-    assert livewords.read(proj, gid)["text"] == "For Lea.\n\nFor Marco."
-    if way == "--said":
-        code, _, err = run("chat", "reply", "--said", "--ticket", gid, "--reply-to", marco)
-        assert code == 0, err
-    _hook(monkeypatch, hook_event_name="Stop")
-    assert [(m["text"], m["reply_to"]) for m in _answers(proj)] == [("For Lea.", lea), ("For Marco.", marco)]
-
-
 def test_a_turn_that_goes_on_after_its_end_says_more(proj, talk, monkeypatch):
     _line(monkeypatch, 0, "One.", True)
     _hook(monkeypatch, hook_event_name="Stop")
@@ -229,7 +294,7 @@ def test_only_the_run_that_took_the_message_writes(proj, talk, monkeypatch):
     gid, _ = talk
     monkeypatch.setenv("ORCH_RUN", "r_other123")
     _line(monkeypatch, 0, "Not mine.", True)
-    assert livewords.read(proj, gid)["text"] == "" and livewords.said(proj, gid, "r_other123") == []
+    assert livewords.read(proj, gid)["text"] == "" and livewords.said(proj, gid, "r_other123") == ""
     monkeypatch.setenv("ORCH_RUN", RUN)
     monkeypatch.setenv("ORCH_TICKET", "../../x")
     _line(monkeypatch, 0, "No.", True)

@@ -7,13 +7,15 @@ there. Nothing is sent, and the file holds one turn only. What counts stays the 
 answer is saved when the turn ends (ended), one with cards by `orch chat reply --said`. Either way the helper
 writes its answer once.
 
-Lines of the file: {"to": [message ids], "run", "at"} begins a turn, {"also": [ids]} are messages it took
-before its end, {"m", "i", "d", "f"} is one piece of message m (its number, its words, the last one),
-{"saved": id, "re": message} says that the words are in the Chat as the answer to `re`, {"end": true} that the
-turn is over.
+Lines of the file: {"to": [message ids], "who": {id: writer}, "run", "at"} begins a turn,
+{"also": [ids], "who"} are messages it took before its end, {"m", "i", "d", "f"} is one piece of message m
+(its number, its words, the last one), {"saved": id, "re": message} says that the words are in the Chat as the
+answer to `re`, {"end": true} that the turn is over.
 
-Whom the words answer is kept with them: only the messages that waited when they were written. They never go
-to the phone of somebody else (_save).
+Whom the words answer: when the messages of a turn come from people with different phones, orch sends none of
+its words to a phone by itself. The helper gives each person's words with a --reply-to; what it only wrote
+stays in the Chat. "p" is the tool's number of the turn: a line that comes late, when the next turn has begun
+("old": the one before), counts for the people of both.
 
 Runs as `python -m orch.livewords` many times in one answer: a line loads only the standard library."""
 
@@ -56,11 +58,31 @@ def begin(root: Path, tid: str, run: str, items: list[dict]) -> None:
     to = ["m_" + str(i["id"])[2:] for i in items if str(i.get("by") or "").startswith("human:")]
     if not to:
         return
+    who = {"m_" + str(i["id"])[2:]: _writer(root, i) for i in items}
     old = read(root, tid)
-    if old and old["run"] == run and old["open"]:
+    if old and old["run"] == run and not old["ended"]:
         if _age(stopstep.stopped_at(root, tid)) > time.time() - old["at"]:
-            return _add(path(root, tid), {"also": to})
-    runs._atomic(path(root, tid), json.dumps({"to": to, "run": run, "at": time.time()}) + "\n", 0o600)  # noqa: SLF001
+            return _add(path(root, tid), {"also": to, "who": who})
+    row = {"to": to, "who": who, "run": run, "at": time.time()}
+    if old and old["p"]:
+        row["old"] = {"p": old["p"], "to": old["to"]}
+    runs._atomic(path(root, tid), json.dumps(row) + "\n", 0o600)  # noqa: SLF001
+
+
+def _writer(root: Path, item: dict) -> str:
+    return f"{item.get('by')} {_phones(root, 'm_' + str(item['id'])[2:])}"
+
+
+def _phones(root: Path, mid: str) -> tuple[str, ...]:
+    """The phones an answer to this message goes to."""
+    from orch import chat
+
+    return tuple(chat._writer_phones(root, mid)[0])  # noqa: SLF001
+
+
+def _one(root: Path, asked: list[str]) -> bool:
+    """An answer to any of these messages goes to the same phones."""
+    return len({_phones(root, x) for x in asked}) == 1
 
 
 def _age(at: str | None) -> float:
@@ -71,18 +93,19 @@ def _age(at: str | None) -> float:
 
 
 def read(root: Path, tid: str) -> dict | None:
-    """{to, run, at, open, text, groups, done, saved, over} of the turn now; None when there is none.
+    """{to, people, run, at, open, text, done, saved, over, ended, p} of the turn now; None without one.
 
-    open: the messages that wait for an answer. groups: the words that are not in the Chat yet, as [the
-    messages that waited when they were written, words]; text: the same in one. done: no piece is missing.
-    over: everything is answered, what comes now (the closing word) is no answer."""
+    to: every message of the turn; people: the messages whose writers its words may be for; open: those that
+    wait for an answer. text: the words that are not in the Chat yet; done: no piece of them is missing. over:
+    all is answered, what comes now (the closing word) is no answer."""
     try:
         raw = path(root, tid).read_bytes()[:FILE_MAX].decode("utf-8", "replace")
     except OSError:
         return None
-    turn, parts, last, asked, saved, over = None, {}, {}, {}, None, False
-    wait: list[str] = []  # the messages that wait
-    now: list[str] = []  # the messages that words written now answer
+    turn, parts, last, saved, over, end = None, {}, {}, None, False, False
+    wait: list[str] = []
+    who: dict[str, str] = {}
+    number, people = "", []
     for line in raw.splitlines():
         try:
             d = json.loads(line)
@@ -91,64 +114,67 @@ def read(root: Path, tid: str) -> dict | None:
         if not isinstance(d, dict):
             continue
         if isinstance(d.get("to"), list):
-            turn, parts, last, asked, saved, over = d, {}, {}, {}, None, False
-            wait = now = [str(x) for x in d["to"]]
-            turn["to"] = list(wait)
+            turn, parts, last, saved, over, end = d, {}, {}, None, False, False
+            wait = [str(x) for x in d["to"]]
+            turn["to"], who = list(wait), dict(d.get("who") or {})
+            before, number, people = d.get("old") or {}, "", []
         elif turn is None:
             continue
         elif isinstance(d.get("also"), list):
             more = [str(x) for x in d["also"]]
             turn["to"] += more
+            who.update(d.get("who") or {})
             wait, over = wait + more, False
-            now = more if parts else wait  # who has words already is answered by those
         elif "saved" in d:
-            saved, parts, last, asked = d["saved"], {}, {}, {}
-            wait = [x for x in wait if x != d["re"]] if d.get("re") in wait else []
-            now, over = wait or now, not wait and not d.get("on")
+            saved, re_ = d["saved"], d.get("re")
+            # answered: this message, and what the same person wrote before it; the others still wait
+            upto = wait[: wait.index(re_) + 1] if re_ in wait else wait
+            wait = [x for x in wait if x not in upto or (re_ in wait and who.get(x) != who.get(re_))]
+            if len({who.get(x) for x in turn["to"]}) == 1 or not wait:
+                parts, last = {}, {}  # else somebody's words may be among them: they stay
+            over = not wait and not d.get("on")
         elif d.get("end"):
-            wait = []
+            wait, end, number = [], True, str(d.get("p") or number)
         elif isinstance(d.get("d"), str) and isinstance(d.get("i"), int):
             m = str(d.get("m"))
             parts.setdefault(m, {})[d["i"]] = d["d"]
-            asked.setdefault(m, now)
+            if d.get("p") and d["p"] == before.get("p"):
+                people = [str(x) for x in before.get("to") or []]
+            else:
+                number = str(d.get("p") or number)
             if d.get("f"):
                 last[m] = d["i"]
     if turn is None:
         return None
-    groups: list[list] = []
-    for m, p in {} if over else parts.items():
-        words = "".join(p[i] for i in sorted(p)).strip()
-        if not words or (saved and words.rstrip(".!") == CLOSING):
-            continue
-        if groups and groups[-1][0] == asked[m]:
-            groups[-1][1] += "\n\n" + words
-        else:
-            groups.append([asked[m], words])
+    texts = ["".join(p[i] for i in sorted(p)).strip() for p in parts.values()]
+    texts = [t for t in texts if t and not (saved and t.rstrip(".!") == CLOSING)]
     return {
         "to": turn["to"],
+        "people": [*people, *turn["to"]],
         "run": str(turn.get("run") or ""),
         "at": float(turn.get("at") or 0),
         "open": wait,
-        "text": "\n\n".join(words for _, words in groups)[:TEXT_MAX],
-        "groups": groups,
+        "text": "" if over else "\n\n".join(texts)[:TEXT_MAX],
         "done": all(m in last and len(p) == last[m] + 1 for m, p in parts.items()),
         "saved": saved,
         "over": over,
+        "ended": end,
+        "p": number,
     }
 
 
-def said(root: Path, tid: str, run: str | None) -> list[list]:
-    """The groups (read) of this run's turn that are not saved yet. None when a line is missing: half an
-    answer is never saved as the whole one."""
+def said(root: Path, tid: str, run: str | None) -> str:
+    """The words of this run's turn that are not saved yet. None when a line is missing: half an answer is
+    never saved as the whole one."""
     end = time.monotonic() + LAST_WAIT
     while True:
         now = read(root, tid)
         if not now or not run or now["run"] != run or now["over"]:
-            return []
-        if now["done"] and now["groups"]:
-            return now["groups"]
+            return ""
+        if now["done"] and now["text"]:
+            return now["text"]
         if time.monotonic() >= end:
-            return []
+            return ""
         time.sleep(0.05)
 
 
@@ -159,6 +185,10 @@ def saved(root: Path, tid: str, mid: str, re: str | None = None, on: bool = Fals
     with contextlib.suppress(OSError):
         if p.is_file():
             _add(p, {"saved": mid, **({"re": re} if re else {}), **({"on": True} if on else {})})
+
+
+def _number(payload: dict) -> str:
+    return str(payload.get("prompt_id") or "")[:64]
 
 
 def piece(root: Path, tid: str, run: str, payload: dict) -> bool:
@@ -173,15 +203,14 @@ def piece(root: Path, tid: str, run: str, payload: dict) -> bool:
         if head.get("run") != run or p.stat().st_size > FILE_MAX - len(text) * 4:
             return False
         m = str(payload.get("message_id"))[:64]
-        _add(p, {"m": m, "i": i, "d": text, "f": payload.get("final") is True})
+        _add(p, {"m": m, "i": i, "d": text, "f": payload.get("final") is True, "p": _number(payload)})
     except (OSError, ValueError, AttributeError):
         return False
     return True
 
 
-def _save(root: Path, tid: str, asked: list[str], text: str) -> str:
-    """Words nobody gave a --reply-to for. When the messages they may answer come from different people,
-    nobody knows whose answer it is: it stays in the Chat and goes to no phone."""
+def _save(root: Path, tid: str, now: dict, text: str) -> str:
+    """Words nobody gave a --reply-to for, as the answer to the messages of this turn (read)."""
     from orch import chat, msgsummary
     from orch.errors import Refused
 
@@ -190,51 +219,45 @@ def _save(root: Path, tid: str, asked: list[str], text: str) -> str:
         short = " ".join(text.split("\n", 1)[0].split())[: msgsummary.MAX - 1].rstrip()
         if not msgsummary.is_own_summary(short):
             short = "The whole answer is under Details."
-    one = bool(asked) and len({tuple(chat._writer_phones(root, x)[0]) for x in asked}) == 1  # noqa: SLF001
-    if one:
+    if _one(root, now["people"]):
         with contextlib.suppress(Refused):  # not sent: nobody is there to read why, so it stays in the Chat
-            return chat.reply(root, text, tid, asked[-1], summary=short)["id"]
+            return chat.reply(root, text, tid, now["to"][-1], summary=short)["id"]
     return chat.reply(root, text, tid, None, summary=short, send=False)["id"]
 
 
 def take(root: Path, tid: str, run: str | None, to: str | None) -> tuple[str, str | None]:
-    """(the words, the message they answer) for `orch chat reply --said [--reply-to <to>]`. Only words written
-    while `to` waited; words for other messages are saved to those. Nothing when none fits."""
-    from orch import chat
+    """(the words, the message they answer) for `orch chat reply --said [--reply-to <to>]`. Nothing when `to`
+    is no message of this turn."""
     from orch.errors import Refused
 
-    groups = said(root, tid, run)
-    mine = [g for g in groups if to in g[0]] if to else groups[-1:]
-    if not mine:
+    text, now = said(root, tid, run), read(root, tid)
+    if not text or not now or (to and to not in now["to"]):
         return "", to
-    if not to:
-        if len({tuple(chat._writer_phones(root, x)[0]) for x in mine[0][0]}) != 1:  # noqa: SLF001
-            raise Refused(
-                "Several people wait for an answer. Say whom this one is for: --reply-to <message id>"
-            )
-        to = mine[0][0][-1]
-    for asked, text in groups:
-        if not any(asked is g[0] and text is g[1] for g in mine):
-            _save(root, tid, asked, text)
-    return "\n\n".join(text for _, text in mine)[:TEXT_MAX], to
+    if not _one(root, now["people"]):
+        raise Refused(
+            "Several people wait, and orch cannot know whose words these are. Give each person's own: "
+            'orch chat reply "<answer>" --reply-to <message id>'
+        )
+    return text, to or now["to"][-1]
 
 
-def ended(root: Path, tid: str, run: str, whole: str = "") -> list[str]:
+def ended(root: Path, tid: str, run: str, whole: str = "", number: str = "") -> str | None:
     """The turn is over. Words with no reply would go away from the page: they are saved as the answer. whole:
     the tool's own copy of the last message, when a line of it never came."""
-    groups = said(root, tid, run)
-    now = read(root, tid)
+    text, now = said(root, tid, run), read(root, tid)
     if not now or now["run"] != run:
-        return []
-    if not groups and now["groups"] and whole.strip():
-        groups = [[now["groups"][-1][0], whole.strip()]]
+        return None
+    if number and now["p"] and number != now["p"]:
+        return None  # the late end of the turn before: this one goes on
+    if not text and now["text"]:
+        text = whole.strip()
     try:
-        mids = [_save(root, tid, asked, text) for asked, text in groups]
-        if mids:
-            saved(root, tid, mids[-1], on=True)  # the turn may be sent back by another hook and say more
+        mid = _save(root, tid, now, text) if text else None
+        if mid:
+            saved(root, tid, mid, on=True)  # the turn may be sent back by another hook and say more
     finally:
-        _add(path(root, tid), {"end": True})
-    return mids
+        _add(path(root, tid), {"end": True, "p": number})
+    return mid
 
 
 def main() -> int:
@@ -248,7 +271,7 @@ def main() -> int:
 
                 tool = adapters.load(os.environ.get("ORCH_AGENT") or adapters.chosen(Path(root)), Path(root))
                 key = ((tool.get("reminder") or {}).get("stop_input") or {}).get("reply")
-                ended(Path(root), tid, run, str(payload.get(key) or ""))
+                ended(Path(root), tid, run, str(payload.get(key) or ""), _number(payload))
             else:
                 piece(Path(root), tid, run, payload)
     return 0
