@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from orch import config, runs, runs_live, spaces, spaces_work, startask, tend, tickets
+from orch import config, runs, runs_live, spaces, spaces_work, startask, tickets
 from orch.errors import Refused
 
 BY = ("--by", "human:tester")
