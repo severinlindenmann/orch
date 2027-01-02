@@ -177,6 +177,10 @@ if (typeof module === 'object' && module.exports) {
       window.liveJobsLoad(sess.id, true);
       return {ok:true, text:''};
     }
+    const on = () => liveStoppedOn(sess, message, files);
+    return typeof chatSaidSend === 'function' ? chatSaidSend(sess.id, {...message, text:liveStoppedText(message.text)}, on) : on();  // ORCH-7040
+  };
+  async function liveStoppedOn(sess, message, files) {
     let text = liveStoppedText(message.text);
     if (files.length) {
       const kept = await ticketAttachFiles(sess.id, files);
@@ -198,7 +202,7 @@ if (typeof module === 'object' && module.exports) {
     else window.orch?.toast?.(res?.state === 'queued' ? 'Your message waits. The helper starts with it when a helper place is free.' : 'The helper goes on with your message.', 'ok');
     if (typeof liveLayerFill === 'function') liveLayerFill();
     return {ok:true, text:''};
-  };
+  }
   // ORCH-6731: Fresh start takes the words (and files) that wait in the stopped helper's box with it, as its Send says
   // ("Start fresh with this message instead."): they go onto the ticket first, then the helper starts and reads them.
   // A "!" line is for this computer, so it stays in the box. Returns the steps before the start, null = stop.

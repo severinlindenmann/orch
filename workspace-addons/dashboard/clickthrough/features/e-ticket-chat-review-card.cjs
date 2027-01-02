@@ -100,13 +100,13 @@ module.exports = {
     await act('review.answer', () => key('done').click(), { timeout: 20000 });
     await until(s => (s.tickets || []).some(t => t.id === tid && t.status === 'done'), 'the ticket is done');
     await reload();
-    await chat.locator('[data-key="one-closed"]').waitFor({ timeout: 15000 });
+    await key('again').waitFor({ timeout: 15000 });
     must(await card.count() === 1 && await key('again').count() === 1 && !(await key('done').count()), 'after Done and a reload the result is not one line with Open again');
     must(!orchAsPerson('review', 'list', '--json').includes('core:review:' + tid), 'the result still waits for review');
     must(!/Close it/.test(await chat.innerText()) && /Open again/.test(await chat.innerText()), 'the chat does not say Done in one word: ' + await chat.innerText());
     await shot('done');
 
-    // Done and the page closed at once: the answer is sent all the same; meanwhile nothing can be written below
+    // Done and the page closed at once: the answer is sent all the same; meanwhile no message is sent
     const two = (/\[(t_[A-Za-z0-9]+)\]/.exec(orch('ticket', 'new', 'Museum opening times')) || [])[1];
     orch('check', 'add', two, 'Opening times for May');
     orch('check', 'done', two, 'c1', '--note', 'Daily 9 to 18, closed on Mondays');
@@ -114,8 +114,9 @@ module.exports = {
     orch('ticket', 'status', two, 'done');
     await open('#chat/' + two);
     await page.locator('.one-chat [data-key="chat-result-done-' + two + '"]').click();
-    await chat.locator('[data-key="one-closed"]').waitFor({ timeout: 4000 });
-    must(!(await chat.locator('[data-live-msg-text]').count()), 'a message can be written while Done waits for its Undo');
+    await chat.locator('[data-live-msg-text]').fill('And June, please');
+    await chat.locator('[data-key="one-send"]').click();
+    await chat.getByText('Done is being saved').waitFor({ timeout: 4000 });
     await page.reload();
     await until(s => (s.tickets || []).some(t => t.id === two && t.status === 'done'), 'Done was lost when the page closed at once');
   },

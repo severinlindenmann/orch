@@ -143,9 +143,17 @@
       ...chatCards(),
       // ORCH-7039: what only you can do and where a helper is stuck, then an act taken back and a way taken
       ...chatActs(),
+      // ORCH-7040: under the message you wrote: what happens with it
+      ...chatSays(),
       UI.activity([{id: 'q1', words: 'Ran git push', state: 'ok', note: {kind: 'push', branch: 'feat/picks', new: true}}, {id: 'q2', words: 'Ran orch secret scan', state: 'ok', note: {kind: 'secret', ok: true}},
         {id: 'q3', words: 'Ran orch lessons add', state: 'ok', note: {kind: 'lesson', text: 'The travel deploy needs the sync key'}}, {id: 'q4', words: 'Ran orch relay send', state: 'ok', note: {kind: 'sent', to: 'Management'}},
         {id: 'q5', words: 'Ran orch ticket new', state: 'ok', note: {kind: 'ticket', what: 'made', ticket: 'PER-71', title: 'Map of the picks'}}], {open: true, cost: 0.42, model: 'opus'}));
+  }
+  function chatSays() {
+    const no = () => {}, act = (key, label, say) => ({key, label, say, onClick: no}), undo = act('undo', 'Undo, back to Done', 'The helper stops and the ticket is Done again. Your message stays in the chat.'), stop = act('stop', 'Stop', 'Stop the helper. The ticket stays open.'), again = act('work', 'Start the work again');
+    return [{text: 'That was your answer: Day ferry.', acts: [act('undo', 'Undo')]}, {text: 'Nothing starts. Your message is saved in the chat.', acts: [again]}, {text: 'The work starts again\u2026', busy: true, acts: [undo]},
+      {text: 'Your helper works on it.', busy: true, acts: [stop, undo]}, {text: 'The work starts again when a helper is free.', acts: [undo]}, {text: 'The helper stopped. Your message is kept.', acts: [again, undo]},
+      {text: 'Taken back. The ticket is Done again.', acts: [again]}, {text: 'Sent to your helper. Only the button on the card does it.'}].map((x, i) => UI.chatSaid({id: 's' + i, ...x}));
   }
   function chatActs() {
     const no = () => {}, act = {onArm: no, onDisarm: no, onNow: no, onLater: no, onNo: no, open: '#', when: 'today 14:10', holds: 'only you can', family: 'only'}, needs = {family: 'needs', when: 'today 14:10', open: '#', onLater: no};

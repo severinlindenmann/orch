@@ -15,8 +15,9 @@ const oneChatClosed = t => ['done', 'dropped'].includes(t?.status);
 // What the box says it does: everyone in a shared chat reads it, else the ticket's helper.
 // Others read this chat: the box says so, and only words go out.
 const oneChatShared = t => { const g = t ? tcGroupOf(t) : null; return !!g && tcShared(g) && !g.closed; };
-function oneChatWords(shared, next = false) {
+function oneChatWords(shared, next = false, closed = false) {
   if (next && !shared) return {label:'Tell it something for the next run', hint:'It reads this when the next run starts', send:'Send to next run'};
+  if (closed && !shared) return {label:'Write about this ticket', hint:'This ticket is closed. A question or a change starts the work again.'};
   return shared ? {label:'Message everyone in this chat', hint:'Everyone in this chat sees this'} : {label:'Message your helper about this ticket', hint:'Enter to send'};
 }
 
@@ -48,7 +49,9 @@ function oneChatAsk(id, words = '') {
   field.value = liveMsgDraft.get(id) || '';  // also when the cursor is in it already
   field.focus(); field.setSelectionRange?.(field.value.length, field.value.length);
 }
-async function oneChatSend(id, message) {
+// Every message is read first (chatsaid.js): an answer, talk, or the work starts again.
+const oneChatSend = (id, message) => chatSaidSend(id, message, () => oneChatPlain(id, message));
+async function oneChatPlain(id, message) {
   const t = ticketOf(id), text = String(message?.text || '').trim(), files = Array.isArray(message?.files) ? message.files : [];
   if (!t) return {ok:false, text:'Not sent. Open the ticket and try again.'};
   const shared = oneChatShared(t), note = liveChatNote(id, text || files.map(f => f.name).join(', '), {pending:true});
@@ -68,7 +71,7 @@ function oneChatMore(id, place) {
   const sess = liveLayerPage() ? liveLayerSession(id) : null, model = sess && window.liveModelChoices?.(sess);
   return h('div', {className:'row one-chat-more', 'data-key':'one-more'},
     // in the panel: the way to the Start choice (livestopped.js), as Fresh start in a stopped helper's chat
-    place === 'panel' ? h('button', {type:'button', className:'btn ghost xs', 'data-live-fresh':id, 'data-key':'one-start'}, 'Start a helper') : null,
+    place === 'panel' && !oneChatClosed(ticketOf(id)) ? h('button', {type:'button', className:'btn ghost xs', 'data-live-fresh':id, 'data-key':'one-start'}, 'Start a helper') : null,
     model ? h('details', {className:'menu menu-up', 'data-key':'one-model'}, h('summary', {className:'btn ghost xs'}, 'Model'), h('div', {className:'menu-pop'}, model)) : null,
     sess?.running ? h('button', {type:'button', className:'btn ghost xs', 'data-one-term':id, 'data-key':'one-term'}, 'Open terminal') : null,
     place !== 'chat' ? h('a', {className:'btn ghost xs', href:tcHash(id), 'data-key':'one-open'}, 'Files and links') : null);
@@ -84,8 +87,8 @@ function oneChatMake(host) {
   host.replaceChildren(log, ask, signin, foot);
   let box = null, kind = '';
   const drop = () => { box?.voice?.destroy(); box?.composer.destroy?.(); box = null; };
-  const build = (shared, next) => {
-    const words = oneChatWords(shared, next), root = h('div', {className:'composer-pill', id:'one-chat-' + place + '-' + id, 'data-key':'one-box'});
+  const build = (shared, next, closed) => {
+    const words = oneChatWords(shared, next, closed), root = h('div', {className:'composer-pill', id:'one-chat-' + place + '-' + id, 'data-key':'one-box'});
     foot.replaceChildren(root);
     const kit = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
     // into a shared chat go words only (files go through the ticket page)
@@ -124,12 +127,12 @@ function oneChatMake(host) {
     const t = ticketOf(id), shared = oneChatShared(t);
     signinFill(t);
     const names = shared ? tcOthers(tcGroupOf(t)).map(m => m.ws).join(' ') : '';
-    const want = snapshot ? 'copy' : !t || oneChatClosed(t) ? 'closed' : shared ? 'shared ' + names : window.liveNextRun?.(id) ? 'next' : 'own';
+    const want = snapshot ? 'copy' : !t ? 'gone' : shared ? 'shared ' + names : oneChatClosed(t) ? 'closed' : window.liveNextRun?.(id) ? 'next' : 'own';
     if (want !== kind) {
       kind = want; drop();
       if (want === 'copy') foot.replaceChildren(h('p', {className:'chat-readonly'}, 'This is a shared copy.'));
-      else if (want === 'closed') foot.replaceChildren(h('p', {className:'meta', 'data-key':'one-closed'}, 'This ticket is closed · you can read, not reply'));
-      else build(shared, want === 'next');
+      else if (want === 'gone') foot.replaceChildren(h('p', {className:'meta', 'data-key':'one-gone'}, 'This ticket is no longer here.'));
+      else build(shared, want === 'next', want === 'closed');
     }
     // a helper started or stopped, the model changed: the line under the box again (not while its menu is open)
     const more = foot.querySelector('[data-key="one-more"]');

@@ -11,7 +11,7 @@ const read = f => fs.readFileSync(path.join(web, f), 'utf8');
 const one = require(path.join(web, 'pages/onechat.js'));
 const H = require(path.join(web, 'helpers.js'));
 
-test('a question that was answered or taken back does not wait; a closed ticket takes no message', () => {
+test('a question that was answered or taken back does not wait; done and dropped are closed', () => {
   const t = {questions:[{id:'q1', answer:null}, {id:'q2', answer:'Yes'}, {id:'q3', answer:null, taken_back:{at:'2026-12-22T09:00:00Z'}}, null]};
   assert.deepEqual(one.oneChatAsks(t).map(q => q.id), ['q1']);
   assert.deepEqual(one.oneChatAsks(null), []);
@@ -51,6 +51,7 @@ function page(o = {}) {
     liveChatFill:b => calls.filled.push(b.dataset.liveChat), liveAskFill:(b, id) => calls.asked.push(id),
     liveChatNote:(id, text, x) => { const n = {id, text, ...x}; calls.notes.push(n); return n; }, liveChatDrop:(id, n) => { n.dropped = true; },
     tcSay:async (t, text, files) => { calls.said.push([t.id, text, files.length]); return o.fail ? {ok:false, text:'Not sent.'} : {ok:true, text:'', said:text}; },
+    chatSaidSend:(id, message, plain) => plain(),  // chat_said.test.js
     liveLayerPage:() => null, tcHash:id => '#chat/' + id, document:{activeElement:null, querySelectorAll:s => root.querySelectorAll(s), querySelector:() => null},
     serverSigninNotices:o.signins || (() => []),
     window:{UI:{composer:(r, opt) => { const box = {opt, field:{value:opt.draft, focus() { box.focused = true; }, setSelectionRange() {}}, destroy() { box.gone = true; }}; calls.boxes.push(box); return box; }}}});
@@ -84,13 +85,12 @@ test('a message goes out as a chat line and shows at once; a failed one leaves n
   assert.ok(bad.calls.notes.every(n => n.dropped), 'the words go back to the box, not into the chat');
 });
 
-test('a shared chat takes words only and names whom to ask; a closed ticket has no box', () => {
+test('a shared chat takes words only and names whom to ask; a closed ticket can be written in and says what that does', () => {
   const shared = page({group:{members:[{ws:'ws_1', name:'Kitchen'}]}});
   assert.equal(shared.calls.boxes[0].opt.attach, false);
   assert.match(shared.root.text, /@Kitchen/);
   const closed = page({ticket:{status:'done'}});
-  assert.equal(closed.calls.boxes.length, 0);
-  assert.match(closed.root.text, /closed/);
+  assert.match(closed.calls.boxes[0].opt.hint, /closed\. A question or a change starts the work again/);
 });
 
 test('a chat others left is the helper\'s again, in what the box says and in what a send does', async () => {
@@ -100,12 +100,14 @@ test('a chat others left is the helper\'s again, in what the box says and in wha
   assert.ok(calls.notes.some(n => n.done), 'it shows as Sent, as in the helper\'s own chat');
 });
 
-test('a ticket that closes while its chat is open loses its box; one that is opened again gets it back', () => {
+test('a ticket that closes while its chat is open keeps the words in a box that says what writing does now', () => {
   const {c, calls, root, ticket} = page();
+  c.liveMsgDraft.set('t_abcdef', 'half a sentence');
   ticket.status = 'done'; c.mountOneChat(root);
   assert.equal(calls.boxes[0].gone, true);
+  assert.equal(calls.boxes[1].opt.draft, 'half a sentence');
   ticket.status = 'active'; c.mountOneChat(root);
-  assert.equal(calls.boxes.length, 2);
+  assert.doesNotMatch(calls.boxes[2].opt.hint, /closed/);
 });
 
 test('there is one drawing of a ticket\'s conversation: the old threads are gone', () => {

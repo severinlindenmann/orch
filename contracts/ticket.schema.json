@@ -168,6 +168,21 @@
     "epic": { "type": "boolean", "description": "Optional. True when the person made this ticket with several tickets inside it at once (New ticket, Add a ticket to this epic): its sub-tickets are the work and one run goes through them in order. Set at creation only." },
     "human_review": { "const": false, "description": "Optional. The Human review needed switch (ORCH-424) turned off: work on this ticket may be accepted without a person (the Reviewer may act on it). No field means on, also for every ticket made before the switch existed. A new ticket starts off when the person says so or, without a choice, while the Auto Reviewer is on (workflow.auto_reviewer). Only a person turns it off: when the ticket is made (in the browser, on the phone, orch ticket new --human-review no) or later (orch ticket edit --human-review yes|no). Older orch versions ignore it." },
     "priority": { "enum": ["high", "low"], "description": "Optional. The ticket's priority (ORCH-813): high tickets start before normal ones, low ones after, when helpers wait for a free slot. No field means normal, also for every ticket made before priority existed. Set with orch ticket edit --priority high|normal|low or on the ticket page. Older orch versions ignore it." },
+    "again": {
+      "type": "object",
+      "description": "Optional. A person's words in the chat of a ticket in Review, Done or Won't do started its work again (orch chat say --ticket T --work, ORCH-7040): id = the chat line, at, by, from = the status before, superseded_by when it had one, and how many steps were done, links and questions there were. orch chat unstart needs it, and removes it. Older orch versions ignore it.",
+      "required": ["id", "at", "by", "from"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^m_[a-z0-9]{16}$" },
+        "at": { "type": "string" },
+        "by": { "type": "string" },
+        "from": { "enum": ["review", "done", "dropped"] },
+        "superseded_by": { "type": "string" },
+        "done": { "type": "integer" },
+        "refs": { "type": "integer" },
+        "asked": { "type": "integer" }
+      }
+    },
     "kept_open": { "const": true, "description": "Optional. The ticket stays open for good, e.g. a role kept by hand (ORCH-2581): the Tickets page shows it under Ongoing, beside the tickets that repeat by themselves, not among the work. No field means off. Set with orch ticket edit --keep-open yes|no or Keep open in a ticket's menu. Older orch versions ignore it." },
     "choices": {
       "type": "object", "required": ["state", "at"],

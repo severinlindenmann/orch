@@ -99,6 +99,7 @@ const chatCardLater = new Map();    // card id -> the digest put off here
 const chatCardShown = new Set();    // older cards opened in place
 const chatCardBack = new Set();     // answered cards open again (Change, Open again)
 const chatCardSaving = new Map();   // card id -> what was answered, while Undo still works or it is being saved
+const chatCardUndo = new Map();     // card id -> takes the answer back while its Undo time runs (chatsaid.js)
 const chatCardSort = new Map();     // card id -> {digest, open, by: {n: word}}
 const chatCardLeaving = new Set();  // cards being discarded
 const chatCardTail = new Map();     // ticket id -> the card id that stands further up than the last message
@@ -190,23 +191,24 @@ function chatCardRefill(tid, key = '') {
   if (!from?.isConnected || (from.contains(document.activeElement) && document.activeElement !== from)) return;
   ([...from.querySelectorAll('[data-key]')].find(n => n.dataset.key === key && !n.disabled) || from).focus({preventScroll:true});
 }
-// One answer, Review's own way: shown at once with Undo, then sent; a card of several questions sends it to each.
+// true: saved. One answer, Review's own way: shown at once with Undo, then sent; a card of several questions sends it to each.
 async function chatCardSend(tid, it, answer, said) {
   const parts = chatCardParts(it), slots = parts.map(chatCardSlot), api = reviewApi();
-  if (chatCardSaving.has(it.id) || slots.some(s => liveAskPending.has(s))) return;
+  if (chatCardSaving.has(it.id) || slots.some(s => liveAskPending.has(s))) return false;
   const change = answer.change === true;
   chatCardSaving.set(it.id, change ? 'You changed it: ' + said : 'You answered: ' + said);
   let toast = null, over = false;
   const undone = await new Promise(done => {
-    const finish = back => { clearTimeout(timer); if (over) return; over = true; slots.forEach(s => liveAskPending.delete(s)); done(back); };
+    const finish = back => { clearTimeout(timer); if (over) return; over = true; chatCardUndo.delete(it.id); slots.forEach(s => liveAskPending.delete(s)); done(back); };
     const timer = setTimeout(() => finish(false), LIVE_ASK_UNDO_MS);
+    chatCardUndo.set(it.id, () => { toast?.endAction?.(); finish(true); });
     slots.forEach(s => liveAskPending.set(s, () => finish(false)));  // leaving the page sends it at once
     if (!change) parts.forEach(p => api.hold(p, answer.verdict));
     // a page error while drawing never leaves the card on "You answered" with nothing sent
     try { chatCardRefill(tid); toast = window.orch?.toast?.((change ? 'Changed: ' : 'Answered: ') + said, 'ok', () => finish(true), {name:said}); } catch (e) { console.error(e); }
   });
   const back = () => { chatCardSaving.delete(it.id); };
-  if (undone) { back(); if (!change) parts.forEach(p => api.release(p)); chatCardRefill(tid, 'asked-card-card-' + it.id); return; }
+  if (undone) { back(); if (!change) parts.forEach(p => api.release(p)); chatCardRefill(tid, 'asked-card-card-' + it.id); return false; }
   toast?.endAction?.();  // sent: a late Undo would do nothing
   let bad = null;
   for (const p of parts) {
@@ -220,6 +222,7 @@ async function chatCardSend(tid, it, answer, said) {
   back();
   if (bad) window.orch?.toast?.(clean(bad.error?.message || 'Not saved. Try again.'), 'error');
   chatCardRefill(tid);
+  return !bad;
 }
 async function chatCardDiscard(tid, it) {
   if (chatCardLeaving.has(it.id) || chatCardSaving.has(it.id)) return;

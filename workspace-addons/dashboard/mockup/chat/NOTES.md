@@ -261,3 +261,10 @@ Apps in Chat on the Skills page: `../skills/skills.html`, tab Connected services
   real step above the button, one running, one that failed with what it printed; Try it yourself as a list to tick, also
   asking what went wrong; Blocked with its ways on; the answered lines with Undo, Undo's own step, and Another way
   (`UI.chatAct`). These no longer stand above the message box.
+
+## ORCH-7040: write in any ticket's chat and the work goes on, also when it is finished
+
+- `chat-ticket-cards.html` (the lines after the cards): one quiet line under the message you wrote says what happens with
+  it (`UI.chatSaid`): it was an answer, nothing starts, the work starts again, the helper works on it, it waits for a free
+  helper, it stopped, it was taken back. At most two small buttons: Stop, and Undo with what it goes back to.
+- A closed ticket's chat has its message box ("Write about this ticket"), no longer "you can read, not reply".

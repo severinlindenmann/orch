@@ -287,6 +287,10 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .chat-result[data-state=saving] .chat-result-line>svg{color:var(--done)}
 @media (max-width:480px){.chat-result-pic{width:96px;height:72px}}
 
+/* ORCH-7040: what happens with the message you wrote, in one line under it (UI.chatSaid) */
+.chat-said{display:flex;flex-wrap:wrap;gap:0 var(--s2);align-items:center;align-self:flex-end;justify-content:flex-end;min-height:var(--s5);margin-top:calc(var(--s2) * -1);color:var(--text-muted);font-size:var(--fs-meta)}
+.chat-said .spinner{flex:none;width:var(--s3);height:var(--s3)}
+
 /* ORCH-7038 (draft H): every card you decide on or look at inside the chat (UI.chatCard), on the frame of .chat-result */
 .asked-card .asked-card-top{margin:0}
 .asked-card-dot{display:inline-block;flex:none;width:var(--s2);height:var(--s2);margin-right:var(--s2);border-radius:50%;background:var(--needs-you)}

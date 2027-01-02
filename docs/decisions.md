@@ -3,6 +3,12 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2027-01-02 (ORCH-7040, owner picked draft H on ORCH-7008): **writing in any ticket's chat goes on with its work, also
+  when the ticket is closed.** This replaces the rule of 22 December (ORCH-4701) that a closed ticket can only be read.
+  A question or a change below a finished result, or in a Done or Won't do ticket, starts the work again, with Stop and
+  Undo; anything orch is not sure about is talk and starts nothing. A closed ticket goes on on a new branch, never on a
+  merged one. Words can answer an open card, but never press what only a person may press (Put it live, Run it). The
+  words are read by fixed rules in the page (English and German), no AI call.
 - 2027-01-02 (ORCH-7006, owner picked A on ORCH-6995): **Windows has the same shared browser and live view as Linux and
   macOS.** Helpers there no longer get the read-only browser per ticket, except in locked mode.
 - 2026-12-31 (ORCH-6913, owner yes to points 1 and 12 of the Friday proposals): **a person's Do it starts the helper at

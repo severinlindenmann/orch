@@ -637,6 +637,7 @@
   //   UI.forYou(o)                       -> a card that needs the person (Usage stopped a step)
   //   UI.service(row, o)                 -> a background service that stopped, with Start again
   //   UI.chatResult(o)                   -> the review card inside the chat: picture, what you got, Later and Done (ORCH-7008)
+  //   UI.chatSaid(o)                     -> one line under your message: what happens with it, Stop and Undo (ORCH-7040)
   //   UI.chatCard(o)                     -> the same for everything you decide on or look at (ORCH-7038)
   //   UI.chatAct(o)                      -> what only you can do, and where a helper is stuck, in the chat (ORCH-7039)
   const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
@@ -1191,11 +1192,21 @@
     return box;
   }
 
+  // ORCH-7040 (draft H of ORCH-7008): one line under the message you wrote in a ticket's chat: what happens with it.
+  // o: {id, text, busy (a helper is at it), acts [{key, label, say (what it does, in full), off, onClick}]}
+  function chatSaid(o) {
+    o = o || {};
+    const p = el('div', 'chat-said'), words = el('span', '', o.text || ''); p.dataset.key = 'chat-said-' + (o.id || '');
+    words.setAttribute('role', 'status'); if (o.busy) p.append(el('span', 'spinner')); p.append(words);
+    (o.acts || []).forEach(a => { const b = button(a.label, 'ghost xs', a.onClick); b.dataset.key = 'chat-said-' + a.key; if (a.say) b.title = a.say; if (a.off) b.disabled = true; p.append(b); });
+    return p;
+  }
+
   result.TYPES = TYPES; result.kindOf = kindOf; result.LIMIT = LIMIT; result.parseRows = parseRows;
   result.gist = gist; result.safeHref = safeHref;
   UI.result = result; UI.resultOverlay = resultOverlay;
   UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
   UI.noteWords = noteWords; UI.saidNo = saidNo; UI.plan = plan; UI.prCard = prCard; UI.ticketChip = ticketChip;
   UI.ticketChange = ticketChange; UI.handover = handover; UI.secondOpinion = secondOpinion; UI.compare = compare; UI.forYou = forYou;
-  UI.service = service; UI.chatResult = chatResult; UI.chatCard = chatCard; UI.chatAct = chatAct;
+  UI.service = service; UI.chatResult = chatResult; UI.chatCard = chatCard; UI.chatAct = chatAct; UI.chatSaid = chatSaid;
 })();

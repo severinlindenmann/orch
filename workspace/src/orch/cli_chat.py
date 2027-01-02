@@ -44,6 +44,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--ticket", help="write in this ticket's chat (and tell its helper)")
     x.add_argument("--name", help="the name the person typed (shown as typed, not signed in)")
     x.add_argument(
+        "--work", action="store_true", help="with --ticket: a finished or closed ticket starts again with it"
+    )
+    x.add_argument(
         "--file",
         action="append",
         default=[],
@@ -63,6 +66,21 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("--model", help="a new chat answers on: auto, fast, best, haiku, sonnet or opus")
     x.add_argument("--fresh", metavar="CHAT", help="with --new: a fresh chat started from this chat")
+    x.add_argument(
+        "--talk", action="store_true", help="with --ticket: a finished or closed ticket stays as it is"
+    )
+    x = s.add_parser(
+        "start", parents=[common], help="the person starts a finished ticket again with a message in its chat"
+    )
+    x.add_argument("ticket")
+    x.add_argument("id", help="the message's id (m_...)")
+    x = s.add_parser(
+        "unstart",
+        parents=[common],
+        help="the person undoes the start their message in a finished ticket made",
+    )
+    x.add_argument("ticket")
+    x.add_argument("id", help="the message's id (m_...)")
     x = s.add_parser("reply", parents=[common], help="the helper answers in Chat (with or without a phone)")
     x.add_argument("text")
     x.add_argument("--ticket", help="the Chat ticket, or a ticket whose chat you answer")
@@ -381,6 +399,16 @@ def dispatch(args, root: Path) -> bool:
             root, args.text, args.ticket or gid or "", args.reply_to, refs, args.summary, args.follow
         )
         _out(args, r, "Sent." if r["sent"] else "Saved in the chat.")
+    elif args.sub == "start":
+        from orch import again
+
+        r = again.start(root, args.ticket, "", tickets.acting_by(args), line=args.id)
+        _out(args, r, f"The work on {r['key']} starts again. " + runs_live.send_text(r["send"], r["key"]))
+    elif args.sub == "unstart":
+        from orch import again
+
+        r = again.undo(root, args.ticket, args.id, tickets.acting_by(args))
+        _out(args, r, f"Taken back. {r['key']} is {tickets.STATUS_WORDS[r['status']]} again.")
     elif args.sub == "say":
         who = tickets.acting_by(args)
         if not who.startswith("human:"):
@@ -392,12 +420,24 @@ def dispatch(args, root: Path) -> bool:
                 raise Refused("--new is for the workspace Chat, not a ticket chat.")
             if args.file:
                 raise Refused("--file is for the workspace Chat; add files on the ticket page.")
-            r = chat.say_ticket(root, args.ticket, args.text, who, args.name)
-            s = r["send"]
-            _out(args, r, f"Saved in the chat of {r['key']}. " + runs_live.send_text(s, r["key"]))
+            from orch import again
+
+            if args.work and args.talk:
+                raise Refused("--work starts the ticket again, --talk does not: use one of them.")
+            say = again.start if args.work else again.talk if args.talk else chat.say_ticket
+            r = say(root, args.ticket, args.text, who, args.name)
+            s = r.get("send")
+            _out(
+                args,
+                r,
+                f"Saved in the chat of {r['key']}. "
+                + (runs_live.send_text(s, r["key"]) if s else "Nothing starts."),
+            )
             return True
-        if args.name:
-            raise Refused("--name goes with --ticket.")
+        if args.name or args.work or args.talk:
+            raise Refused(
+                f"{'--name' if args.name else '--work' if args.work else '--talk'} goes with --ticket."
+            )
         if args.anyway and not args.on:
             raise Refused("--anyway goes with --on.")
         r = chat.say(
