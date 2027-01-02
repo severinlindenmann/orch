@@ -1048,9 +1048,16 @@ def test_the_watcher_sees_an_answered_card_between_two_looks_at_every_file(one_c
     from orch_dashboard.events import Revisions
 
     told, revs = [], Revisions(one_card)
-    revs.cards, revs.on_cards, revs.clients = (lambda: [ASKED]), told.extend, 1
+    looks = []
+
+    def cards():  # the first look is the one below, the second the first in the rest
+        looks.append(None)
+        if len(looks) == 3:
+            _write_question(one_card, "A")
+        return [ASKED]
+
+    revs.cards, revs.on_cards, revs.clients = cards, told.extend, 1
     revs._cards_moved()
-    threading.Timer(0.3, _write_question, (one_card, "A")).start()
     began = time.monotonic()
     revs._pause(2.0)  # the rest a big workspace takes
     assert ASKED in told and time.monotonic() - began >= 1.9
@@ -1154,7 +1161,7 @@ def test_a_card_a_click_read_in_meanwhile_is_not_read_again(slow_reads):
     assert reads == []
 
 
-def test_an_answer_goes_before_the_other_changed_tickets(slow_reads):
+def test_an_answer_goes_before_the_other_changed_tickets(slow_reads, monkeypatch):
     """While clicks hold the full build back the watcher reads what else changed, and looks at the cards in between."""
     from orch_dashboard.events import Revisions
 
@@ -1165,7 +1172,15 @@ def test_an_answer_goes_before_the_other_changed_tickets(slow_reads):
     cache.state = {"runs": {}, "needs": [], **_many(5)}
     cache.click_at, cache.in_row = time.monotonic() + 60, True  # clicks follow each other
     revs._cards_moved()
-    threading.Timer(0.05, _write_question, (ws, "A")).start()
+    one = data._patch_one
+
+    def answered_during_the_first_read(*a):
+        got = one(*a)
+        if len(reads) == 1:
+            _write_question(ws, "A")
+        return got
+
+    monkeypatch.setattr(data, "_patch_one", answered_during_the_first_read)
     cache._changed(None)
     assert reads[0] != ASKED and reads.index(ASKED) == 1, reads
     assert _cards(cache) == 0
