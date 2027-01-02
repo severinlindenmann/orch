@@ -75,7 +75,7 @@ const attachBtn=root.querySelector('[data-attach]');if(attachBtn){attachBtn.oncl
 const target=options.dropTarget||root,overlay=document.createElement('div');overlay.className='attachment-drop';overlay.textContent=options.dropLabel||'Drop to attach to this ticket';overlay.hidden=true;target.append(overlay);let depth=0;
 const onEnter=e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();depth++;overlay.hidden=options.attach===false}},onOver=e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()},onLeave=()=>{if(--depth<=0){depth=0;overlay.hidden=true}},onDrop=e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();depth=0;overlay.hidden=true;add(e.dataTransfer.files)};
 target.addEventListener('dragenter',onEnter);target.addEventListener('dragover',onOver);target.addEventListener('dragleave',onLeave);target.addEventListener('drop',onDrop);
-let voice=null;if(options.voice&&UI.voiceRecorder){voice=UI.voiceRecorder({lang:options.lang,onError:m=>{error.textContent=m},onDone:(file,words)=>{add([file]);if(words){field.value=(field.value.trim()?field.value.replace(/\s+$/,'')+'\n':'')+'Voice note: '+words;field.dispatchEvent(new Event('input',{bubbles:true}))}}});if(voice){const slot=root.querySelector('[data-voice-slot]');slot.replaceWith(voice.button)}}
+let voice=null;if(options.voice&&UI.voiceRecorder){voice=UI.voiceRecorder({lang:options.lang,onError:m=>{error.textContent=m},onDone:(file,words)=>{add([file]);if(words){field.value=(field.value.trim()?field.value.replace(/\s+$/,'')+'\n':'')+'Voice note: '+words+'\n'+UI.SPOKEN;field.dispatchEvent(new Event('input',{bubbles:true}))}}});if(voice){const slot=root.querySelector('[data-voice-slot]');slot.replaceWith(voice.button)}}
 /* Stop in place of Send (onStop), beside it when there is something to send: one press, then Stopping until the page says the helper is done */
 const stopEl=root.querySelector('[data-composer-stop]');let isWriting=false,stopping=0;
 const sendDraw=()=>{if(!stopEl||!submit)return;const hide=isWriting&&!field.value.trim()&&!files.length;if(hide&&document.activeElement===submit)field.focus({preventScroll:true});submit.hidden=hide};
@@ -109,27 +109,31 @@ ready();
 return {field,add,clear,writing,dropDraft:()=>keep(''),files:()=>files.slice(),restore:message=>{field.value=message.text;files=message.files.map(f=>({...f,progress:100}));draw();onDraft(field.value);field.focus()},
 recorder:voice,destroy(){voice?.destroy();target.removeEventListener('dragenter',onEnter);target.removeEventListener('dragover',onOver);target.removeEventListener('dragleave',onLeave);target.removeEventListener('drop',onDrop);overlay.remove();files.forEach(f=>f.reader?.abort())}};
 };
-/* UI.voiceRecorder({onDone(file, words), onError(message, code), onState(recording, {cancelled, empty}), lang, maxSecs,
-   words}) -> {button, start(), stop(), cancel(), secs(), destroy()} or null where the browser cannot record (no microphone
+/* ORCH-7056: the line under spoken words, so a helper knows a wrong word may be a misheard one (core: spoken.py NOTE) */
+UI.SPOKEN='(Voice transcript: some words may be misheard.)';
+/* UI.voiceRecorder({onDone(file, words, secs, files), onError(message, code), onState(recording, {cancelled, empty}), lang,
+   maxSecs, partSecs, words}) -> {button, start(), stop(), cancel(), secs(), destroy()} or null where the browser cannot record (no microphone
    access, or an http address that is not this computer). One click starts, one stops; it stops by itself after maxSecs
-   (5 minutes). Words only from speech recognition that runs on this computer; words:false skips it (a page that gets
-   the words elsewhere, the new Focus message box through the relay: ORCH-696). A page may draw its own controls and
+   (30 minutes). partSecs: the recording comes in pieces of at most so many seconds (files, in order; file is the first),
+   cut where the person is quiet when there is such a moment: the speech service takes two minutes at a time
+   (ORCH-7056). The next piece starts before the last one ends, so no word is lost between them.
+   Words only from speech recognition that runs on this computer; words:false skips it (a page that gets the words elsewhere, the new Focus message box through the relay: ORCH-696). A page may draw its own controls and
    call start()/stop()/cancel(): cancel() drops the recording (no onDone). onError's code: 'blocked' or 'none'.
    level() (ORCH-4587) is the sound now (0 to 1, read from the microphone on this computer, nothing kept; 0 when not
    recording or the browser cannot measure), for a page that draws the sound; level:true turns it on. */
 const VOICE_TYPES=[['audio/webm;codecs=opus','webm'],['audio/webm','webm'],['audio/ogg;codecs=opus','ogg'],['audio/mp4','m4a']];
 UI.voiceRecorder=(o={})=>{
  const MR=window.MediaRecorder,md=navigator.mediaDevices;if(!MR||!md||!md.getUserMedia)return null;
- const kind=VOICE_TYPES.find(([t])=>!MR.isTypeSupported||MR.isTypeSupported(t))||VOICE_TYPES[0],maxSecs=o.maxSecs||300;
+ const kind=VOICE_TYPES.find(([t])=>!MR.isTypeSupported||MR.isTypeSupported(t))||VOICE_TYPES[0],maxSecs=o.maxSecs||1800,partSecs=o.partSecs||0;
  const icon=n=>(window.icon?window.icon(n,16):'');
  const button=document.createElement('button');button.type='button';button.className='btn sm voice-record';
  const idle=()=>{button.innerHTML=icon('mic')+'<span>Record</span>';button.classList.remove('rec');button.setAttribute('aria-pressed','false');button.title='Record a voice note';button.setAttribute('aria-label','Record a voice note');button.disabled=false};idle();
- let rec=null,stream=null,chunks=[],t0=0,timer=null,speech=null,words=[],gone=false,dropped=false,asking=false,reqs=0;
+ let rec=null,stream=null,parts=[],partAt=0,t0=0,timer=null,speech=null,words=[],gone=false,dropped=false,asking=false,reqs=0;
  const secs=()=>Math.max(1,Math.round((Date.now()-t0)/1000)),clock=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
  const tick=()=>{const n=secs();button.lastChild.textContent='Stop · '+clock(n);if(n>=maxSecs)stop()};
  const release=()=>{clearInterval(timer);timer=null;stream?.getTracks().forEach(t=>t.stop());stream=null;try{speech?.stop()}catch(_){/* already ended */}speech=null;try{audio?.close()}catch(_){/* closed */}audio=null;meter=null};
  let audio=null,meter=null,samples=null;  /* the sound level for level(): read on this computer, nothing is kept */
- const listenLevel=()=>{const AC=window.AudioContext||window.webkitAudioContext;if(!o.level||!AC||!stream)return;try{audio=new AC();meter=audio.createAnalyser();meter.fftSize=512;samples=new Uint8Array(meter.fftSize);audio.createMediaStreamSource(stream).connect(meter)}catch(_){audio=null;meter=null}};
+ const listenLevel=()=>{const AC=window.AudioContext||window.webkitAudioContext;if(!(o.level||partSecs)||!AC||!stream)return;try{audio=new AC();audio.resume?.()?.catch?.(()=>{});meter=audio.createAnalyser();meter.fftSize=512;samples=new Uint8Array(meter.fftSize);audio.createMediaStreamSource(stream).connect(meter)}catch(_){audio=null;meter=null}};
  const level=()=>{if(!meter||!rec)return 0;meter.getByteTimeDomainData(samples);let sum=0;for(const v of samples){const d=(v-128)/128;sum+=d*d}return Math.min(1,Math.sqrt(sum/samples.length)*4)};
  async function listen(){  /* speech to words, only on this computer (Chrome's on-device recognition); else none */
   if(o.words===false)return;
@@ -141,16 +145,23 @@ UI.voiceRecorder=(o={})=>{
   const r=new SR();r.lang=lang;r.processLocally=true;r.continuous=true;r.interimResults=false;
   r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)words.push(e.results[i][0].transcript.trim())};
   r.onerror=()=>{};try{r.start();speech=r}catch(_){/* no words, the sound file is kept */}}
+ /* one recorder = one piece. Its own sound comes every second, also in a page in the background, where timers sleep */
+ const piece=()=>{let r;try{r=new MR(stream,{mimeType:kind[0],audioBitsPerSecond:32000}/* speech; half an hour stays far under the 25 MB of a file */)}catch(_){r=new MR(stream)}
+  const chunks=[];parts.push({chunks,ended:false,type:()=>r.mimeType||kind[0]});const mine=parts[parts.length-1];
+  r.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);if(rec===r&&r.state==='recording')turn()};
+  r.onstop=()=>{mine.ended=true;if(rec===r)rec=null;if(!rec&&parts.every(p=>p.ended))finish()};
+  r.start(1000);partAt=Date.now();return r};
+ const turn=()=>{if(!partSecs)return;const at=(Date.now()-partAt)/1000;if(at<partSecs-20||(at<partSecs&&!(meter&&audio.state==='running'&&level()<.05)))return;
+  const old=rec;try{rec=piece()}catch(_){parts=parts.filter(p=>p.chunks.length);return}old.stop()};
+ const finish=()=>{const n=secs(),kept=parts.filter(p=>p.chunks.length);parts=[];release();idle();if(!gone)o.onState?.(false,{cancelled:dropped,empty:!kept.length});if(gone||dropped||!kept.length)return;
+  const d=new Date(),name='voice-note-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0');
+  const files=kept.map((p,i)=>{const type=p.type(),ext=/mp4/.test(type)?'m4a':/ogg/.test(type)?'ogg':'webm';return new File(p.chunks,name+(i?'-'+(i+1):'')+'.'+ext,{type:type.split(';')[0]})});
+  o.onDone?.(files[0],words.join(' ').trim(),n,files)};
  async function start(){if(rec||gone||button.disabled)return;button.disabled=true;dropped=false;const ask=++reqs;asking=true;let got;
   try{got=await md.getUserMedia({audio:true})}catch(e){if(ask!==reqs||gone)return;asking=false;idle();const blocked=!!e&&(e.name==='NotAllowedError'||e.name==='SecurityError');o.onError?.(blocked?'The microphone is blocked. Allow it for this page in the browser, then record again.':'No microphone was found.',blocked?'blocked':'none');return}
   if(ask!==reqs||gone){got.getTracks().forEach(t=>t.stop());return}  /* cancelled while the browser asked: cancel() told the page */
   asking=false;stream=got;
-  chunks=[];words=[];try{rec=new MR(stream,{mimeType:kind[0]})}catch(_){rec=new MR(stream)}
-  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-  rec.onstop=()=>{const n=secs(),type=rec.mimeType||kind[0];rec=null;release();idle();if(!gone)o.onState?.(false,{cancelled:dropped,empty:!chunks.length});if(gone||dropped||!chunks.length)return;
-   const ext=/mp4/.test(type)?'m4a':/ogg/.test(type)?'ogg':'webm',d=new Date(),name='voice-note-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.'+ext;
-   const file=new File(chunks,name,{type:type.split(';')[0]});o.onDone?.(file,words.join(' ').trim(),n)};
-  rec.start(1000);t0=Date.now();listenLevel();button.disabled=false;button.classList.add('rec');button.setAttribute('aria-pressed','true');button.title='Stop recording';button.setAttribute('aria-label','Stop recording');
+  parts=[];words=[];rec=piece();t0=Date.now();listenLevel();button.disabled=false;button.classList.add('rec');button.setAttribute('aria-pressed','true');button.title='Stop recording';button.setAttribute('aria-label','Stop recording');
   button.innerHTML=icon('stop')+'<span></span>';tick();timer=setInterval(tick,500);o.onState?.(true,{});listen()}
  function stop(){if(rec&&rec.state!=='inactive'){try{speech?.stop()}catch(_){/* ended */}setTimeout(()=>{if(rec&&rec.state!=='inactive')rec.stop()},speech?400:0)}}
  function cancel(){dropped=true;if(rec&&rec.state!=='inactive'){rec.stop();return}

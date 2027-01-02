@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import CoreLocation
 import ImageIO
 import UniformTypeIdentifiers
@@ -741,6 +742,51 @@ final class VoiceV3Tests: XCTestCase {
         XCTAssertGreaterThanOrEqual(segs.count, 2, "auto-split"); XCTAssertFalse(r.isRecording)
         for s in segs { XCTAssertTrue(FileManager.default.fileExists(atPath: s.url.path)) }
         r.cancel(); XCTAssertTrue(r.finished.isEmpty)
+    }
+    // ORCH-7056: long voice messages arrive complete.
+    func testRecorderStopsByItselfAndKeepsTheTake() async throws {
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let apply = KeepAwake.apply; KeepAwake.apply = { _ in }; defer { KeepAwake.apply = apply }
+        let r = VoiceRecorder(mode: .scripted, maxSegmentSeconds: 0.3, maxTotalSeconds: 0.7, directory: dir)
+        try await r.start()
+        for _ in 0..<60 where r.isRecording { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(r.isRecording); XCTAssertNotNil(r.error); XCTAssertFalse(KeepAwake.isOn)
+        XCTAssertGreaterThanOrEqual(r.stop().reduce(0) { $0 + $1.duration }, 0.7)
+    }
+    /// A tone of `seconds` with a pause from `quiet` on for 0.8 s.
+    private func longAudio(_ url: URL, seconds: Int, quiet: Double) throws {
+        let out = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32000])
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: out.processingFormat, frameCapacity: 16000)); buffer.frameLength = 16000
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for s in 0..<seconds {
+            for i in 0..<16000 {
+                let t = Double(s) + Double(i) / 16000
+                samples[i] = t >= quiet && t < quiet + 0.8 ? 0 : Float(0.4 * sin(t * 2 * .pi * 220))
+            }
+            try out.write(from: buffer)
+        }
+    }
+    func testALongRecordingIsWrittenDownInPiecesTheRelayTakes() async throws {
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("long.m4a"); try longAudio(f, seconds: 250, quiet: 100)
+        let pieces = try VoicePieces.split(f, into: dir.appendingPathComponent("pieces", isDirectory: true))
+        XCTAssertEqual(pieces.count, 3)
+        let lengths = try pieces.map { let a = try AVAudioFile(forReading: $0); return Double(a.length) / a.processingFormat.sampleRate }
+        XCTAssertTrue(lengths.allSatisfy { $0 < 115 }, "the relay refuses more than 120 s: \(lengths)")
+        XCTAssertEqual(lengths.reduce(0, +), 250, accuracy: 1, "nothing is lost")
+        XCTAssertEqual(lengths[0], 100.4, accuracy: 0.5, "cut in the pause, not in a word")
+
+        actor Relay { var n = 0; let fails: Set<Int>; init(_ f: Set<Int>) { fails = f }
+            func answer() throws -> Transcript { n += 1; if fails.contains(n) { throw RelayError.api(status: 502, code: "transcription_failed", message: "") }; return Transcript(text: " part \(n) ", language: "de", duration: 1) } }
+        func run(_ fails: Set<Int>) async -> VoiceTranscription {
+            let relay = Relay(fails)
+            var t = VoiceTranscriber(relay: { _, _ in try await relay.answer() }, onDevice: { _, _ in "x" }, deviceLanguage: "en"); t.retryPause = .zero
+            return await t.transcribe(file: f, swissGerman: false)
+        }
+        var t = await run([]); XCTAssertEqual(t.text, "part 1 part 2 part 3"); XCTAssertEqual(t.lang, "de"); XCTAssertFalse(t.failed)
+        t = await run([2]); XCTAssertEqual(t.text, "part 1 part 3 part 4", "a second try")
+        t = await run([1, 2]); XCTAssertEqual(t.text, "[part missing] part 3 part 4"); XCTAssertFalse(t.failed)
+        t = await run([1, 2, 3, 4, 5, 6]); XCTAssertEqual(t.text, ""); XCTAssertTrue(t.failed)
     }
     // ORCH-1823: a voice memo survives the phone locking and interruptions.
     func testRecorderKeepsThePhoneAwakeWhileRecording() async throws {

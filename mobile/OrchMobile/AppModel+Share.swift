@@ -81,10 +81,27 @@ extension AppModel {
         repeat {
             sendDropsAgain = false
             passes += 1
-            let r = await SharedDropSender.send(store, as: c.phoneId, using: relayClient, workspaces: ids, upload: upload, key: PhoneKey.current())
+            let r = await SharedDropSender.send(store, as: c.phoneId, using: relayClient, workspaces: ids, upload: upload,
+                                                words: { [weak self] url in await self?.dropWords(url) ?? .later }, key: PhoneKey.current())
             if !r.sent.isEmpty { await reloadMessages() }   // the ack may already be there
         } while sendDropsAgain && passes < 3
         keepInboxThumbs(store)   // ORCH-4005: the Inbox tab's previews of this phone's own pictures
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
+    }
+
+    /// One voice note of a drop to words, like every other voice message (ORCH-7056). Cut off in the background: later.
+    func dropWords(_ url: URL) async -> DropWords.Heard {
+        if let s = DropWords.seconds(url), s > DropWords.maxSeconds + 5 { return .note(DropWords.tooLong) }
+        var t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        if t.failed {   // once more: the words are kept as they are from here on
+            try? await Task.sleep(for: .seconds(3))
+            t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        }
+        #if canImport(UIKit)
+        if t.failed || t.missing, UIApplication.shared.applicationState == .background { return .later }
+        #endif
+        if t.failed { return .note(DropWords.failed) }
+        let said = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .note(said.isEmpty ? DropWords.silent : .init(text: said, spoken: true))
     }
 }

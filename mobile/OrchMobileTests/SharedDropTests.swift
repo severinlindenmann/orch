@@ -129,6 +129,66 @@ final class SharedDropTests: XCTestCase {
         XCTAssertEqual(drop.files.first?.kind, "voice")
     }
 
+    // ORCH-7056 (issue 7730): a voice note of a share or the Inbox carries its words
+
+    @MainActor
+    func testAVoiceNoteOfADropCarriesItsWords() async throws {
+        let store = paired()
+        let drop = try store.write(files: [(try photo("Voice note.m4a", size: 50), "Voice note.m4a", "com.apple.m4a-audio"), (try photo(), "IMG_0001.HEIC", "public.heic")],
+                                   text: "For the kitchen", workspace: ws, voice: [0: 7])
+        let relay = MockRelay(latency: .zero)
+        let cutOff = await SharedDropSender.send(store, as: "ph_1", using: relay, workspaces: [ws], words: { _ in .later })
+        XCTAssertEqual(cutOff, .init(waiting: [drop.id]), "cut off in the background: it waits, it does not go without its words")
+        let sent = await SharedDropSender.send(store, as: "ph_1", using: relay, workspaces: [ws], words: { _ in .note(.init(text: "Call Meier tomorrow.", spoken: true)) })
+        XCTAssertEqual(sent, .init(sent: [drop.id]))
+        let last = await relay.requests.last
+        let r = try XCTUnwrap(last)
+        XCTAssertEqual(r.text, "For the kitchen\n\nVoice note: Call Meier tomorrow.\n\n(Voice transcript: some words may be misheard.)")
+        XCTAssertEqual(r.attachments?.map(\.kind), [.voice, .image], "the recording goes with it")
+    }
+
+    @MainActor
+    func testLongWordsOfADropGoWholeInATextFile() async throws {
+        let store = paired()
+        let long = (0..<5000).map { "word\($0)" }.joined(separator: " ")
+        let drop = try store.write(files: [(try photo("New Recording 4.m4a", size: 50), "New Recording 4.m4a", "com.apple.m4a-audio")], text: nil, workspace: ws)
+        let relay = MockRelay(latency: .zero)
+        _ = await SharedDropSender.send(store, as: "ph_1", using: relay, workspaces: [ws], words: { _ in .note(.init(text: long, spoken: true)) })
+        let last = await relay.requests.last
+        let r = try XCTUnwrap(last), text = try XCTUnwrap(r.text)
+        XCTAssertTrue(text.hasPrefix("Recording New Recording 4.m4a: word0 word1 ")); XCTAssertLessThan(text.count, 600)
+        XCTAssertTrue(text.contains("all the words are in Voice note words.txt")); XCTAssertTrue(text.hasSuffix(DropWords.line))
+        XCTAssertEqual(r.attachments?.map(\.name), ["New Recording 4.m4a", "Voice note words.txt"])
+        let blob = try XCTUnwrap(store.state(drop.id).blobIds[DropWords.localFile])
+        XCTAssertEqual(r.attachments?.last?.blobId, blob)
+        let kept = try String(contentsOf: store.folder(drop.id).appendingPathComponent(DropWords.localFile), encoding: .utf8)
+        XCTAssertTrue(kept.contains(long) && kept.hasSuffix(DropWords.line), "every word is in the file")
+    }
+
+    func testANoteWithoutWordsSaysWhyAndAnOldStateIsStillRead() throws {
+        let drop = SharedDrop(id: "d", phone: "ph_1", createdAt: "2027-01-02T10:00:00Z", text: nil,
+                              files: [.init(file: "1-a.m4a", name: "a.m4a", type: "public.mpeg-4-audio", size: 1, sha256: "x", kind: "voice")])
+        var s = SharedDropState(); s.words = ["1-a.m4a": DropWords.failed]
+        XCTAssertEqual(DropWords.compose(drop, s).text, "Voice note: (This could not be written down. Listen to the file.)")
+        XCTAssertNil(DropWords.compose(drop, SharedDropState()).text)
+        XCTAssertNil(try JSONDecoder().decode(SharedDropState.self, from: Data(#"{"blobIds":{},"badTries":0}"#.utf8)).words)
+    }
+
+    func testLongWordsWithNoRoomForAFileAreMarkedWhereTheyEnd() {
+        let files = (1...10).map { SharedDrop.File(file: "\($0)-a.m4a", name: "a.m4a", type: "public.mpeg-4-audio", size: 1, sha256: "x", kind: $0 == 1 ? "voice" : nil) }
+        let drop = SharedDrop(id: "d", phone: "ph_1", createdAt: "2027-01-02T10:00:00Z", text: nil, files: files)
+        var s = SharedDropState(); s.words = ["1-a.m4a": .init(text: String(repeating: "word ", count: 6000), spoken: true)]
+        let c = DropWords.compose(drop, s)
+        XCTAssertNil(c.whole); XCTAssertLessThanOrEqual(c.text?.count ?? 0, 20000)
+        XCTAssertTrue(c.text?.hasSuffix("[part missing]\n\n" + DropWords.line) == true)
+    }
+
+    func testASpokenCommentThatIsTooLongSaysSo() {
+        XCTAssertFalse(PinWords.fit("short").cut)
+        let fit = PinWords.fit(String(repeating: "word ", count: 900))
+        XCTAssertTrue(fit.cut); XCTAssertTrue(fit.text.hasSuffix("word [part missing]")); XCTAssertLessThanOrEqual(fit.text.count, 2000)
+    }
+
     @MainActor
     func testADropForAWorkspaceThatIsGoneNeverGoesToAnother() async throws {
         let store = paired()

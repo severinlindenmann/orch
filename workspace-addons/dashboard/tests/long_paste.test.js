@@ -129,7 +129,7 @@ test('the helper is told to read the file the long text went into', () => {
 
 test('a voice note joined into a box without a limit is not cut at 2000', () => {
   const V = require(path.join(PAGES, 'livevoice.js'));
-  assert.equal(V.liveVoiceJoin('x'.repeat(3000), 'y', -1).length, 3002);
+  assert.ok(V.liveVoiceJoin('x'.repeat(3000), 'y', -1).startsWith('x'.repeat(3000) + ' y\n'));
   assert.equal(V.liveVoiceJoin('x'.repeat(1990), 'y'.repeat(50)).length, 2000, 'no box given: run.send\'s limit as before');
 });
 

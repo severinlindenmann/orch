@@ -44,8 +44,8 @@ function load({ net, local = {}, kept = {}, ahead = 0, disk }) {
   let shown = '';
   Object.defineProperty(one('.toasts'), 'innerHTML', { get: () => shown, set: (v) => { shown = v; if (v) toasts.push(v.replace(/<[^>]+>/g, '')); } });
   class Clock extends Date { constructor(...a) { if (a.length) super(...a); else super(Date.now() + ahead); } static now() { return Date.now() + ahead; } }
-  const rec = { stopped: 0 };
-  class MediaRecorder { static isTypeSupported() { return true; } start() {} stop() { rec.stopped += 1; setImmediate(() => { this.ondataavailable({ data: new Blob(['x']) }); this.onstop(); }); } }
+  const rec = { stopped: 0, all: [], jump: (ms) => { ahead += ms; } };
+  class MediaRecorder { constructor() { rec.all.push(this); } static isTypeSupported() { return true; } start() {} stop() { rec.stopped += 1; setImmediate(() => { this.ondataavailable({ data: new Blob(['x']) }); this.onstop(); }); } }
   const ctx = {
     console, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, AbortController, atob, btoa, crypto: globalThis.crypto, MediaRecorder, Date: Clock,
     document: { body: el(), hidden: false, activeElement: null, querySelector: one, querySelectorAll: () => [], getElementById: one, createElement: () => el(), addEventListener(t, f) { (on[t] = on[t] || []).push(f); } },
@@ -260,9 +260,34 @@ test('Send while it listens ends the recording and writes the words down', async
   const box = page.one(BOX); box.value = '';
   await page.submit('[data-composer]', { text: box });
   assert.strictEqual(page.rec.stopped, 1);
-  await settle(() => box.value === 'spoken words', 'the words in the box');
+  await settle(() => box.value === 'spoken words\n\n(Voice transcript: some words may be misheard.)', 'the words in the box, saying that they were spoken');
   assert.strictEqual(r.texts.length, 0, 'read first, then sent');
 });
+
+// ORCH-7056: the relay writes down two minutes at a time; a longer recording goes up in pieces
+for (const [how, broken] of [['all written down', null], ['one that never works is marked', [2, 3, 4]], ['also when it is the first', [1, 2, 3]]]) {
+  test(`a recording of five minutes goes up in pieces, in order: ${how}`, async () => {
+    const r = relay(); let n = 0;
+    const net = (p, o) => {
+      if (!p.startsWith('/v1/phone/transcribe')) return r.net(p, o);
+      n += 1;
+      if (broken && broken.includes(n)) return { ok: false, status: 502, headers: { get: () => null }, json: async () => ({ error: 'bad', message: 'Not now.' }) };
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ text: 'part ' + n }) };
+    };
+    const page = await start({ net }), app = page.app;
+    app.go('chat', 'ws_a');
+    const mic = { ...el(), dataset: { mic: 'composer' }, closest: () => mic };
+    for (const h of page.on.click) h({ target: mic, preventDefault() {} });
+    await settle(() => app.V.rec === 'composer', 'listening');
+    const box = page.one(BOX); box.value = '';
+    const talk = (sec) => { for (let i = 0; i < sec; i += 1) { page.rec.jump(1000); page.rec.all.at(-1).ondataavailable({ data: new Blob(['x']) }); } };
+    talk(109); assert.strictEqual(page.rec.all.length, 1);
+    talk(191); assert.strictEqual(page.rec.all.length, 3, 'a new piece at the latest after 110 seconds');
+    await page.submit('[data-composer]', { text: box });
+    await settle(() => box.value.includes('misheard'), 'the words in the box');
+    assert.strictEqual(box.value.split('\n\n')[0], !broken ? 'part 1 part 2 part 3' : broken[0] === 2 ? 'part 1 [part missing] part 5' : '[part missing] part 4 part 5');
+  });
+}
 
 for (const words of ['the plan', '']) {
   test(`a refused send gives the picked file back${words ? ' with its words' : ', also with no words'}`, async () => {

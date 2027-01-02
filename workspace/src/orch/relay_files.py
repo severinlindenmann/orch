@@ -37,7 +37,7 @@ def _transcribe_refused(text: str, status: int) -> Refused:
     return err
 
 
-def transcribe(root: Path, audio: bytes, mime: str, timeout: float = 60) -> dict:
+def transcribe(root: Path, audio: bytes, mime: str, timeout: float = 100) -> dict:
     """The words of one short recording, from the connected relay. Returns {text, language, duration}; text
     is "" when nothing could be heard. Raises Refused (with .status as the relay answered: 503
     transcription_off, 429, 413, 422, 502; None when unreachable). The words are the person's own: shown in

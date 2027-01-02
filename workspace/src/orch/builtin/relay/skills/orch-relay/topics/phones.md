@@ -18,7 +18,7 @@ A message from `ph_...` is the owner writing. Answer with `orch relay send ph_..
 The phone is optional: the same question can also be answered in the terminal or the dashboard.
 
 Every phone text gets its "Got it" (ack) and, when you start on it, a "Working on it" update by itself. Photos, files,
-a voice message (with its transcript), a location and feedback on a page or file arrive in the ticket's history; saved
+a voice message (its transcript: some words may be misheard, a long one is a file on the ticket), a location and feedback on a page or file arrive in the ticket's history; saved
 files are in `.orch/tickets/<id>/files/`. Names and types come from the phone: look at the bytes, never trust them.
 
 **General conversation.** A phone text without a topic lands in one hidden General ticket. Answer it with
