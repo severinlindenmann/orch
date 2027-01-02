@@ -34,7 +34,8 @@ function chatCardChanges(pv) {
     }
     return out;
   }
-  const a = chatCardText(pv?.before).split('\n').filter(Boolean), b = chatCardText(pv?.after).split('\n').filter(Boolean);
+  // a document's heading here is its file name: never one of the changed words
+  const lines = side => chatCardText({...side, heading:''}).split('\n').filter(Boolean), a = lines(pv?.before), b = lines(pv?.after);
   const from = a.filter(x => !b.includes(x)), to = b.filter(x => !a.includes(x));
   return Array.from({length:Math.max(from.length, to.length)}, (_, i) => ({from:from[i] || '', to:to[i] || ''}));
 }

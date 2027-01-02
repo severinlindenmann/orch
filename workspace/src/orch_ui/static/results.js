@@ -1027,7 +1027,7 @@
       box.append(g);
     }
     if (o.doc) {
-      const b = el('button', 'asked-card-doc'); b.type = 'button'; b.dataset.key = key('doc'); b.setAttribute('aria-label', 'Read ' + (o.doc.heading || o.title || 'the document') + ' in full');
+      const b = el('button', 'asked-card-doc'); b.type = 'button'; b.dataset.key = key('doc');
       if (o.doc.heading) b.append(el('strong', '', o.doc.heading));
       const t = el('span', 'asked-card-lines', (o.doc.lines || []).slice(0, LINES_SHOWN).join(' ')); b.append(t);
       b.append(el('span', 'meta', [o.doc.size, 'Read it all'].filter(Boolean).join(' · ')));

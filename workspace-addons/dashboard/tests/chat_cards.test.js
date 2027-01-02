@@ -39,6 +39,7 @@ test('each kind shows its thing small', () => {
   const words = view('changed_words', {type:'compare', before:{paras:['Hello', 'Close it']}, after:{paras:['Hello', 'Done']}});
   assert.deepEqual(words.changes, [{from:'Close it', to:'Done'}], 'a line that stayed is not a change');
   assert.deepEqual(C.chatCardChanges({diff:[{op:'-', text:'a'}, {op:'+', text:'b'}, {op:'+', text:'c'}]}), [{from:'a', to:'b'}, {from:'', to:'c'}]);
+  assert.deepEqual(C.chatCardChanges({before:{heading:'old.md', paras:['Hi', 'a']}, after:{heading:'new.md', paras:['Hi', 'b']}}), [{from:'a', to:'b'}], 'file names are not changed words');
   const doc = view('document', {type:'doc', heading:'Plan', paras:['# One two', 'three']}, {okLabel:'Looks good', then:'I build it'});
   assert.deepEqual([doc.family, doc.doc.lines, doc.doc.size, doc.okWord, doc.thenWord, doc.then], ['look', ['One two', 'three'], '4 words', 'Looks good', 'Looks good', 'I build it'], 'the button says what the helper waits for');
   assert.deepEqual(view('pictures', {type:'img', src:'/p', alt:'The page'}).shots, [{label:'The page', src:'/p', page:false}]);
