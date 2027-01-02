@@ -39,6 +39,14 @@ def orch(ws, tmp_path, monkeypatch):
         json.dumps({"id": "t_abc123", "key": "DM1-12", "title": "Budget", "questions": [], "history": []})
     )
 
+    def stored(root, ref):  # the check reads the ticket in its own process: here the fake's files
+        try:
+            return Fake().ticket(ref)
+        except KeyError:
+            raise watch.Refused(f"Ticket {ref} doesn't exist.") from None
+
+    monkeypatch.setattr(watch, "_stored_ticket", stored, raising=False)
+
     class Fake:
         def ticket(self, ref="t_abc123"):
             for p in folder.glob("*.json"):
@@ -104,8 +112,7 @@ def test_three_failures_in_ten_minutes_raise_exactly_one_question(cli, fake, ws,
     assert asks[0]["args"][asks[0]["args"].index("--kind") + 1] == "services:health"
     q = orch.ticket()["questions"][0]
     assert (
-        q["text"]
-        == "Budget guard keeps stopping: it failed 3 times in the last 10 minutes. What it affects is not known."
+        q["text"] == "Budget guard keeps stopping: it failed 3 times in the last 10 minutes."
         " Restart, Stop or Look into it?"
     )
     assert q["options"] == ["Restart", "Stop", "Look into it"] and q["recommended"] == "Restart"
@@ -124,7 +131,7 @@ def test_three_failures_in_ten_minutes_raise_exactly_one_question(cli, fake, ws,
         "ticket": "DM1-12",
         "id": "q1",
         "title": "Budget guard keeps stopping",
-        "text": "What it affects is not known. It failed 4 times in the last 10 minutes. Suggested: Restart.",
+        "text": "It failed 4 times in the last 10 minutes. Suggested: Restart.",
         "suggested": "Restart",
     }
     assert row["depends"] == [] and row["stale"] is False and row["recovered"] is None
@@ -542,8 +549,7 @@ def test_a_check_that_is_out_of_date_is_never_recovery(cli, fake, ws, clock, orc
     assert row["state"] == "failing" and row["stale"] is True and row["recovered"] is None
     assert row["checked_at"] == "2027-01-15T08:03:00Z"
     assert row["question"]["text"] == (
-        "What it affects is not known. It was failing at the last check and orch has not checked it since."
-        " Suggested: Restart."
+        "It was failing at the last check and orch has not checked it since. Suggested: Restart."
     )
     # ran fine again, then the check stopped: the page no longer says it runs fine
     clock["t"] = T0 + 240
@@ -741,7 +747,7 @@ def test_depends_lines_are_plain_capped_text():
 def test_affected_text_cuts_only_past_the_limit():
     from orch_services.watch import AFFECTED_CHARS, affected_text
 
-    assert affected_text([]) == "What it affects is not known."
+    assert affected_text([]) == ""
     assert affected_text(["Demo for Lea", "Nightly run"]) == "Affected: Demo for Lea, Nightly run."
     exact = "x" * AFFECTED_CHARS
     assert affected_text([exact]) == f"Affected: {exact}."
@@ -1392,3 +1398,33 @@ def test_an_open_question_stays_open_over_a_restart(cli, fake, ws, clock, orch, 
     assert _check(cli)["failing"] is True and len(orch.asks()) == 1
     clock["t"] = T0 + 400 + 660  # fine for 10 minutes: taken back as always
     assert _check(cli)["failing"] is False and len(orch.asks()) == 1
+
+
+def test_watching_an_open_question_starts_no_orch_program(cli, fake, ws, clock, orch):
+    """ORCH-7069: one `orch ticket show` was started every minute for each open question."""
+    _make_failing(cli, fake, clock)
+    before = len(orch.calls())
+    for minute in (4, 5, 6):
+        clock["t"] = T0 + minute * 60
+        _check(cli)
+    assert orch.calls()[before:] == []
+
+
+def test_an_open_question_is_read_from_the_real_ticket_without_a_program(ws, monkeypatch):
+    """ORCH-7069, against the core's own ticket files (the tests above fake the reader)."""
+    from orch import tickets
+
+    t = tickets.create(ws, "Budget", "human:t")
+    _, q = tickets.ask(ws, t["id"], "Restart it?", ["Restart", "Stop"], "Restart", "agent:services")
+
+    def no_program(*a, **k):
+        raise AssertionError(f"orch was started: {a[1:]}")
+
+    monkeypatch.setattr(watch, "orch", no_program)
+    got, closed = watch._question(ws, t["key"], q["id"])  # by key, as the made_by ticket is kept
+    assert got["answer"] is None and closed is False
+    tickets.answer(ws, t["id"], q["id"], "Stop", "human:t", "cli")
+    got, _closed = watch._question(ws, t["id"], q["id"])
+    assert got["answer"] == "Stop"
+    with pytest.raises(watch.Refused):
+        watch._question(ws, "t_zzzzzz", q["id"])

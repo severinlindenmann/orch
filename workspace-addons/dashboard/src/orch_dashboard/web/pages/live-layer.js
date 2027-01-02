@@ -1060,9 +1060,11 @@ function liveAskFill(box, id) {
   // (a Review row, ORCH-1643, keeps its one question: the stack is the pane's)
   const inPane = !!box.closest?.('#live-dock, [data-one-chat]');
   const all = snapshot ? [] : (inPane && typeof window.livePinItems === 'function' ? window.livePinItems(t) : [liveAskModel(t)].filter(Boolean));
-  const items = all.filter(x => !liveAskPending.has(id + '/' + x.id));
+  // ORCH-7038: what stands as a card in this chat is not asked a second time above the box
+  const cards = inPane && typeof chatCardAsks === 'function' ? chatCardAsks(box, id) : new Set();
+  const items = all.filter(x => !liveAskPending.has(id + '/' + x.id) && !cards.has(x.id));
   if (!snapshot && lone && liveAskSaid.get(id) !== lone.text && !liveAskPending.has(id + '/')) items.unshift(lone);
-  const okWaits = liveOkWaits(live);
+  const okWaits = liveOkWaits(live), up = cards.size ? chatCardPointer(id) : null;
   if (!items.length && okWaits) { liveOkFill(box, id, live); return; }  // ORCH-2197: the helper waits for an OK on its screen
   const max = !inPane || (typeof liveLayerPhone === 'function' && liveLayerPhone()) ? 1 : (window.LIVE_PIN_MAX || 3);  // the phone: one card high
   const open = !!window.livePinOpen?.(id), view = window.livePinShown ? window.livePinShown(items, open, max) : {shown:items.slice(0, 1), more:0};
@@ -1079,7 +1081,7 @@ function liveAskFill(box, id) {
   // (the prompt read, busy, the view) is part of the stack's sig
   const okNow = okWaits ? (liveOkLoad(id), liveOk.get(id) || {}) : null;
   const okSig = okNow ? ['ok', okNow.prompt?.digest || '', okNow.prompt?.unclear ? 1 : 0, okNow.busy ? 1 : 0, String(live.detail || ''), typeof liveViewOf === 'function' ? liveViewOf(id) : ''].join('\u0003') : '';
-  const sig = [okSig, open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
+  const sig = [okSig, up ? chatCardTail.get(id) : '', open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
   if (box.dataset.sig === sig) {  // the same asks: a run card still follows its command (ORCH-7015)
     for (const q of view.shown) {
       const old = q.run ? [...box.querySelectorAll('.live-pin')].find(n => n.dataset.q === q.id)?.querySelector('.run-card') : null;
@@ -1087,8 +1089,9 @@ function liveAskFill(box, id) {
     }
     return;
   }
-  box.dataset.sig = items.length ? sig : ''; box.textContent = ''; box.hidden = !items.length;
-  if (!items.length) return;
+  box.dataset.sig = items.length || up ? sig : ''; box.textContent = ''; box.hidden = !items.length && !up;
+  if (up) box.append(up);
+  if (!items.length) { if (up) box.setAttribute('aria-label', 'Question for you'); return; }
   box.setAttribute('aria-label', items.length === 1 ? 'Question for you' : items.length + ' things for you');
   // ORCH-3454: a helper stopped at an OK on its screen gets the whole OK card (Allow once / Don't allow) on top of the
   // asks, not only a line that points to the terminal
@@ -1199,7 +1202,7 @@ function liveLayerFill() {
     const idle = body.querySelector('[data-live-idle]');
     if (idle && typeof window.liveEndIdleFill === 'function') window.liveEndIdleFill(idle, body.dataset.liveBody);
     // only a question the card does not show (ORCH-2199, 687); a quiet helper shows only its pill (ORCH-2201)
-    now.hidden = live?.status !== 'needs-you' || (!!askBox && !askBox.hidden) || (!!idle && !idle.hidden);
+    now.hidden = live?.status !== 'needs-you' || (!!askBox && (!askBox.hidden || (typeof chatCardAsks === 'function' && chatCardAsks(askBox, body.dataset.liveBody).size > 0))) || (!!idle && !idle.hidden);
     if (!text) now.hidden = true;  // a sign-in in front: no line about the terminal (ORCH-865)
     const lines = live && Array.isArray(live.lines) ? live.lines.join('\n') : '';
     if (pre.textContent !== lines) {
@@ -1449,7 +1452,7 @@ function liveLayerTake() {
   if (Date.now() > liveLayerWant.until) { liveLayerWant = null; return; }
   const pane = document.querySelector('#live-dock .live-pane[data-session="' + String(liveLayerWant.id).replace(/["\\]/g, '') + '"]');
   if (!pane) return;
-  const a = document.activeElement, ask = liveLayerWant.ask && pane.querySelector('[data-live-ask]:not([hidden]) :is(button, input):not(:disabled)');
+  const a = document.activeElement, ask = liveLayerWant.ask && pane.querySelector('[data-live-ask]:not([hidden]) :is(button, input):not(:disabled), .asked-card:not([data-state]) :is(button, input)[data-key^="live-ask-"]:not(:disabled)');
   if (a && a !== document.body && pane.contains(a) && !(ask && a.matches('[data-live-ask]'))) return;
   (ask || pane.querySelector('[data-key="live-status"]') || pane).focus({preventScroll:true});
 }

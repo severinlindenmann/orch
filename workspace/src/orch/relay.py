@@ -1791,6 +1791,18 @@ def no_answer(root: Path) -> list[dict]:
     return out
 
 
+def quoted_text(e: dict) -> str:
+    """The words of sent message `e` for a question to the person, "" when none were kept. ORCH-7069: it says
+    who wrote them when the sent log does (`by`, or `given_by` of a delegated task), else neutral words."""
+    said = _line(e.get("preview") or "", 120)
+    if not said or said == "-":
+        return ""
+    who = e.get("by") or e.get("given_by")
+    neutral = "The file sent" if e.get("type") == "file" else "The message said"
+    lead = {"person": "You wrote", "helper": "A helper wrote"}.get(who, neutral)
+    return f' {lead}: "{said}".'
+
+
 def ask_no_answer(root: Path) -> list[str]:
     """A missing answer becomes ONE question for the person on the ticket the message was about (instead of
     a helper looking again and again), once per message. A ticket that waits on a workspace the admin took
@@ -1840,13 +1852,12 @@ def ask_no_answer(root: Path) -> list[str]:
                     asked_on.append(e["ticket"])
                 elif qid is None:  # one such question per ticket at a time
                     who = _shown_name(root, e["to"], "the other workspace")
-                    said = _line(e.get("preview") or "", 120)
                     got = receipt_label(receipts(root)["got"].get(e["id"]))
                     _, q = tickets.ask(
                         root,
                         e["ticket"],
                         f"No answer from {who} for {e['days']} days."
-                        + (f' You wrote: "{said}".' if said and said != "-" else "")
+                        + quoted_text(e)
                         + f" {got}." * bool(got)
                         + " What now?",
                         list(NO_ANSWER_OPTIONS),
@@ -2212,11 +2223,13 @@ from orch.relay_phone import (  # noqa: E402, F401
     _chat_record,
     _continue,
     _describe,
+    _empty,
     _epoch,
     _finished_space,
     _frac,
     _inbox_batch,
     _int_in,
+    _keep_empty,
     _line,
     _long_phone_text,
     _mark_described,
@@ -2266,6 +2279,7 @@ from orch.relay_questions import (  # noqa: E402, F401
     TAKEN_BACK_REASON_MAX,
     _answer_asked,
     _answer_by,
+    _answer_text,
     _applied_ticket,
     _apply_answer,
     _apply_answer_checked,
@@ -2311,6 +2325,7 @@ from orch.relay_questions import (  # noqa: E402, F401
     _send_proposal_result,
     _send_review_result,
     _set_asked,
+    _short_answer,
     _store_allow,
     _taken_back_asked,
     _to_waiting_agent,

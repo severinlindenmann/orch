@@ -92,3 +92,34 @@ def test_a_tool_that_cannot_hide_them_is_shown_as_it_is(ws, monkeypatch):
     assert _row(ws, "skill:mine:codex-only")["on"] is True
     row = _row(ws, MINE)
     assert row["on"] is False and row["tools"]["Claude"] == "off"
+
+
+def _plugin(home, key, skill):
+    """A plugin installed in the tool (ORCH-7070): its folder and the tool's install list."""
+    base = home / "plugins" / "cache" / key.replace("@", "-")
+    (base / "skills" / skill).mkdir(parents=True)
+    (base / "skills" / skill / "SKILL.md").write_text(f"---\nname: {skill}\ndescription: x\n---\n")
+    doc = {"version": 2, "plugins": {key: [{"scope": "user", "installPath": str(base)}]}}
+    (home / "plugins" / "installed_plugins.json").write_text(json.dumps(doc))
+    (home / "settings.json").write_text(json.dumps({"enabledPlugins": {key: True}}))
+
+
+def test_a_plugins_skills_are_one_row_with_one_switch(ws, monkeypatch):
+    from pathlib import Path
+
+    from orch import addons
+
+    home = addons.real_home()
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    _plugin(Path(home) / ".claude", "powers@market", "think")
+    row_id = "skill:plugin:powers@market"
+    row = _row(ws, row_id)
+    assert row["on"] and not row["can_off"] and "turn the plugin off in Claude" in row["locked"]
+    ownskills.set_value(ws, "off")
+    row = _row(ws, row_id)
+    assert row["on"] is False and row["can_off"] and not row["can_delete"] and "think" in row["description"]
+    assert _act(ws, "on", row_id) == 0
+    assert _row(ws, row_id)["on"] and ownskills.is_on(ws, "powers@market") and not ownskills.account_on(ws)
+    assert "enabledPlugins" not in adapters.hooks_doc("claude", "r_1", ws)
+    assert _act(ws, "off", row_id) == 0
+    assert adapters.hooks_doc("claude", "r_1", ws)["enabledPlugins"] == {"powers@market": False}

@@ -1,4 +1,4 @@
-"""ORCH-7035: the page is told which tickets are permanent, so it offers no Close it on their result."""
+"""ORCH-7035: the page is told which tickets are permanent, so it offers no Done on their result."""
 
 from orch_dashboard import data
 

@@ -55,10 +55,12 @@
 - ORCH-4622 (orch mcp import): a program that opens its own browser to sign in shows "Signs in on this computer" as its
   line and under Sign-in in the panel; nothing to press. Demo: Groceries.
 
-- ORCH-4715 (personal skills in shared workspaces): from the second person on, this computer's skills are off for helpers
+- ORCH-4715 (personal skills in helper runs): while a person has them off, this computer's skills are off for helpers
   here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
   the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off
   in the workspace. Demo: the row off, some of this computer's skills turned on.
+  ORCH-7070: each plugin on this computer that brings skills is one row ("<name> plugin skills", From: In a Claude
+  plugin) with one switch for all of them. While personal skills are on the row has no switch. Demo: writing, off.
 
 - ORCH-4795 (owner picked draft A, 22 Dec): the Health check card is on the Skills tab, above the list (it was on the
   Insights page, which is gone). The page runs the add-on's real `health.js` on `demo/api/health/` (`index.html` is the

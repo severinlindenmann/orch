@@ -26,7 +26,7 @@ def snap(proj, scope=None, now=None):
 def one(proj, name, scope=None, now=None):
     s = snap(proj, scope, now)
     (c,) = [c for c in diag_checks.run_all(s) if c["name"] == name]
-    assert set(c) == {"name", "verdict", "fact", "evidence"} and c["verdict"] in (
+    assert set(c) - {"fix"} == {"name", "verdict", "fact", "evidence"} and c["verdict"] in (
         "problem",
         "ok",
         "cannot_check",
@@ -261,13 +261,13 @@ def test_relay_refusals_are_not_called_unreachable(proj, monkeypatch):
     assert one(proj, "relay_unreachable")["verdict"] == "ok"
     c = one(proj, "relay_refused")
     assert c["verdict"] == "problem" and c["fact"] == "the relay answers but refused some sends"
-    assert c["evidence"] == ["3 refused", "3x read mark to the phones: No such chat."]
+    assert c["evidence"] == ["3 refused: 3x read mark to the phones: No such chat."]
     for status in (503, 429, None):  # no answer, "try again later": not reachable, never a refusal
         diag.log("relay.send_failed", "warn", root=proj, what="proposal", reason="Refused", status=status)
     c = one(proj, "relay_unreachable")
     assert c["verdict"] == "problem" and c["fact"] == "the relay is not taking messages"
     assert c["evidence"] == ["3 send failures in the log"]
-    assert one(proj, "relay_refused")["evidence"][0] == "3 refused"
+    assert one(proj, "relay_refused")["evidence"][0].startswith("3 refused: 3x read mark to the phones: ")
 
 
 def test_a_few_relay_refusals_are_no_problem(proj, monkeypatch):

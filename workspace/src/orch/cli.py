@@ -1227,10 +1227,11 @@ def _ticket_parsers(sub, common):
     x = t.add_parser(
         "found",
         parents=[common],
-        help="write the ticket's What I found part (JSON from stdin): the sources read, key facts and the "
-        "sources that could not be opened",
+        help="write the ticket's What I found part (JSON from stdin or --file): the sources read, key facts "
+        "and the sources that could not be opened",
     )
     x.add_argument("id")
+    x.add_argument("--file", metavar="FILE", help="read the JSON from this file, not from stdin")
     x = t.add_parser(
         "prepared", parents=[common], help="end Prepare: one history line of what was read and filled"
     )
@@ -1495,6 +1496,13 @@ def _remaining_parsers(sub, common):
         "--run",
         metavar="COMMAND",
         help="one command the person runs with one click (Run it now); the card answers itself I ran it",
+    )
+    k.add_argument(
+        "--try",
+        dest="tries",
+        action="append",
+        metavar="STEP",
+        help="a step only a person's hands can try (1 to 6); they answer It works or It does not work",
     )
     g.add_argument("--changes", metavar="LINE", help="with --run: what it changes (not for Run it now)")
     g.add_argument("--undo", metavar="LINE", help="with --run: how to undo it (not for Run it now)")

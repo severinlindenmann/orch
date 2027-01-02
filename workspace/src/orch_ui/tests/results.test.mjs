@@ -347,3 +347,53 @@ test('the review card in the chat: an open question takes Done away and says why
   assert.match(words(later), /It still waits for you/);
   assert.ok(keyed(later, 'show-a') && !keyed(later, 'done-a'));
 });
+
+const asked = o => { const c = UI.chatCard({id: 'q', title: 'Which ferry?', label: 'Question', ...o}); return {c, by: k => c.all(n => n.dataset?.key === 'asked-card-' + k + '-q')[0], said: words(c)}; };
+test('ORCH-7038: a card you decide on is its answers: the suggested one filled, only on the newest card', () => {
+  const got = [], o = {answers: [{id: 'n', label: 'Night', suggested: true}, {id: 'd', label: 'Day'}], facts: ['One', 'Two', 'Three'], onAnswer: a => got.push(a), onWrite: t => got.push(t)};
+  const one = asked(o);
+  one.by('option-1').click(); assert.deepEqual(got, ['d']);
+  assert.match(one.said, /1 more/); assert.doesNotMatch(one.said, /Three/);
+  assert.equal(one.c.find('primary').length, 1); assert.equal(asked({...o, quiet: true}).c.find('primary').length, 0);
+  const line = one.c.find('live-ask-line')[0]; assert.equal(line.hidden, true, 'the buttons come first'); one.by('write').click(); assert.equal(line.hidden, false);
+  assert.equal(asked({onWrite() {}}).c.find('live-ask-line')[0].hidden, false, 'a question without answers is written');
+});
+test('ORCH-7038: many of something: three ideas, three pictures, two changes, four rows, and the way to the rest', () => {
+  const many = n => Array.from({length: n}, (_, i) => 'Thing ' + (i + 1) + '.');
+  const ideas = asked({ideas: many(12), onSorting() {}}); assert.match(ideas.said, /Thing 3\./); assert.doesNotMatch(ideas.said, /Thing 4\./); assert.ok(ideas.by('sort') && !ideas.by('save'));
+  const sorting = asked({ideas: many(12), sorting: true, sorted: {1: 'Keep'}, onSort() {}, onSave() {}}); assert.equal(sorting.c.find('segmented').length, 12); assert.match(words(sorting.by('save')), /Save, 11 left for later/);
+  assert.equal(asked({ideas: many(2), sorted: {}, onSave() {}}).by('save').disabled, true);
+  const pics = asked({family: 'look', shots: many(30).map(label => ({label, src: '/x'}))}); assert.equal(pics.c.find('asked-card-pic').length, 3); assert.match(pics.said, /\+27/);
+  const ch = asked({changes: many(5).map(to => ({from: 'a', to}))}); assert.doesNotMatch(ch.said, /Thing 3\./); ch.by('changes').click(); assert.match(words(ch.c), /Thing 5\./);
+  const joint = asked({rows: many(6).map(name => ({name}))}); assert.doesNotMatch(joint.said, /Thing 5\./); joint.by('rows').click(); assert.match(words(joint.c), /Thing 6\./, 'one answer goes to all, so all can be read');
+});
+test('ORCH-7038: a look ends with Later and its word; folded it is one line with one way back', () => {
+  const look = asked({family: 'look', okWord: 'Looks good', onOk() {}, onLater() {}}); assert.ok(look.by('done') && look.by('later')); assert.equal(look.c.find('asked-card-dot').length + look.c.find('primary').length, 0);
+  const done = asked({state: 'done', did: 'You answered: Day', again: {label: 'Change', onClick() {}}, answers: [{id: 'd', label: 'Day'}]});
+  assert.match(done.said, /You answered: Day/); assert.ok(done.by('again') && !done.by('option-0'));
+  assert.ok(!asked({state: 'saving', did: 'x', again: {label: 'Change', onClick() {}}}).by('again'), 'not while Undo still works');
+  assert.ok(asked({state: 'line', onShow() {}}).by('show') && asked({state: 'later', onShow() {}}).by('show'));
+  const r = UI.chatResult({id: 'a', title: 'Trip', state: 'done', onAgain() {}}); assert.ok(keyed(r, 'again-a'));
+});
+const acts = o => { const c = UI.chatAct({id: 'q', title: 'Put it online?', label: 'Put it live', family: 'only', ...o}); return {c, by: k => c.all(n => n.dataset?.key === 'asked-card-' + k + '-q')[0], said: words(c)}; };
+test('ORCH-7039: a real act shows its step only after the first button; while it goes nothing can be pressed', () => {
+  const got = [], o = {act: {label: 'Put it live'}, step: 'This is the real step.', now: 'Put it live now', onArm: () => got.push('arm'), onDisarm: () => got.push('back'), onNow: () => got.push('now'), onNo() {}, onLater() {}};
+  const one = acts(o); assert.ok(!one.by('now')); one.by('act').click();
+  const two = acts({...o, armed: true}); assert.match(two.said, /real step/); assert.equal(two.by('act').disabled, true); two.by('not-yet').click(); two.by('now').click();
+  assert.deepEqual(got, ['arm', 'back', 'now']);
+  const busy = acts({...o, armed: true, busy: 'Putting it live'}); assert.ok(!busy.by('now')); assert.ok(['act', 'later', 'no'].every(k => busy.by(k).disabled));
+});
+test('ORCH-7039: Undo on an answered line has its own step; without an act there is none', () => {
+  const o = {state: 'done', did: 'You ran it', onArm() {}, onNow() {}, step: 'It goes off again.', now: 'Undo now'};
+  assert.ok(!acts(o).by('act')); assert.ok(acts({...o, act: {label: 'Undo'}}).by('act') && !acts({...o, act: {label: 'Undo'}}).by('now'));
+  assert.ok(acts({...o, act: {label: 'Undo'}, armed: true}).by('now'));
+});
+test('ORCH-7039: no act, way on or step is a filled button, so the card adds none to the page or the Focus panel', () => {
+  const act = {act: {label: 'Put it live'}, step: 'Real.', now: 'Put it live now', onNo() {}, onLater() {}};
+  const ways = {family: 'needs', kind: 'blocked', ways: [{label: 'Remind', suggested: true}, {label: 'Start fresh'}], onSay() {}}, tries = {family: 'needs', kind: 'try', steps: ['One'], asking: true, onOk() {}, onNo() {}, onWrite() {}};
+  for (const o of [act, {...act, armed: true}, {...act, state: 'done', armed: true}, ways, tries]) assert.equal(acts(o).c.find('primary').length, 0);
+});
+test('ORCH-7039: steps to try are ticked; what went wrong is written only after It does not work', () => {
+  const o = {family: 'needs', kind: 'try', steps: ['One', 'Two'], ticked: new Set([1]), onOk() {}, onNo() {}, onWrite() {}};
+  const t = acts(o); assert.equal(t.by('tick-1').checked, true); assert.equal(t.by('tick-0').checked, false); assert.ok(!t.by('text')); assert.ok(acts({...o, asking: true}).by('text'));
+});

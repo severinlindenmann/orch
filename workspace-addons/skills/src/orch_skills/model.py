@@ -362,6 +362,40 @@ def _account_skills(root: Path, tl: dict, own_tools: set[str]) -> list[dict]:
     ]
 
 
+def _plugin_skills(root: Path, tl: dict, own_tools: set[str]) -> list[dict]:
+    """One row for each plugin of this computer that brings skills (ORCH-7070): the tool turns only a whole
+    plugin off, so its skills have one switch."""
+    from orch import ownskills
+
+    out = []
+    for n in sorted(own_tools):
+        label = tl[n]["label"]
+        for p in (p for p in ownskills.plugins(tl[n], root) if p["enabled"]):  # what a run can get
+            off = ownskills.value(root) == "off"
+            on = ownskills.is_on(root, p["id"])
+            names = ", ".join(p["skills"])
+            row = {
+                "id": item_id("skill", "plugin", p["id"]),
+                "kind": "skill",
+                "name": f"{p['name']} plugin skills",
+                "where": "plugin",
+                "from": f"In a {label} plugin",
+                "plugin": p["id"],
+                "on": on,
+                "switch": "setting" if off else None,
+                "description": names if on else f"Off for helpers here: {names}",
+                "fields": {},
+                "tools": {label: "on" if on else "off"},
+                "_folder": None,
+                "problems": [],
+                "looks": [],
+            }
+            if not off:
+                row["locked"] = f"It comes with a plugin; turn the plugin off in {label}"
+            out.append(row)
+    return out
+
+
 def skills(
     root: Path, account_home: Path | None = None, keys: set[str] | None = None, idle: set[str] | None = None
 ) -> list[dict]:
@@ -378,7 +412,7 @@ def skills(
 
     fresh = changes.tags(root)
     own_tools = {n for n, t in tl.items() if t.get("personal_skills")}
-    items = _account_skills(root, tl, own_tools)
+    items = _account_skills(root, tl, own_tools) + _plugin_skills(root, tl, own_tools)
     for where, name, folder in _skill_sources(root, account_home):
         head = _header(folder)
         meta = head.get("metadata") if isinstance(head.get("metadata"), dict) else {}
@@ -1185,7 +1219,7 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
     elif it["kind"] == "skill" and it["switch"] == "setting":
         from orch import ownskills
 
-        changed = ownskills.turn(root, None, on)
+        changed = ownskills.turn(root, it.get("plugin"), on)  # no plugin: the account's skills
     elif it["kind"] == "skill" and it["where"] == "mine" and _own_switch(root, it, on):
         changed = True
     elif it["kind"] == "skill":

@@ -251,9 +251,9 @@ comes (orch, this workspace, the admin or this computer). Only you turn things o
 only and deletes nothing. Every change lands in the history.
 
 **Your own skills:** helpers also get the skills in the helper tool's skill folder on this computer and the ones of the
-tool's signed-in account. Turn single ones off on the Skills page, or all of them with
-`orch config set workspace.personal_skills off` (a person only). A session you start by hand keeps everything. Codex has
-no such setting and still sees its own skills.
+tool's signed-in account and of the plugins you installed in the tool. Turn single ones off on the Skills page, or all of
+them with `orch config set workspace.personal_skills off` (a person only), and then turn on the ones you need (a plugin's
+skills as one). A session you start by hand keeps everything. Codex has no such setting and still sees its own skills.
 
 **Edit** on a skill starts with What it does and Steps, with Cancel and Save under them; the other fields follow under
 "More about this skill". Connected services and the empty Logins tab offer **Ask the helper** beside the terminal

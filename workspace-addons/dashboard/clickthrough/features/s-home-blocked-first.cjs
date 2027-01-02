@@ -1,5 +1,5 @@
 // Home A (ORCH-3902, owner picked A on ORCH-3699; was O-01 D): blocked work first, each one line with one action; then
-// Needs you: a plain question answers in its row (5 s Undo, the ticket page's send), a result to check offers Close it
+// Needs you: a plain question answers in its row (5 s Undo, the ticket page's send), a result to check offers Done
 // and Comment (its Review card); one row says the tickets done today. Checked at 1440, 1920, 390 and 320 (no page
 // scrolls sideways, nothing runs past the right edge).
 module.exports = {
@@ -48,7 +48,7 @@ module.exports = {
     const cliN = (/Blocked: (\d+)/.exec(orch('counts')) || [])[1];
     must(cardN === cliN && Number(cliN) >= 1, `the Blocked counts differ: card ${cardN}, orch counts ${cliN}`);
 
-    // Needs you: the plain question answers in its row, the Reviewer's ticket is a result with Close it and Comment
+    // Needs you: the plain question answers in its row, the Reviewer's ticket is a result with Done and Comment
     const needs = page.locator('[data-key="needs-card"]');
     const qrow = needs.locator(`[data-need-row="core:q:${asked}:q1"]`);
     await qrow.waitFor({ timeout: 15000 });

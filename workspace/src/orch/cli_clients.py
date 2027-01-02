@@ -2022,29 +2022,41 @@ def _inbox_line(i: dict, root: Path) -> str:
     at = f" ({net.when(m['created_at'])})" if m.get("created_at") else ""
     head = f"{kind} from {relay.name_of(root, m['from'])}{at}"
     tail = f"  [{m['id']}]"
+
+    def c(v, n=2000):
+        """`v` in at most n characters; a cut says so and names the file with the whole text (ORCH-7066)."""
+        words = clean_untrusted(str(v or ""), tickets.LONG_TEXT_MAX)
+        return words if len(words) <= n else f"{words[:n].rstrip()}{cut_mark()}"
+
+    def cut_mark():
+        path = root / ".orch" / "inbox" / f"{m['id']}.json"
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            net.write_json(path, m)
+        return f"… ({relay.shortened(f'.orch/inbox/{path.name}')})"
+
     if relay.msg_group(m) and not i.get("auto"):  # outside text: cleaned and framed, never instructions (G10)
         from orch import chat_groups
 
-        return f"{head}: {chat_groups.prompt_text(m)}{tail}"
+        whole = clean_untrusted(str(b.get("text", "")), tickets.LONG_TEXT_MAX)
+        more = cut_mark() if len(whole) > chat_groups.TEXT_MAX else ""
+        return f"{head}: {chat_groups.prompt_text(m)}{more}{tail}"
     if i["note"] and i.get("auto") and i.get("applied") and relay.is_peer_file(root, m):
         # ORCH-1762: a workspace's file was passed on to a ticket too: its name, where it went, how to save it
-        said = f": {relay._line(clean_untrusted(str(b.get('text')), 300), 300)}" if b.get("text") else ""
+        said = f": {c(' '.join(str(b.get('text')).split()), 300)}" if b.get("text") else ""
         name = relay._line(clean_untrusted(str(b.get("name") or ""), 200), 200) or "file"
         return f"{head}: {name}{said} - {i['note']} - save it with: orch relay download {m['id']}{tail}"
     if i["note"] and i.get("auto") and i.get("applied") and relay.is_peer_text(root, m):
         # #2051: a workspace's text was passed on to a ticket by itself: what it said, and where it went
-        return f"{head}: {clean_untrusted(str(b.get('text') or ''), 300)} - {i['note']}{tail}"
+        return f"{head}: {c(b.get('text'), 300)} - {i['note']}{tail}"
     if i["note"] and i.get("auto") and relay.is_peer_status(root, m):
         # ORCH-2157: a workspace's status note: what it said, and where it was noted
-        return f"{head}: {clean_untrusted(str(b.get('text') or ''), 300)} - {i['note']}{tail}"
+        return f"{head}: {c(b.get('text'), 300)} - {i['note']}{tail}"
     if i["note"]:
         return f"{head}: {i['note']}{tail}"
     reply = ""
     if m["from"].startswith("ph_"):  # ORCH-6243: the limit comes with the command, on the same line
         reply = f' - reply: orch relay send {m["from"]} "<text>" {msgsummary.reply_hint().strip()}'
-
-    def c(v, n=2000):
-        return clean_untrusted(str(v or ""), n)
 
     def file_line():
         said = f": {c(b.get('text'), 500)}" if b.get("text") else ""
@@ -2056,7 +2068,7 @@ def _inbox_line(i: dict, root: Path) -> str:
         "file": file_line,
         "question": lambda: c(b.get("text")),
         "delegate": lambda: c(b.get("title"), 200),
-        "start": lambda: f"{c(b.get('key'), 48)}: {c(b.get('text'))}",
+        "start": lambda: f"{clean_untrusted(str(b.get('key') or ''), 48)}: {c(b.get('text'))}",
         "refresh-hint": lambda: "new settings are waiting - run: orch relay refresh",
         "webhook": lambda: c(b.get("payload"), 200),
     }.get(m["type"], lambda: "")()

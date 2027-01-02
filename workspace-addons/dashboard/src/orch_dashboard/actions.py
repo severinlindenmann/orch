@@ -242,6 +242,17 @@ def _card_run(a):
     return ["review", "run", _tid(a.get("ticket")), key], flags, []
 
 
+def _card_undo(a):
+    """Undo of a setting a run card's click changed (ORCH-7039): `orch review run <ticket> <q> --digest D --undo`. A
+    person-grant op, as the click that ran it."""
+    _only(a, ("ticket", "key", "digest"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    return ["review", "run", _tid(a.get("ticket")), key], ["--digest", _question_digest(a), "--via", "dashboard",
+                                                           "--undo"], []  # fmt: skip
+
+
 def _card_term(a):
     """Run in terminal on a card with a command orch did not check (ORCH-3600, draft A): `orch review run <ticket>
     <q> --digest D --terminal --via dashboard`. The core opens a terminal of the card's own (ORCH-7015), the command
@@ -282,7 +293,7 @@ def _review_answer(a):
     The core re-checks the digest and the size of the note; this only keeps the argv plain.
     picked is one of the question's own options, a plain option by its whole text (ORCH-4882): only the core says
     which options there are (review._decision), so there is no second rule on its length or first character here."""
-    _only(a, ("ticket", "key", "verdict", "picked", "note", "digest"))
+    _only(a, ("ticket", "key", "verdict", "picked", "note", "digest", "change"))
     key = a.get("key")
     if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)):
         raise BadRequest("That is not a card.")
@@ -290,6 +301,10 @@ def _review_answer(a):
     if verdict not in REVIEW_VERDICTS:
         raise BadRequest("The answer must be ok, no or talk.")
     flags = ["--verdict", verdict]
+    if "change" in a:  # ORCH-7038: Change on an answered card, never a second answer by accident
+        if a["change"] is not True or key == "review":
+            raise BadRequest("Only an answered question can be changed.")
+        flags.append("--change")
     picked = a.get("picked")
     if picked is not None:
         if not (isinstance(picked, str) and picked):
@@ -3172,6 +3187,7 @@ OPS = {
     "review.answer": _review_answer,
     "card.run": _card_run,
     "card.term": _card_term,
+    "card.undo": _card_undo,
     "card.said": _card_said,
     "card.stop": _card_stop,
     "ticket.new": _ticket_new,
@@ -3480,16 +3496,12 @@ def _helper_asked(root: Path, by) -> bool:
     False for one of orch's own programs, whose cards act on the setup."""
     if not isinstance(by, str) or not by.startswith("agent:"):
         return True
-    name = by.removeprefix("agent:")
-    if name == "unknown":  # a helper whose tool orch does not recognise (tickets.helper_tool)
-        return True
     try:
-        from orch import adapters
+        from orch import review
 
-        adapters.load(name, root)
-    except Exception:  # noqa: BLE001 - no agent tool of that name here: a program of orch
+        return not review.program_asked(root, by)
+    except Exception:  # noqa: BLE001 - cannot be told: the owner's (fail closed)
         return False
-    return True
 
 
 def everyone_may(op, args, root: Path | None = None) -> bool:
@@ -4629,6 +4641,7 @@ PERSON_GRANT_OPS = frozenset(
         "logins.code",
         "logins.replace",
         "card.run",
+        "card.undo",  # ORCH-7039: taking back what a card's click changed is the person's click too
         "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
         "card.said",  # ORCH-7015: how its command went, and Stop
         "card.stop",

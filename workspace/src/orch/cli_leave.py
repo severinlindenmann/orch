@@ -662,7 +662,7 @@ def doctor(root: Path) -> dict:
     fixes = _diag_fixes() if any(c["verdict"] == "problem" for c in run_checks) else {}
     for c in run_checks:
         if c["verdict"] == "problem":
-            fix = fixes.get(c["name"])
+            fix = c.get("fix") or fixes.get(c["name"])
             fact = c["fact"][:1].upper() + c["fact"][1:]
             if fix and c["evidence"]:  # with a fix of its own: say exactly what was found
                 fact += f": {c['evidence'][0]}"

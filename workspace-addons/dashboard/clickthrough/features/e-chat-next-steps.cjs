@@ -3,7 +3,7 @@
 // after a reload); the chat's menu turns them off and on. With pictures at 1280, 1920 and 390.
 const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 module.exports = {
-  name: 'Chat: next steps after Close it, into the box, hide, never and again',
+  name: 'Chat: next steps after Done, into the box, hide, never and again',
   covers: ['page:chat'],
   async run({ page, open, reload, act, must, orch, until, shot }) {
     const words = 'Compare three venues for the summer party';
@@ -20,9 +20,9 @@ module.exports = {
     await open('#chat/' + state.chat.chats.find(c => c.title === words).id);
 
     const card = page.locator('.chat-page .chat-ticket').last(), next = page.locator('.chat-page .chat-next');
-    await card.getByRole('button', { name: 'Close it' }).waitFor();
+    await card.getByRole('button', { name: /^(Suggested )?Done/ }).waitFor();
     must(!(await next.count()), 'next steps show before the ticket is Done');
-    await card.getByRole('button', { name: 'Close it' }).click();
+    await card.getByRole('button', { name: /^(Suggested )?Done/ }).click();
     await next.waitFor({ timeout: 30000 });
     const steps = next.locator('[data-hc="next"]');
     must((await steps.count()) === 2, 'not exactly two next steps');

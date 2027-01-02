@@ -390,7 +390,7 @@ test('the pane shows the waiting question with its options and answers it there 
 
 test('the waiting question shows once: the now line steps back while the question box shows it (ORCH-708)', () => {
   // ORCH-817 adds the idle note between the fill and the hide; the now line still steps back for the question box
-  assert.match(source, /liveAskFill\(askBox, body\.dataset\.liveBody\);[^]{0,300}?now\.hidden = live\?\.status !== 'needs-you' \|\| \(!!askBox && !askBox\.hidden\)/,
+  assert.match(source, /liveAskFill\(askBox, body\.dataset\.liveBody\);[^]{0,300}?now\.hidden = live\?\.status !== 'needs-you' \|\| \(!!askBox && \(!askBox\.hidden \|\| [^\n]*chatCardAsks\(askBox, body\.dataset\.liveBody\)\.size > 0/,
     'the fill hides the now line after the question box is written');
 });
 
@@ -437,7 +437,7 @@ test('the page keeps room for the layer when Tab scrolls to the next link', () =
 test('an answer in the layer waits with Undo on its toast before it is sent (ORCH-1359)', () => {
   const fill = source.slice(source.indexOf('function liveAskFill'), source.indexOf('// The live part of a pane'));
   assert.match(source, /const LIVE_ASK_UNDO_MS = 5200/, 'the same window as on Home');
-  assert.match(fill, /filter\(x => !liveAskPending\.has\(id \+ '\/' \+ x\.id\)\)/, 'a waiting answer hides the question');
+  assert.match(fill, /filter\(x => !liveAskPending\.has\(id \+ '\/' \+ x\.id\) && !cards\.has\(x\.id\)\)/, 'a waiting answer hides the question');
   assert.match(fill, /toast\?\.\('Answered: ' \+ text, 'ok', \(\) => \{ finish\(true\)/, 'the toast offers Undo');
   const wait = fill.indexOf('if (undone) return;'), send = fill.indexOf("act('answer'");
   assert.ok(wait > 0 && send > wait, 'the answer is sent only after the Undo window');

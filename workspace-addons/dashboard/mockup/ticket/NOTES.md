@@ -474,7 +474,7 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
 - An answer waits 5 seconds with Undo on the ticket page too, as on Home; leaving the page sends it.
 
 ## Result card of a permanent ticket (ORCH-7035)
-A ticket that stays open for good (kept open, or its repeat runs a script) in Review: the usual Result card with Close it turned off,
+A ticket that stays open for good (kept open, or its repeat runs a script) in Review: the usual Result card with Done turned off,
 Keep working as the main button, and one line above the summary: "This ticket stays open for good, so it is not closed
 as finished work. Press Later on Review, or move it back to To do." Master parts only, no new style.
-On its Review card Close it has the same off look (the kit's disabled colours); a press says why.
+On its Review card Done has the same off look (the kit's disabled colours); a press says why.

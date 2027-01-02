@@ -132,7 +132,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "ticket artifacts": (f"orch ticket artifacts {K}",),
     "ticket title": (f'orch ticket title {K} "Fix the login"',),
     "ticket tidy": (f'orch ticket tidy {K} "Fix the login" --done-when "A person can sign in"',),
-    "ticket found": (f"orch ticket found {K} < found.json",),
+    "ticket found": (f"orch ticket found {K} --file found.json",),
     "ticket prepared": (f"orch ticket prepared {K}",),
     "ticket kind": (f"orch ticket kind {K} bug",),
     "ticket choices": (f"orch ticket choices {K}", "orch ticket choices --all"),
