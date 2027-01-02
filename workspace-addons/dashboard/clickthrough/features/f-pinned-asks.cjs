@@ -1,8 +1,7 @@
 // Open asks pinned above the message box, Run once with its output in the chat, and Allowed without asking (ORCH-3274,
 // owner picked the mix of ORCH-3254 q3). A ticket whose helper stopped with four open asks: a run card for a script of
-// the workspace (sh tools/hello.sh) and three questions. The stack sits right above the message box, newest on top,
-// three shown with "and 1 more". One click on an option answers a question: it leaves the stack and its one line shows
-// in the chat. Run once (with orch's confirm) runs the script: "hello" and exit 0 show in the chat, the card is answered
+// the workspace (sh tools/hello.sh) and three questions. The command sits right above the message box; the questions stand
+// in the chat (ORCH-7038), the newest open. One click on an option answers a question: it shrinks to one line. Run once (with orch's confirm) runs the script: "hello" and exit 0 show in the chat, the card is answered
 // and shrinks to "You ran it once · exit 0". Its line offers "Allow without asking next time…": the sheet adds it, and the
 // stand-in helper's `orch run allowed` then runs it with no card (its run shows in the chat). Settings, What helpers may do lists it;
 // Remove takes it off and the helper is refused again.
@@ -48,25 +47,21 @@ tickets.record_session(root, tid, adapters.chosen(root), "ct-pinned-0001", runs.
     await page.waitForFunction(() => window.LiveLayer && document.getElementById('live-dock'), null, { timeout: 10000 });
     await page.evaluate(id => window.LiveLayer.open(id), tid);
     const pane = page.locator('#live-dock .live-pane').first();
-    const stack = pane.locator('[data-live-ask]');
-    await stack.locator('.live-pin').first().filter({ hasText: 'Send the link to Anna now?' }).waitFor({ timeout: 15000 })
-      .catch(() => { throw new Error('the newest ask is not on top'); });
+    const stack = pane.locator('[data-live-ask]'), cards = pane.locator('.asked-card');
+    await cards.filter({ hasText: 'Send the link to Anna now?' }).waitFor({ timeout: 15000 })
+      .catch(() => { throw new Error('the newest question does not stand in the chat'); });
 
-    // pinned right above the message box, newest on top, three shown and "and 1 more"
-    must(await stack.evaluate(el => el.nextElementSibling?.matches('.live-msg')), 'the asks are not right above the message box');
-    must(await stack.locator('.live-pin').count() === 3, 'the stack does not show three asks');
-    must((await stack.locator('.live-pin').first().locator('.live-ask-q').innerText()).trim() === 'Send the link to Anna now?', 'the newest ask is not on top');
-    const more = stack.locator('[data-key="live-pin-more"]');
-    must((await more.innerText()).trim() === 'and 1 more', 'no "and 1 more"');
+    // what only the person may press stays right above the message box; the questions stand in the chat (ORCH-7038)
+    must(await stack.evaluate(el => el.nextElementSibling?.matches('.live-msg')), 'the command is not right above the message box');
+    must(await stack.locator('.live-pin').count() === 1 && /Run the check of the picks page/.test(await stack.innerText()), 'not only the command is pinned');
+    must(await cards.count() === 3 && await pane.locator('.asked-card:not([data-state])').count() === 1, 'the three questions do not stand in the chat, one of them open');
     await shot('stack', stack);
-    await more.click();
-    must(await stack.locator('.live-pin').count() === 4, '"and 1 more" does not open the fourth ask');
 
-    // one click answers a question: it leaves the stack and shrinks to one line in the chat
-    const hall = stack.locator('.live-pin', { hasText: 'Which hall should we book?' });
-    await act('answer', () => hall.getByRole('button', { name: 'Town hall' }).click());
-    await stack.locator('.live-pin', { hasText: 'Which hall should we book?' }).waitFor({ state: 'detached', timeout: 20000 });
-    await pane.locator('[data-key="live-done"]', { hasText: 'You answered: Town hall' }).waitFor({ timeout: 20000 });
+    // an older question opens in place; one click answers it and it shrinks to one line
+    const hall = cards.filter({ hasText: 'Which hall should we book?' });
+    await hall.getByRole('button', { name: 'Show' }).click();
+    await act('review.answer', () => hall.getByRole('button', { name: 'Town hall' }).click(), { timeout: 20000 });
+    await pane.locator('.asked-card[data-state=done]', { hasText: 'You answered: Town hall' }).waitFor({ timeout: 20000 });
 
     // Run once: orch's confirm first, then the script runs here; the output and exit 0 show in the chat
     const card = stack.locator('.live-pin', { hasText: 'Run the check of the picks page?' });

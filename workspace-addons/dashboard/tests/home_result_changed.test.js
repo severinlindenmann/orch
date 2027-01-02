@@ -1,5 +1,5 @@
 'use strict';
-// Home's Close it row (pages/review.js mountHomeResult): a redraw leaves a mounted row alone, so a result that changed while
+// Home's Done row (pages/review.js mountHomeResult): a redraw leaves a mounted row alone, so a result that changed while
 // Home is open mounts it again. With the card of the first paint every click was refused until the person left Home.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,7 +10,7 @@ const web = f => fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web
 function home() {
   const mount = /^function mountHomeResult\(host\) \{[\s\S]*?^\}/m.exec(web('pages/review.js'))[0];
   const paint = /main\.querySelectorAll\('\[data-result\]'\)\.forEach\(host => \{[\s\S]*?\n  \}\);/.exec(web('app.js'))[0];
-  const at = {phase:'idle', sent:[], shown:[], toasts:[], card:{id:'core:review:t_a', ticket:'t_a', digest:'one', card:{ok_label:'Close it', title:'Flyer'}}};
+  const at = {phase:'idle', sent:[], shown:[], toasts:[], card:{id:'core:review:t_a', ticket:'t_a', digest:'one', card:{ok_label:'Done', title:'Flyer'}}};
   const window = {orch:{toast:words => at.toasts.push(words)}, QuestionCard:{mount:(host, q, opts) => {
     at.send = opts.send; at.shown.push(q.title); at.phase = 'idle';
     return {state:{getState:() => ({phase:at.phase})}, destroy() {}};
@@ -22,7 +22,7 @@ function home() {
   at.paint();
   return at;
 }
-const changed = at => { at.card = {...at.card, digest:'two', card:{ok_label:'Close it', title:'Flyer, second try'}}; };
+const changed = at => { at.card = {...at.card, digest:'two', card:{ok_label:'Done', title:'Flyer, second try'}}; };
 
 test('a result that changed while Home is open shows and closes its new card', async () => {
   const at = home();

@@ -165,14 +165,14 @@ test('Accept shows the reviewed tip and sends the full tip with the Done (B13g)'
   const text = JSON.stringify(editor);
   assert.match(text, /0123456789ab/);  // the short tip the person looks at
   assert.doesNotMatch(text, new RegExp(tip));
-  nodes(editor).find(n => n.tag === 'button' && n.children.includes('Close it')).onclick();
+  nodes(editor).find(n => n.tag === 'button' && n.children.includes('Done')).onclick();
   assert.equal(JSON.stringify(moves), JSON.stringify([['t_abc123', 'done', false, {review_tip:tip}]]));
   // No recorded tip, or something that is no tip: no line, and the Done carries nothing.
   for (const bad of [undefined, 'HEAD', 'A'.repeat(40), 'a'.repeat(39), '<b>' + 'a'.repeat(40)]) {
     moves.length = 0;
     const plain = c.ticketChangesEditor({id:'t_abc123', status:'review', review_tip:bad});
     assert.equal(nodes(plain).filter(n => n.attrs?.['data-key'] === 'ticket-review-tip').length, 0);
-    nodes(plain).find(n => n.tag === 'button' && n.children.includes('Close it')).onclick();
+    nodes(plain).find(n => n.tag === 'button' && n.children.includes('Done')).onclick();
     assert.equal(JSON.stringify(moves), JSON.stringify([['t_abc123', 'done', false, {}]]));
   }
 });
@@ -198,9 +198,9 @@ test('the review buttons show whenever the status is Review, an open question fi
     repeatsAddon:() => null, fetch:() => new Promise(() => {})};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   const text = JSON.stringify(ctx.detail({id:'t_test', title:'Test', status:'review', questions:[{id:'q1', text:'Which colour?', options:[]}]}));
-  assert.match(text, /Close it/);
+  assert.match(text, /Done/);
   assert.match(text, /Keep working/);
-  assert.match(JSON.stringify(ctx.detail({id:'t_test', title:'Test', status:'review', questions:[]})), /Close it/);
+  assert.match(JSON.stringify(ctx.detail({id:'t_test', title:'Test', status:'review', questions:[]})), /Done/);
   ctx.state.settings = {agents:[{name:'claude', label:'Claude', chosen:true}]};
   vm.runInContext("artifactData.set('t_test', {at:Date.now(), data:{files:[{name:'next-steps.html', size:24576, mtime:'2026-11-09T07:30:00Z'}]}})", ctx);
   const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
@@ -209,7 +209,7 @@ test('the review buttons show whenever the status is Review, an open question fi
   const reviewText = JSON.stringify(review);
   assert.match(reviewText, /Result/);
   assert.match(reviewText, /next-steps\.html/);
-  assert.match(reviewText, /Close it/, 'ORCH-2140 W4: the verdict buttons sit under the result, in the one Result card');
+  assert.match(reviewText, /Done/, 'ORCH-2140 W4: the verdict buttons sit under the result, in the one Result card');
   assert.doesNotMatch(JSON.stringify(all), /Technical details|Show technical/);
   // ORCH-1874: the step's copy is the result, but the file in the project was rewritten since: say so, with the current file
   vm.runInContext("artifactData.set('t_test', {at:Date.now(), data:{files:[]}})", ctx);
@@ -645,7 +645,7 @@ test('the Accept button is keyed by the shown tip, so a refresh never keeps a st
   const node = (tag, attrs = {}, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(x => x != null && x !== false), append(...kids) { this.children.push(...kids); }});
   const c = context({h:node, clean:v => String(v ?? ''), locks:new Set(), moveTicket:() => Promise.resolve()});
   const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
-  const key = tip => nodes(c.ticketChangesEditor({id:'t_abc123', status:'review', review_tip:tip})).find(n => n.tag === 'button' && n.children.includes('Close it')).attrs['data-key'];
+  const key = tip => nodes(c.ticketChangesEditor({id:'t_abc123', status:'review', review_tip:tip})).find(n => n.tag === 'button' && n.children.includes('Done')).attrs['data-key'];
   assert.notEqual(key(undefined), key('a'.repeat(40)));
   assert.notEqual(key('a'.repeat(40)), key('b'.repeat(40)));
 });

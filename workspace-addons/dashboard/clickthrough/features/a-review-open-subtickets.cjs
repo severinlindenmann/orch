@@ -1,4 +1,4 @@
-// ORCH-4615: a ticket with open sub-tickets never closes by a plain "Close it". A helper's finish makes it wait; when
+// ORCH-4615: a ticket with open sub-tickets never closes by a plain "Done". A helper's finish makes it wait; when
 // it is in Review all the same (a person moved it, or a sub-ticket came later), its card says how many are open and
 // the closing button says that they stay open. The ticket page says the same. After the click they are still open.
 module.exports = {
@@ -30,7 +30,7 @@ module.exports = {
       await open(card);
       const count = page.getByText('2 of 3 sub-tickets still open').first();
       await count.waitFor({ timeout: 15000 });
-      must(await page.getByRole('button', { name: /^Close it/ }).count() === 0, 'the card still offers a plain Close it');
+      must(await page.getByRole('button', { name: 'Done', exact: true }).count() === 0, 'the card still offers a plain Done');
       await shot('card', count);
 
       await open('#ticket/' + epic);
@@ -39,7 +39,7 @@ module.exports = {
       await shot('ticket', note);
 
       await open(card);
-      await page.getByRole('button', { name: /Close, leave 2 open/ }).first().click();
+      await page.getByRole('button', { name: /Done, leave 2 open/ }).first().click();
       await until(s => (s.tickets || []).some(t => t.id === epic && t.status === 'done'), 'the ticket is Done after the clear choice', 60);
       await reload();
       must(status(epic) === 'done', 'the ticket did not close');

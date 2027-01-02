@@ -5,7 +5,7 @@
 // back button. The ticket page's Ticket chat leads to the same chat. Everything survives a reload.
 module.exports = {
   name: 'Chats page: ticket chats, answer a question, chat info',
-  covers: ['page:chat', 'chat.say', 'answer'],
+  covers: ['page:chat', 'chat.say', 'review.answer'],
   async run({ page, open, reload, act, must, text, orch, until, shot }) {
     await open('#chat');
     const tid = JSON.parse(orch('ticket', 'new', 'Launch the trail shoe', '--json')).id;
@@ -45,11 +45,11 @@ module.exports = {
     must(!(await row.locator('.count').count()), 'the opened chat still shows unread after a reload');
 
     // answer the question in the chat: it shows under Decided
-    const q = page.locator('.one-chat .live-pin').first();
-    await act('answer', () => q.getByRole('button', { name: /Glacier blue/ }).first().click(), { timeout: 20000 });  // one tap answers (after its Undo window)
+    const q = page.locator('.one-chat .asked-card:not([data-state])').first();
+    await act('review.answer', () => q.getByRole('button', { name: /Glacier blue/ }).first().click(), { timeout: 20000 });  // one tap answers (after its Undo window)
     await reload();
-    must(!(await page.locator('.one-chat .live-pin').count()), 'the question is still open after a reload');
-    const answered = chat => chat.locator('[data-key="live-done"]').first();
+    must(!(await page.locator('.one-chat .asked-card:not([data-state=done])').count()), 'the question is still open after a reload');
+    const answered = chat => chat.locator('.asked-card[data-state=done]').first();
     const line = answered(page.locator('.one-chat'));
     await line.waitFor({ timeout: 20000 });
     must(/Glacier blue/.test(await line.innerText()) && /Which colour leads the campaign\?/.test(await line.innerText()), 'the answer is not in the chat with its question after a reload');

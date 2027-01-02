@@ -161,24 +161,24 @@ def test_check_approve_makes_ticket_done(tk):
     e = review.decide(root, tid, "review", "ok", by=ME, via="dashboard", digest=item["digest"])
     t = tickets.load(root, tid)
     assert t["status"] == "done" and "verdicts" not in t
-    assert e["card"]["kind"] == "check" and e["decision"]["action"] == "approve" and e["answer"] == "Close it"
+    assert e["card"]["kind"] == "check" and e["decision"]["action"] == "approve" and e["answer"] == "Done"
     assert t["questions"][-1]["answered_by"] == ME
 
 
 def test_check_card_says_what_each_button_does(tk):
-    """ORCH-585, ORCH-2593 (draft C): each button says what it does (Close it starts nothing more, Keep
+    """ORCH-585, ORCH-2593 (draft C): each button says what it does (Done starts nothing more, Keep
     working starts a helper in this ticket), the card says what is left and suggests the fitting button; the
     record keeps only what happened."""
     root, tid = tk
     _in_review(root, tid)
     card = review.check_card(tickets.load(root, tid), root)
     assert card["then"] == "The ticket is done. Nothing else starts."
-    assert (card["ok_label"], card["no_label"]) == ("Close it", "Keep working")
+    assert (card["ok_label"], card["no_label"]) == ("Done", "Keep working")
     assert card["no_then"] == "A helper starts on it in this ticket."
     assert card["left"]["tone"] == "ok" and card["suggest"] == "ok"
     review.decide(root, tid, "review", "ok", by=ME, via="cli")
     block = review.applies_now_block(tickets.load(root, tid), root)
-    assert "Close it. The ticket is done. Nothing else starts." in block
+    assert "Done. The ticket is done. Nothing else starts." in block
     assert "Keep working" not in block
 
 
