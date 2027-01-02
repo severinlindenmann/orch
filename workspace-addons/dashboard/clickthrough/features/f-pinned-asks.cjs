@@ -1,7 +1,7 @@
-// Open asks pinned above the message box, Run once with its output in the chat, and Allowed without asking (ORCH-3274,
+// Open asks in the side panel's chat, Run once with its output in the chat, and Allowed without asking (ORCH-3274,
 // owner picked the mix of ORCH-3254 q3). A ticket whose helper stopped with four open asks: a run card for a script of
-// the workspace (sh tools/hello.sh) and three questions. The command sits right above the message box; the questions stand
-// in the chat (ORCH-7038), the newest open. One click on an option answers a question: it shrinks to one line. Run once (with orch's confirm) runs the script: "hello" and exit 0 show in the chat, the card is answered
+// the workspace (sh tools/hello.sh) and three questions. All four stand in the chat
+// (ORCH-7038, ORCH-7039), the newest open. One click on an option answers a question: it shrinks to one line. Run once (with orch's confirm) runs the script: "hello" and exit 0 show in the chat, the card is answered
 // and shrinks to "You ran it once · exit 0". Its line offers "Allow without asking next time…": the sheet adds it, and the
 // stand-in helper's `orch run allowed` then runs it with no card (its run shows in the chat). Settings, What helpers may do lists it;
 // Remove takes it off and the helper is refused again.
@@ -51,11 +51,10 @@ tickets.record_session(root, tid, adapters.chosen(root), "ct-pinned-0001", runs.
     await cards.filter({ hasText: 'Send the link to Anna now?' }).waitFor({ timeout: 15000 })
       .catch(() => { throw new Error('the newest question does not stand in the chat'); });
 
-    // what only the person may press stays right above the message box; the questions stand in the chat (ORCH-7038)
-    must(await stack.evaluate(el => el.nextElementSibling?.matches('.live-msg')), 'the command is not right above the message box');
-    must(await stack.locator('.live-pin').count() === 1 && /Run the check of the picks page/.test(await stack.innerText()), 'not only the command is pinned');
-    must(await cards.count() === 3 && await pane.locator('.asked-card:not([data-state])').count() === 1, 'the three questions do not stand in the chat, one of them open');
-    await shot('stack', stack);
+    // the questions stand in the chat (ORCH-7038), and so does the command (ORCH-7039)
+    must(await stack.locator('.live-pin').count() === 0, 'something is asked a second time above the message box');
+    must(await cards.count() === 4 && await pane.locator('.asked-card:not([data-state])').count() === 1, 'the three questions and the command do not stand in the chat, one of them open');
+    await shot('stack', pane);
 
     // an older question opens in place; one click answers it and it shrinks to one line
     const hall = cards.filter({ hasText: 'Which hall should we book?' });
@@ -64,15 +63,15 @@ tickets.record_session(root, tid, adapters.chosen(root), "ct-pinned-0001", runs.
     await pane.locator('.asked-card[data-state=done]', { hasText: 'You answered: Town hall' }).waitFor({ timeout: 20000 });
 
     // Run once: orch's confirm first, then the script runs here; the output and exit 0 show in the chat
-    const card = stack.locator('.live-pin', { hasText: 'Run the check of the picks page?' });
+    const card = cards.filter({ hasText: 'Run the check of the picks page?' });
+    await card.getByRole('button', { name: 'Show' }).click();
     await card.locator('[data-act="once"]').click();
     must(/orch did not check this command/.test(await card.innerText()), 'Run once does not say orch did not check it');
     await act('card.once', () => card.locator('[data-act="once-confirmed"]').click());
     const job = pane.locator('[data-live-job][data-kind="once"]').first();
     await job.locator('.live-job-out').filter({ hasText: 'hello' }).waitFor({ timeout: 20000 });
     await job.getByText(/^exit 0/).waitFor({ timeout: 20000 });
-    await stack.locator('.live-pin', { hasText: 'Run the check of the picks page?' }).waitFor({ state: 'detached', timeout: 20000 });
-    await pane.locator('[data-key="live-done"]', { hasText: 'You ran it once · exit 0' }).waitFor({ timeout: 20000 });
+    await pane.locator('.asked-card[data-state=done]', { hasText: 'You ran it once · exit 0' }).waitFor({ timeout: 20000 });
     must(/You ran it once/.test(await job.innerText()), 'the command row does not say You ran it once');
     await shot('ran-once', job);
 

@@ -327,3 +327,25 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .asked-card[data-state=saving] .chat-result-line>svg,.chat-result[data-state=done] .chat-result-line>svg{color:var(--done)}
 .asked-card-did{overflow-wrap:anywhere}
 @media (max-width:480px){.asked-card-opts{grid-auto-flow:row}.asked-card-opt{grid-template:"pic words" 1fr "pic use" auto / 40% minmax(0,1fr);column-gap:var(--s3)}.asked-card-opt .asked-card-pic{grid-area:pic;align-self:start}.asked-card-opt-words{grid-area:words}.asked-card-opt .btn{grid-area:use;justify-self:start}.asked-card-pair,.asked-card-pics{gap:var(--s2)}}
+
+/* ORCH-7039 (draft H): what only you can do (UI.chatAct, family only) has its own surface and a lock; where the helper needs
+   you (family needs) no card stands around it: the helper talks. The real step stands above the button that opened it. */
+.asked-card[data-family=only]:not([data-state]){border-color:var(--border-strong);background:var(--surface-2)}
+.asked-card[data-family=needs]:not([data-state]){padding-inline:0;border-width:1px 0 0;border-radius:0;background:none}
+.asked-card-lock{display:inline-flex;flex:none;margin-right:var(--s2);color:var(--needs-you);vertical-align:-1px}
+.asked-card-lock .ic{width:12px;height:12px}
+.asked-card .btn{user-select:none;-webkit-user-select:none}/* a double click selects no words */
+.asked-card-status,.asked-card-busy{display:flex;align-items:center;gap:var(--s2)}
+.asked-card-status>svg{flex:none;color:var(--text-muted)}
+.asked-card-status[data-tone=failed],.asked-card-status[data-tone=failed]>svg,.asked-card p.asked-card-error{color:var(--danger)}
+.asked-card-kv{display:grid;gap:var(--s2);margin:0}
+.asked-card-kv>div{display:grid;grid-template-columns:calc(var(--s9) * 2) minmax(0,1fr);gap:0 var(--s3);align-items:baseline}
+.asked-card-kv dd{display:grid;gap:var(--s1);justify-items:start;margin:0;overflow-wrap:anywhere}
+.asked-card-step{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
+.asked-card-step p{flex:1 1 calc(var(--s9) * 3)}
+.asked-card-step-acts{display:flex;flex-wrap:wrap;gap:var(--s2);margin-left:auto}
+.asked-card-ticks{display:grid;margin:0;padding:0;list-style:none}
+.asked-card-tick{display:flex;align-items:center;gap:var(--s3);min-height:var(--s7);cursor:pointer}
+.asked-card .asked-card-tick input[type=checkbox]{flex:none;width:18px;height:18px;min-height:0;margin:0}
+.asked-card-out{max-height:calc(var(--s9) * 3);margin:0;overflow:auto}
+@media (max-width:480px){.asked-card-kv>div{grid-template-columns:minmax(0,1fr)}.asked-card-step-acts{margin-left:0}.asked-card-tick{min-height:var(--touch)}}

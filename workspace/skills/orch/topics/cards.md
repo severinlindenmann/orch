@@ -28,7 +28,7 @@ rules hold for any work: taxes, a campaign, a trip, a website. Ask yourself what
 | a pick between ways they must see | `--choose` with a picture or line per option, `--suggest` | Choice |
 | a look at a result | `--before`/`--after`, pictures, a document, changed words (`diff`), numbers (`chart`, a table), what a check found (`status`, chips) | Before and after, Pictures, Document, Changed words, Numbers or Test results (Look at the result) |
 | a click only they may make | `--link --open <address>` (with `--merge` for a release), `--run "<orch setting>"` | Put it live or Run it |
-| them to do something in person | `--run "<a sign-in or a command only they can run>"` | Try it yourself |
+| them to do something in person | `--run "<a sign-in or a command only they can run>"`, or up to 6 `--try "<one short step>"` to try by hand | Try it yourself |
 | nothing: you only report | nothing | no card: `orch ticket summary` |
 
 - The question is one short sentence (at most 40 words). Steps and details go in a step note or a file on a card (the
