@@ -112,7 +112,11 @@ def test_the_pipe_is_this_accounts_alone(tmp_path):
         sid = winpipe._own_account()
         assert sid.startswith("S-1-5-")
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=60
+            ["powershell", "-NoProfile", "-Command", command],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         if r.returncode == 0 and r.stdout.strip():  # not every Windows lets a pipe be read this way
             assert "WD" not in r.stdout and "AN" not in r.stdout
