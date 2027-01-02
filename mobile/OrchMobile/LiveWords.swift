@@ -81,7 +81,7 @@ extension AppModel {
         guard let until = liveWords[new.workspace]?.until else { return }
         wordsGo[new.workspace]?.cancel()
         wordsGo[new.workspace] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSince(now)) + 0.05))
+            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow) + 0.05))
             guard !Task.isCancelled, let self, self.liveWords[new.workspace]?.until == until else { return }
             self.liveWords[new.workspace] = nil
         }
