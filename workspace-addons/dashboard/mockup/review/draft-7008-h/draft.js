@@ -40,7 +40,7 @@
   const svg = (w, h, inner, cls, label) => '<svg class="d-pic ' + (cls || '') + '" viewBox="0 0 ' + w + ' ' + h + '" ' + (label ? 'role="img" aria-label="' + esc(label) + '"' : 'aria-hidden="true"') + '>' + inner + '</svg>';
   const r = (x, y, w, h, c, rx) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (rx == null ? 2 : rx) + '" class="' + c + '"/>';
   const tx = (x, y, s, t, c, o) => '<text x="' + x + '" y="' + y + '" font-size="' + s + '" class="' + (c || 'p-t') + '"' + (o || '') + '>' + esc(t) + '</text>';
-  const im = (n, x, y, w, h) => '<image href="pics/p' + n + '.svg" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" preserveAspectRatio="xMidYMid slice"/>';
+  const im = (n, x, y, w, h) => '<svg x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice"><image href="pics/p' + n + '.svg" width="320" height="200"/></svg>';
   const TRIP3 = [['Sicily week', 'from CHF 888', 1], ['Lisbon weekend', 'from CHF 420', 5], ['Madeira on foot', 'from CHF 760', 8], ['Porto and the Douro', 'from CHF 540', 4]];
   /* a page layout with real words and small photos; it also says which areas you can point at */
   function layoutDraw(v, variant) {
@@ -343,12 +343,16 @@
   const quoted = (text) => { const m = text.match(/[“"]([^”"]{2,80})[”"]/); return m ? m[1] : ''; };
   const OUT = /\b(?:take (?:it|this|that|them) out|take out|remove|delete|drop|without|leave (?:it|this|that) out)\b/;
 
+  /* whole screen on a computer: one way really large, or all side by side; beside and on a phone they stand under each other */
+  const oneOf = (c) => ui.big && ui.big.card === c.id && ui.big.size === 'whole' && !phone() ? c.one || (c.opts.find((o) => o.sug) || c.opts[0]).id : '';
+
   /* ----- Decide ----- */
   K.choice = {
     own: true, // the pictures are the answers
     small: (c) => '<div class="d-opts" role="group" aria-label="' + esc(c.say) + '">' + c.opts.map((o) => '<button type="button" class="d-opt"' + act('ans', c.id, o.id) + mk(c, o.name) + '>' + layoutPic(o) +
       '<span class="d-opt-t"><strong>' + esc(o.name) + '</strong><span class="meta">' + esc(o.say) + (o.sug ? ' · suggested' : '') + '</span></span></button>').join('') + '</div>',
-    big: (c) => '<div class="d-bigopts">' + c.opts.map((o) => { const d = layoutDraw(o.id, o.v);
+    big: (c) => (oneOf(c) ? '<div class="segmented d-look" role="group" aria-label="Show">' + c.opts.map((o) => [o.id, o.name]).concat([['all', 'Side by side']]).map((t) => '<button type="button" class="btn sm"' + act('look', c.id, t[0]) + ' aria-pressed="' + (oneOf(c) === t[0]) + '">' + esc(t[1]) + '</button>').join('') + '</div>' : '') +
+      '<div class="d-bigopts"' + (oneOf(c) && oneOf(c) !== 'all' ? ' data-one' : '') + '>' + c.opts.filter((o) => !oneOf(c) || oneOf(c) === 'all' || o.id === oneOf(c)).map((o) => { const d = layoutDraw(o.id, o.v);
       return '<figure class="d-bigopt"' + mk(c, o.name) + '><div class="d-spotwrap">' + svg(320, 200, d.s + d.z.map((z) => spot(c, Object.assign({}, z, { n: o.name + ', ' + z.n }))).join(''), 'd-layout', o.name + ': ' + o.say) + '</div>' +
         '<figcaption><strong>' + esc(o.name) + chgB(c, o.name) + '</strong><span class="meta">' + esc(o.say + '. ' + o.why) + '</span>' + (c.notes[o.name] ? plainOf(c, o.name) : '') + '</figcaption>' +
         (c.st === 'open' && !c.job ? '<button type="button" class="btn sm' + sug(o) + '"' + act('ans', c.id, o.id) + '>Choose ' + esc(o.name) + (o.sug ? '<span class="d-sug-w">suggested</span>' : '') + '</button>' : '') + '</figure>'; }).join('') + '</div>',
@@ -478,6 +482,7 @@
       return []; },
     tell: (c, n) => { const m = n.match(/^photo (\d+)(?:, (.+))?/); const i = +m[1] - 1; return 'Photo ' + (i + 1) + ', ' + PHOTOS[i] + (m[2] ? ', ' + m[2] : '') + ': taken ' + ['at 08:10', 'at 12:40', 'at 19:20', 'from nearer'][i < 24 ? Math.floor(i / 8) : 3] + ', sharp, and wide enough for the top of the page.'; },
   };
+  ACT.look = (id, arg) => { C[id].one = arg; render('[data-act="look"][aria-pressed="true"]'); };
   ACT.pic = (id, arg) => { const c = C[id]; const n = PHOTOS.length; const p = arg.split(':');
     if (p[0] === 'open') { c.at = +p[1]; return openBig(id, '[data-act="pin"]'); }
     c.at = p[0] === 'at' ? +p[1] : (c.at + (arg === 'next' ? 1 : n - 1)) % n; render(); };
@@ -1083,7 +1088,7 @@
     added: () => { ui.sel = 'result'; send('result', 'Add a hotel near the port'); },
   };
 
-  function msgDemo(st) { ui.sel = 'result'; const me = { k: 'me', text: st === 'needs' ? 'The other one' : 'Take the day ferry', t: NOW, about: [], st, sent: Date.now() - 8000 }; if (st === 'needs') { ui.sel = 'choice'; T.choice.lines.push(me); say('choice', 'I am not sure which one you mean, so it stays open. Which is it?', { btns: 'choice' }); ui.bottom.choice = true; return; } T.result.lines.push(me); ui.bottom.result = true; if (st === 'work') { C.result.job = { items: [{ text: me.text, about: [] }], mode: 'new', at: 1, me }; T.result.state = 'work'; } }
+  function msgDemo(st) { ui.sel = 'result'; const me = { k: 'me', text: st === 'needs' ? 'The other one' : 'Take the day ferry', t: NOW, about: [], st, sent: Date.now() - 8000 }; if (st === 'needs') { ui.sel = 'choice'; T.choice.lines.push(me); say('choice', 'I am not sure which one you mean, so it stays open. Which is it?', { btns: 'choice' }); ui.bottom.choice = true; ui.land = null; return; } T.result.lines.push(me); ui.bottom.result = true; if (st === 'work') { C.result.job = { items: [{ text: me.text, about: [] }], mode: 'new', at: 1, me }; T.result.state = 'work'; } }
 
   /* ================= start ================= */
   const pre = (c) => { const f = fam(c); c.st = 'done'; c.ans = 'pre'; c.did = f === 'look' ? 'Done' : c.kind === 'ideas' ? 'You keep 3 of 12 ideas' : f === 'only' ? 'Left off' : c.kind === 'try' ? 'It works' : K[c.kind].did ? K[c.kind].did(c, c.opts[0]) : 'You chose ' + (c.opts.find((o) => o.sug) || c.opts[0]).name; };
@@ -1110,7 +1115,7 @@
   const h0 = decodeURIComponent(location.hash.slice(1)); if (T[h0]) { ui.sel = h0; ui.view = 'chat'; }
   ui.home = ui.sel;
   if (T[ui.sel].div) ui.toDiv = ui.sel;
-  ui.land = ui.sel;
+  if (new URLSearchParams(location.search).get('s') !== 'needsyou') ui.land = ui.sel;
   wasN = narrow() + ':' + phone() + ':' + fits();
   render();
   if (fitSizes()) render();

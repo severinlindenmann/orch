@@ -149,6 +149,11 @@ body.d7008h .d-bigopts{display:grid;grid-template-columns:repeat(auto-fit,minmax
 body.d7008h .d-got li{display:flex;align-items:baseline}
 body.d7008h .d-got li{justify-content:space-between;gap:var(--s3);padding:0 var(--s1);margin:0 calc(var(--s1) * -1)}
 body.d7008h .d-ideas li{display:block}
+/* one way large: as wide as the window's height lets it be (the picture is 8 to 5) */
+body.d7008h .d-look{margin:0 auto var(--s3);width:max-content}
+body.d7008h .d-bigopts[data-one]{grid-template-columns:minmax(0,1fr)}
+body.d7008h .d-bigopts[data-one] .d-bigopt{width:min(100%,calc((100dvh - var(--s9) * 6.5) * 1.6));margin:0 auto}
+body.d7008h .d-bigopts[data-one] .d-spotwrap{max-width:none;width:100%}
 body.d7008h .d-bigopt{display:grid;gap:var(--s2);align-content:start;min-width:0}
 body.d7008h .d-bigopt figcaption{display:grid}
 

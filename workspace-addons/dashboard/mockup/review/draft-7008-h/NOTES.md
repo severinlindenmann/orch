@@ -27,6 +27,7 @@ One clickable draft for the owner. Nothing here is product code. Start at `index
   last line (a click unfolds the chat), the answers and a one-line box that grows when you write. Put it live, Run it,
   Blocked, Try it yourself and Question are short: Beside only, and on a phone they open in place. Esc steps down one size and the focus goes
   back to where it came from. The thing grows from its place and back (240 ms, master tokens; none with reduced motion).
+  A Choice in Whole screen on a computer shows one way really large, with a switch (A, B, C, Side by side); three small ones were no bigger than Beside.
   A phone has the chat and Whole screen only. When Beside does not fit beside a 480 px chat, the list narrows first; when that
   is not enough, Bigger opens Whole screen.
 - **Point at it**: in both big sizes a click on a part (a spot in a picture, a passage, a row, a tile) puts "About: <part>" in
