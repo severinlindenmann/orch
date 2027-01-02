@@ -25,7 +25,7 @@ test('a result: accepted, more to do, or only talk', () => {
   const on = {on:'result'};
   all(on, 'ok', 'ok', 'Looks good, thanks!', 'perfekt, danke', 'done', 'great. nothing to change, ship it', 'passt so');
   all(on, 'start', 'ok, but move the flight to Friday', 'Is breakfast included?', 'Also for June, please', 'the hotel date is wrong', 'kannst du noch ein Hotel suchen?', 'Bitte die Karte grösser', 'das Datum stimmt nicht');
-  all(on, 'talk', 'thanks', 'hmm', 'let me check with anna first', 'ich schau es mir morgen an', 'sieht gut aus, muss aber zuerst mit Anna reden', '👍', 'interesting', "Perfect, I'll use it on Monday", 'thanks, should be fine', 'I want to show it to Anna', 'super, ich nehme es am Montag mit', 'das sollte so passen', 'please leave it like this', 'bitte so lassen wie es ist');
+  all(on, 'talk', 'thanks', 'hmm', 'let me check with anna first', 'ich schau es mir morgen an', 'sieht gut aus, muss aber zuerst mit Anna reden', '👍', 'interesting', 'nice, thank you', 'super, danke', 'great job', 'ignore my last message pls', "Perfect, I'll use it on Monday", 'thanks, should be fine', 'I want to show it to Anna', 'super, ich nehme es am Montag mit', 'das sollte so passen', 'please leave it like this', 'bitte so lassen wie es ist');
 });
 test('a closed ticket: praise starts nothing and finishes nothing', () => {
   all({on:'closed'}, 'talk', 'thanks again', 'perfect', 'alles gut, nichts zu ändern', 'ok');
