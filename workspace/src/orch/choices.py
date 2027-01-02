@@ -841,8 +841,8 @@ def helper_lines(root: Path, ticket: dict) -> list[str]:
     ]
     if c.get("state") == RULES and not ticket.get("checklist"):
         out.append(
-            "No plan came back for this ticket. Write its tasks from the person's words first. When something "
-            "you need is unclear, ask with orch ask and go on with the rest."
+            "No plan came back for this ticket. Write its tasks from the person's words first. When "
+            "something is unclear, ask with orch ask and go on with the rest."
         )
     if not out:
         return []
