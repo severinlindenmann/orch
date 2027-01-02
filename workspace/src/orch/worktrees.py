@@ -4243,7 +4243,7 @@ def new_round(root: Path, ticket: str) -> None:
 
 
 def note_start(root: Path, ticket: str, mid: str) -> None:
-    """ORCH-7040: what the ticket's branch holds as the message `mid` starts it again, in the signed store:
+    """ORCH-7040: what the ticket's branch holds as the message `mid` starts it again, in its own store:
     Undo compares it (made_since). Never raises."""
     with contextlib.suppress(Exception):
         if not _has_work(root, ticket):

@@ -7,7 +7,7 @@
 //   {do:'talk'}       everything else, and whenever it is not sure: nothing is answered, nothing is started
 // Words never press a real act (put it live, run, merge, send): the cards that hold one are read as {do:'talk', press}.
 const chatWordsLow = t => String(t || '').toLowerCase().replace(/[’‘`´]/g, "'").replace(/[“”„«»]/g, '"').replace(/ß/g, 'ss').replace(/\s+/g, ' ').trim()
-  // the sign people leave out on a phone: "thats it", "ill look", "dont"
+  // the mark people leave out on a phone: "thats it", "ill look", "dont"
   .replace(/(?<![\p{L}'])(that|what|it|let|there)s(?![\p{L}'])/gu, "$1's").replace(/(?<![\p{L}'])ill(?![\p{L}'])/gu, "i'll").replace(/(?<![\p{L}'])im(?![\p{L}'])/gu, "i'm")
   .replace(/(?<![\p{L}'])(do|does|did|wo|ca|is|are|was|would|should|could)nt(?![\p{L}'])/gu, "$1n't");
 // one pattern per meaning; \b knows no umlauts, so a word ends where no letter follows
@@ -42,7 +42,7 @@ const CW_TAIL = "(?: (?:one|please|pls|plz|bitte|thanks|danke|then|dann|for me|f
 const CW_NTH = [['first', '1st', 'erste[nrs]?'], ['second', '2nd', 'zweite[nrs]?'], ['third', '3rd', 'dritte[nrs]?'], ['fourth', '4th', 'vierte[nrs]?']];
 
 const chatWordsEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// the same words without small signs at the end, for a whole match
+// the same words without small marks at the end, for a whole match
 const chatWordsCore = low => low.replace(/[.!,;:…\s]+$/u, '').replace(/^[\s.,!-]+/u, '');
 // "ok, but move the flight" -> ['ok', 'move the flight']: every place where the words can be cut in two
 function chatWordsSplits(core) {

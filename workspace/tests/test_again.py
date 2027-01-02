@@ -198,7 +198,7 @@ def test_undo_never_puts_files_nobody_looked_at_back_into_review(proj, new_ticke
     (base / worktrees._ws8(wid)).mkdir(parents=True)
     worktrees._remember_copies(
         proj, base / worktrees._ws8(wid)
-    )  # the signed store of the copies, as the first copy makes it
+    )  # the store of the copies, as the first copy makes it
     _git(proj, "init", "-q", "-b", "main")
     _git(proj, "commit", "-q", "--allow-empty", "-m", "a")
     tid = new_ticket("Trip page")
