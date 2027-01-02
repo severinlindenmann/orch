@@ -9,6 +9,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 import types
@@ -281,7 +282,7 @@ def test_ubuntus_snap_is_not_taken(tmp_path, monkeypatch):
 
 
 def _ready() -> bool:
-    if not realbrowser.supported() or os.getuid() == 0 or not shutil.which("Xvfb"):
+    if sys.platform != "linux" or os.getuid() == 0 or not shutil.which("Xvfb"):
         return False
     # the browser's sandbox needs this right (some Ubuntus take it away): orch never starts it without a sandbox
     if subprocess.run(["unshare", "-Ur", "true"], capture_output=True, check=False).returncode != 0:
