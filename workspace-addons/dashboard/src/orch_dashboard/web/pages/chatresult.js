@@ -26,8 +26,9 @@ function chatResultView(raw, it, when = '') {
     left:it?.left && it.left.tone !== 'ok' && !it.blocked ? {tone:it.left.tone, title:it.left.title, text:got.some(g => g.state === 'missing') ? '' : it.left.text} : null,  // the line above names what is missing
     // said only when Done does more than finish the ticket
     then:then && then !== 'The ticket is done. Nothing else starts.' ? then : '',
-    // only an open question stops it (review.py accept_blocked); its card stands below, right above the message box
-    blocked:it?.blocked ? 'A question still waits for your answer below. After that you can press Done.' : '',
+    // why Done is off (review.py accept_blocked): an open question, its card stands below, right above the message box;
+    // or a ticket that stays open for good, in Review's own words (ORCH-7035)
+    blocked:/^(?:A question|\d+ questions) on this ticket /.test(it?.blocked || '') ? 'A question still waits for your answer below. After that you can press Done.' : it?.blocked || '',
     done:plain ? 'Done' : it.okLabel,
   };
 }

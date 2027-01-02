@@ -32,6 +32,9 @@ test('without a Done when the steps say it; what is left, a longer Done and an o
   assert.deepEqual([v.done, v.then, v.left.title], ['Close, leave 1 open', 'Closes with 1 step not done. Nothing else starts.', '1 step is not done']);
   const held = R.chatResultView({card:{}}, {title:'x', left:{tone:'warn', title:'y'}, blocked:'A question on this ticket still waits for your answer. Answer it first, then press Close it.'});
   assert.equal(held.blocked, 'A question still waits for your answer below. After that you can press Done.');
+  // ORCH-7035: another reason is said as it is; a ticket that stays open for good has no question that waits
+  const stays = 'This ticket stays open for good, so it is not closed as finished work. Press Later, or move it back to To do on its page.';
+  assert.equal(R.chatResultView({card:{}}, {title:'x', blocked:stays}).blocked, stays);
   assert.equal(held.left, null, 'one reason at a time');
 });
 
