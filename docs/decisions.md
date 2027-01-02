@@ -3,6 +3,8 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2027-01-02 (ORCH-7006, owner picked A on ORCH-6995): **Windows has the same shared browser and live view as Linux and
+  macOS.** Helpers there no longer get the read-only browser per ticket, except in locked mode.
 - 2026-12-31 (ORCH-6913, owner yes to points 1 and 12 of the Friday proposals): **a person's Do it starts the helper at
   once, also without Automation, and a workspace that is asked in a group is asked under Needs you.** Its person answers
   there, no helper starts for it, and the workspace that asked no longer lists that question as its own.

@@ -1,6 +1,7 @@
-"""The live view of the real browser, to watch or to control (ORCH-4536, one way on Linux and macOS since ORCH-7005).
+"""The live view of the real browser, to watch or to control (ORCH-4536, one way on every system since ORCH-7005).
 
-The one way in is a socket in the browser's private folder, for this user only: the caller says {"mode": "watch",
+The one way in is a socket in the browser's private folder, for this user only (Windows: a named pipe whose key is in
+that folder, winpipe.py): the caller says {"mode": "watch",
 "ticket"} or {"mode": "control", "page", "ticket", "who", "move"} on one line, hears {"ok": true} or {"ok": false,
 "why"}, and then gets the pictures, which the browser itself sends (screencast.py, which also says what a viewer in
 control sends). Or it asks one question, {"do": "state"|"renew"|"give"|"stop", "page", "epoch"}, and hears one line.
@@ -54,7 +55,7 @@ def _asked(line: bytes) -> dict | None:
         return None
     if doc.get("mode") == "watch" and set(doc) == {"mode", "ticket"}:
         return doc if isinstance(doc["ticket"], str) and len(doc["ticket"]) <= 200 else None
-    if doc in ({"do": "signins"}, {"do": "forget-all"}):
+    if doc in ({"do": "signins"}, {"do": "forget-all"}, {"do": "quit"}):
         return doc
     if set(doc) == {"do", "site"} and doc["do"] == "forget":
         return doc if isinstance(doc["site"], str) and 0 < len(doc["site"]) <= 253 else None
@@ -82,11 +83,14 @@ class Views:
         hold=None,
         stop: Callable[[], Awaitable[None]] | None = None,
         signins: Callable[[dict], Awaitable[dict]] | None = None,
+        quit: Callable[[], None] | None = None,
     ):
         self.where, self.film, self.hold, self.stop_browser = where, film, hold, stop
-        self.signins = signins
+        self.signins, self.quit = signins, quit
+        self.folder = folder
         self.address = paths.socket_path(folder)
-        self.server: asyncio.Server | None = None
+        self.server = None  # asyncio.Server, or winpipe.Listening
+        self.piped: set[asyncio.Task] = set()
         self.tasks: set[asyncio.Task] = set()
         # the ones that count; the view in control always has a place
         self.watchers: set[asyncio.Task] = set()
@@ -96,6 +100,14 @@ class Views:
         return len(self.watchers)
 
     async def listen(self) -> None:
+        if sys.platform == "win32":
+            from . import winpipe
+
+            loop = asyncio.get_running_loop()
+            self.server = winpipe.Listening(
+                self.folder, lambda s: loop.call_soon_threadsafe(self._take_piped, s)
+            )
+            return
         self.address.unlink(
             missing_ok=True
         )  # an earlier run that was killed; this one holds the folder's lock
@@ -104,6 +116,15 @@ class Views:
             self.server = await asyncio.start_unix_server(self._viewer, str(self.address), limit=1024)
         finally:
             os.umask(old)
+
+    def _take_piped(self, sock: socket.socket) -> None:
+        async def serve() -> None:
+            reader, writer = await asyncio.open_connection(sock=sock, limit=1024)
+            await self._viewer(reader, writer)
+
+        task = asyncio.ensure_future(serve())
+        self.piped.add(task)
+        task.add_done_callback(self.piped.discard)
 
     async def end_all(self) -> None:
         for t in (gone := list(self.tasks)):
@@ -130,7 +151,8 @@ class Views:
         me = asyncio.current_task()
         page = None
         try:
-            if _uid(writer.get_extra_info("socket")) != os.getuid():
+            # Windows: only who holds the key of the pipe gets here (winpipe.py)
+            if sys.platform != "win32" and _uid(writer.get_extra_info("socket")) != os.getuid():
                 raise NoView("Not for this user.")
             try:
                 async with asyncio.timeout(ASK_SECONDS):
@@ -141,6 +163,11 @@ class Views:
                 raise NoView("That request could not be read.")
             if self.hold is None and asked.get("mode") != "watch":
                 raise NoView("The live view only shows the browser here.")
+            if asked.get("do") == "quit":
+                if self.quit is None:
+                    raise NoView("That request could not be read.")
+                say({"ok": True})
+                return self.quit()
             if asked.get("do") in ("signins", "forget", "forget-all"):
                 if self.signins is None:
                     raise NoView("That request could not be read.")
@@ -174,6 +201,21 @@ class Views:
                 writer.close()
 
 
+def _open(folder: Path) -> socket.socket:
+    """A connection to the running process. OSError: there is none."""
+    if sys.platform == "win32":
+        from . import winpipe
+
+        return winpipe.connect(folder)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(str(paths.socket_path(folder)))
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
 def _call(
     root: Path, asked: dict, seconds: float, gone: Callable[[], bool], most: int = 4096
 ) -> tuple[dict, socket.socket]:
@@ -181,11 +223,13 @@ def _call(
     from . import realbrowser, shared
 
     if not realbrowser.supported():
-        raise shared.Refused("The shared browser works on Linux and macOS.")
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        raise shared.Refused("The shared browser works on Linux, macOS and Windows.")
+    try:
+        s = _open(shared.home(root))
+    except OSError:
+        raise shared.Refused(NO_BROWSER) from None
     s.settimeout(0.5)
     try:
-        s.connect(str(paths.socket_path(shared.home(root))))
         s.sendall(json.dumps(asked).encode() + b"\n")
         line, deadline = b"", time.monotonic() + seconds
         while not line.endswith(b"\n") and len(line) < most:

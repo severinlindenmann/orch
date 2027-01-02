@@ -230,6 +230,8 @@ def test_the_list_names_it_only_while_it_can_be_shown(tmp_path, monkeypatch):
     monkeypatch.setattr(screenview.sys, "platform", "darwin")
     assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person"}
     monkeypatch.setattr(screenview.sys, "platform", "win32")
+    assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person"}
+    monkeypatch.setattr(screenview.sys, "platform", "freebsd14")  # no shared browser there
     assert screenview.state(tmp_path) is None
 
 
