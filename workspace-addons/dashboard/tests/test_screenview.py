@@ -25,13 +25,13 @@ class Refused(Exception):
 
 @pytest.fixture(autouse=True)
 def _as_on_linux(monkeypatch):
-    """The view with control; the Mac's watch-only rules have tests of their own below."""
-    monkeypatch.setattr(screenview, "watch_only", lambda: False)
+    """The VNC view; the Mac's rules have tests of their own below."""
+    monkeypatch.setattr(screenview, "filmed", lambda: False)
 
 
 @pytest.fixture
 def mac(monkeypatch):
-    monkeypatch.setattr(screenview, "watch_only", lambda: True)
+    monkeypatch.setattr(screenview, "filmed", lambda: True)
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def screen(monkeypatch):
 
     parts = {
         "screen": types.SimpleNamespace(connect=connect, ask=ask),
-        "shared": types.SimpleNamespace(Refused=Refused),
+        "shared": types.SimpleNamespace(Refused=Refused, home=lambda r: r, asks=lambda _f: {}),
     }
     monkeypatch.setattr(browseview, "_part", parts.get)
     monkeypatch.setattr(
@@ -236,34 +236,46 @@ def test_the_list_names_it_only_while_it_can_be_shown(tmp_path, monkeypatch):
     (tmp_path / "state.json").write_text(json.dumps(st))
     monkeypatch.setattr(screenview.sys, "platform", "darwin")
     # a Mac: shown, and the page offers no Control
-    monkeypatch.setattr(screenview, "watch_only", lambda: True)
-    assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person", "watch_only": True}
+    monkeypatch.setattr(screenview, "filmed", lambda: True)
+    assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person", "pictures": True}
     monkeypatch.setattr(screenview.sys, "platform", "win32")
     assert screenview.state(tmp_path) is None
 
 
-# ------------------------------------------------------------------ a Mac only watches (ORCH-7003)
+# ------------------------------------------------------------------ a Mac (ORCH-7003, control ORCH-7004)
 
 
-@pytest.mark.parametrize("asked", [{"mode": "control"}, {"mode": "watch", "move": True}])
-def test_a_mac_gives_no_pass_that_could_control(server, screen, mac, asked):  # noqa: F811
-    body = {"ticket": "t_abc123", "move": False, **asked}
-    code, text = post(server(), PASS, body, extra=COOKIE)
-    assert code == 403 and "only watches" in text
-
-
-def test_a_mac_view_takes_nothing_from_the_viewer(server, screen, mac):  # noqa: F811
+def test_a_mac_watcher_says_nothing_to_the_browser(server, screen, mac):  # noqa: F811
     port = server()
     v = View(port, new_pass(port))
     stream = v.part()["stream"]
     assert screen.opened == [None] and screen.tickets == ["t_abc123"]
     assert say(port, stream, 0, b"keys") == 403 and say(port, stream, 0) == 403
-    for action in ("give", "stop"):
-        assert post(port, ACT, {"stream": stream, "action": action, "epoch": 3}, extra=COOKIE)[0] == 403
     screen.far.setblocking(False)
     with pytest.raises(BlockingIOError):
         screen.far.recv(1)  # not one byte went to the browser, and the view is still open
-    assert [a for a in screen.asked if a[0] != "state"] == []
+
+
+def test_a_mac_view_in_control_passes_input_and_gives_back(server, screen, mac):  # noqa: F811
+    port = server()
+    v = View(port, new_pass(port, "control"))
+    stream = v.part()["stream"]
+    assert screen.opened[0]["ticket"] == "t_abc123" and screen.opened[0]["page"] == stream
+    assert say(port, stream, 0, b'{"at":"A"}\n') == 204
+    assert screen.far.recv(100) == b'{"at":"A"}\n'
+    code, _ = post(port, ACT, {"stream": stream, "action": "give", "epoch": 3}, extra=COOKIE)
+    assert code == 200 and ("give", stream, 3) in screen.asked
+    about = b'{"tabs":[],"front":""}'
+    screen.far.sendall(struct.pack(">I", len(about) | screenview.TEXT) + about)
+    v.until("control")
+    assert v.part() == about  # kind 3: the bytes as the browser said them
+
+
+def test_a_helper_that_waits_is_named_in_its_tickets_view(server, screen, mac, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(screenview, "_asks", lambda _r, t: "Please sign in" if t == "t_abc123" else "")
+    port = server()
+    v = View(port, new_pass(port))
+    assert v.until("control")["asking"] == "Please sign in"
 
 
 def test_a_mac_view_sends_whole_pictures_however_they_arrive(server, screen, mac):  # noqa: F811
