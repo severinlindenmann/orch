@@ -2,7 +2,7 @@
 //! text, line by line, so the person reads the first line seconds before the whole answer is there.
 //!
 //! - `POST /v1/live-words` (workspace auth) takes an ordinary `orch.msg/1` text with `body.live`, through the same
-//!   signature gate, schema and reach rule as a message. Only the one device that wrote the text in `reply_to`
+//!   checks (signgate, schema, reach) as a message. Only the one device that wrote the text in `reply_to`
 //!   gets the words, on its open `/v1/feed/live` (`event: words`).
 //! - Nothing is stored, pushed or logged: the newest words of a workspace for a device stand here in memory and
 //!   are gone `KEPT` after the last call. The record is the message that follows.

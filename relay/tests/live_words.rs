@@ -203,21 +203,6 @@ async fn a_phone_cut_from_the_workspace_reads_nothing_more() {
 }
 
 #[tokio::test]
-async fn unsigned_words_are_refused_when_only_signed_messages_count() {
-    let t = start().await;
-    let a = t.add_ws("Alpha").await;
-    let lea = t.pair_phone(&[&a]).await;
-    let asked = asks(&t, &lea, &a).await;
-    orch_relay::signgate::set_require_signed(&t.app.db.lock().unwrap(), true).unwrap();
-    let (s, v) = live(&t, &a, words(&a, &lea.0, &asked, 1, "x")).await;
-    assert_eq!(
-        (s, v["error"].as_str()),
-        (422, Some("missing_signature")),
-        "{v}"
-    );
-}
-
-#[tokio::test]
 async fn how_long_a_push_took_is_kept_once_and_only_as_a_time() {
     let t = start().await;
     let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);

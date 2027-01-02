@@ -280,4 +280,32 @@ final class AcceptOnPhoneTests: XCTestCase {
         XCTAssertNil(model.needsUpdate[ws])
         XCTAssertEqual(model.notValid[ws], [forged.id])
     }
+
+    // MARK: live words (ORCH-7021)
+
+    /// Live words as the workspace signed them; the relay's copy around the envelope says something else.
+    private func liveWords(_ text: String, n: Int = 5, end: Bool = false, to: String? = nil, by: Curve25519.Signing.PrivateKey? = nil) throws -> JSONValue {
+        var live: [String: Any] = ["n": n]
+        if end { live["end"] = true }
+        var d = MessageSigner.Draft(from: ws, to: to ?? ph, body: ["text": text, "general": true, "live": live])
+        d.replyTo = "m_abcdefgh12345678"
+        let outer: [String: Any] = ["id": d.id, "from": ws, "to": ph, "type": "text", "reply_to": "m_other", "body": ["text": "the relay's words", "live": ["n": 99]],
+                                    "envelope": try MessageSigner.envelope(d, key: by ?? wsKey)]
+        return try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: outer))
+    }
+
+    func testOnlyLiveWordsTheAcceptedWorkspaceSignedForThisPhone() throws {
+        let yes = FeedCheck.Keys(accepted: [ws: [raw]], hints: [:], signedOnly: true)
+        let got = try XCTUnwrap(LiveWords.checked(try liveWords("Two are open."), me: ph, keys: yes))
+        XCTAssertEqual([got.workspace, got.replyTo, got.text], [ws, "m_abcdefgh12345678", "Two are open."], "from the signed bytes")
+        XCTAssertEqual(got.n, 5)
+        XCTAssertEqual(LiveWords.checked(try liveWords("-", end: true), me: ph, keys: yes)?.text, "")
+        XCTAssertNil(LiveWords.checked(try liveWords("Two", to: "ph_zzzzzzzzzz"), me: ph, keys: yes), "for another phone")
+        XCTAssertNil(LiveWords.checked(try liveWords("Two", by: Curve25519.Signing.PrivateKey()), me: ph, keys: yes), "another key")
+        let notYet = FeedCheck.Keys(accepted: [:], hints: [ws: raw], signedOnly: true)
+        XCTAssertNil(LiveWords.checked(try liveWords("Two"), me: ph, keys: notYet), "not accepted yet")
+        var bare = try XCTUnwrap(liveWords("Two").object)
+        bare["envelope"] = nil
+        XCTAssertNil(LiveWords.checked(.object(bare), me: ph, keys: yes), "the signature was taken off")
+    }
 }

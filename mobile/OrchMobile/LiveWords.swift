@@ -19,15 +19,15 @@ struct LiveWords: Sendable, Equatable {
     /// After the end the words stay this long, so there is no gap before the answer itself comes.
     static let gap: TimeInterval = 3
 
-    /// The phone's own check, as for every message (SignedCheck): only what an accepted workspace signed for this phone,
-    /// read from the signed bytes; unsigned words only where unsigned messages show too.
+    /// The phone's own check, as for every message (SignedCheck): only words of an accepted workspace for this phone,
+    /// read from the copy that was checked; words without an envelope only where such messages show too.
     static func checked(_ message: JSONValue, me: String, keys: FeedCheck.Keys, nowMs: Int64 = MessageSigner.nowMs()) -> LiveWords? {
         guard let from = message["from"]?.string, let id = message["id"]?.string else { return nil }
         let env = message["envelope"].flatMap { FeedCheck.plain($0) as? [String: Any] }
-        let (verdict, signed) = SignedCheck.run(envelope: env, from: from, id: id, type: "text", me: me, accepted: keys.accepted,
+        let (verdict, copy) = SignedCheck.run(envelope: env, from: from, id: id, type: "text", me: me, accepted: keys.accepted,
                                                 hints: keys.hints, nowMs: nowMs, signedOnly: keys.signedOnly)
         let said: JSONValue
-        switch (verdict, signed) {
+        switch (verdict, copy) {
         case (.ok, let s?): said = FeedCheck.value(.object(s))
         case (.unsigned, _): said = message
         default: return nil
