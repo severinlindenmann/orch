@@ -696,6 +696,13 @@ def _ticket_choices(a):
         if not all(isinstance(a.get(k), str) and 0 < len(a[k].strip()) <= 400 for k in ("was", "to")):
             raise BadRequest("Write what is right instead.")
         return ["ticket", "choices", _tid(a.get("ticket"))], [f"--change={a['was']}", f"--to={a['to']}"], []
+    if (
+        "hold" in a
+    ):  # ORCH-7021: Wait, or something is being changed: the computer does not start it meanwhile
+        _only(a, ("ticket", "hold"))
+        if a.get("hold") not in ("person", "edit", "off"):
+            raise BadRequest("This cannot be done here.")
+        return ["ticket", "choices", _tid(a.get("ticket"))], [f"--hold={a['hold']}"], []
     _only(a, ("ticket", "id", "out"))
     if not isinstance(a.get("id"), str) or not CHOICE_ID.fullmatch(a["id"]) or type(a.get("out")) is not bool:
         raise BadRequest("Pick one from the list.")
@@ -1669,26 +1676,27 @@ def _inbox_space(a):
 
 def choose_now(root: Path, orch_bin: str, tid) -> threading.Thread | None:
     """ORCH-6421: title, tasks and choices of a new ticket (`orch ticket choices <id> --fill`), in the background:
-    the ticket is there at once and never waits for it. Core keeps the limits and always writes an answer."""
-    from .relaypull import env_for
-
+    the ticket is there at once and never waits for it. Core keeps the limits and always writes an answer.
+    ORCH-7021: `--start`: the same command then starts it in this person's name when their page did not (a locked
+    phone, a closed tab)."""
     if not isinstance(tid, str) or not TID.fullmatch(tid):
         return None
     try:
-        env = env_for(root, orch_bin)
+        # both now: the thread does not know whose request it was
+        env, who = human_env(root, orch_bin), actor(root)
     except Exception:  # noqa: BLE001  the ticket is saved; the page says no plan came back
         return None
 
     def work():
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             _run(
-                [*argv0(orch_bin), "ticket", "choices", tid, "--fill", "--json"],
+                [*argv0(orch_bin), "ticket", "choices", tid, "--fill", "--start", "--by", who, "--json"],
                 cwd=root,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=90,
+                timeout=2100,  # it stays while the person changes the ticket (choices.AWAY_MAX)
                 check=False,
             )
 

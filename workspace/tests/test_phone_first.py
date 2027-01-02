@@ -214,3 +214,65 @@ def test_an_answer_orch_cannot_stand_behind_does_not_count(proj, run, monkeypatc
     tid = _answered(proj, run, "phone")
     monkeypatch.setattr(module, check, lambda *a, **k: False)
     assert not phone_first.waiting(proj, tid)
+
+
+# ------------------------------------------------------------------ ORCH-7021: the page through the relay
+
+
+PAGE = "human:relay.rp_abcdefghijklmnop"
+
+
+@pytest.fixture
+def let_in(monkeypatch):
+    may = {"start": True}
+    monkeypatch.setattr(people, "person_may", lambda root, by, *rights: may["start"])
+    return may
+
+
+def _page_answer(proj, run):
+    tid = _ticket(run, "A question")
+    run("ask", tid, "Which one?", "--option", "A", "--option", "B", "--by", "agent:helper")
+    tickets.answer(proj, tid, "q1", "A", PAGE, "dashboard")
+    return tid
+
+
+def _page_ticket(proj, run):
+    os.environ["ORCH_VIA"] = "dashboard"  # as the page's server calls orch
+    try:
+        return tickets.create(proj, "From the page", by=PAGE)["id"]
+    finally:
+        del os.environ["ORCH_VIA"]
+
+
+def _page_text(proj, run):
+    tid = _ticket(run, "Older work")
+    runs.pending_add(proj, tid, PAGE, "message", "please go on", "dashboard")
+    return tid
+
+
+@pytest.mark.parametrize("make", [_page_answer, _page_ticket, _page_text])
+def test_the_page_through_the_relay_is_first_like_the_app(proj, run, calm, let_in, monkeypatch, make):
+    config.set_key(proj, "workspace", "live_max", 2)
+    _busy(proj, run, 2)
+    runs_live._queue_for_slot(proj, _ticket(run, "Automatic work"), AUTO, "go")
+    tid = make(proj, run)
+    assert phone_first.waiting(proj, tid)
+    runs_live._queue_for_slot(proj, tid, AUTO, "go")
+    started = []
+    monkeypatch.setattr(runs, "start", lambda root, t, by, **kw: started.append(t) or {"run": "r"})
+    runs_live.start_waiting(proj)
+    assert started == [tid]
+
+
+def test_who_may_not_start_here_is_not_first(proj, run, let_in):
+    let_in["start"] = False
+    for make in (_page_answer, _page_ticket):
+        assert not phone_first.waiting(proj, make(proj, run))
+
+
+def test_a_ticket_made_on_the_page_is_urgent_for_a_few_minutes(proj, run, let_in, monkeypatch):
+    tid = _page_ticket(proj, run)
+    assert phone_first.waiting(proj, tid)
+    now = time.time()
+    monkeypatch.setattr(phone_first.time, "time", lambda: now + phone_first.NEW_ON_PAGE + 5)
+    assert not phone_first.waiting(proj, tid)

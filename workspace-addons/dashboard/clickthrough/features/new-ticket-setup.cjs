@@ -3,8 +3,8 @@
 // code (choices.fill with the answer below). Then, as a person: the plan with what orch chose, take one thing out and
 // Undo, add one under More options, change a guess with a click, open the example on the phone, the countdown rests
 // meanwhile, Wait, a reload keeps waiting, Start
-// now starts the helper. A second ticket is left alone: it counts to 0 and starts by itself. Without a plan nothing
-// starts, and the page says so.
+// now starts the helper. A second ticket is left alone: it counts to 0 and starts by itself. A third one starts with
+// its page gone, as on a locked phone (ORCH-7021). Without a plan nothing starts, and the page says so.
 const PLAN = {
   title: 'Summer party: three places and a Friday', kind: 'other', clear: true,
   tasks: ['Find three places around Zurich for about 40 people', 'Compare cost, travel and what is included against CHF 3000', 'Set up a page to vote on Fridays', 'Collect the answers and recommend a date and place'],
@@ -33,7 +33,7 @@ print(json.dumps(choices.fill(root, tid)["choices"]))
 module.exports = {
   name: 'New ticket: orch sets it up, the person takes out or adds, it starts by itself',
   covers: ['ticket.choices', 'ticket.new', 'run.start', 'page:new'],
-  async run({ page, open, reload, act, must, until, python, standins, orch, shot, addonOff }) {
+  async run({ page, open, reload, act, must, until, python, standins, orch, orchAsPerson, shot, addonOff }) {
     const by = key => page.locator(`[data-key="${key}"]`);
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
@@ -193,6 +193,17 @@ module.exports = {
     await by('setup-guess-cancel').click();
     await phase('counting');
     await until(s => (s.tickets || []).some(t => t.id === second && t.status !== 'open'), 'the ticket that starts by itself', 30);
+
+    // ORCH-7021: the page is gone before the countdown ends (a locked phone): the computer starts the ticket
+    const third = await create('List the birthdays of the team');
+    await phase('held', 45000);
+    python(ANSWER, third, JSON.stringify({ title: 'Birthdays of the team', tasks: ['List them'], done_when: 'The list is there', clear: true }));
+    await phase('counting');
+    await page.goto('about:blank');
+    must(!JSON.parse(orch('ticket', 'show', third, '--json')).started, 'it started before the computer did it');
+    orchAsPerson('ticket', 'choices', third, '--start');
+    must(JSON.parse(orch('ticket', 'show', third, '--json')).status !== 'open', 'with the page gone the ticket did not start');
+    await open('#home');
     await addonOff('publish');
   },
 };

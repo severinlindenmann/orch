@@ -443,6 +443,8 @@ def choices(args: argparse.Namespace, root: Path, by) -> None:
         raise Refused('Give both: orch ticket choices <ticket> --change "<the guess>" --to "<what is right>"')
     if args.fill:
         t = chosen.fill(root, tid)
+    elif args.hold:
+        t = chosen.pause(root, tid, args.hold, by())
     elif args.change is not None:
         t = chosen.change(root, tid, args.change, args.to, by())
     elif args.take_out:
@@ -450,6 +452,8 @@ def choices(args: argparse.Namespace, root: Path, by) -> None:
     elif args.add:
         t = chosen.add(root, tid, args.add, by())
     else:
+        t = tickets.load(root, tid)
+    if args.start and chosen.start_away(root, tid, by()):
         t = tickets.load(root, tid)
     cli._out(args, t, chosen.text(t))
 

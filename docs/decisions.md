@@ -783,6 +783,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   that waited while the workspace was linked again go out under the new link, sealed again only if our own key sealed them.
   A ticket that waits on a removed workspace asks its person at once. A new device reads the questions still open. An
   invited workspace sees its own group lines as "You".
+- 2027-01-02 (ORCH-7005, owner picked A on ORCH-6995, replaces the VNC view of 18 December): **one live view on every
+  system.** The browser sends its own pictures on Linux as on a Mac; the view shows the web page without the browser's
+  frame, and no screen program (x11vnc) or noVNC is needed. Linux keeps its own screen (Xvfb).
 - **1 Jan 2027, ORCH-6954: a workspace has only its owner.** Owner's pick: extra people in a workspace are removed
   completely (`orch people on/add/rename/rights/remove/tie`, password invites). People, their rights and their phones are
   managed on the relay only; the workspace takes the person from the relay's answer. What stays local is cutting off a lost

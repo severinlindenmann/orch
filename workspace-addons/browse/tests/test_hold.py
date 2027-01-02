@@ -1,45 +1,19 @@
 """Who controls the workspace's one browser (hold.py, ORCH-4536 c5): the rules without a browser first, then a person and a
-helper at the real one (Linux, Xvfb, x11vnc, a full Chromium; skipped elsewhere)."""
+helper at the real one (Linux, Xvfb, a full Chromium; skipped elsewhere)."""
 
 import asyncio
 import json
-import struct
 import threading
 import time
 
 import pytest
 from test_real_browser import A, _pw, _Site, folder, real, site, up  # noqa: F401 - fixtures
-from test_screen import ENTER, HELLO, KEY, MOUSE, Viewer, clip, seen
+from test_screen import Viewer, behind_the_door, until
 
 from orch_browse import hold, paths, screen, shared, takeover
 from orch_browse.door import Door
 
 # ------------------------------------------------------------------ what the view in control may say
-
-
-def test_control_passes_keys_and_mouse_never_the_clipboard_and_lets_go():
-    f = screen.ControlFilter()
-    assert f.feed(HELLO + KEY + MOUSE + clip(b"secret")) == b"RFB 003.008\n\x01\x01" + KEY + MOUSE
-    assert f.releases() == struct.pack(">BBxxI", 4, 0, ord("a")) + struct.pack(">BBHH", 5, 0, 10, 10)
-    assert f.releases() == b""
-
-
-def test_a_letter_the_keyboard_does_not_have_is_named_before_it_is_pressed():
-    def key(k, down=1):
-        return struct.pack(">BBxxI", 4, down, k)
-
-    f = screen.ControlFilter()
-    typed = key(ord("a")) + key(0xF6) + key(0xF6, 0) + key(ENTER) + key(0x0100_20AC)
-    assert f.feed(HELLO + typed).endswith(typed)  # what was typed goes on as it was
-    assert f.ahead() == key(0xF6, 0) + key(0x0100_20AC, 0) and f.ahead() == b""
-    f.feed(key(0xF6))
-    assert f.ahead() == b""  # once a view
-
-
-def test_only_the_view_in_control_starts_without_viewonly():
-    assert "-viewonly" in screen.command("x", ":5", paths.Path("/x"))
-    args = screen.command("x", ":5", paths.Path("/x"), control=True)
-    assert "-viewonly" not in args and {"-inetd", "-nosel", "-noclipboard", "-nocmds"} <= set(args)
 
 
 def test_a_request_has_exactly_its_fields():
@@ -242,30 +216,12 @@ def control(root, page="p1", ticket=A, move=False) -> Viewer:
     return Viewer(screen.connect(root, {"page": page, "ticket": ticket, "who": "Anna", "move": move}))
 
 
-def go_to(you: Viewer, address: str) -> None:
-    """Into the address bar. Right after Ctrl+L it loses the first letter now and then: that is a space here, which it
-    does not need."""
-    you.key(0xFFE3, ord("l"))
-    time.sleep(0.3)
-    you.type(" " + address)
-    you.key(ENTER)
-
-
 def _listen(p) -> None:
     """Playwright hears of a closed connection only while it is asked something."""
     p.request.new_context().dispose()
 
 
-def until(what, seconds=8.0):
-    deadline = time.monotonic() + seconds
-    while not (got := what()):
-        assert time.monotonic() < deadline
-        time.sleep(0.1)
-    return got
-
-
 @real
-@seen
 def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypatch, tmp_path):  # noqa: F811
     said, orch = tmp_path / "said", tmp_path / "orch"
     orch.write_text(f'#!/bin/sh\nprintf "%s|" "$@" >> "{said}"\necho >> "{said}"\n')
@@ -278,17 +234,16 @@ def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypa
     with _pw() as p:
         browser = p.chromium.connect_over_cdp(e)
         page = browser.contexts[0].new_page()
-        page.goto(site + "/")
-        page.bring_to_front()
+        page.goto(site + "/form")
         page.evaluate(
             "window.planted = 1; addEventListener('keydown', e => { document.title += e.key }, true)"
         )
         title = page.title()
         until(lambda: paths.read_state(up.folder).get("tickets") == [A])
         page.evaluate("onclick = () => setTimeout(() => open('/planted', 'w', 'width=600,height=500'), 3500)")
-        page.mouse.click(5, 300)  # a page may open a window up to 5 s after a click; typing takes 2 s
+        page.mouse.click(5, 300)  # a page may open a window up to 5 s after a click
 
-        you = control(up.ws)
+        you = control(up.ws).ready()
         st = screen.ask(up.ws, "state", "p1")
         assert st["state"] == "person" and st["mine"] is True
         until(lambda: not browser.is_connected() or _listen(p))  # nothing of a page reaches a helper now
@@ -302,37 +257,47 @@ def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypa
 
         waits = threading.Thread(target=come_back)
         waits.start()
-        # the person's keys arrive, in a window of their own: the page the helper prepared hears none of them
-        go_to(you, site + "/typed-by-anna")
-        until(lambda: "/planted" in asked)  # the page did try, over the person's window
+        until(lambda: "/planted" in asked)  # the helper's page did try, over the person's window
         time.sleep(1)
         assert not came
-        go_to(you, site + "/still-anna")  # the person's window is in front again and has the keys
-        until(lambda: "/still-anna" in asked)
+        with behind_the_door(up, p) as raw:
+            both = [x for x in raw.contexts[0].pages if x.url == site + "/form"]
+            (mine,) = [x for x in both if x.evaluate("window.planted") is None]  # opened afresh
+            assert len(both) == 2
+            name = mine.get_by_label("Name")
+            you.ready()  # the planted window is gone again: the person's page is the one shown
+            name.focus()
+            you.type("anna")
+            you.type("@exämple")  # letters the keyboard does not have arrive too
+            until(lambda: name.input_value() == "anna@exämple")
+            you.key("Backspace")
+            until(lambda: name.input_value() == "anna@exämpl")
+            you.key("a", mod=2)  # Ctrl+A, then one letter takes the place of all
+            you.type("b")
+            until(lambda: name.input_value() == "b")
+            you.key("z", mod=2)  # one step back, not two
+            until(lambda: name.input_value() == "anna@exämpl")
         with pytest.raises(shared.Refused):  # a page that is not in control gives nothing back
             screen.ask(up.ws, "give", "p2", st["epoch"])
         assert screen.ask(up.ws, "give", "p1", st["epoch"])["state"] == "helper"
+        until(lambda: you.over)
         waits.join(40)
         assert came == [[title]]  # its own page as it was; the person's pages are gone
-        assert "/typed-by-anna" in asked
     line = until(lambda: said.exists() and said.read_text())
-    assert line.startswith(f"log|{A}|Anna controlled the browser ") and "typed" not in line
+    assert line.startswith(f"log|{A}|Anna controlled the browser ") and "anna" not in line
 
 
 @real
-@seen
 def test_a_lost_page_keeps_helpers_out_and_another_page_takes_over(up, site):  # noqa: F811
     e = up.attach(A)
     with _pw() as p:
         page = p.chromium.connect_over_cdp(e).contexts[0].new_page()
         page.goto(site + "/")
-        you = control(up.ws)
+        you = control(up.ws).ready()
         with pytest.raises(shared.Refused, match="another page"):
             control(up.ws, "p2")
         two = control(up.ws, "p2", move=True)
-        with pytest.raises((AssertionError, IndexError, OSError, struct.error)):
-            for _ in range(20):
-                you.picture()
+        until(lambda: you.over)
         two.close()
         st = until(lambda: (s := screen.ask(up.ws, "state"))["state"] == "paused" and s)
         with pytest.raises(shared.Refused):
