@@ -911,7 +911,7 @@ def _answered(root: Path, limit: int | None = None, only: str | None = None) -> 
                     "decision": q["decision"],
                     # ORCH-7038: what the chat needs to open an answered question again (Change): the card as
                     # it was asked and its digest; only when review.change would take a new answer
-                    **({"change": True} if review.can_change(q) else {}),
+                    **({"change": True} if review.can_change(root, q) else {}),
                     **({"undo": words} if (words := runcard.undo_words(root, q)) else {}),
                     **{k: q[k] for k in ("options", "recommended", "idea_words") if q.get(k)},
                     "digest": tickets.question_digest(q),
@@ -1119,6 +1119,10 @@ def _answer(args, root: Path) -> None:
         raise ReviewError("needs_person", review_server.AGENT_REFUSED)
     if args.change and (q is None or q.get("answer") is None):
         raise ReviewError("changed", f"{key} has no answer to change. Look at it again, then answer.")
+    replaced = ((q or {}).get("decision") or {}).get("replaced_by")  # review.change refuses that
+    if args.change and not replaced and not review.can_change(root, q):  # the page's rule, kept here too
+        by_program = review.program_asked(root, q.get("asked_by"))
+        raise ReviewError("decided", review.PROGRAM_ASKED if by_program else review.NOT_CHANGEABLE)
     if q is not None and q.get("answer") is not None and given is not None and not args.change:
         # ORCH-921: a card the page showed open, answered meanwhile in the terminal, on the phone or in
         # another tab. Its digest still matches (it is what was shown, not whether it was answered): say

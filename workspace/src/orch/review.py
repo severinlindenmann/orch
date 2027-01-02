@@ -2371,9 +2371,34 @@ def _decide_check(
     return tickets.record_answered(root, tid, entry, by, via, person=person)
 
 
-def can_change(q: dict) -> bool:
-    """A plain question's answer that `change` takes again with one click (ORCH-7038): not one replaced
-    already, nor one that acted or went elsewhere (a command, merge, link, add-on or other workspace)."""
+PROGRAM_ASKED = "orch acts on the first answer to this card, so it cannot be changed. Nothing was changed."
+NOT_CHANGEABLE = "This answer was acted on already, so it cannot be changed here. Nothing was changed."
+
+
+def program_asked(root: Path, by) -> bool:
+    """Did one of orch's own programs (the release keeper, the merge queue) ask this card, not a helper or a
+    person? Such a program reads the answer to the very card it asked. No asker kept: no program."""
+    if not isinstance(by, str) or not by or by.startswith("human:"):
+        return False
+    name = by.removeprefix("agent:")
+    if name == by:  # "orch", "orch:manager"
+        return True
+    if name == "unknown":  # a helper whose tool orch does not recognise (tickets.helper_tool)
+        return False
+    from orch import adapters
+
+    try:
+        adapters.load(name, root)
+    except Exception:  # noqa: BLE001 - no agent tool of that name here: a program of orch
+        return True
+    return False
+
+
+def can_change(root: Path, q: dict) -> bool:
+    """A plain question's answer that `change` takes again with one click (ORCH-7038). Not one replaced
+    already, nor one that acted or went elsewhere (a command, a merge, a link, an add-on's or another
+    workspace's), nor one a program of orch asked: the release keeper reads the answer on its own card, not
+    what replaced it."""
     kind = (q.get("card") or {}).get("kind") if isinstance(q.get("card"), dict) else None
     return (
         q.get("answer") is not None
@@ -2383,6 +2408,7 @@ def can_change(q: dict) -> bool:
         and kind not in ("check", "run", "link", "stuck")
         and not (q.get("decision") or {}).get("replaced_by")
         and tickets.taken_back_text(q) is None
+        and not program_asked(root, q.get("asked_by"))
     )
 
 
@@ -2448,6 +2474,8 @@ def change(
             "shown",
             "ideas",
             "from_ticket",
+            "asked_by",  # ORCH-7038: who may answer it (the owner only) stays as it was
+            "owner_only",
         )
         if old.get(k) is not None or k in ("options", "recommended")
     }
