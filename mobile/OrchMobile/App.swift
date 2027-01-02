@@ -25,7 +25,6 @@ struct OrchMobileApp: App {
                     async let accepts: Void = model.resumeAccepts()
                     _ = await (answers, accepts)
                 }
-                .onOpenURL { url in model.openInvite(url.absoluteString) }
         }
     }
 

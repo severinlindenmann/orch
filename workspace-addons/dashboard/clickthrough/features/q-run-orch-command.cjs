@@ -45,8 +45,8 @@ module.exports = {
       const said = await page.locator('.run-card .run-error').first().textContent({ timeout: 500 }).catch(() => '');
       must(!said, 'Run in terminal did not open the terminal: ' + said);
       const rows = JSON.parse(orchAsPerson('session', 'list', '--json')).sessions || [];
-      const term = rows.find(x => x && x.kind === 'terminal' && x.open && x.tmux);
-      must(term, 'the plain terminal is not open');
+      const term = rows.find(x => x && x.kind === 'terminal' && x.command && x.open && x.tmux);
+      must(term, 'the card has no terminal of its own');
       const target = '=' + term.tmux.session + ':card-run';
       let screen = '';
       for (let i = 0; i < 30 && !screen.includes('$ ' + CMD); i++) {
@@ -91,7 +91,6 @@ module.exports = {
     } finally {
       // leave the workspace as it was: the setting back, the terminal closed, typing off
       try { orchAsPerson('config', 'set', 'workspace.ios_builds', 'here'); } catch (e) { /* never set */ }
-      try { orchAsPerson('session', 'end', 'terminal'); } catch (e) { /* not open */ }
       try { orchAsPerson('config', 'set', 'focus.terminal_typing', 'off'); } catch (e) { /* never turned on */ }
     }
   },

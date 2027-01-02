@@ -362,7 +362,7 @@ final class ConversationModelTests: XCTestCase {
     override func tearDown() async throws { Keychain.delete(); try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: "chatRead") }
     private func paired() async -> AppModel {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false); return m
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false); return m
     }
 
     /// The scripted recorder (UI tests) must not ask this phone's speech recognition: that raises a system alert and the memo bubble

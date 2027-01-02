@@ -42,7 +42,7 @@ import uuid
 from pathlib import Path
 
 import lib
-from lib import Skip, add_phone, check, http, scenario, wait_for
+from lib import Skip, add_person, check, http, scenario, sign_in_phone, wait_for
 
 HERE = Path(__file__).parent
 
@@ -63,24 +63,18 @@ def _b64(b: bytes) -> str:
 
 
 class Device:
-    """A device paired over the admin invitation, with its own key (§12.5), as the phone app does it."""
+    """A phone signed in with its person's relay account, with its own key (§12.5), as the phone app does it."""
 
-    def __init__(self, e, ws_ids: list[str], name: str, kind: str = "phone"):
+    def __init__(self, e, ws_ids: list[str], name: str, **who):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
         self.e = e
-        r = add_phone(e.rel.admin, name, ws_ids, kind)
-        check(r.status == 201, f"add device {name}: {r}")
-        code = r.json()["link"].split("code=")[1]
         self.sk = Ed25519PrivateKey.generate()
         raw = self.sk.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         self.key_id = hashlib.sha256(b"ed25519" + raw).hexdigest()[:16]
-        p = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": name, "public_key": _b64(raw)})
-        check(p.status == 201, f"pair {name}: {p}")
-        j = p.json()
-        self.id, self.token, self.name = j["phone_id"], j["token"], name
-        e.cleanup.append(lambda i=self.id: e.rel.admin.call("DELETE", f"/admin/api/phones/{i}"))
+        ph = sign_in_phone(e, name, ws_ids, public_key=_b64(raw), **who)
+        self.id, self.token, self.name, self.person = ph.id, ph.token, name, ph.person
         self.after: str | None = None
         self.items: list[dict] = []
 
@@ -139,9 +133,9 @@ def accept_device(e, ws: str, dev_id: str) -> None:
         e.person_at_terminal(ws, "relay", "contacts", "accept", dev_id, "--fingerprint", c["fingerprint"])
 
 
-def device(e, ws: str, ws_id: str, name: str) -> Device:
+def device(e, ws: str, ws_id: str, name: str, **who) -> Device:
     """A phone of `ws` with its own key, accepted there: what the phone app is since the cut-over (ORCH-2836)."""
-    d = Device(e, [ws_id], name)
+    d = Device(e, [ws_id], name, **who)  # who: the right, or a person made before
     accept_device(e, ws, d.id)
     return d
 
@@ -232,40 +226,15 @@ class Dashboard:
 # ---- the browser app -------------------------------------------------------------------------------------------
 
 
-def _totp(secret: bytes, step: int) -> str:
-    """RFC 6238 (SHA-1, 6 digits, 30 s): the code an authenticator app shows for `step`."""
-    import hmac
-
-    h = hmac.new(secret, step.to_bytes(8, "big"), "sha1").digest()
-    o = h[-1] & 15
-    return f"{(int.from_bytes(h[o:o + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
-
-
 class WebPerson:
     """A person the admin adds and who sets up a password and an authenticator through the relay's setup API, as
     relay/tests/browser-page/signin.mjs does (ORCH-4140). `cred` is the file the browser half signs in with."""
 
-    PASSWORD = "correct horse battery staple"
-
     def __init__(self, e, name: str, rights: dict):
         self.e, self.name = e, name
-        r = e.rel.admin.call("POST", "/admin/api/people", {"name": name, "workspaces": rights})
-        check(r.status == 201, f"the admin adds {name}: {r}")
-        self.id = r.json()["id"]
-        e.cleanup.append(lambda i=self.id: e.rel.admin.call("DELETE", f"/admin/api/people/{i}"))
-        token = r.json()["setup_url"].split("#", 1)[1]
-        h = {"Origin": e.rel.url}
-        st = http("POST", e.rel.url + "/signin/setup/start", h, {"token": token})
-        check(st.status == 200, f"{name}'s setup start: {st}")
-        key = st.json()["key"].replace(" ", "").upper()
-        secret = base64.b32decode(key + "=" * (-len(key) % 8))
-        step = int(time.time() // 30) - 1
-        fin = http("POST", e.rel.url + "/signin/setup/finish", h,
-                   {"token": token, "password": self.PASSWORD, "code": _totp(secret, step)})
-        check(fin.status == 200, f"{name}'s setup finish: {fin}")
+        self.id = add_person(e, name, rights)
         self.cred = e.tmp / f"web-person-{secrets.token_hex(4)}.json"
-        self.cred.write_text(json.dumps({"name": name, "password": self.PASSWORD, "secret": secret.hex(), "used": step,
-                                         "recovery": list(fin.json().get("recovery_codes") or [])}))
+        self.cred.write_text(json.dumps(lib._PEOPLE[self.id]))
         self.cred.chmod(0o600)
 
     def browser_id(self) -> str:

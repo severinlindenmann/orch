@@ -1080,7 +1080,13 @@ function liveAskFill(box, id) {
   const okNow = okWaits ? (liveOkLoad(id), liveOk.get(id) || {}) : null;
   const okSig = okNow ? ['ok', okNow.prompt?.digest || '', okNow.prompt?.unclear ? 1 : 0, okNow.busy ? 1 : 0, String(live.detail || ''), typeof liveViewOf === 'function' ? liveViewOf(id) : ''].join('\u0003') : '';
   const sig = [okSig, open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
-  if (box.dataset.sig === sig) return;
+  if (box.dataset.sig === sig) {  // the same asks: a run card still follows its command (ORCH-7015)
+    for (const q of view.shown) {
+      const old = q.run ? [...box.querySelectorAll('.live-pin')].find(n => n.dataset.q === q.id)?.querySelector('.run-card') : null;
+      old?.runUpdate?.({underway:q.q?.run_login, last:q.q?.run_last, left:q.q?.run_left});
+    }
+    return;
+  }
   box.dataset.sig = items.length ? sig : ''; box.textContent = ''; box.hidden = !items.length;
   if (!items.length) return;
   box.setAttribute('aria-label', items.length === 1 ? 'Question for you' : items.length + ' things for you');

@@ -17,7 +17,7 @@ w.Element.prototype.checkVisibility??=function(){return this.getClientRects().le
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,newPhoneSheet,addPersonSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,addPersonSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -235,7 +235,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('phones');
  check('ORCH-3440 phones: a table row per phone, filters with counts from the relay, the person it belongs to',()=>{
   const row=d.querySelector('tr[data-list-row=ph_demo]');assert.ok(row);assert.match(row.textContent,/Demo phone.*Anna.*Marketing.*Online/);
-  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up yet 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New phone code');
+  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
  });
  click(d.querySelector('tr[data-list-row=ph_demo] td'));await new Promise(r=>setTimeout(r,20));
  check('ORCH-2798 last contact, days left and the two limits',()=>{const t=dlg().textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');
@@ -244,7 +244,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.equal(x.querySelector('.access-picker'),null);assert.equal(byText(x,'button','Change'),undefined);assert.match(x.textContent,/It reaches the workspaces Anna has a right on: Marketing\./);
   assert.deepEqual([...d.querySelectorAll('#app h2')].map(n=>n.textContent),['When unused']);
   assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not set up yet');
-  assert.equal(api.phoneState({paired:false}),'Not set up yet · waits for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
+  assert.equal(api.phoneState({paired:false}),'Signed out');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
  });
  check('ORCH-2820 phone panel shows the app version; unknown says so; a browser shows none',()=>{
   assert.match(dlg().textContent,/Version: iOS 1\.4 \(212\)/);
@@ -252,7 +252,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  });
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await wait();
  click(d.querySelector('#top-add'));await new Promise(r=>setTimeout(r,20));
- check('ORCH-4504 New phone code asks for the person, no workspace list, no stray text',()=>{const x=dlg();assert.match(x.textContent,/Belongs to/);assert.ok(x.querySelector('[placeholder="Type a name or e-mail"]'));assert.equal(x.querySelector('.access-picker'),null);assert.doesNotMatch(x.textContent,/null|undefined/)});
+ check('ORCH-6954 Phones and browsers makes no code: its button opens Add person',()=>{const x=dlg();assert.equal(x.getAttribute('aria-label'),'Add person');assert.doesNotMatch(x.textContent,/QR|phone code|null|undefined/)});
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await wait();await go('messages');
  check('ORCH-3779 one switch per filter: the note counts, it has no Show button; no Later day on today',()=>{const n=d.querySelector('#app .msg-note');assert.equal(n.querySelector('button'),null);assert.ok(d.querySelector('#hide-progress'));const later=byText(app(),'button','Later day');assert.ok(later.hidden,'Later day is hidden on today');assert.ok(!byText(app(),'button','Earlier day').hidden)});
  const demoFetch=w.fetch;let requests=0;w.fetch=async(...args)=>{requests++;return demoFetch(...args)};
@@ -391,11 +391,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  // ORCH-4851: a signed-out Mac, a block whose person is gone, a phone of a person with phones and browsers off
  {const mac={id:'ph_out',name:'Anna Mac',kind:'computer',paired:false,online:true,workspaces:[],last_seen:'2026-11-28T12:00:00Z',person:'rp_anna'};w.portalDemo.phones.push(mac);await go('phones');
   check('ORCH-4851 a signed-out Mac says Signed out in the list and counts as offline',()=>{assert.match(d.querySelector('tr[data-list-row=ph_out]').textContent,/Signed out/);assert.equal(api.phoneStatus(mac),'Signed out');assert.equal(api.phoneKey(mac),'offline');
-   assert.equal(api.phoneStatus({kind:'phone',paired:false}),'Not set up yet');assert.equal(api.phoneKey({kind:'phone',paired:false}),'waiting');assert.ok(byText(app(),'.segmented button','Not set up yet 0'))});
+   assert.equal(api.phoneStatus({kind:'phone',paired:false}),'Signed out');assert.equal(api.phoneKey({kind:'phone',paired:false}),'offline')});
   const x=api.phoneSheet(mac);check('ORCH-4851 a signed-out Mac offers Block, not Sign out',()=>assert.deepEqual([...x.querySelectorAll('.actions button')].map(b=>b.textContent),['Block']));x.close();w.portalDemo.phones.pop();await wait()}
- {const p=w.portalDemo.people.find(p=>p.id==='rp_anna');const pick=async()=>{const x=(api.newPhoneSheet(),dlg());await wait();const f=x.querySelector('.person-pick input');f.value='Anna';f.dispatchEvent(new w.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,350));await wait();click([...x.querySelectorAll(".person-pick .access-hit")].find(r=>/^Anna/.test(r.textContent)).querySelector("button"));await wait();const t=x.textContent;x.close();await wait();return t};
-  const on=await pick();p.devices=false;const off=await pick();delete p.devices;
-  check('ORCH-4851 New phone code promises no reach while phones and browsers are off for the person',()=>{assert.match(on,/It reaches the workspaces Anna has a right on/);assert.match(off,/off for Anna: this phone reaches no workspace/);assert.doesNotMatch(off,/It reaches the workspaces|reaches the workspaces that person/)})}
  await go('people');check('ORCH-4851 no Blocked Macs card while every block has its person',()=>assert.doesNotMatch(text(),/Blocked Macs/));
  w.portalDemo.left_blocks.push({key:'02ff',name:'Old iMac of Dora',fingerprint:'3DXN',at:'2026-11-28T12:00:00Z',person:'rp_gone'});await go('people');
  check('ORCH-4851 a blocked Mac whose person was removed is listed',()=>assert.match(app().querySelector('[data-mac-block="02ff"]').textContent,/Old iMac of Dora · Blocked/));

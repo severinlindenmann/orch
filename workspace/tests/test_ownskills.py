@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from orch import adapters, addons, config, ownskills, people
+from orch import adapters, addons, config, ownskills
 
 SYNC = {"syncClaudeAiSkills": False, "syncClaudeAiPlugins": False}
 
@@ -75,46 +75,6 @@ def test_a_name_the_workspace_has_too_is_never_turned_off(mine):
 def test_a_tool_without_the_data_gets_nothing(mine):
     ownskills.set_value(mine, "off")
     assert ownskills.off_settings(adapters.load("codex", mine), mine) == {}
-
-
-def test_the_second_person_turns_them_off_and_says_so(mine, run):
-    assert run("people", "on", "--name", "Sev", "--by", "human:Sev")[0] == 0
-    assert ownskills.value(mine) == "on"  # the owner alone: not shared
-    code, out, _ = run("people", "add", "Lea", "--by", "human:Sev")
-    assert code == 0 and "orch config set workspace.personal_skills on" in out
-    assert ownskills.value(mine) == "off"
-    ownskills.turn(mine, "desk", True)
-    code, out, _ = run("people", "add", "Tom", "--by", "human:Sev")
-    assert code == 0 and "personal skills" not in out and ownskills.is_on(mine, "desk")
-
-
-def test_a_workspace_already_shared_keeps_its_skills(mine):
-    people.turn_on(mine, "Sev")
-    people.add(mine, "Lea")
-    config._copies_set(mine, ownskills.SETTING, None)  # as shared before this version
-    people.add(mine, "Tom")
-    assert ownskills.value(mine) == "on" and _untouched(_start(mine))
-    for who in ("Lea", "Tom"):
-        people.remove(mine, who)
-    people.add(mine, "Kim")  # down to one person in between: still a workspace that was shared before
-    assert ownskills.value(mine) == "on"
-
-
-def test_a_persons_on_stays_when_someone_is_added(mine):
-    people.turn_on(mine, "Sev")
-    ownskills.set_value(mine, "on")
-    assert "personal_skills_off" not in people.add(mine, "Lea")
-    assert ownskills.value(mine) == "on"
-
-
-def test_the_person_is_added_even_when_the_setting_cannot_be_kept(mine, monkeypatch):
-    people.turn_on(mine, "Sev")
-
-    def broken(*_):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(config, "_copies_set", broken)
-    assert people.add(mine, "Lea")["name"] == "Lea"
 
 
 def test_the_setting_is_a_persons(mine, run):

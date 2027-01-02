@@ -28,7 +28,12 @@ module.exports = {
     await row.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('the question is not under Needs you:\n' + (await text()).slice(0, 900)); });
     must(/Kitchen asks · Online booking page(?! ·)/.test(await row.innerText()), 'the row does not say who asks about what: ' + await row.innerText());
     await shot('group-question-home');
-    await row.getByRole('link', { name: 'Answer' }).click();
+    // The page can hold the question before the group: a changed ticket reaches it at once (a quick copy of that ticket
+    // only), the group list with the next full build. Until then Answer opens the ticket, and `until` above asks the
+    // server, not what the page holds. So wait for the row's link to be the group's (ORCH-7024).
+    const answer = row.getByRole('link', { name: 'Answer' }).and(page.locator('[href="#chat/' + gid + '"]'));
+    await answer.waitFor({ timeout: 30000 }).catch(() => { throw new Error('Answer on Home does not open the group'); });
+    await answer.click();
     const box = page.locator('[data-thread="' + gid + '"]').first();
     await box.waitFor({ timeout: 30000 });
     must(!/You can read here/.test(await text()), 'the page still says it is only for reading');

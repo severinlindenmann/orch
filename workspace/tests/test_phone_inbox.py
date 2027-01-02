@@ -267,18 +267,13 @@ def test_the_vector_views_are_what_build_makes_in_shape(case):
 
 
 def test_another_persons_phone_sees_and_acts_only_on_its_own_drops(proj, run, conn, monkeypatch):
-    """Security review (ORCH-4005): with a people list, only the owner's phones see the whole Inbox."""
+    """Security review (ORCH-4005): only the owner's phones see the whole Inbox."""
     from orch import people
 
     lea_phone = "ph_iphone0002"
-    doc = {
-        "people": [
-            {"id": "pr_o", "name": "Owner", "owner": True},
-            {"id": "pr_l", "name": "Lea", "rights": ["write"]},
-        ],
-        "devices": [{"id": PHONE, "person": "pr_l"}, {"id": lea_phone, "person": "pr_l"}],
-    }
-    monkeypatch.setattr(people, "load", lambda root: doc)
+    lea = {"id": "rp_lea0000000000", "name": "Lea", "right": "member"}
+    listed = [{"id": PHONE, "person": dict(lea)}, {"id": lea_phone, "person": dict(lea)}]
+    monkeypatch.setattr(people, "_relay_phones", lambda root: listed)
     own = _drop(proj, frm=lea_phone)
     owners = _drop(proj, files=(("plan.png", PNG + b"o"),), frm="ph_owner00001")
     inbox_drop.drop(proj, [], text="Invoice", source="mail", frm="mail:x", by="orch")
@@ -289,5 +284,5 @@ def test_another_persons_phone_sees_and_acts_only_on_its_own_drops(proj, run, co
     assert row["reason"] == "drop"  # untouched
     done = _views(conn)[-1]["body"]["inbox_view"]["done"][-1]
     assert done["ok"] is False and done["words"] == "Only your own drops can be put from here."
-    doc["devices"][0]["person"] = "pr_o"  # the owner's phone sees everything
+    listed[0]["person"]["right"] = "owner"  # an owner's phone sees everything
     assert len(phone_inbox.build(proj, PHONE)["groups"]) == 3

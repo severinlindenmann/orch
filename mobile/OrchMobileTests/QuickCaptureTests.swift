@@ -112,7 +112,7 @@ final class QuickCaptureTests: XCTestCase {
     /// upload runs in the back, and three tickets in a row never wait for each other.
     func testThreeNewTopicsInARowAreHandedOverAtOnce() async throws {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)
         let relay = try XCTUnwrap(m.mock)
         defer { Task { await relay.holdUploads(false) } }
         await relay.holdUploads(true)

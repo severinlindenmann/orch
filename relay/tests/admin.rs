@@ -605,13 +605,6 @@ fn portal_shows_webhook_and_person_senders() {
 }
 
 #[test]
-fn portal_show_code_needs_a_workspace() {
-    // ORCH-4504: a phone code needs a person (who holds the rights), no workspace list of its own
-    let page = include_str!("../web/portal.html");
-    assert!(page.contains("if(!person)throw new Error('Pick the person this phone belongs to.')"));
-}
-
-#[test]
 fn portal_blur_validation_skips_submit_button() {
     let page = include_str!("../web/portal.html");
     assert!(page.contains("e.relatedTarget&&e.relatedTarget.type==='submit'"));
@@ -966,14 +959,15 @@ async fn admin_messages_search_day_progress_and_id() {
     assert_eq!(v["items"][0]["id"], id.as_str());
 }
 
-/// PCX-02: the phone list says when a phone was last seen (null before pairing), so the portal never calls a paired
+/// PCX-02: the phone list says when a phone was last seen (and whether it is signed in), so the portal never calls a paired
 /// phone that is not online 'Connected'.
 #[tokio::test]
 async fn admin_phone_list_has_last_seen() {
     let t = start().await;
     let w = t.add_ws("W").await;
-    let (_, v) = t.phone_code(&[&w.id], json!({"name": "Spare"})).await;
-    let spare = v["phone_id"].as_str().unwrap().to_string();
+    let spare = t.pair_phone(&[&w]).await;
+    t.phone(&spare, "POST", "/v1/phone/signout", None).await;
+    let spare = spare.0;
     let (paired, _) = t.pair_phone(&[&w]).await;
     let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
     let find = |id: &str| {
@@ -986,10 +980,7 @@ async fn admin_phone_list_has_last_seen() {
             .clone()
     };
     let s = find(&spare);
-    assert_eq!(
-        (s["paired"].clone(), s["last_seen"].clone()),
-        (json!(false), Value::Null)
-    );
+    assert_eq!(s["paired"], json!(false), "signed out");
     let p = find(&paired);
     assert_eq!(
         (p["paired"].clone(), p["online"].clone()),

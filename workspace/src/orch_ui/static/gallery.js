@@ -25,6 +25,16 @@ const wrc=q('#w-run-card');if(wrc&&UI.runCard){const mk=(cap,cmd,cls,o,steps,ext
  mk('A command orch did not check, on the dashboard (ORCH-3197): Run in terminal types it into the page\'s terminal; the person presses Enter there','sh ~/tmp/sync-pins.sh','copy',{primary:true,typeIn:()=>Promise.resolve({ok:true,terminal:'t_sample'}),show:()=>{}});
  mk('An orch command only a person may run (ORCH-4903): Run in terminal and Enter there, never Run once','orch review security 5670 fixed-by 5728','copy',{primary:true,typeIn:()=>Promise.resolve({ok:true,terminal:'t_sample'}),show:()=>{},once:()=>Promise.resolve({ok:true})});
  mk('Signed in another way than the sign-in link (ORCH-3863): no Run once or Run in terminal, one line says how to get them','kill 8674','copy',{refused:'Run once and Run in terminal work only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.'});
+ /* ORCH-7015: the card with a terminal of its own, every state it goes through */
+ const T=(cap,o)=>mk(cap,'bash tools/add-newsletter-key.sh','copy',Object.assign({termRun:()=>Promise.resolve({ok:true,terminal:'t_sample'}),stop:()=>new Promise(()=>{}),said:()=>Promise.resolve({ok:true}),ticket:'DT-72'},o),null,{changes:'Makes one key and stores it in the shared vault',undo:''}),ago=s=>new Date(Date.now()-s*1000).toISOString();
+ T('Run in terminal: the card opens a terminal of its own, shared with no other card',{primary:true});
+ T('Waiting for Enter: Cancel closes it, nothing ran',{underway:{state:'waiting',terminal:'t_sample'}});
+ T('Running: how long, and Stop',{underway:{state:'running',terminal:'t_sample',started:ago(72)}});
+ T('It worked: the card stays until Next card',{primary:true,next:()=>{},ran:{at:ago(5),exit:0,output:'Key made.\nStored in the shared vault as newsletter-key.'}});
+ T('It failed, or was stopped: what it said, Run again, or It worked anyway in the words of the person',{last:{at:ago(5),exit:1,output:'Wrong password.',error:'It ended with exit code 1. Nothing was marked as done.'}});
+ T('Closed before Enter',{left:{at:ago(5)}});
+ T('The computer restarted while it ran: orch does not know how it ended',{last:{at:ago(500),exit:null,why:'interrupted',error:'It was interrupted. Result unknown. Check before you run it again.'}});
+ mk('No terminal here: the person says how it went','git log -5','copy',{said:()=>Promise.resolve({ok:true})});
  mk('After Run in terminal: where it is, Show terminal, the other answer','sh ~/tmp/sync-pins.sh','copy',{typeIn:()=>Promise.resolve({ok:true,terminal:'t_sample'}),show:()=>{}},['[data-act=type]']);
  mk('Login with typing still off: the person turns it on with the switch on the card','codex login','login',{primary:true,terminal:true,typing:{on:()=>false,set:()=>new Promise(()=>{})}},null,{changes:'Sign in again',undo:''});
  mk('Login under way in the terminal: the card closes by itself once the sign-in ended and its check is green','codex login','login',{primary:true,terminal:true,run:()=>Promise.resolve({ok:true,in_terminal:true,terminal:'t_term01'}),show:()=>{}},['[data-act=run]'],{changes:'Sign in again',undo:''});

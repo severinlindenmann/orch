@@ -75,7 +75,7 @@ final class NeedsYouTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("needs-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
-        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        await model.signIn(address: AppModel.demoAddress, phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         await model.refresh()
         let before = model.needsYou
         XCTAssertTrue(before.holds.contains { $0.conversation.workspace == MockRelay.pilatus })

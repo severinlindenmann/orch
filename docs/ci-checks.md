@@ -390,7 +390,8 @@ the commit as the status `windows (winvm)`, and a failed one on develop opens th
 When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
 install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. A failure there is red
 and says `SHORT SET only`; a pass is yellow, see below. A small clone means a busy host, so the short set runs on one
-worker, gives a test 900 seconds instead of 300 and waits an hour for the whole set (ORCH-6728).
+worker and waits an hour for the whole set (ORCH-6728). In both sets a test gets 900 seconds (ORCH-7034): the VM
+checks that things work, GitHub's Windows runners judge speed.
 Before setup, `no-updates.ps1` stops the clone from updating itself (Windows Update since ORCH-4421; Edge's updater too
 since ORCH-6923) and keeps Defender from scanning `C:\ci` and `C:\Users`. A fresh clone of an older golden image
 otherwise installs updates and scans on all cores while the tests run (a full run took 6 hours instead of about 70 minutes).

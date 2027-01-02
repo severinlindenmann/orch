@@ -70,6 +70,40 @@ def test_a_finished_report_leaves_a_finished_ticket_finished(proj, run, rel, sta
     assert len(_results(rel)) == before, "and nothing goes back that they would answer again"
 
 
+@pytest.mark.parametrize("status", ["review", "done"])
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_finished_report_by_reply_link_wakes_only_while_we_wait(
+    proj, run, rel, new_ticket, status, answered
+):
+    """ORCH-7017: we asked them, their report names our message. After their answer it is only noted;
+    as the first thing they send it is the result we wait for."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Host load")
+    assert run("relay", "send", PEER, "What filled the host?", "--ticket", tid)[0] == 0
+    sent = rel.sent[-1]["id"]
+    rel.sent[-1]["created_at"] = "2027-01-01T00:00:00Z"
+    time.sleep(1.1)  # "after ours" is read to the second
+    if answered:
+        _text(rel, "m_asks000000000002", "The Windows VM did.", reply_to=sent)
+        run("relay", "inbox")
+    tickets.set_status(proj, tid, status, ME)
+    for p in runs.undelivered(proj, tid):
+        runs.pending_discard(proj, tid, p["id"])
+    if answered:
+        _file(rel, "m_asks000000000003", b"# Rows\n", text="Result file of: Clean up")
+        rel.inbox[-1]["reply_to"] = sent
+    _finished(rel, "m_asks000000000004")
+    rel.inbox[-1]["reply_to"] = sent
+    run("relay", "inbox")
+    if answered:
+        _quiet(proj, tid, "m_asks000000000003", status)
+        _quiet(proj, tid, "m_asks000000000004", status)
+    else:
+        assert "m_asks000000000004" in [p["id"] for p in relay.pickups(proj, waiting=True)]
+        assert len(runs.undelivered(proj, tid)) == 1
+
+
 def test_a_text_that_says_no_reply_needed_leaves_it_finished(proj, run, rel):
     tid = _done_request(proj, run, rel)
     _text(rel, "m_asks000000000002", "Agreed, the old copies are still gone. No reply needed.")

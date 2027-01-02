@@ -250,12 +250,10 @@ One list of everything your helpers get here: skills, instruction files, connect
 comes (orch, this workspace, the admin or this computer). Only you turn things off or on; **off** is for this workspace
 only and deletes nothing. Every change lands in the history.
 
-**Personal skills in a shared workspace:** when the second person is added (`orch people add`, Settings > People),
-helpers stop getting your own skills: the ones in the helper tool's skill folder on this computer and the ones of the
-tool's signed-in account. Turn single ones on with their switch on the Skills page (the account's are one row, "Claude
-account skills", shown only while personal skills are off), or all of them with
-`orch config set workspace.personal_skills on` (a person only). A workspace that was shared before keeps what it had,
-and a session you start by hand keeps everything. Codex has no such setting and still sees its own skills.
+**Your own skills:** helpers also get the skills in the helper tool's skill folder on this computer and the ones of the
+tool's signed-in account. Turn single ones off on the Skills page, or all of them with
+`orch config set workspace.personal_skills off` (a person only). A session you start by hand keeps everything. Codex has
+no such setting and still sees its own skills.
 
 **Edit** on a skill starts with What it does and Steps, with Cancel and Save under them; the other fields follow under
 "More about this skill". Connected services and the empty Logins tab offer **Ask the helper** beside the terminal

@@ -17,27 +17,13 @@ fn pk(k: &SigningKey) -> String {
 }
 
 async fn pair_with_key(t: &T, ws: &Ws, k: Option<&SigningKey>) -> (String, String) {
-    let (_, v) = t.phone_code(&[&ws.id], json!({"name": "P"})).await;
-    let code = v["link"]
-        .as_str()
-        .unwrap()
-        .split("code=")
-        .nth(1)
-        .unwrap()
-        .to_string();
-    let mut body = json!({"code": code, "name": "Test iPhone"});
+    let code = t.phone_code(&[&ws.id], "P").await;
+    let mut body = json!({});
     if let Some(k) = k {
         body["public_key"] = pk(k).into();
     }
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let v: Value = r.json().await.unwrap();
+    let (s, v) = t.phone_signin(&code, body).await;
+    assert_eq!(s, 201, "{v}");
     (
         v["phone_id"].as_str().unwrap().into(),
         v["token"].as_str().unwrap().into(),
@@ -335,16 +321,9 @@ async fn a_retry_that_says_something_else_is_a_mismatch_not_a_duplicate() {
     let a = t.add_ws("A").await;
     let b = t.add_ws("B").await;
     let k = key(7);
-    let (_, v) = t.phone_code(&[&a.id, &b.id], json!({"name": "P"})).await;
-    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "P", "public_key": pk(&k)}))
-        .send()
-        .await
-        .unwrap();
-    let v: Value = r.json().await.unwrap();
+    let code = t.phone_code(&[&a.id, &b.id], "P").await;
+    let (s, v) = t.phone_signin(&code, json!({"public_key": pk(&k)})).await;
+    assert_eq!(s, 201, "{v}");
     let p: (String, String) = (
         v["phone_id"].as_str().unwrap().into(),
         v["token"].as_str().unwrap().into(),

@@ -500,6 +500,8 @@ function liveViewSet(id, view) {
 }
 // "Run in terminal" (ORCH-2203): types the command into the helper of this pane, into an open plain terminal (a new one
 // when none is open) or into a new plain terminal; the person presses Enter. Every refusal says what to do.
+// A terminal opened for one command (a run card, Run here: `command`) is never the one to type another into (ORCH-7015).
+const liveTermsPlain = () => liveTermsOpen().filter(x => x.command !== true);
 const liveTermsOpen = () => (Array.isArray(state?.sessions) ? state.sessions : []).filter(x => x && x.kind === 'terminal' && x.open === true && typeof x.id === 'string');
 async function liveRunIn(to, tid, cmd) {
   const say = (t, kind) => window.orch?.toast?.(t, kind);
@@ -521,12 +523,12 @@ async function liveRunIn(to, tid, cmd) {
 // Enter). Resolves {ok, id} or {ok:false, text, told} (told: the terminal already said why in a toast).
 async function liveRunPlain(cmd) {
   if (!window.LiveTerm?.send) return {ok:false, text:'The terminal is not ready. Reload the page and try again.'};
-  let id = liveTermsOpen().map(x => x.id)[0] || '';
+  let id = liveTermsPlain().map(x => x.id)[0] || '';
   if (!id) {
     const r = await act('session.new', {kind:'terminal'}, {quiet:true});
     if (!r.ok) return {ok:false, text:r.text || 'The terminal did not start. Try again.'};
     await window.LiveSessions?.refresh?.();
-    id = liveTermsOpen().map(x => x.id)[0] || '';
+    id = liveTermsPlain().map(x => x.id)[0] || '';
   }
   if (!id) return {ok:false, text:'The terminal is not listed yet. Open it from New and try again.'};
   const r = await window.LiveTerm.send(id, liveCmdTyped(cmd, true), {plain:true});

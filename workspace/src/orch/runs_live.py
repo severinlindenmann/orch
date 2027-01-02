@@ -3170,11 +3170,11 @@ def stop_closed(root: Path, tid: str, by: str | None) -> bool:
     return False
 
 
-def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
-    """runs_cut.stop_not_allowed (ORCH-1162), loaded only when a person or a phone was cut."""
+def stop_not_allowed(root: Path, phones=()) -> list[str]:
+    """runs_cut.stop_not_allowed (ORCH-1162), loaded only when a phone was cut."""
     from orch import runs_cut
 
-    return runs_cut.stop_not_allowed(root, people_ids, phones)
+    return runs_cut.stop_not_allowed(root, phones)
 
 
 ENV_FILE_SECONDS = (

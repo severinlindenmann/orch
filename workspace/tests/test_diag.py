@@ -5,8 +5,10 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
@@ -253,6 +255,10 @@ def test_invalid_event_name_is_dropped(proj):
 
 
 def test_rate_cap_per_source_counts_dropped(proj, monkeypatch):
+    # the cap counts per clock minute: a run that crossed into the next one let 8 of 9 through (ORCH-7013)
+    now = time.time()  # the real day: an invented one would have the pruning delete today's file
+    clock = SimpleNamespace(time=lambda: now, monotonic=time.monotonic, sleep=time.sleep)
+    monkeypatch.setattr(diag, "time", clock)
     monkeypatch.setattr(diag, "SRC_EVENTS_PER_MIN", 5)
     for _ in range(9):
         diag.log("test.flood", root=proj)

@@ -170,8 +170,6 @@ pub struct App {
     pub ws_upload_min_bps: std::sync::atomic::AtomicU64,
     /// phone id -> bytes reserved by its upload in flight (one at a time per phone)
     pub upload_inflight: Mutex<HashMap<String, i64>>,
-    /// phone id -> (window start, calls in window) for `POST /v1/phone/invitations/redeem`
-    pub redeem_rate: Mutex<HashMap<String, (i64, u32)>>,
     /// webhook id -> (window start, accepted calls in window); see `webhook_admit`
     pub webhook_rate: Mutex<HashMap<String, (i64, u32)>>,
     /// webhook id -> (UTC day number, accepted payload bytes that day)
@@ -312,6 +310,7 @@ impl App {
         // One transaction: all lists and their refresh hints, or none (the next start tries again). A failure is
         // logged and the relay still starts; the lists then stay as they were until the next switch change.
         let synced = conn.transaction().and_then(|tx| {
+            crate::phonesignin::drop_phone_codes(&tx)?;
             crate::webapp::drop_phones_without_person(&tx, &key)?;
             crate::webapp::sync(&tx, &key)?;
             tx.commit()
@@ -338,7 +337,6 @@ impl App {
             own_service: Mutex::new(Arc::new(crate::transcribe::SelfHosted::default())),
             speaker: Mutex::new(Arc::new(Aura::default())),
             transcribe_rate: Mutex::new(HashMap::new()),
-            redeem_rate: Mutex::new(HashMap::new()),
             upload_slots: tokio::sync::Semaphore::new(4),
             upload_wait_ms: 5_000.into(),
             upload_idle_ms: 20_000.into(),

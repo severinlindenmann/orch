@@ -1238,8 +1238,6 @@ struct TeamChoice: Codable, Sendable, Equatable {
         return true
     }
 }
-/// `POST /v1/phone/invitations/redeem`.
-struct RedeemResponse: Codable, Sendable, Equatable { let workspaces: [WorkspaceRef] }
 
 /// Body of `PATCH /v1/phone/workspaces/<ws>`: `muted_until` is always sent (null = unmute).
 enum Mute: Equatable, Sendable {

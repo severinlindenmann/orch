@@ -330,3 +330,8 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 ## One chat (ORCH-4701)
 
 - `review-along.html`: the panel shows the chat of the card's ticket. `review-chat.html`: Ask about this opens the same chat beside the card, and the panel steps aside.
+- 2 Jan (ORCH-7015, owner picked "one per command"): every run card opens a terminal of its own ("Own terminal"), shared with
+  no other card and closed when its command ends. The card follows the command in place: Waiting (Cancel), Running with the
+  time (Stop), It worked with what it printed and Next card, Failed or Stopped (Run again, It worked anyway), closed before
+  Enter ("Nothing was run."), interrupted ("Result unknown"). A card with no terminal here has Copy, I ran it and It did not
+  work. Every state is in the kit's gallery (Run it now card).

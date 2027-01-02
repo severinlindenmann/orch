@@ -94,7 +94,7 @@ final class FetchFileTests: XCTestCase {
         addTeardownBlock { Keychain.delete(); try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
         let m = AppModel(useMock: true, session: StubProtocol.session(), voiceMode: .scripted, outboxDirectory: dir,
                          speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
-        m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)   // unpaired, nothing refreshes
+        await m.signIn(address: AppModel.demoAddress, phoneName: "T"); await m.finishSetup(allowNotifications: false)   // unpaired, nothing refreshes
         let mock = try XCTUnwrap(m.mock)
         await mock.seedAwayFiles()
         await m.refresh()
