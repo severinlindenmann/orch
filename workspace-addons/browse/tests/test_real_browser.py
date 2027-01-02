@@ -120,6 +120,7 @@ def test_with_services_on_it_is_a_service_of_the_workspace(ws, folder, monkeypat
 
 def test_the_browser_never_starts_the_way_sites_refuse(tmp_path, monkeypatch):
     monkeypatch.setattr(realbrowser, "mac", lambda: False)  # the Mac's start: test_mac_browser.py
+    monkeypatch.setattr(realbrowser, "windows", lambda: False)  # Windows': test_windows_browser.py
     b = realbrowser.Browser(tmp_path)
     b.display = ":5"
     args = b.args("chromium", 4567, 9)

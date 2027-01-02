@@ -127,7 +127,8 @@ def supported() -> bool:
 
 
 def child_env(**more: str) -> dict[str, str]:
-    keep = (*ENV_KEEP, *ENV_KEEP_WINDOWS) if windows() else ENV_KEEP  # Windows: os.environ's names are upper case
+    # Windows: os.environ's names are upper case
+    keep = (*ENV_KEEP, *ENV_KEEP_WINDOWS) if windows() else ENV_KEEP
     env = {k: v for k, v in os.environ.items() if k in keep or k.startswith("LC_")}
     return {**env, **more}
 

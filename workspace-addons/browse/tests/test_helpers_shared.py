@@ -84,6 +84,26 @@ def test_without_the_core_no_name_of_a_site_is_trusted(folder):
     assert shared.free_name(folder, "a.csv").name == "received-a.csv"
 
 
+def test_on_windows_the_browser_tools_stay_one_program_and_look_for_no_other_beside_the_files(
+    ws, folder, monkeypatch
+):
+    ran = {}
+
+    def run(argv, env, check):
+        ran.update(argv=argv, env=env)
+        return types.SimpleNamespace(returncode=7)
+
+    monkeypatch.setattr(shared.shutil, "which", lambda _p: "C:\\node\\npx.cmd")
+    monkeypatch.setattr(shared, "attach", lambda *_a, **_k: {"endpoint": "ws://door"})
+    monkeypatch.setattr(shared.os, "chdir", lambda _p: None)
+    monkeypatch.setattr(shared.os, "execve", lambda *_a: pytest.fail("exec ends the tools' pipe there"))
+    monkeypatch.setattr(shared.subprocess, "run", run)
+    monkeypatch.setattr(shared.realbrowser, "windows", lambda: True)
+    assert shared.mcp(ws, A) == 7
+    assert ran["argv"][-1] == shared.MCP_PACKAGE
+    assert ran["env"]["NoDefaultCurrentDirectoryInExePath"] == "1"
+
+
 def test_the_browser_tools_read_files_only_from_the_tickets_files(ws, folder, monkeypatch):
     """They send a file's bytes themselves, so the door cannot check the path: their own rule does (the folder they
     start in), and nothing inherited switches it off."""
@@ -94,6 +114,7 @@ def test_the_browser_tools_read_files_only_from_the_tickets_files(ws, folder, mo
     monkeypatch.setattr(shared.os, "execve", lambda _p, argv, env: ran.update(argv=argv, env=env))
     monkeypatch.setenv("PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS", "true")
     monkeypatch.setenv("PLAYWRIGHT_MCP_CONFIG", "/x.json")
+    monkeypatch.setattr(shared.realbrowser, "windows", lambda: False)
     shared.mcp(ws, A)
     assert ran["cwd"] == ws / ".orch" / "tickets" / A / "artifacts" and ran["cwd"].is_dir()
     assert ran["argv"][-1] == shared.MCP_PACKAGE

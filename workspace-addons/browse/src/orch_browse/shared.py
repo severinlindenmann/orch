@@ -685,7 +685,8 @@ class Server:
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            if realbrowser.windows():  # its event loop takes no handler; a stop from outside is asked (stop())
+            # Windows' event loop takes no handler; a stop from outside is asked (stop())
+            if realbrowser.windows():
                 signal.signal(sig, lambda *_: loop.call_soon_threadsafe(self.stopping.set))
             else:
                 loop.add_signal_handler(sig, self.stopping.set)
@@ -993,7 +994,8 @@ def mcp(root: Path, ticket: str) -> int:
     where.mkdir(mode=0o700, exist_ok=True)
     os.chdir(files)
     argv = [npx, "--prefix", str(where), "-y", MCP_PACKAGE]
-    if realbrowser.windows():  # exec there starts a second program and ends this one: the tools' pipe would close
+    # exec on Windows starts a second program and ends this one: the tools' pipe would close
+    if realbrowser.windows():
         return subprocess.run(argv, env=env, check=False).returncode
     os.execve(npx, argv, env)
 
