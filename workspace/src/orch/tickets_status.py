@@ -1549,7 +1549,8 @@ def waits_for_kids(t: dict | None) -> bool:
     return (t or {}).get("status") == "waiting" and isinstance(w, dict) and w.get("kind") == "tickets"
 
 
-# ORCH-7035: a permanent ticket (kept open, or a repeat writes its cards to it) is never finished work
+# ORCH-7035: a permanent ticket (kept open, or its repeat runs a script or makes sub-tickets) is never
+# finished work. A repeat whose helper writes a report each run is not one: the report comes to Review.
 RESTS = "it is a permanent ticket, so it does not go to Review"
 RESTS_MESSAGE = "Not sent to Review: this ticket is permanent. Your run can end now."
 
@@ -1557,7 +1558,7 @@ RESTS_MESSAGE = "Not sent to Review: this ticket is permanent. Your run can end 
 def permanent(ticket: dict) -> bool:
     from orch import addons
 
-    return tickets.kept_open(ticket) or addons.scheduled_by_addon(ticket)
+    return tickets.kept_open(ticket) or addons.works_elsewhere(ticket)
 
 
 def _outside(status, waiting_on) -> bool:

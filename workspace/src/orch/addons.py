@@ -3461,6 +3461,17 @@ def scheduled_by_addon(ticket: dict, off: bool = False) -> bool:
     )
 
 
+def works_elsewhere(ticket: dict) -> bool:
+    """Its repeat does no helper work on the ticket itself: it runs a script (or several), or makes a
+    sub-ticket for each run (ORCH-7035). Never a repeat whose helper writes a report on the ticket."""
+    return any(
+        isinstance(v, dict)
+        and (v.get("recurring") or v.get("cron"))
+        and (v.get("script") or v.get("group") or v.get("each_run"))
+        for v in (ticket.get("ext") or {}).values()
+    )
+
+
 def name_width(names) -> int:
     """Width of an add-on name column: at least 12, and always 2 spaces after the longest name."""
     return max([12, *(len(n) + 2 for n in names)])

@@ -1962,7 +1962,7 @@ function ticketKids(t) {
   const kids = window.DashHelpers?.childrenOf && typeof tickets === 'function' ? window.DashHelpers.childrenOf(tickets(), t) : [];
   return {total:kids.length, open:kids.filter(k => !['done', 'dropped'].includes(k.status)).length};
 }
-// ORCH-7035: a permanent ticket (kept open, or it repeats) is never closed as finished work from its Result
+// ORCH-7035: a permanent ticket (data.py _mark_permanent) is never closed as finished work from its Result
 const ticketPermanent = t => t.permanent === true;
 function ticketChangesEditor(t, notes) {  // notes: the warnings are handed out there instead (ORCH-4802)
   const key = 'ticket-changes-' + t.id;

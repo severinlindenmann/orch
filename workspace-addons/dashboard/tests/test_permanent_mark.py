@@ -13,3 +13,9 @@ def test_a_stored_mark_never_counts():
     t = {"permanent": True}
     data._mark_permanent(t)
     assert "permanent" not in t
+
+
+def test_a_repeating_report_is_not_marked():
+    t = {"ext": {"automation": {"recurring": True, "cron": "0 7 * * *"}}}
+    data._mark_permanent(t)
+    assert "permanent" not in t

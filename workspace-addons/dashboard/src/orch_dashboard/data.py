@@ -1008,7 +1008,8 @@ def _mark_wait_unreceived(root: Path, t: dict) -> None:
 
 
 def _mark_permanent(t: dict) -> None:
-    """ORCH-7035: `permanent` on a ticket that is never closed as finished work (kept open, or it repeats)."""
+    """ORCH-7035: `permanent` on a ticket that is never closed as finished work (kept open, or its
+    repeat runs a script or makes sub-tickets)."""
     t.pop("permanent", None)  # never a stored one
     try:
         from orch import tickets as core

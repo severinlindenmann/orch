@@ -1,4 +1,5 @@
-"""ORCH-7035: a permanent ticket (kept open, or a repeat writes its cards to it) is never finished work."""
+"""ORCH-7035: a permanent ticket (kept open, or its repeat runs a script or makes sub-tickets) is never
+finished work; a repeating report is, each run."""
 
 import pytest
 
@@ -25,7 +26,13 @@ def make(proj, new_ticket, *, kept=False, ext=None, parked=False):
 
 
 @pytest.mark.parametrize(
-    "how", [{"kept": True}, {"ext": {"cron": "*/30 * * * *", "script": "x"}}, {"ext": {"recurring": True}}]
+    "how",
+    [
+        {"kept": True},
+        {"ext": {"cron": "*/30 * * * *", "script": "x"}},
+        {"ext": {"recurring": True, "group": {"x": "0 * * * *"}}},
+        {"ext": {"recurring": True, "cron": "0 6 * * *", "each_run": "sub-ticket"}},
+    ],
 )
 @pytest.mark.parametrize("status", ["done", "review"])
 def test_a_helper_finishing_leaves_it_in_to_do(proj, new_ticket, how, status):
@@ -91,3 +98,25 @@ def test_an_old_wait_does_not_come_back_after_it_rested_in_to_do(proj, new_ticke
             proj, tid, lambda t, s=status: t.update(status=s, waiting_on=None), by=tickets.SYSTEM
         )
     assert tickets.set_status(proj, tid, "done", "agent:claude")["status"] == "ready"
+
+
+REPORT = {"recurring": True, "cron": "0 7 * * *"}  # a morning report: its helper writes it on the ticket
+
+
+@pytest.mark.parametrize(
+    "ext", [REPORT, {**REPORT, "paused": True}, {"recurring": False, "cron": "0 7 * * *"}]
+)
+def test_a_repeating_report_comes_to_review_and_can_be_closed(proj, new_ticket, ext):
+    tid = make(proj, new_ticket, ext=ext)
+    t = tickets.set_status(proj, tid, "done", "agent:claude")
+    assert t["status"] == "review"
+    assert "blocked" not in review.check_card(t, proj)
+
+
+def test_a_repeating_report_still_waits_for_its_sub_tickets_then_comes_to_review(proj, new_ticket):
+    tid = make(proj, new_ticket, ext=REPORT)
+    kid = new_ticket("A part")
+    tickets.set_parent(proj, kid, tid, "human:tester")
+    assert tickets.set_status(proj, tid, "done", "agent:claude")["status"] == "waiting"
+    tickets.set_status(proj, kid, "done", "human:tester")
+    assert tickets.load(proj, tid)["status"] == "review"
