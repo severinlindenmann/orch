@@ -79,7 +79,8 @@ function oneChatMake(host) {
   const log = h('div', {className:'live-chat', 'data-live-chat':id, role:'log', 'aria-live':'polite', 'aria-label':'Messages and ticket events of ' + label, tabindex:'0', 'data-key':'one-log-' + place});
   const ask = h('div', {className:'live-ask', 'data-live-ask':id, role:'group', 'aria-label':'Question for you', hidden:true});
   const signin = h('div', {className:'stack', 'data-key':'one-signin', hidden:true});
-  const foot = h('div', {className:'one-chat-foot', 'data-key':'one-foot'});
+  // a toast (Done with its Undo, Sent) stands above the box, never over it; the panel clears itself as a whole
+  const foot = h('div', {className:'one-chat-foot', 'data-key':'one-foot', 'data-toast-clear':place === 'panel' ? null : 'box'});
   host.replaceChildren(log, ask, signin, foot);
   let box = null, kind = '';
   const drop = () => { box?.voice?.destroy(); box?.composer.destroy?.(); box = null; };

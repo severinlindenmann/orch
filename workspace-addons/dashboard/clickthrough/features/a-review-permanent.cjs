@@ -31,6 +31,15 @@ module.exports = {
       }
       must(status() === 'review', 'a press on Close it closed it');
 
+      // its chat shows the same card (ORCH-7008): the same reason, Later, and no Done
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await open('#chat/' + id);
+      const inChat = page.locator('.one-chat .chat-result');
+      await inChat.getByText(why).waitFor({ timeout: 15000 });
+      must(await inChat.locator('[data-key="chat-result-later-' + id + '"]').count() === 1, 'the card in the chat has no Later');
+      must(!(await inChat.locator('[data-key="chat-result-done-' + id + '"]').count()), 'the card in the chat offers Done on a ticket that stays open for good');
+      await shot('chat', inChat);
+
       await page.setViewportSize({ width: 1280, height: 800 });
       await open('#ticket/' + id);
       await page.locator('[data-key="ticket-review-permanent"]').first().waitFor({ timeout: 15000 });

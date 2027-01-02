@@ -327,3 +327,23 @@ test('a picture in the strip is read out with the words shown under it (label in
   assert.equal(one.attrs['aria-label'], 'Phone, 390 wide, open a big preview of a.png');
   assert.equal(two.attrs['aria-label'], 'Open a big preview of b.png');
 });
+
+const keyed = (box, k) => box.all(n => n.dataset?.key === 'chat-result-' + k)[0];
+test('the review card in the chat (ORCH-7008): picture, three lines of what you got, Later and Done on it', () => {
+  const did = [], c = UI.chatResult({id: 't_1', title: 'Trip page', got: ['One', 'Two', 'Three', 'Four', 'Five'].map(text => ({text})), shots: [{label: 'The page', src: '/p.png', type: 'img'}, {label: 'Phone', src: '/q.png', type: 'img'}],
+    open: '#review?card=x', onLater: () => did.push('later'), onDone: () => did.push('done')});
+  const said = words(c);
+  assert.match(said, /Three/); assert.doesNotMatch(said, /Four/); assert.match(said, /and 2 more/);
+  const by = k => keyed(c, k + '-t_1');
+  by('later').click(); by('done').click();
+  assert.deepEqual(did, ['later', 'done']);
+  assert.equal(by('pic').getAttribute('aria-label'), 'Open The page large (1 more)');
+  assert.equal(c.find('primary').length, 0, 'the chat keeps its one filled button for the question');
+});
+test('the review card in the chat: an open question takes Done away and says why; put off it is one line with Show', () => {
+  const held = UI.chatResult({id: 'a', title: 'Trip page', blocked: 'A question on this ticket still waits for your answer.', onDone: () => {}, onLater: () => {}});
+  assert.ok(!keyed(held, 'done-a')); assert.match(words(held), /still waits for your answer/);
+  const later = UI.chatResult({id: 'a', title: 'Trip page', state: 'later', onShow: () => {}, onDone: () => {}});
+  assert.match(words(later), /It still waits for you/);
+  assert.ok(keyed(later, 'show-a') && !keyed(later, 'done-a'));
+});

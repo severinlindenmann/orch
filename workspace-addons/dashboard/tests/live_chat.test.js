@@ -747,3 +747,13 @@ test('two people of this workspace in one chat: You, and the other one by name, 
     assert.deepEqual(names(lea), ['', 'Anna', 'Someone']);
   } finally { H.setPersonNames({}); }
 });
+
+test('ORCH-7008: a result finished with Done says so once, in one word; words written with it still show', () => {
+  const t = {questions:[{id:'q1', text:'Check: Trip page', answer:'Close it.', answered_at:'2027-01-01T14:10:00Z', answered_by:'human:anna'},
+    {id:'q2', text:'Check: Trip page', answer:'Close, leave 1 open.', answered_at:'2027-01-01T14:11:00Z', answered_by:'human:anna'}],
+  history:[{at:'2027-01-01T14:10:00Z', by:'human:anna', text:'Status review -> done'}]};
+  const said = C.liveChatModel(t, 'human:anna').map(r => r.text).join('|');
+  assert.match(said, /Moved to Done by/);
+  assert.match(said, /Close, leave 1 open/);
+  assert.doesNotMatch(said, /Close it/);
+});
