@@ -21,33 +21,8 @@ def windows(monkeypatch):
 def test_it_starts_with_no_window_and_is_never_headless(windows, tmp_path):
     args = rb.Browser(tmp_path).args("chrome.exe", 1234, 5678)
     assert args[-1] == "--no-startup-window" and "--headless=new" not in args
+    assert "--use-mock-keychain" in args and "--password-store=basic" in args
     assert rb.supported() and rb.system_browser() is None
-
-
-def test_its_command_lines_are_read_without_quotes(windows, monkeypatch, tmp_path):
-    profile = tmp_path / "a b ü" / "profile"
-    rows = [
-        f'10\t"C:\\x\\chrome.exe" "--user-data-dir={profile}" --remote-debugging-port=9',
-        f'11\t"C:\\x\\chrome.exe" --type=renderer --user-data-dir="{profile}" --lang=de',
-        "12\tnotepad.exe",
-    ]
-    done = rb.subprocess.CompletedProcess([], 0, "\r\n".join(rows).encode(), b"")
-    monkeypatch.setattr(rb.subprocess, "run", lambda *a, **k: done)
-    word = f"--user-data-dir={profile}"
-    assert rb._procs_with(word) == [10, 11]
-    assert rb._procs_with(word, skip=" --type=") == [10]
-
-
-def test_a_left_browser_is_asked_at_its_own_port_before_it_is_ended(windows, monkeypatch, tmp_path):
-    b, did = rb.Browser(tmp_path), []
-    line = f"chrome.exe --user-data-dir={b.profile} --remote-debugging-port=4321".encode()
-    monkeypatch.setattr(rb, "_processes", lambda: [(10, line)] if "ask" not in did else [])
-    monkeypatch.setattr(rb, "_ask_close", lambda url, port=0: did.extend(["ask", port]))
-    monkeypatch.setattr(rb, "_alive", lambda _pid: False)
-    monkeypatch.setattr(rb, "_end", lambda pids, _wait: did.append(("end", tuple(pids))))
-    monkeypatch.setattr(rb.Browser, "_profile_free", lambda _self: False)
-    b.clear_leftovers()
-    assert did == ["ask", 4321, ("end", ()), ("end", ())]  # it went when asked: nothing is ended by number
 
 
 def test_a_profile_no_browser_holds_is_not_looked_for(windows, monkeypatch, tmp_path):

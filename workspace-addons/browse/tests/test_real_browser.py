@@ -528,3 +528,38 @@ def test_a_site_with_only_http_opens(tmp_path):
         b.stop()
         s.shutdown()
         s.server_close()
+
+
+# --- Windows (ORCH-7006): what it reads of the running programs, with no browser started ---
+
+
+@pytest.fixture
+def as_windows(monkeypatch):
+    monkeypatch.setattr(realbrowser, "windows", lambda: True)
+    monkeypatch.setattr(realbrowser, "mac", lambda: False)
+
+
+def test_its_command_lines_are_read_without_quotes(as_windows, monkeypatch, tmp_path):
+    profile = tmp_path / "a b ü" / "profile"
+    rows = [
+        f'10\t"C:\\x\\chrome.exe" "--user-data-dir={profile}" --remote-debugging-port=9',
+        f'11\t"C:\\x\\chrome.exe" --type=renderer --user-data-dir="{profile}" --lang=de',
+        "12\tnotepad.exe",
+    ]
+    done = realbrowser.subprocess.CompletedProcess([], 0, "\r\n".join(rows).encode(), b"")
+    monkeypatch.setattr(realbrowser.subprocess, "run", lambda *a, **k: done)
+    word = f"--user-data-dir={profile}"
+    assert realbrowser._procs_with(word) == [10, 11]
+    assert realbrowser._procs_with(word, skip=" --type=") == [10]
+
+
+def test_a_left_browser_is_asked_at_its_own_port_before_it_is_ended(as_windows, monkeypatch, tmp_path):
+    b, did = realbrowser.Browser(tmp_path), []
+    line = f"chrome.exe --user-data-dir={b.profile} --remote-debugging-port=4321".encode()
+    monkeypatch.setattr(realbrowser, "_processes", lambda: [(10, line)] if "ask" not in did else [])
+    monkeypatch.setattr(realbrowser, "_ask_close", lambda url, port=0: did.extend(["ask", port]))
+    monkeypatch.setattr(realbrowser, "_alive", lambda _pid: False)
+    monkeypatch.setattr(realbrowser, "_end", lambda pids, _wait: did.append(("end", tuple(pids))))
+    monkeypatch.setattr(realbrowser.Browser, "_profile_free", lambda _self: False)
+    b.clear_leftovers()
+    assert did == ["ask", 4321, ("end", ()), ("end", ())]  # it went when asked: nothing is ended by number
