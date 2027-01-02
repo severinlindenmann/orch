@@ -109,7 +109,7 @@ def test_a_reply_to_the_question_answers_it_when_two_are_open(proj, run, conn): 
         ({"text": "come in", "team": {"add": "ws_sales00001"}}, {}),
         (WORDS, {"reply_to": "m_other000000000001"}),  # a reply to something else
         (WORDS, {"seconds": -3600}),  # written before the question was asked
-        ({"attachments": []}, {}),
+        ({"location": {"lat": 47.0, "lon": 8.0}}, {}),
     ],
     ids=["asks back", "feedback", "add a workspace", "reply to another line", "older than it", "no words"],
 )
