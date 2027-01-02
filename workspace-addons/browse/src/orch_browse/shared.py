@@ -962,8 +962,9 @@ def mcp(root: Path, ticket: str) -> int:
     MCP door starts it (manifest [mcp_server]). The key goes in its environment, never on a command line."""
     if locked(root):
         return _no_tools()
-    npx = shutil.which("npx")
-    if not npx:
+    # Windows looks for a program in the current folder first, where a helper writes: there program_argv finds it below
+    npx = None if realbrowser.windows() else shutil.which("npx")
+    if not npx and not realbrowser.windows():
         print("npx is not installed, so there are no browser tools.", file=sys.stderr)
         return 2
     run = os.environ.get("ORCH_RUN", "")
@@ -993,12 +994,19 @@ def mcp(root: Path, ticket: str) -> int:
     # never in the folder the helper works in, which could name another program
     where = home(root) / "tools"
     where.mkdir(mode=0o700, exist_ok=True)
-    os.chdir(files)
-    argv = [npx, "--prefix", str(where), "-y", MCP_PACKAGE]
-    # exec on Windows starts a second program and ends this one: the tools' pipe would close
+    args = ["--prefix", str(where), "-y", MCP_PACKAGE]
     if realbrowser.windows():
-        return subprocess.run(argv, env=env, check=False).returncode
-    os.execve(npx, argv, env)
+        from orch import mcpdoor_up
+
+        try:  # from the full folders of the PATH only, and no argument that its .cmd launcher would read as a command
+            argv = mcpdoor_up.program_argv("npx", args, files, env)
+        except mcpdoor_up.Refused as e:
+            print(f"There are no browser tools: {e}", file=sys.stderr)
+            return 2
+        # exec there starts a second program and ends this one: the tools' pipe would close
+        return subprocess.run(argv, env=env, cwd=files, check=False).returncode
+    os.chdir(files)
+    os.execve(npx, [npx, *args], env)
 
 
 def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tuple[int, str]:
