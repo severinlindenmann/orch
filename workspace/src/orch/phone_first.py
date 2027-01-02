@@ -1,7 +1,8 @@
 """ORCH-6910: a message from the person's phone starts its helper at once and is first in line.
 
 Such a start takes no new place under the helper limit (room), and waits first when it must wait. Pause,
-usage limits, a busy computer and an add-on's wait still hold it (runs_start, runs_live)."""
+usage limits, a busy computer and an add-on's wait still hold it (runs_start, runs_live).
+ORCH-7021: the orch page opened through the relay counts like the app: most people answer there."""
 
 from __future__ import annotations
 
@@ -13,11 +14,17 @@ from orch import config, history, people, procs, tickets
 from orch.errors import Refused
 
 NEW_SECONDS = 24 * 3600  # automation starts a new phone ticket within a day (phone_tickets)
+NEW_ON_PAGE = 15 * 60  # a ticket made on the page: later it is one of many, not a person who waits
+
+
+def _away(by, via) -> bool:
+    """Sent from the app, or by a person on the orch page through the relay (not at this computer)."""
+    return via == "phone" or (via == "dashboard" and str(by or "").startswith("human:relay.rp_"))
 
 
 def waiting(root: Path, tid: str) -> bool:
-    """A message the person sent from their phone in the last day waits for a helper here: an unread text,
-    an answer no helper had yet, or the new ticket their message made that no helper has worked."""
+    """A message the person sent from their phone (the app or the page) in the last day waits for a helper
+    here: an unread text, an answer no helper had yet, or the new ticket they made."""
     from orch import runs
 
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -29,7 +36,7 @@ def waiting(root: Path, tid: str) -> bool:
         texted = {
             i["id"]
             for i in runs._pending_read(root, tid)
-            if i.get("via") == "phone" and not i.get("delivered_at") and at_of(i.get("at")) > since
+            if _away(i.get("by"), i.get("via")) and not i.get("delivered_at") and at_of(i.get("at")) > since
         }
         if texted and any(i["id"] in texted for i in runs.human_waiting(root, tid)):
             return True
@@ -38,22 +45,29 @@ def waiting(root: Path, tid: str) -> bool:
         raw = {q.get("id"): q for q in stored.get("questions") or []}
         worked = [r for r in stored.get("runs") or [] if isinstance(r, dict)]
         for q in shown.get("questions") or []:
-            by, at = str(q.get("answered_by") or ""), q.get("answered_at")
-            if not history.is_person_line(by) or q.get("via") != "phone" or q.get("answer") is None:
+            by, at, via = str(q.get("answered_by") or ""), q.get("answered_at"), q.get("via")
+            if not history.is_person_line(by) or not _away(by, via) or q.get("answer") is None:
                 continue
             if at_of(at) <= since:
                 continue
             # given here (not only synced in), and that person and phone may still start work
             if not history.answer_proven(root, stored, raw.get(q.get("id"))) or not people.answer_still_ok(
-                root, tid, q.get("id"), by, "start", via="phone"
+                root, tid, q.get("id"), by, "start", via=via
             ):
                 continue
             # a helper that was there at or after the answer has had it
             if all(r.get("ended") and at_of(r["ended"]) < at_of(at) for r in worked):
                 return True
         relay = (stored.get("ext") or {}).get("relay") or {}
-        new = relay.get("origin") == "phone" and not worked and runs.read(root, tid) is None
-        return new and at_of(stored.get("created_at")) > since
+        if worked or runs.read(root, tid) is not None:
+            return False
+        made = at_of(stored.get("created_at"))
+        if relay.get("origin") == "phone":
+            return made > since
+        first = next(iter(history.lines(root, stored)), {})
+        if not _away(first.get("by"), first.get("via")) or made <= time.time() - NEW_ON_PAGE:
+            return False
+        return people.person_may(root, first["by"], "start")
     return False
 
 
