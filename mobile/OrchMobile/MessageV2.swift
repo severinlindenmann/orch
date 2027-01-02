@@ -123,7 +123,7 @@ struct PhoneItem: Decodable, Sendable, Equatable {
     /// this phone's list. An older relay leaves it out.
     var fromName: String? = nil
     /// No row of the feed but what a helper writes right now (`event: words` of the live stream, ORCH-7021).
-    var words: LiveWords? = nil
+    var isWords = false
     enum CodingKeys: String, CodingKey { case message, workspaceName = "workspace_name", cursor, fromName = "from_name" }
 }
 

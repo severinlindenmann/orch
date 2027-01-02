@@ -4,20 +4,42 @@ import UserNotifications
 /// What the helper writes right now as the answer to this phone's General text (ORCH-7021, relay-api.md "Live words"):
 /// the whole text so far, only in memory, until the answer itself stands in the chat. The same rules as the web app's
 /// (relay/web/app/rules.js, wordsPut and wordsNow).
-struct LiveWords: Decodable, Sendable, Equatable {
+struct LiveWords: Sendable, Equatable {
     let workspace: String
     let replyTo: String
+    /// Empty: nothing more to show.
     let text: String
+    /// Rises with every send: older words that come again are dropped.
+    let n: Int
     var at: String = ""
     /// Until when they are shown. Set by this phone: the relay sends words that still stand again every 30 seconds.
     var until = Date.distantPast
-    enum CodingKeys: String, CodingKey { case workspace, replyTo = "reply_to", text, at }
 
     static let kept: TimeInterval = 90
     /// After the end the words stay this long, so there is no gap before the answer itself comes.
     static let gap: TimeInterval = 3
 
+    /// The phone's own check, as for every message (SignedCheck): only what an accepted workspace signed for this phone,
+    /// read from the signed bytes; unsigned words only where unsigned messages show too.
+    static func checked(_ message: JSONValue, me: String, keys: FeedCheck.Keys, nowMs: Int64 = MessageSigner.nowMs()) -> LiveWords? {
+        guard let from = message["from"]?.string, let id = message["id"]?.string else { return nil }
+        let env = message["envelope"].flatMap { FeedCheck.plain($0) as? [String: Any] }
+        let (verdict, signed) = SignedCheck.run(envelope: env, from: from, id: id, type: "text", me: me, accepted: keys.accepted,
+                                                hints: keys.hints, nowMs: nowMs, signedOnly: keys.signedOnly)
+        let said: JSONValue
+        switch (verdict, signed) {
+        case (.ok, let s?): said = FeedCheck.value(.object(s))
+        case (.unsigned, _): said = message
+        default: return nil
+        }
+        guard said["type"]?.string == "text", said["to"]?.string == me, let body = said["body"], let live = body["live"],
+              let n = live["n"]?.int, let asked = said["reply_to"]?.string, let text = body["text"]?.string else { return nil }
+        let at = said["created_ms"]?.int.map { SignedCheck.iso(Int64($0)) } ?? said["created_at"]?.string ?? ""
+        return LiveWords(workspace: from, replyTo: asked, text: live["end"] == .bool(true) ? "" : text, n: n, at: at)
+    }
+
     static func take(_ new: LiveWords, into all: inout [String: LiveWords], now: Date) {
+        if let old = all[new.workspace], new.n <= old.n { return }
         if new.text.isEmpty {
             guard var old = all[new.workspace] else { return }
             old.until = min(old.until, now.addingTimeInterval(gap))
@@ -45,7 +67,14 @@ struct LiveWords: Decodable, Sendable, Equatable {
 }
 
 extension AppModel {
-    /// Live words from the stream; they go by themselves when nobody renews them.
+    /// Live words from the stream, once this phone's check lets them through.
+    func takeWords(_ message: JSONValue) {
+        guard let me = credentials?.phoneId ?? (useMock ? "ph_mock000000" : nil),
+              let words = LiveWords.checked(message, me: me, keys: feedKeys) else { return }
+        takeWords(words)
+    }
+
+    /// They go by themselves when nobody renews them.
     func takeWords(_ new: LiveWords, now: Date = Date()) {
         LiveWords.take(new, into: &liveWords, now: now)
         guard let until = liveWords[new.workspace]?.until else { return }

@@ -113,7 +113,7 @@ pub async fn post(
     if msg["from"].as_str() != Some(&me) {
         return Err(forbidden("`from` must be the authenticated workspace."));
     }
-    crate::signgate::check(&c, &me, &mut msg)?;
+    let gate = crate::signgate::check(&c, &me, &mut msg)?;
     rules::validate_schema(&msg).map_err(invalid)?;
     let to = msg["to"].as_str().unwrap_or("").to_string();
     let only = |k: &String| matches!(k.as_str(), "text" | "general" | "live");
@@ -130,7 +130,10 @@ pub async fn post(
             "Live words are a General text to one phone with `body.live.n`.",
         ));
     };
-    let msg = rules::authorize(&c, &app.key, &me, msg)?;
+    let mut msg = rules::authorize(&c, &app.key, &me, msg)?;
+    if let crate::signgate::Gate::Signed { envelope, .. } = gate {
+        msg["envelope"] = envelope; // the phone checks it as on every message
+    }
     let asked = msg["reply_to"].as_str().unwrap_or("").to_string();
     if !asked_by(&c, &asked, &to, &me)? {
         return Err(not_allowed(
@@ -144,7 +147,8 @@ pub async fn post(
     } else {
         msg["body"]["text"].clone()
     };
-    let data = json!({"workspace": me, "reply_to": asked, "text": text, "at": msg["created_at"]});
+    let data = json!({"workspace": me, "reply_to": asked, "text": text, "at": msg["created_at"],
+        "message": msg});
     app.live_words.put(&to, &me, n, data);
     Ok((StatusCode::OK, Json(json!({}))))
 }

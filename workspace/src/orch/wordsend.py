@@ -6,9 +6,10 @@ relay the whole text so far (`POST /v1/live-words`), which hands it to the one d
 nothing. The answer itself goes out as always when it is saved; an older relay, no connection or a refusal
 changes nothing else.
 
-Only words that orch would send to that person by itself go out (livewords.alone): as soon as somebody else is
-part of the turn the phone is told that there is nothing more to show. Passwords and keys are hidden as in the
-answer (relay.chat_wire)."""
+Only words that orch would send to that person by itself go out (livewords.alone): as soon as somebody
+else is part of the turn the phone is told that there is nothing more to show. Passwords and keys are
+hidden as in the answer (relay.chat_wire); a line goes only when every line before it is here (`sure`), or
+the body of a key could leave before the line that shows it is one."""
 
 from __future__ import annotations
 
@@ -125,9 +126,9 @@ def run(root: Path, tid: str) -> int:
         over = not now or now["at"] != turn or now["ended"] or t - begun > LONGEST
         over_at = over_at or (t if over else None)
         want = None
-        if not over and now["text"] and now["to"] and livewords.alone(root, now):
+        if not over and now["sure"] and now["to"] and livewords.alone(root, now):
             phone = phone_of(root, now["to"][-1])
-            want = (phone, now["to"][-1], now["text"]) if phone else None
+            want = (phone, now["to"][-1], now["sure"]) if phone else None
         if want is None and shown and shown[2]:
             want = (shown[0], shown[1], "")  # nothing more to show
         if (

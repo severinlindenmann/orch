@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import OrchMobile
 
@@ -6,15 +7,52 @@ import XCTest
     private func item(_ id: String, _ side: ConvItem.Side, replyTo: String? = nil) -> ConvItem {
         var i = ConvItem(id: id, at: "2027-01-02T10:00:00Z", side: side, text: id); i.replyTo = replyTo; return i
     }
-    private func words(_ text: String) -> LiveWords { LiveWords(workspace: "ws_a", replyTo: "m_1", text: text, at: "2027-01-02T10:00:05Z") }
+    private func words(_ text: String, n: Int = 1) -> LiveWords { LiveWords(workspace: "ws_a", replyTo: "m_1", text: text, n: n, at: "2027-01-02T10:00:05Z") }
 
     func testTheStreamCarriesWords() {
         var p = FeedEvents(), got: [PhoneItem] = []
-        for l in ["event: words", #"data: {"workspace":"ws_a","reply_to":"m_1","text":"Two are open.","at":"2027-01-02T10:00:05Z"}"#, "",
-                  "event: words", "data: nonsense", ""] { if let i = p.line(l) { got.append(i) } }
+        for l in ["event: words", #"data: {"workspace":"ws_a","reply_to":"m_1","text":"Two","message":{"id":"m_9"}}"#, "",
+                  "event: words", "data: nonsense", "", "event: words", #"data: {"text":"no message"}"#, ""] { if let i = p.line(l) { got.append(i) } }
         XCTAssertEqual(got.count, 1)
-        XCTAssertEqual(got.first?.words, words("Two are open."))
+        XCTAssertEqual(got.first?.isWords, true)
+        XCTAssertEqual(got.first?.message["id"]?.string, "m_9")
         XCTAssertNil(got.first?.cursor, "the place in the feed stays")
+    }
+
+    private let ws = "ws_abcdefghij", ph = "ph_abcdefghij", key = Curve25519.Signing.PrivateKey()
+    /// Live words as the workspace signed them; the relay's copy around the envelope says something else.
+    private func signed(_ text: String, n: Int = 5, end: Bool = false, to: String? = nil, by: Curve25519.Signing.PrivateKey? = nil) throws -> JSONValue {
+        var live: [String: Any] = ["n": n]
+        if end { live["end"] = true }
+        var d = MessageSigner.Draft(from: ws, to: to ?? ph, body: ["text": text, "general": true, "live": live])
+        d.replyTo = "m_abcdefgh12345678"
+        let outer: [String: Any] = ["id": d.id, "from": ws, "to": ph, "type": "text", "reply_to": "m_other", "body": ["text": "the relay's words", "live": ["n": 99]],
+                                    "envelope": try MessageSigner.envelope(d, key: by ?? key)]
+        return try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: outer))
+    }
+
+    func testOnlyWordsTheAcceptedWorkspaceSignedForThisPhone() throws {
+        let raw = [UInt8](key.publicKey.rawRepresentation)
+        let yes = FeedCheck.Keys(accepted: [ws: [raw]], hints: [:], signedOnly: true)
+        let got = try XCTUnwrap(LiveWords.checked(try signed("Two are open."), me: ph, keys: yes))
+        XCTAssertEqual([got.workspace, got.replyTo, got.text], [ws, "m_abcdefgh12345678", "Two are open."], "from the signed bytes")
+        XCTAssertEqual(got.n, 5)
+        XCTAssertEqual(LiveWords.checked(try signed("-", end: true), me: ph, keys: yes)?.text, "")
+        XCTAssertNil(LiveWords.checked(try signed("Two", to: "ph_zzzzzzzzzz"), me: ph, keys: yes), "for another phone")
+        XCTAssertNil(LiveWords.checked(try signed("Two", by: Curve25519.Signing.PrivateKey()), me: ph, keys: yes), "another key")
+        let notYet = FeedCheck.Keys(accepted: [:], hints: [ws: raw], signedOnly: true)
+        XCTAssertNil(LiveWords.checked(try signed("Two"), me: ph, keys: notYet), "not accepted yet")
+        var bare = try XCTUnwrap(signed("Two").object)
+        bare["envelope"] = nil
+        XCTAssertNil(LiveWords.checked(.object(bare), me: ph, keys: yes), "the signature was taken off")
+    }
+
+    func testWordsThatComeAgainLaterAreDropped() {
+        var all: [String: LiveWords] = [:]
+        let now = Date(timeIntervalSince1970: 1_000)
+        LiveWords.take(words("Two are open.", n: 2), into: &all, now: now)
+        LiveWords.take(words("Two", n: 1), into: &all, now: now)
+        XCTAssertEqual(all["ws_a"]?.text, "Two are open.")
     }
 
     func testTheWordsStandLastUntilTheAnswerIsThere() {
@@ -36,7 +74,7 @@ import XCTest
         XCTAssertTrue(all.isEmpty)
         LiveWords.take(words("Two"), into: &all, now: now)
         XCTAssertEqual(all["ws_a"]?.until, now.addingTimeInterval(LiveWords.kept))
-        LiveWords.take(words(""), into: &all, now: now)
+        LiveWords.take(words("", n: 2), into: &all, now: now)
         XCTAssertEqual(all["ws_a"]?.text, "Two")
         XCTAssertEqual(all["ws_a"]?.until, now.addingTimeInterval(LiveWords.gap))
     }
@@ -46,7 +84,7 @@ import XCTest
         let m = AppModel(useMock: true, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
         m.takeWords(words("Two"))
         XCTAssertEqual(m.liveWords["ws_a"]?.text, "Two")
-        m.takeWords(words("Two are open."), now: Date().addingTimeInterval(-LiveWords.kept))
+        m.takeWords(words("Two are open.", n: 2), now: Date().addingTimeInterval(-LiveWords.kept))
         for _ in 0..<100 where m.liveWords["ws_a"] != nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertNil(m.liveWords["ws_a"])
     }

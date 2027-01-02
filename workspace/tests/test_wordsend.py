@@ -94,6 +94,21 @@ def test_when_somebody_else_joins_the_phone_reads_nothing_more(proj, turn, sende
     assert calls == [(PH, mid, "For Lea."), (PH, mid, "")]
 
 
+def test_a_line_waits_for_the_lines_before_it(proj, turn, sender):
+    """Two hooks may end in the wrong order, and a key's body is not known as one without its start."""
+    gid, mid, _, calls, _ = turn
+    _say(proj, gid, "BODY-OF-A-KEY\n", i=1, final=False)
+    _say(proj, gid, "Another message.", m="b")
+    time.sleep(0.15)
+    assert calls == [] and "BODY" in livewords.read(proj, gid)["text"]
+    _say(proj, gid, "The start\n", final=False)
+    _wait(lambda: calls)
+    assert calls[-1] == (PH, mid, "The start\nBODY-OF-A-KEY")
+    _say(proj, gid, "The end", i=2)
+    _wait(lambda: len(calls) == 2)
+    assert calls[-1][2] == "The start\nBODY-OF-A-KEY\nThe end\n\nAnother message."
+
+
 def test_the_next_turn_has_its_own_sender(proj, turn):
     gid, mid, wrote, calls, _ = turn
     first = threading.Thread(target=wordsend.run, args=(proj, gid), daemon=True)

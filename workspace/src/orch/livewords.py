@@ -109,12 +109,12 @@ def _age(at: str | None) -> float:
 
 
 def read(root: Path, tid: str) -> dict | None:
-    """{to, people, other, run, at, open, text, done, saved, over, ended, p} of the turn, or None.
+    """{to, people, other, run, at, open, text, sure, done, saved, over, ended, p} of the turn, or None.
 
-    to: every message of the turn; people: the messages whose writers its words may be for; other: they may be
-    for somebody else too; open: the messages that wait for an answer. text: the words that are not in the
-    Chat yet; done: no piece of them is missing. over: all is answered, what comes now (the closing word) is
-    no answer."""
+    to: every message of the turn; people: the messages whose writers its words may be for; other: they
+    may be for somebody else too; open: the messages that wait for an answer. text: the words that are not
+    in the Chat yet; sure: of these only what no missing line stands before; done: no piece of them is
+    missing. over: all is answered, what comes now (the closing word) is no answer."""
     try:
         raw = path(root, tid).read_bytes()[:FILE_MAX].decode("utf-8", "replace")
     except OSError:
@@ -173,6 +173,13 @@ def read(root: Path, tid: str) -> dict | None:
         return None
     texts = ["".join(p[i] for i in sorted(p)).strip() for p in parts.values()]
     texts = [t for t in texts if t and not (saved and t.rstrip(".!") == CLOSING)]
+    sure: list[str] = []
+    for m, p in parts.items():
+        n = next(i for i in range(len(p) + 1) if i not in p)  # the first line that is not here yet
+        sure.append("".join(p[i] for i in range(n)).strip())
+        if m not in last or n <= last[m]:
+            break
+    sure = [t for t in sure if t and not (saved and t.rstrip(".!") == CLOSING)]
     return {
         "to": turn["to"],
         "people": [*people, *turn["to"]],
@@ -181,6 +188,7 @@ def read(root: Path, tid: str) -> dict | None:
         "at": float(turn.get("at") or 0),
         "open": wait,
         "text": "" if over else "\n\n".join(texts)[:TEXT_MAX],
+        "sure": "" if over else "\n\n".join(sure)[:TEXT_MAX],
         "done": all(m in last and len(p) == last[m] + 1 for m, p in parts.items()),
         "saved": saved,
         "over": over,

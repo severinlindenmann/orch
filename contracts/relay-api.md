@@ -1618,7 +1618,9 @@ the workspace then sends the answer alone.
   workspace (`429`).
 - The relay keeps the newest words per device and workspace in memory for 90 s, so the workspace sends words that
   still stand again every 30 s. The device's open `GET /v1/feed/live` gets `event: words`, `data: {workspace,
-  reply_to, text, at}`, no `id`; an empty `text` is the end. Only that device gets them.
+  reply_to, text, at, message}`, no `id`; an empty `text` is the end. Only that device gets them. `message` = the text as
+  the workspace sent it, with its `envelope`: the app checks it like every message (msgsig.md), reads the words, `n` and
+  `end` from the signed bytes only, and shows nothing from a workspace it has not accepted or with an `n` it had.
 - The device shows them as the last line of that workspace's General chat with "Writing…" in place of the time, in
   memory only, never read aloud and with no notification. They go when a helper's message with that `reply_to`, or any
   newer one of the helper, stands in the chat; 3 s after the end; 90 s after the last event.

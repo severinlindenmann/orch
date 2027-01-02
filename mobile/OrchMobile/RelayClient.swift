@@ -105,8 +105,8 @@ struct FeedEvents {
         if l.isEmpty {
             defer { event = ""; data = []; id = nil }
             if event == "words" {
-                return (try? JSONDecoder().decode(LiveWords.self, from: Data(data.joined(separator: "\n").utf8)))
-                    .map { PhoneItem(message: .object([:]), words: $0) }
+                let d = try? JSONDecoder().decode(JSONValue.self, from: Data(data.joined(separator: "\n").utf8))
+                return d?["message"].map { PhoneItem(message: $0, isWords: true) }
             }
             guard event == "msg" || (event.isEmpty && !data.isEmpty), !data.isEmpty,
                   var item = try? JSONDecoder().decode(PhoneItem.self, from: Data(data.joined(separator: "\n").utf8)) else { return nil }
