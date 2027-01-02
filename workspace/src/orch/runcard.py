@@ -1707,7 +1707,8 @@ def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int 
                 if not data:
                     open_out = False
                     continue
-                os.write(1, data)
+                with contextlib.suppress(OSError):  # the terminal is gone: its hang-up ends this in a moment
+                    os.write(1, data)
                 keep = _unecho(data, typed)
                 if len(buf) < CARDRUN_SAVE_MAX:
                     buf.extend(keep[: CARDRUN_SAVE_MAX - len(buf)])
@@ -1724,7 +1725,9 @@ def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int 
         if winch is not None:
             signal.signal(signal.SIGWINCH, winch)
         if old is not None:
-            termios.tcsetattr(0, termios.TCSAFLUSH, old)
+            # Stop closed this terminal: Linux refuses (no OSError), and the card must still hear the end
+            with contextlib.suppress(termios.error):
+                termios.tcsetattr(0, termios.TCSAFLUSH, old)
         with contextlib.suppress(OSError):
             os.close(fd)
     return code, bytes(buf)

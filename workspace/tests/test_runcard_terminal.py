@@ -659,6 +659,33 @@ def test_in_a_real_tmux_enter_runs_only_its_own_card_and_stop_ends_it(tk, run, c
 
 
 @POSIX
+def test_a_terminal_that_is_gone_does_not_hide_how_the_command_ended(monkeypatch, tmp_path):
+    """Stop closes the terminal under the runner. Linux then refuses to reset or write to it; that error took
+    the place of the real end and the card never said it was stopped (ORCH-7015)."""
+    import termios
+    import tty
+
+    def gone(*_):
+        raise termios.error(5, "Input/output error")
+
+    write = os.write
+
+    def no_screen(fd, data):
+        if fd == 1:
+            raise OSError(5, "Input/output error")
+        return write(fd, data)
+
+    monkeypatch.setattr(os, "isatty", lambda fd: True)
+    monkeypatch.setattr(termios, "tcgetattr", lambda fd: [])
+    monkeypatch.setattr(tty, "setraw", lambda fd: None)
+    monkeypatch.setattr(termios, "tcsetattr", gone)
+    monkeypatch.setattr(os, "write", no_screen)
+    argv = ["/bin/sh", "-c", "echo hello; exit 3"]
+    code, out = runcard._pty_run(argv, str(tmp_path), dict(os.environ), 20)
+    assert code == 3 and b"hello" in out
+
+
+@POSIX
 def test_a_number_used_again_is_never_closed_by_the_command_before(tk, run, here):
     """The runner of a stopped command ends late: the next card may have its number by then."""
     from orch import sessions
