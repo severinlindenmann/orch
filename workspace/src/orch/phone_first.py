@@ -19,7 +19,7 @@ NEW_ON_PAGE = 15 * 60  # a ticket made on the page: later it is one of many, not
 
 def _away(by, via) -> bool:
     """Sent from the app, or by a person on the orch page through the relay (not at this computer)."""
-    return via == "phone" or (via == "dashboard" and str(by or "").startswith("human:relay.rp_"))
+    return via == "phone" or (via == tickets.PERSON_VIA and str(by or "").startswith("human:relay.rp_"))
 
 
 def waiting(root: Path, tid: str) -> bool:
