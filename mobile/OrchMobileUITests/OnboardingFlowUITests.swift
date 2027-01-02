@@ -4,6 +4,14 @@ import XCTest
 final class OnboardingFlowUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
+    /// A picture in the result bundle, kept when the test passes too (ORCH-6954).
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        sleep(1)
+        let kept = XCTAttachment(screenshot: app.screenshot())
+        kept.name = "onboarding-\(name)"; kept.lifetime = .keepAlways
+        add(kept)
+    }
+
     private func paired(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
@@ -17,6 +25,7 @@ final class OnboardingFlowUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Let's get connected"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["signin-button"].isEnabled, "nothing to sign in to yet")
+        keep(app, "sign-in")
         let field = app.textFields["signin-address"]
         XCTAssertTrue(field.waitToTap(timeout: 5))
         field.tap(); expectKeyboardFocus(field); field.typeText("relay.severin.io\n")   // Return signs in
@@ -24,6 +33,7 @@ final class OnboardingFlowUITests: XCTestCase {
         XCTAssertTrue(notNow.waitForExistence(timeout: 10))
         notNow.tap()
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
+        keep(app, "signed-in")
     }
 
     /// Workspaces -> workspace -> ticket chat -> answer a question (with its undo window), draft A (ORCH-2537).
