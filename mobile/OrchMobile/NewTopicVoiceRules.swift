@@ -48,14 +48,15 @@ struct NewTopicVoiceFlow: Equatable {
     static let most = 19_000
     /// The transcript each recorded segment is sent with: the whole text goes with the first segment, the rest carry none
     /// (a voice memo has one transcript, and the edit applies to the whole recording). Words over what one message holds
-    /// (20000 characters, message.schema.json) go on with the next segment (ORCH-7056).
+    /// (20000 characters, message.schema.json) go on with the next segment (ORCH-7056);
+    /// with no segment left the last one keeps them all: a refused message is seen, words cut off here are not.
     static func transcripts(text: String, segmentCount: Int, voiceOnly: Bool) -> [String] {
         guard segmentCount > 0 else { return [] }
         var out = [String](repeating: "", count: segmentCount)
         guard !voiceOnly else { return out }
         var rest = Substring(text)
         for i in out.indices where !rest.isEmpty {
-            if rest.unicodeScalars.count <= most { out[i] = String(rest); break }
+            if rest.unicodeScalars.count <= most || i == out.count - 1 { out[i] = String(rest); break }
             let head = rest.unicodeScalars.prefix(most), at = Substring(head).lastIndex(where: \.isWhitespace) ?? head.endIndex
             out[i] = String(rest[..<at]); rest = rest[at...].drop(while: \.isWhitespace)
         }

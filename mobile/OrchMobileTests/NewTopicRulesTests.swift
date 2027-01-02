@@ -79,6 +79,7 @@ final class NewTopicVoiceFlowTests: XCTestCase {
         let long = (0..<5000).map { "word\($0)" }.joined(separator: " ")
         let out = NewTopicVoiceFlow.transcripts(text: long, segmentCount: 4, voiceOnly: false)
         XCTAssertEqual(out.filter { !$0.isEmpty }.joined(separator: " "), long); XCTAssertTrue(out.allSatisfy { $0.count <= 20000 })
+        XCTAssertEqual(NewTopicVoiceFlow.transcripts(text: long, segmentCount: 1, voiceOnly: false), [long])
     }
 }
 

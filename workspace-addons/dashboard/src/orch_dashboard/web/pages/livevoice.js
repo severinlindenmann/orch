@@ -63,7 +63,7 @@ async function liveVoiceWrite(files, {signal, failed, answer, done = new Map(), 
         const r = await post('/api/voice/words', {method:'POST', body:file, headers:{'Content-Type':file.type || 'audio/webm'}, signal});
         status = r.status;
         if (r.ok) { done.set(file, String((await r.json())?.text || '').trim()); why = ''; break; }
-        if (status === 422 && files.length > 1) { done.set(file, ''); why = ''; break; }
+        if (status === 422) { done.set(file, ''); why = ''; break; }
         why = answer(status, await r.text(), failed).split('\n')[0].slice(0, 200);
       } catch (e) { if (e?.name === 'AbortError') throw e; }
       if (files.length < 2 || !pause || (status && status !== 429 && status < 500)) break;  // a short one: the person tries again

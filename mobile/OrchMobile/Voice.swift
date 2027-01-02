@@ -505,7 +505,8 @@ struct VoiceTranscriber: Sendable {
             }
             parts.append(t)
         }
-        guard !parts.isEmpty else { return VoiceTranscription(text: "", lang: corrected ?? deviceLanguage, langSource: .detected, usedOnDevice: false, failed: true) }
+        // stopped on the way: never the first half as if it were all
+        guard !Task.isCancelled, parts.count == pieces.count else { return VoiceTranscription(text: "", lang: corrected ?? deviceLanguage, langSource: .detected, usedOnDevice: false, failed: true) }
         return VoicePieces.join(parts)
     }
 

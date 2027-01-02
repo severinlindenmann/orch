@@ -2090,7 +2090,7 @@ button.gtree-row:hover{background:var(--surface-2)}
 /* a text box you can speak into (ORCH-4503): the microphone in the bottom right corner; while listening the strip
    sits inside the box over its last line and the frame turns brand, so nothing below the box moves */
 .voice-field{position:relative;display:grid}
-.voice-field>textarea{padding-bottom:calc(var(--touch) + var(--s2))}
+.voice-field>textarea{padding-bottom:calc(var(--touch) + var(--s2));field-sizing:content;max-height:50vh}
 .voice-field>.voice-field-mic{position:absolute;right:var(--s2);bottom:var(--s2);border-radius:999px;gap:var(--s1)}
 .voice-field>.voice-field-mic .ic{color:var(--brand)}
 .voice-field>.live-voice{position:absolute;left:var(--s1);right:var(--s1);bottom:var(--s1)}
