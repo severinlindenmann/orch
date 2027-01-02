@@ -1806,6 +1806,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         card["need"] = blocked.split(". ")[0]  # "A question on this ticket still waits for your answer"
         if blocked == PERMANENT_BLOCKED:
             card["suggest"] = "no"  # never suggest the button that is off
+            card["need"] = "Not finished work"  # the strip below says the rest, never twice
     if open_parts:  # R6 A (owner, 25 Nov): "You asked for / You got" for each part still open, on top
         card["open_parts"] = open_parts[:5]
     parts = check_parts(ticket)
