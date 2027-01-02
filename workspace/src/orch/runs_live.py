@@ -50,6 +50,7 @@ from orch import (
     diag,
     history,
     holders,
+    leftovers,
     people,
     procs,
     runhooks,
@@ -308,9 +309,6 @@ LAST_LINES = 40
 
 def session_exists(root: Path, tid: str) -> bool:
     return tmux_bin() is not None and tmux(root, "has-session", "-t", target(tid)).returncode == 0
-
-
-LEFTOVERS_BY = "agent:helper-watcher"
 
 
 def records(root: Path) -> list[dict]:
@@ -3281,39 +3279,9 @@ def cleanup(root: Path) -> list[str]:
                 with contextlib.suppress(Exception):
                     text = f"Helper ended after a day idle. Stopped with it: {', '.join(running)}"
                     tickets.log(root, tid, text, "orch")
-    free_leftovers(root)
+    leftovers.free(root)
     start_waiting(root)  # a ticket that moved to Review/Done/Dropped may have freed a slot
     return closed
-
-
-def free_leftovers(root: Path, now: float | None = None) -> list[dict]:
-    """ORCH-7068: what ended helpers leave goes away by itself, also where no ticket starts by itself: claims
-    whose session is gone (ORCH-4073), claims that never got a process id, and the records of helpers killed
-    more than a day ago (ORCH-4860). Never a claim of a running process or of another computer. Each row is
-    one thing done, as `orch run tend` lists it. One broken record never stops the rest."""
-    now = time.time() if now is None else now
-    out: list[dict] = []
-    if procs.boxed():  # inside the sandbox no outside process can be asked after
-        return out
-    for rec in records(root):
-        tid = rec["ticket"]
-        try:
-            line = runs.stale_hand_claim(root, tid, now) or runs.stale_unbound_claim(root, tid, now)
-            if line:
-                # input that waits stays queued for the next start; left Working for it, the orphan sweep
-                # moved the ticket minutes later saying no helper had ever started (ORCH-3558)
-                runs.settle(root, tid, LEFTOVERS_BY, say=False, ignore_input=True)
-                with contextlib.suppress(Exception):
-                    tickets.log(root, tid, line, LEFTOVERS_BY)
-                action = "free"
-            elif runs.clear_dead(root, tid, LEFTOVERS_BY, now):
-                line, action = "Took a helper that ended more than a day ago off the list.", "clear"
-            else:
-                continue
-            out.append({"ticket": tid, "key": ref(root, tid), "action": action, "done": True, "text": line})
-        except Exception:  # noqa: BLE001, S112 - the next pass tries it again
-            continue
-    return out
 
 
 def _claim_close(root: Path, rec: dict, needs_finished: bool = False) -> bool:

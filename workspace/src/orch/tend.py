@@ -77,6 +77,7 @@ from orch import (
     dispatcher,
     history,
     holders,
+    leftovers,
     limitstop,
     mergequeue,
     procs,
@@ -846,7 +847,7 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
             stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
         with contextlib.suppress(Exception):  # ORCH-7068: in every workspace, also while paused
-            runs_live.free_leftovers(root, now)
+            leftovers.free(root, now)
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
@@ -1154,7 +1155,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     if not dry_run:
         done += _computer_switch(root, state, now)
         done += _lift_holds(root, now)
-        done += runs_live.free_leftovers(root, now)
+        done += leftovers.free(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]

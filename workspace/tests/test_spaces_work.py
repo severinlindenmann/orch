@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from orch import config, runs, runs_live, spaces, spaces_work, startask, tickets
+from orch import config, leftovers, runs, runs_live, spaces, spaces_work, startask, tickets
 from orch.errors import Refused
 
 BY = ("--by", "human:tester")
@@ -203,9 +203,9 @@ def test_stale_heartbeat_or_stopped_lead_is_freed_by_run_tend(proj, monkeypatch)
     spaces_work.hold(proj, sp["id"], [b["key"]], LEAD, "claude", claimant=gone)
     monkeypatch.setattr(runs, "_running", lambda pid, started: pid == os.getpid())
     now = time.time()
-    freed = {x["ticket"] for x in runs_live.free_leftovers(proj, now)}
+    freed = {x["ticket"] for x in leftovers.free(proj, now)}
     assert freed == {b["id"]}  # the stopped one at once; the fresh heartbeat stays
-    freed = {x["ticket"] for x in runs_live.free_leftovers(proj, now + runs.lease_seconds() + 60)}
+    freed = {x["ticket"] for x in leftovers.free(proj, now + runs.lease_seconds() + 60)}
     assert freed == {a["id"]}
     assert spaces_work.helpers(proj, sp["id"])["count"] == 0
 
